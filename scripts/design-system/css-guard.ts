@@ -449,9 +449,20 @@ export function validateCssFile(
       errors.push(`${relPath}:${line} forbids blur(...) inside custom property '${decl.prop}: ${cleanVal}'`);
     }
 
+    const inFontFaceAtRule =
+      decl.parent?.type === "atrule" && (decl.parent as AtRule).name.toLowerCase() === "font-face";
+
     if (prop === "font-weight" || prop.startsWith("--weight-")) {
-      const fwErr = validateFontWeightValue(cleanVal, forbiddenWeights);
-      if (fwErr) errors.push(`${relPath}:${line} ${fwErr}`);
+      if (inFontFaceAtRule && /^\d{3}\s+\d{3}$/.test(cleanVal)) {
+        const [lo, hi] = cleanVal.split(/\s+/).map(Number);
+        const loErr = validateFontWeightValue(String(lo), forbiddenWeights);
+        const hiErr = validateFontWeightValue(String(hi), forbiddenWeights);
+        if (loErr) errors.push(`${relPath}:${line} ${loErr}`);
+        if (hiErr) errors.push(`${relPath}:${line} ${hiErr}`);
+      } else {
+        const fwErr = validateFontWeightValue(cleanVal, forbiddenWeights);
+        if (fwErr) errors.push(`${relPath}:${line} ${fwErr}`);
+      }
     } else if (prop === "font") {
       for (const tok of cleanVal.split(/\s+/).slice(0, 3)) {
         if (/^\d{3}$/.test(tok)) {

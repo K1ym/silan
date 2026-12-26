@@ -7,9 +7,8 @@ import type {
   TextareaHTMLAttributes,
 } from "react";
 import { useLayoutEffect, useRef, useState } from "react";
-import { cx } from "../../foundation/index.ts";
+import { cn } from "../../lib/utils.ts";
 import { useFieldContext } from "./Field.tsx";
-import styles from "./Input.module.css";
 
 export interface TextareaProps extends TextareaHTMLAttributes<HTMLTextAreaElement> {
   ref?: Ref<HTMLTextAreaElement>;
@@ -113,6 +112,7 @@ export function Textarea({
 
   return (
     <div
+      data-slot="textarea-control"
       data-size={size}
       data-variant={variant}
       data-focus-mode={focusMode}
@@ -123,11 +123,15 @@ export function Textarea({
       onKeyDownCapture={handleKeyDownCapture}
       onFocusCapture={handleFocusCapture}
       onBlurCapture={handleBlurCapture}
-      className={cx(
-        styles.wrap,
-        styles.textareaWrap,
-        size === "lg" && styles.lg,
-        variant === "subtle" && styles.subtle,
+      className={cn(
+        "relative inline-flex w-full rounded-lg border text-sm text-foreground transition-shadow",
+        "before:pointer-events-none before:absolute before:inset-0 before:rounded-[calc(var(--radius-lg)-1px)]",
+        variant === "outline"
+          ? "border-input bg-background not-dark:bg-clip-padding shadow-xs/5 before:shadow-[0_1px_--theme(--color-black/4%)] dark:bg-input/32 dark:before:shadow-[0_-1px_--theme(--color-white/6%)]"
+          : "border-transparent bg-muted/75 hover:bg-muted",
+        "has-focus-visible:border-ring has-focus-visible:ring-[3px] has-focus-visible:ring-ring/20",
+        invalid && "border-destructive/60 has-focus-visible:border-destructive has-focus-visible:ring-destructive/20",
+        disabled && "opacity-60 pointer-events-none",
         className,
       )}
     >
@@ -140,7 +144,11 @@ export function Textarea({
         required={required}
         aria-invalid={invalid || undefined}
         aria-describedby={ariaDescribedBy}
-        className={cx(styles.control, styles.textareaControl, autoResize && styles.autoResize)}
+        className={cn(
+          "min-h-16 w-full rounded-[inherit] bg-transparent px-3 py-2 text-sm leading-relaxed text-foreground outline-none placeholder:text-muted-foreground/70",
+          size === "lg" && "min-h-24 px-3.5 py-2.5",
+          autoResize && "resize-none overflow-y-auto",
+        )}
         onChange={handleChange}
         {...rest}
       />

@@ -1,7 +1,6 @@
 import type { HTMLAttributes, ReactNode, Ref } from "react";
 import { createContext, useCallback, useContext, useId, useLayoutEffect, useMemo, useState } from "react";
-import { cx } from "../../foundation/index.ts";
-import styles from "./ListRow.module.css";
+import { cn } from "../../lib/utils.ts";
 
 export type ListRowDensity = "compact" | "comfortable";
 export type ListRowSurface = "plain" | "card";
@@ -19,9 +18,7 @@ const TrailContext = createContext(false);
 
 export interface ListRowProps extends Omit<HTMLAttributes<HTMLDivElement>, "onSelect"> {
   ref?: Ref<HTMLDivElement>;
-  /** compact (32px nav/list) or comfortable (52px two-line item). */
   density?: ListRowDensity;
-  /** plain (default) or Craft 3.7.4 embedded light doc row card. */
   surface?: ListRowSurface;
   selected?: boolean;
   current?: boolean;
@@ -114,15 +111,15 @@ function ListRowRoot({
         data-surface={surface}
         data-selected={isSelected ? "true" : undefined}
         data-menu-open={menuOpen ? "true" : undefined}
-        className={cx(
-          styles.row,
+        className={cn(
+          "group relative flex items-center gap-2.5 rounded-lg transition-colors",
           surface === "card"
-            ? styles.card
+            ? "min-h-14 border border-border bg-card px-3.5 py-2.5 shadow-xs/5"
             : density === "comfortable"
-              ? styles.comfortable
-              : styles.compact,
-          isInteractive && styles.interactive,
-          isSelected && styles.selected,
+              ? "min-h-13 px-2.5 py-2"
+              : "min-h-8 px-2.5 py-1",
+          isInteractive && "hover:bg-accent/70",
+          isSelected && "bg-accent text-foreground",
           className,
         )}
         {...rest}
@@ -131,7 +128,7 @@ function ListRowRoot({
           <a
             href={href}
             aria-current={current ? "page" : undefined}
-            className={styles.hitOverlay}
+            className="absolute inset-0 z-0 rounded-[inherit] outline-none focus-visible:ring-2 focus-visible:ring-ring"
             onClick={onSelect}
             {...overlayLabelProps}
           />
@@ -140,22 +137,26 @@ function ListRowRoot({
             type="button"
             aria-current={current ? "page" : undefined}
             aria-pressed={!current ? selected || undefined : undefined}
-            className={styles.hitOverlay}
+            className="absolute inset-0 z-0 cursor-pointer rounded-[inherit] bg-transparent outline-none focus-visible:ring-2 focus-visible:ring-ring"
             onClick={onSelect}
             {...overlayLabelProps}
           />
         ) : null}
 
-        {leading ? <span className={styles.leading}>{leading}</span> : null}
+        {leading ? <span className="pointer-events-none relative z-1 inline-flex shrink-0 text-muted-foreground">{leading}</span> : null}
         {children}
 
         {meta || actions ? (
-          <div className={cx(styles.trail, hasSwapTrail && styles.trailSwap)}>
+          <div className="relative z-1 ml-auto flex shrink-0 items-center gap-1.5">
             {meta ? (
-              <div className={cx(styles.meta, hasSwapTrail && styles.metaSwappable)}>{meta}</div>
+              <div className={cn("text-xs text-muted-foreground tabular-nums", hasSwapTrail && "group-hover:opacity-0")}>
+                {meta}
+              </div>
             ) : null}
             {actions ? (
-              <div className={cx(styles.actions, hasSwapTrail && styles.actionsOverlay)}>{actions}</div>
+              <div className={cn("flex items-center gap-1", hasSwapTrail && "opacity-0 group-hover:opacity-100 group-focus-within:opacity-100")}>
+                {actions}
+              </div>
             ) : null}
           </div>
         ) : null}
@@ -166,7 +167,7 @@ function ListRowRoot({
 
 function ListRowLeading({ ref, className, children, ...rest }: ListRowSpanSlotProps) {
   return (
-    <span ref={ref} className={cx(styles.leading, className)} {...rest}>
+    <span ref={ref} className={cn("pointer-events-none relative z-1 inline-flex shrink-0 text-muted-foreground", className)} {...rest}>
       {children}
     </span>
   );
@@ -174,7 +175,7 @@ function ListRowLeading({ ref, className, children, ...rest }: ListRowSpanSlotPr
 
 function ListRowThumb({ ref, className, children, ...rest }: ListRowSpanSlotProps) {
   return (
-    <span ref={ref} className={cx(styles.thumb, className)} {...rest}>
+    <span ref={ref} className={cn("pointer-events-none relative z-1 inline-flex size-8 shrink-0 items-center justify-center rounded-md bg-muted text-muted-foreground", className)} {...rest}>
       {children}
     </span>
   );
@@ -182,7 +183,7 @@ function ListRowThumb({ ref, className, children, ...rest }: ListRowSpanSlotProp
 
 function ListRowContent({ ref, className, children, ...rest }: ListRowSlotProps) {
   return (
-    <div ref={ref} className={cx(styles.content, className)} {...rest}>
+    <div ref={ref} className={cn("pointer-events-none relative z-1 flex min-w-0 flex-1 flex-col gap-0.5", className)} {...rest}>
       {children}
     </div>
   );
@@ -197,7 +198,7 @@ function ListRowTitle({ ref, id, className, children, ...rest }: ListRowSlotProp
   }, [ctx?.registerTitle, resolvedId]);
 
   return (
-    <div ref={ref} id={resolvedId} className={cx(styles.title, className)} {...rest}>
+    <div ref={ref} id={resolvedId} className={cn("truncate text-sm font-medium text-foreground", className)} {...rest}>
       {children}
     </div>
   );
@@ -205,17 +206,16 @@ function ListRowTitle({ ref, id, className, children, ...rest }: ListRowSlotProp
 
 function ListRowSubtitle({ ref, className, children, ...rest }: ListRowSlotProps) {
   return (
-    <div ref={ref} className={cx(styles.subtitle, className)} {...rest}>
+    <div ref={ref} className={cn("truncate text-xs text-muted-foreground", className)} {...rest}>
       {children}
     </div>
   );
 }
 
 function ListRowTrail({ ref, className, children, ...rest }: ListRowSlotProps) {
-  const ctx = useContext(ListRowContext);
   return (
     <TrailContext.Provider value={true}>
-      <div ref={ref} className={cx(styles.trail, ctx?.hasSwapTrail && styles.trailSwap, className)} {...rest}>
+      <div ref={ref} className={cn("relative z-1 ml-auto flex shrink-0 items-center gap-1.5", className)} {...rest}>
         {children}
       </div>
     </TrailContext.Provider>
@@ -226,7 +226,15 @@ function ListRowMeta({ ref, className, children, ...rest }: ListRowSlotProps) {
   const ctx = useContext(ListRowContext);
   useLayoutEffect(() => ctx?.registerMeta(), [ctx?.registerMeta]);
   return (
-    <div ref={ref} className={cx(styles.meta, ctx?.hasSwapTrail && styles.metaSwappable, className)} {...rest}>
+    <div
+      ref={ref}
+      className={cn(
+        "text-xs text-muted-foreground tabular-nums transition-opacity",
+        ctx?.hasSwapTrail && "group-hover:opacity-0 group-focus-within:opacity-0",
+        className,
+      )}
+      {...rest}
+    >
       {children}
     </div>
   );
@@ -239,9 +247,9 @@ function ListRowActions({ ref, className, children, ...rest }: ListRowSlotProps)
   return (
     <div
       ref={ref}
-      className={cx(
-        styles.actions,
-        ctx?.hasSwapTrail && (inTrail ? styles.actionsOverlay : styles.actionsRowOverlay),
+      className={cn(
+        "relative z-2 flex items-center gap-1 transition-opacity",
+        ctx?.hasSwapTrail && (inTrail ? "absolute right-0 opacity-0 group-hover:opacity-100 group-focus-within:opacity-100" : "opacity-0 group-hover:opacity-100 group-focus-within:opacity-100"),
         className,
       )}
       {...rest}
@@ -252,7 +260,7 @@ function ListRowActions({ ref, className, children, ...rest }: ListRowSlotProps)
 }
 
 function ListRowInsetSeparator({ ref, className, ...rest }: HTMLAttributes<HTMLDivElement> & { ref?: Ref<HTMLDivElement> }) {
-  return <div ref={ref} className={cx(styles.insetSep, className)} role="separator" {...rest} />;
+  return <div ref={ref} className={cn("mx-2.5 my-1 h-px bg-border", className)} role="separator" {...rest} />;
 }
 
 export const ListRow = Object.assign(ListRowRoot, {

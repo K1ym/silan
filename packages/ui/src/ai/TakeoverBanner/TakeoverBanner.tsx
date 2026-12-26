@@ -1,7 +1,6 @@
 import type { HTMLAttributes, ReactNode, Ref } from "react";
 import { Button, Icon, type ButtonVariant, type IconName } from "../../components/index.ts";
-import { cx } from "../../foundation/index.ts";
-import styles from "./TakeoverBanner.module.css";
+import { cn } from "../../lib/utils.ts";
 
 export type TakeoverBannerMode = "manual_edit_unread" | "revision_conflict" | "interrupted_restart";
 
@@ -20,7 +19,6 @@ export interface TakeoverBannerProps extends HTMLAttributes<HTMLElement> {
   description: string;
   primaryAction: TakeoverBannerAction;
   secondaryAction?: TakeoverBannerAction;
-  /** Optional dual-version comparison slot for 409 revision_conflict (zero silent overwrite). */
   compareSlot?: ReactNode;
 }
 
@@ -32,30 +30,24 @@ const MODE_META: Readonly<
 > = {
   manual_edit_unread: {
     icon: "pencil",
-    iconClass: styles.iconMuted,
+    iconClass: "text-muted-foreground",
     defaultPrimaryVariant: "primary",
     ariaLabel: "手改尚未重读提示",
   },
   revision_conflict: {
     icon: "layers",
-    iconClass: styles.iconWarning,
+    iconClass: "text-warning-foreground",
     defaultPrimaryVariant: "secondary",
     ariaLabel: "双版本冲突保留提示",
   },
   interrupted_restart: {
     icon: "alert-circle",
-    iconClass: styles.iconWarning,
+    iconClass: "text-warning-foreground",
     defaultPrimaryVariant: "primary",
     ariaLabel: "重启中断断点提示",
   },
 };
 
-/**
- * Three-state honest takeover banner (receipts-approval-live.md §4.2, JOURNEYS J1/J2).
- * - manual_edit_unread: never pretends the agent re-read user manual edits.
- * - revision_conflict (409): preserves both versions cleanly without silent overwrite.
- * - interrupted_restart: paused at checkpoint after restart, never auto-resumes.
- */
 export function TakeoverBanner({
   ref,
   mode,
@@ -76,21 +68,24 @@ export function TakeoverBanner({
       aria-label={rest["aria-label"] ?? meta.ariaLabel}
       data-takeover-banner=""
       data-mode={mode}
-      className={cx(styles.banner, className)}
+      className={cn(
+        "flex flex-col gap-3 rounded-2xl border border-border bg-muted/45 px-4 py-3.5 text-foreground",
+        className,
+      )}
       {...rest}
     >
-      <div className={styles.row}>
-        <div className={styles.left}>
-          <span className={cx(styles.iconWrap, meta.iconClass)} aria-hidden="true">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="flex min-w-0 flex-1 items-start gap-2.5">
+          <span className={cn("mt-0.5 inline-flex shrink-0", meta.iconClass)} aria-hidden="true">
             <Icon name={meta.icon} size="sm" />
           </span>
-          <div className={styles.copy}>
-            <div className={styles.title}>{title}</div>
-            <div className={styles.description}>{description}</div>
+          <div className="min-w-0 flex-1">
+            <div className="text-sm font-semibold text-foreground">{title}</div>
+            <div className="mt-0.5 text-xs leading-relaxed text-muted-foreground">{description}</div>
           </div>
         </div>
 
-        <div className={styles.actions}>
+        <div className="flex shrink-0 items-center gap-2">
           {secondaryAction ? (
             <Button
               size="sm"
@@ -114,7 +109,7 @@ export function TakeoverBanner({
         </div>
       </div>
 
-      {compareSlot ? <div className={styles.compareWrap}>{compareSlot}</div> : null}
+      {compareSlot ? <div className="border-t border-border pt-3">{compareSlot}</div> : null}
     </section>
   );
 }

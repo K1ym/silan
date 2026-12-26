@@ -1,8 +1,7 @@
 import type { HTMLAttributes, ReactElement, ReactNode, Ref } from "react";
-import { cx } from "../../foundation/index.ts";
+import { cn } from "../../lib/utils.ts";
 import { MenuPrimitive } from "../../primitives/index.ts";
 import { Icon } from "../Icon/Icon.tsx";
-import styles from "./Menu.module.css";
 
 export interface MenuProps {
   open?: boolean;
@@ -67,6 +66,12 @@ export interface MenuSubTriggerProps extends HTMLAttributes<HTMLElement> {
   children: ReactNode;
 }
 
+const POPUP_CLS =
+  "relative min-w-48 rounded-xl border bg-popover not-dark:bg-clip-padding p-1 text-popover-foreground shadow-lg/5 outline-none before:pointer-events-none before:absolute before:inset-0 before:rounded-[calc(var(--radius-lg)-1px)] before:shadow-[0_1px_--theme(--color-black/4%)] dark:before:shadow-[0_-1px_--theme(--color-white/6%)]";
+
+const ITEM_CLS =
+  "flex cursor-default select-none items-center justify-between gap-3 rounded-md px-2.5 py-1.5 text-sm text-foreground outline-none data-highlighted:bg-accent data-highlighted:text-accent-foreground data-disabled:pointer-events-none data-disabled:opacity-50";
+
 function MenuRoot({ open, defaultOpen, onOpenChange, children }: MenuProps) {
   return (
     <MenuPrimitive.Root
@@ -102,15 +107,15 @@ function MenuContent({
 }: MenuContentProps) {
   return (
     <>
-      <MenuPrimitive.Backdrop className={styles.backdrop} />
+      <MenuPrimitive.Backdrop className="fixed inset-0 z-40" />
       <MenuPrimitive.Positioner
         side={side}
         align={align}
         sideOffset={sideOffset}
         collisionPadding={12}
-        className={styles.positioner}
+        className="z-50"
       >
-        <MenuPrimitive.Popup ref={ref} className={cx(styles.popup, className)} {...rest}>
+        <MenuPrimitive.Popup ref={ref} className={cn(POPUP_CLS, className)} {...rest}>
           {children}
         </MenuPrimitive.Popup>
       </MenuPrimitive.Positioner>
@@ -128,7 +133,7 @@ function MenuGroup({ ref, className, children, ...rest }: HTMLAttributes<HTMLDiv
 
 function MenuGroupLabel({ ref, className, children, ...rest }: HTMLAttributes<HTMLDivElement> & { ref?: Ref<HTMLDivElement>; children: ReactNode }) {
   return (
-    <MenuPrimitive.GroupLabel ref={ref} className={cx(styles.groupLabel, className)} {...rest}>
+    <MenuPrimitive.GroupLabel ref={ref} className={cn("px-2.5 py-1.5 text-xs font-medium text-muted-foreground", className)} {...rest}>
       {children}
     </MenuPrimitive.GroupLabel>
   );
@@ -159,14 +164,18 @@ function MenuItem({
         }
       }}
       data-tone={tone}
-      className={cx(styles.item, tone === "danger" && styles.danger, className)}
+      className={cn(
+        ITEM_CLS,
+        tone === "danger" && "text-destructive-foreground data-highlighted:bg-destructive/10 data-highlighted:text-destructive-foreground",
+        className,
+      )}
       {...rest}
     >
-      <span className={styles.itemLeft}>
-        {leading ? <span className={styles.leadingSlot}>{leading}</span> : null}
+      <span className="inline-flex items-center gap-2">
+        {leading ? <span className="inline-flex shrink-0 opacity-80">{leading}</span> : null}
         <span>{children}</span>
       </span>
-      {shortcut ? <span className={styles.shortcut}>{shortcut}</span> : null}
+      {shortcut ? <span className="font-mono text-xs text-muted-foreground">{shortcut}</span> : null}
     </MenuPrimitive.Item>
   );
 }
@@ -188,11 +197,11 @@ function MenuCheckboxItem({
       defaultChecked={defaultChecked}
       disabled={disabled}
       onCheckedChange={(next) => onCheckedChange?.(next)}
-      className={cx(styles.item, className)}
+      className={cn(ITEM_CLS, className)}
       {...rest}
     >
-      <span className={styles.itemLeft}>
-        <span className={styles.checkSlot}>
+      <span className="inline-flex items-center gap-2">
+        <span className="inline-flex size-4 items-center justify-center text-brand">
           <MenuPrimitive.CheckboxItemIndicator>
             <Icon name="check" size="xs" />
           </MenuPrimitive.CheckboxItemIndicator>
@@ -221,11 +230,11 @@ function MenuRadioGroup({ ref, value, defaultValue, onValueChange, children, ...
 
 function MenuRadioItem({ ref, value, disabled = false, className, children, ...rest }: MenuRadioItemProps) {
   return (
-    <MenuPrimitive.RadioItem ref={ref} value={value} disabled={disabled} className={cx(styles.item, className)} {...rest}>
-      <span className={styles.itemLeft}>
-        <span className={styles.checkSlot}>
+    <MenuPrimitive.RadioItem ref={ref} value={value} disabled={disabled} className={cn(ITEM_CLS, className)} {...rest}>
+      <span className="inline-flex items-center gap-2">
+        <span className="inline-flex size-4 items-center justify-center">
           <MenuPrimitive.RadioItemIndicator>
-            <span className={styles.radioDot} aria-hidden="true" />
+            <span className="size-1.5 rounded-full bg-brand" aria-hidden="true" />
           </MenuPrimitive.RadioItemIndicator>
         </span>
         <span>{children}</span>
@@ -235,7 +244,7 @@ function MenuRadioItem({ ref, value, disabled = false, className, children, ...r
 }
 
 function MenuSeparator({ ref, className, ...rest }: HTMLAttributes<HTMLDivElement> & { ref?: Ref<HTMLDivElement> }) {
-  return <MenuPrimitive.Separator ref={ref} className={cx(styles.separator, className)} {...rest} />;
+  return <MenuPrimitive.Separator ref={ref} className={cn("my-1 h-px bg-border", className)} {...rest} />;
 }
 
 function MenuSub({ children }: { children: ReactNode }) {
@@ -244,12 +253,12 @@ function MenuSub({ children }: { children: ReactNode }) {
 
 function MenuSubTrigger({ ref, leading, disabled = false, className, children, ...rest }: MenuSubTriggerProps) {
   return (
-    <MenuPrimitive.SubmenuTrigger ref={ref} disabled={disabled} className={cx(styles.item, className)} {...rest}>
-      <span className={styles.itemLeft}>
-        {leading ? <span className={styles.leadingSlot}>{leading}</span> : null}
+    <MenuPrimitive.SubmenuTrigger ref={ref} disabled={disabled} className={cn(ITEM_CLS, className)} {...rest}>
+      <span className="inline-flex items-center gap-2">
+        {leading ? <span className="inline-flex shrink-0 opacity-80">{leading}</span> : null}
         <span>{children}</span>
       </span>
-      <span className={styles.subArrow}>
+      <span className="opacity-65">
         <Icon name="chevron-right" size="xs" />
       </span>
     </MenuPrimitive.SubmenuTrigger>
@@ -259,8 +268,8 @@ function MenuSubTrigger({ ref, leading, disabled = false, className, children, .
 function MenuSubContent({ ref, className, children, ...rest }: HTMLAttributes<HTMLDivElement> & { ref?: Ref<HTMLDivElement>; children: ReactNode }) {
   return (
     <MenuPrimitive.Portal>
-      <MenuPrimitive.Positioner side="right" align="start" sideOffset={4} collisionPadding={12} className={styles.positioner}>
-        <MenuPrimitive.Popup ref={ref} className={cx(styles.popup, className)} {...rest}>
+      <MenuPrimitive.Positioner side="right" align="start" sideOffset={4} collisionPadding={12} className="z-50">
+        <MenuPrimitive.Popup ref={ref} className={cn(POPUP_CLS, className)} {...rest}>
           {children}
         </MenuPrimitive.Popup>
       </MenuPrimitive.Positioner>

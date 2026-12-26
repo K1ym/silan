@@ -1,8 +1,7 @@
 import type { HTMLAttributes, ReactNode, Ref } from "react";
 import { useId } from "react";
-import { cx } from "../../foundation/index.ts";
+import { cn } from "../../lib/utils.ts";
 import { SwitchPrimitive } from "../../primitives/index.ts";
-import styles from "./Switch.module.css";
 
 export type SwitchSize = "sm" | "md";
 
@@ -56,21 +55,40 @@ export function Switch({
       aria-label={!label ? ariaLabel : undefined}
       aria-labelledby={labelId}
       onCheckedChange={(next) => onCheckedChange?.(next)}
-      className={cx(styles.root, size === "sm" && styles.sm, !label && className)}
+      className={cn(
+        "group/switch inline-flex shrink-0 cursor-pointer items-center rounded-full p-0.5 inset-shadow-[0_1px_--theme(--color-black/6%)] transition-all outline-none",
+        "focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-1 focus-visible:ring-offset-background",
+        "data-unchecked:bg-input data-checked:bg-brand disabled:cursor-not-allowed disabled:opacity-55",
+        size === "sm" ? "h-4.5 w-8" : "h-5 w-9",
+        !label && className,
+      )}
       {...rest}
     >
-      <SwitchPrimitive.Thumb className={styles.thumb} />
+      <SwitchPrimitive.Thumb
+        className={cn(
+          "pointer-events-none block rounded-full bg-background shadow-sm transition-transform duration-150",
+          size === "sm"
+            ? "size-3.5 data-checked:translate-x-3.5"
+            : "size-4 data-checked:translate-x-4",
+        )}
+      />
     </SwitchPrimitive.Root>
   );
 
   if (!label) return control;
 
   return (
-    <div className={cx(styles.label, disabled && styles.labelDisabled, className)}>
-      {control}
-      <label id={labelId} htmlFor={controlId} className={styles.textGroup}>
-        <span>{label}</span>
-        {description ? <span className={styles.description}>{description}</span> : null}
+    <div
+      className={cn(
+        "inline-flex items-start gap-2.5",
+        disabled && "opacity-60 cursor-not-allowed",
+        className,
+      )}
+    >
+      <div className="pt-0.5">{control}</div>
+      <label id={labelId} htmlFor={controlId} className="flex cursor-pointer flex-col gap-0.5 text-sm leading-snug text-foreground">
+        <span className="font-medium">{label}</span>
+        {description ? <span className="text-xs text-muted-foreground">{description}</span> : null}
       </label>
     </div>
   );

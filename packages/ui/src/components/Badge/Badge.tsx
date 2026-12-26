@@ -1,6 +1,7 @@
 import type { HTMLAttributes, ReactNode, Ref } from "react";
-import { type SemanticTone, cx } from "../../foundation/index.ts";
-import styles from "./Badge.module.css";
+import { type SemanticTone } from "../../foundation/index.ts";
+import { cn } from "../../lib/utils.ts";
+import { badgeVariants } from "../coss/badge.tsx";
 
 export type BadgeVariant = "plain" | "soft" | "outline";
 export type BadgeSize = "sm" | "md";
@@ -18,13 +19,21 @@ export interface BadgeProps extends HTMLAttributes<HTMLSpanElement> {
   children: ReactNode;
 }
 
-const TONE_CLASS: Readonly<Record<SemanticTone, string>> = {
-  neutral: styles.neutral,
-  accent: styles.accent,
-  success: styles.success,
-  warning: styles.warning,
-  danger: styles.danger,
+const PLAIN_TONE_CLASS: Readonly<Record<SemanticTone, string>> = {
+  neutral: "text-muted-foreground",
+  accent: "text-brand-text",
+  success: "text-success-foreground",
+  warning: "text-warning-foreground",
+  danger: "text-destructive-foreground",
 };
+
+const SOFT_VARIANT_MAP = {
+  neutral: "secondary",
+  accent: "info",
+  success: "success",
+  warning: "warning",
+  danger: "error",
+} as const;
 
 export function Badge({
   ref,
@@ -38,21 +47,31 @@ export function Badge({
   children,
   ...rest
 }: BadgeProps) {
+  const visualClass =
+    variant === "plain"
+      ? cn(
+          "inline-flex items-center gap-1.5 font-medium whitespace-nowrap",
+          size === "sm" ? "text-xs" : "text-[13px]",
+          PLAIN_TONE_CLASS[tone],
+        )
+      : variant === "outline"
+        ? cn(
+            badgeVariants({ variant: "outline", size: size === "md" ? "lg" : "default" }),
+            radius === "pill" ? "rounded-full px-2" : "rounded-sm px-1.5",
+            PLAIN_TONE_CLASS[tone],
+          )
+        : cn(
+            badgeVariants({ variant: SOFT_VARIANT_MAP[tone], size: size === "md" ? "lg" : "default" }),
+            radius === "pill" ? "rounded-full px-2" : "rounded-sm px-1.5",
+          );
+
   return (
     <span
       ref={ref}
+      data-slot="badge"
       data-variant={variant}
       data-tone={tone}
-      className={cx(
-        variant === "plain" && styles.plain,
-        variant === "soft" && styles.soft,
-        variant === "outline" && styles.outline,
-        TONE_CLASS[tone],
-        size === "sm" && variant === "plain" && styles.sm,
-        size === "md" && variant !== "plain" && styles.md,
-        radius === "tag" && styles.tag,
-        className,
-      )}
+      className={cn(visualClass, className)}
       {...rest}
     >
       {leading}

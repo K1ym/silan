@@ -1,14 +1,12 @@
 import type { HTMLAttributes, ReactNode, Ref } from "react";
 import { createContext, useContext } from "react";
-import { cx } from "../../foundation/index.ts";
+import { cn } from "../../lib/utils.ts";
 import { TabsPrimitive } from "../../primitives/index.ts";
-import styles from "./Tabs.module.css";
 
 export type TabsVariant = "plain" | "underline" | "pill";
 
 export interface TabsProps extends Omit<HTMLAttributes<HTMLDivElement>, "defaultValue"> {
   ref?: Ref<HTMLDivElement>;
-  /** Craft pure-text (zero jitter), underline (2px indicator), or soft neutral pill. */
   variant?: TabsVariant;
   accentIndicator?: boolean;
   value?: string;
@@ -75,7 +73,7 @@ function TabsRoot({
           if (typeof next === "string") onValueChange?.(next);
         }}
         data-variant={variant}
-        className={className}
+        className={cn("flex flex-col gap-3", className)}
         {...rest}
       >
         {children}
@@ -90,11 +88,11 @@ function TabsList({ ref, className, children, ...rest }: TabsListProps) {
     <TabsPrimitive.List
       ref={ref}
       activateOnFocus={activateOnFocus}
-      className={cx(
-        styles.list,
-        variant === "plain" && styles.listPlain,
-        variant === "underline" && styles.listUnderline,
-        variant === "pill" && styles.listPill,
+      className={cn(
+        "relative inline-flex w-fit items-center",
+        variant === "plain" && "gap-4",
+        variant === "underline" && "gap-4 border-b border-border",
+        variant === "pill" && "gap-1 rounded-lg bg-muted p-0.5",
         className,
       )}
       {...rest}
@@ -116,7 +114,10 @@ function TabsList({ ref, className, children, ...rest }: TabsListProps) {
               />
             );
           }}
-          className={cx(styles.indicator, accentIndicator && styles.indicatorAccent)}
+          className={cn(
+            "pointer-events-none absolute bottom-0 left-0 h-0.5 w-px origin-left transition-transform duration-150",
+            accentIndicator ? "bg-brand" : "bg-foreground",
+          )}
         />
       ) : null}
     </TabsPrimitive.List>
@@ -133,16 +134,23 @@ function TabsTab({ ref, value, label, count, disabled = false, className, childr
       value={value}
       disabled={disabled}
       data-label={variant === "plain" ? reserveLabel : undefined}
-      className={cx(
-        variant === "plain" && styles.tabPlain,
-        variant === "underline" && styles.tabUnderline,
-        variant === "pill" && styles.tabPill,
+      className={cn(
+        "inline-flex cursor-pointer items-center gap-1.5 text-sm font-medium outline-none transition-colors disabled:pointer-events-none disabled:opacity-50",
+        "focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-1",
+        variant === "plain" && "py-1 text-muted-foreground hover:text-foreground data-active:text-foreground",
+        variant === "underline" && "pb-2 pt-1 text-muted-foreground hover:text-foreground data-active:text-foreground",
+        variant === "pill" &&
+          "h-7 rounded-md px-2.5 text-xs text-muted-foreground hover:text-foreground data-active:bg-background data-active:text-foreground data-active:shadow-xs",
         className,
       )}
       {...rest}
     >
       <span>{children}</span>
-      {count !== undefined ? <span className={styles.count}>{count}</span> : null}
+      {count !== undefined ? (
+        <span className="rounded-full bg-muted px-1.5 py-0.5 text-[11px] font-medium tabular-nums text-muted-foreground">
+          {count}
+        </span>
+      ) : null}
     </TabsPrimitive.Tab>
   );
 }
@@ -153,7 +161,7 @@ function TabsContent({ ref, value, keepMounted = false, className, children, ...
       ref={ref}
       value={value}
       keepMounted={keepMounted}
-      className={cx(styles.panel, className)}
+      className={cn("outline-none", className)}
       {...rest}
     >
       {children}

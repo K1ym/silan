@@ -1,15 +1,15 @@
 import type { ButtonHTMLAttributes, KeyboardEvent, MouseEvent, ReactNode, Ref } from "react";
-import { type ControlSize, cx } from "../../foundation/index.ts";
+import { type ControlSize } from "../../foundation/index.ts";
+import { cn } from "../../lib/utils.ts";
 import { ButtonPrimitive } from "../../primitives/index.ts";
+import { buttonVariants } from "../coss/button.tsx";
 import { Tooltip } from "../Tooltip/Tooltip.tsx";
-import styles from "./IconButton.module.css";
 
 export type IconButtonVariant = "ghost" | "secondary" | "primary" | "accent" | "danger-ghost";
 export type IconButtonShape = "default" | "circle";
 
 export interface IconButtonProps extends Omit<ButtonHTMLAttributes<HTMLButtonElement>, "aria-label" | "type"> {
   ref?: Ref<HTMLButtonElement>;
-  /** Required accessible name for icon-only triggers (actions-inputs.md §2.3). */
   "aria-label": string;
   variant?: IconButtonVariant;
   size?: ControlSize;
@@ -23,13 +23,19 @@ export interface IconButtonProps extends Omit<ButtonHTMLAttributes<HTMLButtonEle
   children: ReactNode;
 }
 
-const VARIANT_MAP: Readonly<Record<IconButtonVariant, string>> = {
-  ghost: styles.ghost,
-  secondary: styles.secondary,
-  primary: styles.primary,
-  accent: styles.accent,
-  "danger-ghost": styles.dangerGhost,
-};
+const VARIANT_MAP = {
+  ghost: "ghost",
+  secondary: "outline",
+  primary: "default",
+  accent: "accent",
+  "danger-ghost": "destructive-outline",
+} as const;
+
+const SIZE_MAP = {
+  sm: "icon-sm",
+  md: "icon",
+  lg: "icon-lg",
+} as const;
 
 export function IconButton({
   ref,
@@ -83,13 +89,15 @@ export function IconButton({
       aria-pressed={pressed}
       data-size={size}
       data-variant={variant}
-      className={cx(
-        styles.iconBtn,
-        VARIANT_MAP[variant],
-        size === "sm" && styles.sm,
-        size === "lg" && styles.lg,
-        shape === "circle" && styles.circle,
-        accentToggle && styles.accentToggle,
+      className={cn(
+        buttonVariants({
+          variant: VARIANT_MAP[variant],
+          size: SIZE_MAP[size],
+        }),
+        shape === "circle" && "rounded-full before:rounded-full",
+        pressed && !accentToggle && "bg-accent text-foreground",
+        pressed && accentToggle && "bg-brand-soft text-brand-text",
+        isAriaDisabled && "opacity-55 cursor-not-allowed",
         className,
       )}
       onClick={handleClick}

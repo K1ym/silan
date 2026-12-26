@@ -1,13 +1,10 @@
 import type { HTMLAttributes, ReactElement, ReactNode, Ref } from "react";
-import { cx } from "../../foundation/index.ts";
+import { cn } from "../../lib/utils.ts";
 import { TooltipPrimitive } from "../../primitives/index.ts";
 import { Kbd } from "../Button/Kbd.tsx";
-import styles from "./Tooltip.module.css";
 
 export interface TooltipProviderProps {
-  /** Initial hover delay in ms (default 450ms per actions-inputs.md §2.3). */
   delay?: number;
-  /** Warmup window in ms allowing 0ms instant switching between adjacent tooltips (default 300ms). */
   timeout?: number;
   children?: ReactNode;
 }
@@ -18,7 +15,6 @@ export interface TooltipProps extends Omit<HTMLAttributes<HTMLDivElement>, "cont
   shortcut?: string;
   side?: "top" | "bottom" | "left" | "right";
   sideOffset?: number;
-  /** Optional per-trigger override; omit to inherit Tooltip.Provider delay & warmup window. */
   delay?: number;
   disabled?: boolean;
   children: ReactElement;
@@ -56,11 +52,19 @@ function TooltipRoot({
           side={side}
           sideOffset={sideOffset}
           collisionPadding={12}
-          className={styles.positioner}
+          className="z-50"
         >
-          <TooltipPrimitive.Popup ref={ref} className={cx(styles.popup, className)} {...rest}>
+          <TooltipPrimitive.Popup
+            ref={ref}
+            className={cn(
+              "inline-flex items-center gap-1.5 rounded-md border bg-popover px-2 py-1 text-xs font-medium text-popover-foreground shadow-md/5",
+              "before:pointer-events-none before:absolute before:inset-0 before:rounded-[calc(var(--radius-sm)-1px)] before:shadow-[0_1px_--theme(--color-black/4%)] dark:before:shadow-[0_-1px_--theme(--color-white/6%)]",
+              className,
+            )}
+            {...rest}
+          >
             <span>{content}</span>
-            {shortcut ? <Kbd className={styles.kbd}>{shortcut}</Kbd> : null}
+            {shortcut ? <Kbd className="h-4 min-w-4 text-[10px]">{shortcut}</Kbd> : null}
           </TooltipPrimitive.Popup>
         </TooltipPrimitive.Positioner>
       </TooltipPrimitive.Portal>

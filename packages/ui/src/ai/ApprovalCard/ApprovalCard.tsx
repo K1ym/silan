@@ -1,9 +1,8 @@
 import type { HTMLAttributes, KeyboardEvent, ReactNode, Ref } from "react";
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { Badge, Button, Icon, Kbd, Select, type IconName, type SelectTriggerTone } from "../../components/index.ts";
-import { cx } from "../../foundation/index.ts";
+import { cn } from "../../lib/utils.ts";
 import { AiSourceIcon, type AiSourceIconSpec } from "../SourceIcon/AiSourceIcon.tsx";
-import styles from "./ApprovalCard.module.css";
 
 export type ApprovalDecisionState = "pending" | "in_flight" | "settled" | "stale" | "rejected";
 
@@ -495,13 +494,17 @@ export function ApprovalCard({
       data-effective-preset={isIrreversible ? "irreversible_immediate" : effectivePreset}
       data-decision-state={isInFlight ? "in_flight" : decisionState}
       data-term-edited={isEdited ? "true" : undefined}
-      className={cx(styles.card, className)}
+      className={cn(
+        "relative flex flex-col gap-3 rounded-2xl border border-border bg-card p-5 text-card-foreground shadow-xs/5",
+        "before:pointer-events-none before:absolute before:inset-0 before:rounded-[calc(var(--radius-xl)-1px)] before:shadow-[0_1px_--theme(--color-black/4%)] dark:before:shadow-[0_-1px_--theme(--color-white/6%)]",
+        className,
+      )}
       onKeyDown={handleCardKeyDown}
       {...rest}
     >
       {/* Row 1: Pure-text semantic time-horizon eyebrow or inline-ghost 6-preset selector */}
-      <div className={styles.topRow}>
-        <div className={styles.horizonLeft}>
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           {isIrreversible ? (
             <Badge
               variant="plain"
@@ -524,12 +527,12 @@ export function ApprovalCard({
                 tone={presetCfg.tone}
                 aria-label={`调整授权期限：${presetCfg.topLabel}`}
                 leading={<Icon name={presetCfg.icon} size="sm" />}
-                className={styles.horizonTrigger}
+                className="-ml-2"
               >
-                <span className={styles.tabular}>{presetCfg.topLabel}</span>
+                <span className="tabular-nums">{presetCfg.topLabel}</span>
               </Select.Trigger>
               <Select.Portal>
-                <Select.Content className={styles.selectPopup}>
+                <Select.Content className="min-w-56">
                   {presetOptions.primary.map((opt) => (
                     <Select.Item key={opt.value} value={opt.value} description={opt.desc}>
                       {opt.label}
@@ -538,7 +541,7 @@ export function ApprovalCard({
                   {presetOptions.hasUntilRevoked ? (
                     <>
                       <Select.Separator />
-                      <Select.Item value="until_revoked" className={styles.warningItem}>
+                      <Select.Item value="until_revoked" className="text-warning-foreground">
                         持续有效，直到你撤销
                       </Select.Item>
                     </>
@@ -558,7 +561,10 @@ export function ApprovalCard({
           )}
 
           {!isIrreversible && isEdited ? (
-            <span data-term-edited-badge="" className={styles.editedMark}>
+            <span
+              data-term-edited-badge=""
+              className="rounded-full bg-brand-soft px-2 py-0.5 text-[11px] font-medium text-brand-text"
+            >
               已调整
             </span>
           ) : null}
@@ -567,7 +573,7 @@ export function ApprovalCard({
             <button
               type="button"
               data-edit-custom-date=""
-              className={styles.detailToggleBtn}
+              className="cursor-pointer text-xs font-medium text-brand-text underline-offset-4 hover:underline"
               onClick={openCustomDateEditor}
             >
               修改日期
@@ -575,23 +581,26 @@ export function ApprovalCard({
           ) : null}
         </div>
 
-        {tierMetaLabel ? <span className={styles.tierMeta}>{tierMetaLabel}</span> : null}
+        {tierMetaLabel ? <span className="text-xs text-muted-foreground">{tierMetaLabel}</span> : null}
       </div>
 
       {/* Optional inline custom expiry date editor for preset="custom_date" */}
       {customDateOpen && !isIrreversible ? (
-        <div data-custom-date-editor="" className={styles.customDateBox}>
-          <label htmlFor={dateInputId} className={styles.customDateLabel}>
+        <div
+          data-custom-date-editor=""
+          className="flex flex-col gap-2 rounded-xl border border-border bg-muted/45 p-3"
+        >
+          <label htmlFor={dateInputId} className="text-xs font-medium text-muted-foreground">
             选择授权到期日（到期后自动恢复逐次确认）
           </label>
-          <div className={styles.customDateRow}>
+          <div className="flex flex-wrap items-center gap-2">
             <input
               ref={dateInputRef}
               id={dateInputId}
               type="date"
               value={draftDateIso}
               min={addUtcDays(referenceDateIso, 1).iso}
-              className={styles.customDateInput}
+              className="h-7 rounded-md border border-input bg-background px-2 text-xs text-foreground outline-none focus-visible:border-ring"
               onChange={(event) => {
                 setDraftDateIso(event.target.value);
                 setCustomDateError(null);
@@ -615,7 +624,7 @@ export function ApprovalCard({
             </Button>
           </div>
           {customDateError ? (
-            <div role="alert" className={styles.customDateError}>
+            <div role="alert" className="text-xs font-medium text-destructive-foreground">
               {customDateError}
             </div>
           ) : null}
@@ -623,21 +632,23 @@ export function ApprovalCard({
       ) : null}
 
       {/* Row 2: Main approval question */}
-      <h3 className={styles.question}>{question}</h3>
+      <h3 className="m-0 text-[15px] font-semibold leading-snug tracking-tight text-foreground">
+        {question}
+      </h3>
 
-      {/* Row 3: Boundary & facts (zero model runtime quota; Card 4 preserves real transaction facts without dangling dots) */}
+      {/* Row 3: Boundary & facts */}
       {isIrreversible ? (
-        <p className={styles.irrevFacts}>
-          <span className={styles.irrevFactsCopy}>
+        <p className="m-0 flex flex-wrap items-center justify-between gap-2 text-xs leading-relaxed text-muted-foreground">
+          <span className="inline-flex flex-wrap items-center gap-1.5">
             {(() => {
               const segments: ReactNode[] = [];
               if (horizon.recipientOrTarget) {
                 segments.push(
-                  <span key="recipient" className={styles.irrevVia}>
+                  <span key="recipient" className="inline-flex items-center gap-1.5">
                     <AiSourceIcon spec={sourceIcon} size={16} />
                     <span>
                       {horizon.serviceLabel ? `经由 ${horizon.serviceLabel} 发给 ` : "发给 "}
-                      <strong>{horizon.recipientOrTarget}</strong>
+                      <strong className="font-semibold text-foreground">{horizon.recipientOrTarget}</strong>
                     </span>
                   </span>,
                 );
@@ -645,23 +656,23 @@ export function ApprovalCard({
               if (horizon.amountDisplay) {
                 const recText = formatRecurrenceCopy(horizon.recurrence, horizon.recurrenceLabel);
                 segments.push(
-                  <span key="amount" className={styles.irrevSegment}>
-                    涉及 <strong className={styles.tabular}>{horizon.amountDisplay}</strong>
+                  <span key="amount" className="inline-flex items-center gap-1">
+                    涉及 <strong className="font-semibold tabular-nums text-foreground">{horizon.amountDisplay}</strong>
                     {recText ? `（${recText}）` : null}
                   </span>,
                 );
               }
               if (horizon.taintedByExternalInput) {
                 segments.push(
-                  <span key="tainted" className={styles.irrevSegment}>
+                  <span key="tainted" className="inline-flex items-center gap-1">
                     {horizon.taintedNote ?? "正文含外部网页引用。"}
                   </span>,
                 );
               }
               return segments.map((seg, idx) => (
-                <span key={idx} className={styles.irrevSegment}>
+                <span key={idx} className="inline-flex items-center gap-1.5">
                   {idx > 0 ? (
-                    <span className={styles.irrevSep} aria-hidden="true">
+                    <span className="opacity-45" aria-hidden="true">
                       ·
                     </span>
                   ) : null}
@@ -676,7 +687,7 @@ export function ApprovalCard({
               type="button"
               aria-expanded={detailsOpen}
               aria-controls={detailsId}
-              className={styles.detailToggleBtn}
+              className="cursor-pointer text-xs font-medium text-brand-text underline-offset-4 hover:underline"
               onClick={() => setDetailsOpen((prev) => !prev)}
             >
               {detailsOpen ? resolvedCollapseLabel : resolvedDetailsLabel}
@@ -684,7 +695,7 @@ export function ApprovalCard({
           ) : null}
         </p>
       ) : (
-        <div className={styles.subRow}>
+        <div className="flex flex-wrap items-center gap-1.5 text-xs leading-relaxed text-muted-foreground">
           <AiSourceIcon spec={sourceIcon} size={16} />
           <span>{effectiveSubCopy}</span>
           {detailsSlot ? (
@@ -692,7 +703,7 @@ export function ApprovalCard({
               type="button"
               aria-expanded={detailsOpen}
               aria-controls={detailsId}
-              className={styles.detailToggleBtn}
+              className="ml-auto cursor-pointer text-xs font-medium text-brand-text underline-offset-4 hover:underline"
               onClick={() => setDetailsOpen((prev) => !prev)}
             >
               {detailsOpen ? resolvedCollapseLabel : resolvedDetailsLabel}
@@ -702,7 +713,11 @@ export function ApprovalCard({
       )}
 
       {detailsSlot && detailsOpen ? (
-        <div id={detailsId} data-approval-details="" className={styles.detailFold}>
+        <div
+          id={detailsId}
+          data-approval-details=""
+          className="rounded-xl border border-border bg-muted/40 p-3.5 text-xs leading-relaxed text-foreground"
+        >
           {detailsSlot}
         </div>
       ) : null}
@@ -716,7 +731,7 @@ export function ApprovalCard({
           const onceLoading = pendingAction === "once_fallback";
 
           return (
-            <div className={styles.actions}>
+            <div className="mt-1 flex flex-wrap items-center justify-between gap-2 border-t border-border pt-3.5">
               {showOnceFallback ? (
                 <Button
                   variant="secondary"
@@ -729,9 +744,11 @@ export function ApprovalCard({
                 >
                   {approveOnceLabel}
                 </Button>
-              ) : null}
+              ) : (
+                <span />
+              )}
 
-              <div className={styles.actionsRight}>
+              <div className="flex items-center gap-2">
                 <Button
                   variant="secondary"
                   shape="pill"
@@ -745,7 +762,6 @@ export function ApprovalCard({
                   {resolvedCancelLabel}
                 </Button>
 
-                {/* Locked #A2 = A: single Cerulean accent primary confirm button across all 4 tiers */}
                 <Button
                   variant="accent"
                   shape="pill"
@@ -763,16 +779,17 @@ export function ApprovalCard({
           );
         })()
       ) : (
-        <div className={styles.settledRow} data-approval-settled="">
-          <span className={styles.settledMsg}>
+        <div className="mt-1 flex items-center border-t border-border pt-3 text-xs text-muted-foreground" data-approval-settled="">
+          <span className="inline-flex items-center gap-1.5">
             <span
-              className={
+              className={cn(
+                "inline-flex shrink-0",
                 decisionState === "settled"
-                  ? styles.iconOk
+                  ? "text-success-foreground"
                   : decisionState === "stale"
-                    ? styles.iconWarn
-                    : styles.iconMuted
-              }
+                    ? "text-warning-foreground"
+                    : "text-muted-foreground",
+              )}
               aria-hidden="true"
             >
               <Icon
@@ -786,7 +803,7 @@ export function ApprovalCard({
                 size="xs"
               />
             </span>
-            <span className={styles.tabular}>
+            <span className="tabular-nums">
               {settledSummary ?? defaultSettledCopy(decisionState, isIrreversible)}
             </span>
           </span>

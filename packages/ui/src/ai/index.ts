@@ -111,3 +111,69 @@ export type {
   TakeoverBannerMode,
   TakeoverBannerProps,
 } from "./TakeoverBanner/TakeoverBanner.tsx";
+
+// ── Plan A: coss ui Composer (MIT, pure @base-ui/react) ──
+export {
+  Composer,
+  ComposerActionGroup,
+  ComposerActions,
+  ComposerInput,
+  ComposerItem,
+  ComposerList,
+  ComposerPopup,
+  ComposerStatus,
+  ComposerSubmit,
+  ComposerToken,
+  getComposerText,
+  useComposerContext,
+  useComposerFilter,
+} from "./Composer/Composer.tsx";
+export type {
+  ComposerChangeDetails,
+  ComposerItemValue,
+  ComposerPart,
+  ComposerPopupProps,
+  ComposerQuery,
+  ComposerTokenPart,
+  ComposerTokenVariant,
+  ComposerTrigger,
+  ComposerValue,
+} from "./Composer/Composer.tsx";
+
+// ── Plan A: prompt-kit (MIT) + Streamdown (Apache-2.0) ──
+export {
+  ChainOfThought,
+  ChainOfThoughtContent,
+  ChainOfThoughtItem,
+  ChainOfThoughtStep,
+  ChainOfThoughtTrigger,
+} from "./prompt-kit/chain-of-thought.tsx";
+export {
+  ChatContainerContent,
+  ChatContainerRoot,
+  ChatContainerScrollAnchor,
+} from "./prompt-kit/chat-container.tsx";
+export { CodeBlock, CodeBlockCode, CodeBlockGroup } from "./prompt-kit/code-block.tsx";
+export { FeedbackBar } from "./prompt-kit/feedback-bar.tsx";
+export { Loader } from "./prompt-kit/loader.tsx";
+export { Markdown } from "./prompt-kit/markdown.tsx";
+export type { MarkdownProps } from "./prompt-kit/markdown.tsx";
+export {
+  Message,
+  MessageAction,
+  MessageActions,
+  MessageAvatar,
+  MessageContent,
+} from "./prompt-kit/message.tsx";
+export {
+  PromptInput,
+  PromptInputAction,
+  PromptInputActions,
+  PromptInputTextarea,
+} from "./prompt-kit/prompt-input.tsx";
+export { PromptSuggestion } from "./prompt-kit/prompt-suggestion.tsx";
+export { Reasoning, ReasoningContent, ReasoningTrigger } from "./prompt-kit/reasoning.tsx";
+export { ScrollButton } from "./prompt-kit/scroll-button.tsx";
+export { Source, SourceContent, SourceTrigger } from "./prompt-kit/source.tsx";
+export { Steps, StepsBar, StepsContent, StepsItem, StepsTrigger } from "./prompt-kit/steps.tsx";
+export { Tool } from "./prompt-kit/tool.tsx";

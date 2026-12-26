@@ -1,6 +1,5 @@
 import type { HTMLAttributes, ReactNode, Ref } from "react";
-import { cx } from "../../foundation/index.ts";
-import styles from "./Button.module.css";
+import { cn } from "../../lib/utils.ts";
 
 export interface KbdProps extends HTMLAttributes<HTMLElement> {
   ref?: Ref<HTMLElement>;
@@ -35,7 +34,16 @@ export function Kbd({ ref, children, className, ...rest }: KbdProps) {
     isReturnGlyph && !isDecorative && !rest["aria-label"] ? "回车" : rest["aria-label"];
 
   return (
-    <kbd ref={ref} className={cx(styles.kbd, className)} {...rest} aria-label={ariaLabel}>
+    <kbd
+      ref={ref}
+      data-slot="kbd"
+      className={cn(
+        "pointer-events-none inline-flex h-5 min-w-5 select-none items-center justify-center gap-1 rounded-xs border border-border bg-muted px-1 font-mono text-[11px] font-medium text-muted-foreground [&_svg:not([class*='size-'])]:size-3",
+        className,
+      )}
+      {...rest}
+      aria-label={ariaLabel}
+    >
       {isReturnGlyph ? <ReturnKeyGlyph /> : children}
     </kbd>
   );

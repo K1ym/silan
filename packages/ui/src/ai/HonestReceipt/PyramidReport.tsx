@@ -1,10 +1,8 @@
 import type { HTMLAttributes, ReactNode, Ref } from "react";
-import { cx } from "../../foundation/index.ts";
-import styles from "./HonestReceipt.module.css";
+import { cn } from "../../lib/utils.ts";
 
 export interface PyramidReportEyebrowMeta {
   readonly label?: string;
-  /** Objective elapsed time only — model runtime cost numbers are intentionally excluded. */
   readonly elapsedLabel?: string;
 }
 
@@ -25,21 +23,12 @@ export interface PyramidReportPendingDecision {
 export interface PyramidReportProps extends HTMLAttributes<HTMLElement> {
   ref?: Ref<HTMLElement>;
   eyebrowMeta?: PyramidReportEyebrowMeta;
-  /** Layer 1 lead conclusion (zero artificial 450-character truncation). */
   headline: ReactNode;
-  /** Layer 1 direct artifact links slot (typically ArtifactRefCard variant="compact", #A4 = A). */
   artifactRefsSlot?: ReactNode;
-  /** Layer 2 supporting evidence bullets scaling naturally with task complexity. */
   evidenceBullets: readonly PyramidReportEvidenceBullet[];
-  /** Layer 3 optional single pending decision; omitted with zero DOM when null/undefined. */
   pendingDecision?: PyramidReportPendingDecision | null;
 }
 
-/**
- * Three-layer pyramid off-page completion report (receipts-approval-live.md §1.3, C-2 PyramidSummary).
- * - Zero artificial 450-character truncation cap.
- * - Zero model runtime cost numbers (only objective elapsed duration in eyebrow).
- */
 export function PyramidReport({
   ref,
   eyebrowMeta,
@@ -57,33 +46,34 @@ export function PyramidReport({
       ref={ref}
       aria-label={rest["aria-label"] ?? eyebrowLabel}
       data-pyramid-report=""
-      className={cx(styles.pyramid, className)}
+      className={cn(
+        "flex flex-col gap-3 rounded-2xl border border-border bg-card p-5 text-card-foreground shadow-xs/5",
+        className,
+      )}
       {...rest}
     >
-      <div className={styles.pyrEyebrow}>
-        <span>{eyebrowLabel}</span>
-        {eyebrowMeta?.elapsedLabel ? (
-          <span className={styles.pyrElapsed}>{eyebrowMeta.elapsedLabel}</span>
-        ) : null}
+      <div className="flex items-center justify-between gap-2 text-xs text-muted-foreground">
+        <span className="font-medium">{eyebrowLabel}</span>
+        {eyebrowMeta?.elapsedLabel ? <span className="tabular-nums">{eyebrowMeta.elapsedLabel}</span> : null}
       </div>
 
-      <p data-pyramid-layer="headline" className={styles.pyrHeadline}>
+      <p data-pyramid-layer="headline" className="m-0 text-[15px] font-semibold leading-relaxed text-foreground">
         {headline}
       </p>
 
       {artifactRefsSlot ? (
-        <div data-pyramid-layer="artifacts" className={styles.pyrArtifacts}>
+        <div data-pyramid-layer="artifacts" className="flex flex-col gap-2">
           {artifactRefsSlot}
         </div>
       ) : null}
 
       {evidenceBullets.length > 0 ? (
-        <ul data-pyramid-layer="evidence" className={styles.pyrBullets}>
+        <ul data-pyramid-layer="evidence" className="m-0 flex list-disc flex-col gap-1.5 pl-4 text-sm leading-relaxed text-muted-foreground">
           {evidenceBullets.map((bullet) => (
-            <li key={bullet.id} className={styles.pyrBullet}>
-              {bullet.lead ? <span className={styles.pyrBulletLead}>{bullet.lead}：</span> : null}
+            <li key={bullet.id}>
+              {bullet.lead ? <span className="font-medium text-foreground">{bullet.lead}：</span> : null}
               <span>{bullet.text}</span>
-              {bullet.citationSlot ? <span className={styles.pyrBulletCite}>{bullet.citationSlot}</span> : null}
+              {bullet.citationSlot ? <span className="ml-1.5 inline-flex">{bullet.citationSlot}</span> : null}
             </li>
           ))}
         </ul>
@@ -93,21 +83,23 @@ export function PyramidReport({
         <div
           data-pyramid-layer="pending-decision"
           data-urgency={pendingDecision.urgency ?? "when_convenient"}
-          className={styles.pyrPending}
+          className="mt-1 flex flex-col gap-2 rounded-xl border border-border bg-muted/40 p-3.5"
         >
-          <div className={styles.pyrPendingHead}>
+          <div className="flex items-center justify-between">
             <span
-              className={cx(
-                styles.pyrPendingLabel,
-                pendingDecision.urgency === "immediate_approval" && styles.pyrPendingUrgent,
+              className={cn(
+                "text-xs font-medium",
+                pendingDecision.urgency === "immediate_approval"
+                  ? "text-warning-foreground"
+                  : "text-muted-foreground",
               )}
             >
               {pendingDecision.label ?? "待决定项（1）"}
             </span>
           </div>
-          <p className={styles.pyrPendingPrompt}>{pendingDecision.prompt}</p>
+          <p className="m-0 text-sm text-foreground">{pendingDecision.prompt}</p>
           {pendingDecision.actionSlot ? (
-            <div className={styles.pyrPendingActions}>{pendingDecision.actionSlot}</div>
+            <div className="flex flex-wrap items-center gap-2 pt-1">{pendingDecision.actionSlot}</div>
           ) : null}
         </div>
       ) : null}

@@ -1,0 +1,341 @@
+@import "./tokens.css";
+@import "tailwindcss";
+@import "tw-animate-css";
+
+@custom-variant dark (&:where([data-theme="dark"], [data-theme="dark"] *));
+
+/* ── 1:1 Token-Only Mapping: Silan Foundation Tokens -> Tailwind v4 / coss / shadcn / Dice UI / prompt-kit ──
+ * ZERO raw hex/rgb/oklch values permitted here — every semantic slot references var(--color-*) / var(--radius-*) / var(--shadow-*).
+ */
+:root {
+  --background: var(--color-bg-canvas);
+  --foreground: var(--color-text-primary);
+  --card: var(--color-bg-elevated);
+  --card-foreground: var(--color-text-primary);
+  --popover: var(--color-bg-elevated);
+  --popover-foreground: var(--color-text-primary);
+  --primary: var(--color-control-primary-bg);
+  --primary-foreground: var(--color-control-primary-fg);
+  --secondary: var(--color-bg-subtle);
+  --secondary-foreground: var(--color-text-primary);
+  --muted: var(--color-bg-subtle);
+  --muted-foreground: var(--color-text-secondary);
+  --accent: var(--color-fill-hover);
+  --accent-foreground: var(--color-text-primary);
+  --brand: var(--color-accent-solid);
+  --brand-hover: var(--color-accent-solid-hover);
+  --brand-foreground: var(--color-accent-on-solid);
+  --brand-soft: var(--color-accent-soft);
+  --brand-text: var(--color-accent-text);
+  --brand-border: var(--color-accent-border);
+  --destructive: var(--color-danger-solid);
+  --destructive-foreground: var(--color-danger-text);
+  --info: var(--color-accent-solid);
+  --info-foreground: var(--color-accent-text);
+  --success: var(--color-success-solid);
+  --success-foreground: var(--color-success-text);
+  --warning: var(--color-warning-solid);
+  --warning-foreground: var(--color-warning-text);
+  --border: var(--color-border-hairline);
+  --input: var(--color-border-strong);
+  --ring: var(--color-control-border-focus);
+  --code: var(--color-bg-subtle);
+  --code-foreground: var(--color-text-primary);
+  --code-highlight: var(--color-fill-hover);
+  --sidebar: var(--color-bg-app);
+  --sidebar-foreground: var(--color-text-secondary);
+  --sidebar-primary: var(--color-control-primary-bg);
+  --sidebar-primary-foreground: var(--color-control-primary-fg);
+  --sidebar-accent: var(--color-fill-hover);
+  --sidebar-accent-foreground: var(--color-text-primary);
+  --sidebar-border: var(--color-border-hairline);
+  --sidebar-ring: var(--color-control-border-focus);
+  --surface-app: var(--color-bg-app);
+  --surface-subtle: var(--color-bg-subtle);
+  --surface-embedded: var(--color-bg-embedded-card);
+  --surface-bubble: var(--color-bg-user-bubble);
+  --scrim: var(--color-scrim);
+  --specular: var(--color-border-specular);
+  --radius: var(--radius-md);
+}
+
+[data-theme="dark"] {
+  --background: var(--color-bg-canvas);
+  --foreground: var(--color-text-primary);
+  --card: var(--color-bg-elevated);
+  --card-foreground: var(--color-text-primary);
+  --popover: var(--color-bg-elevated);
+  --popover-foreground: var(--color-text-primary);
+  --primary: var(--color-control-primary-bg);
+  --primary-foreground: var(--color-control-primary-fg);
+  --secondary: var(--color-bg-subtle);
+  --secondary-foreground: var(--color-text-primary);
+  --muted: var(--color-bg-subtle);
+  --muted-foreground: var(--color-text-secondary);
+  --accent: var(--color-fill-hover);
+  --accent-foreground: var(--color-text-primary);
+  --brand: var(--color-accent-solid);
+  --brand-hover: var(--color-accent-solid-hover);
+  --brand-foreground: var(--color-accent-on-solid);
+  --brand-soft: var(--color-accent-soft);
+  --brand-text: var(--color-accent-text);
+  --brand-border: var(--color-accent-border);
+  --destructive: var(--color-danger-solid);
+  --destructive-foreground: var(--color-danger-text);
+  --info: var(--color-accent-solid);
+  --info-foreground: var(--color-accent-text);
+  --success: var(--color-success-solid);
+  --success-foreground: var(--color-success-text);
+  --warning: var(--color-warning-solid);
+  --warning-foreground: var(--color-warning-text);
+  --border: var(--color-border-hairline);
+  --input: var(--color-border-strong);
+  --ring: var(--color-control-border-focus);
+  --code: var(--color-bg-subtle);
+  --code-foreground: var(--color-text-primary);
+  --code-highlight: var(--color-fill-hover);
+  --sidebar: var(--color-bg-app);
+  --sidebar-foreground: var(--color-text-secondary);
+  --sidebar-primary: var(--color-control-primary-bg);
+  --sidebar-primary-foreground: var(--color-control-primary-fg);
+  --sidebar-accent: var(--color-fill-hover);
+  --sidebar-accent-foreground: var(--color-text-primary);
+  --sidebar-border: var(--color-border-hairline);
+  --sidebar-ring: var(--color-control-border-focus);
+  --surface-app: var(--color-bg-app);
+  --surface-subtle: var(--color-bg-subtle);
+  --surface-embedded: var(--color-bg-embedded-card);
+  --surface-bubble: var(--color-bg-user-bubble);
+  --scrim: var(--color-scrim);
+  --specular: var(--color-border-specular);
+}
+
+@theme inline {
+  --font-sans: var(--font-sans);
+  --font-heading: var(--font-display);
+  --font-mono: var(--font-mono);
+
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-card: var(--card);
+  --color-card-foreground: var(--card-foreground);
+  --color-popover: var(--popover);
+  --color-popover-foreground: var(--popover-foreground);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-secondary: var(--secondary);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-accent: var(--accent);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-brand: var(--brand);
+  --color-brand-hover: var(--brand-hover);
+  --color-brand-foreground: var(--brand-foreground);
+  --color-brand-soft: var(--brand-soft);
+  --color-brand-text: var(--brand-text);
+  --color-brand-border: var(--brand-border);
+  --color-destructive: var(--destructive);
+  --color-destructive-foreground: var(--destructive-foreground);
+  --color-info: var(--info);
+  --color-info-foreground: var(--info-foreground);
+  --color-success: var(--success);
+  --color-success-foreground: var(--success-foreground);
+  --color-warning: var(--warning);
+  --color-warning-foreground: var(--warning-foreground);
+  --color-border: var(--border);
+  --color-input: var(--input);
+  --color-ring: var(--ring);
+  --color-code: var(--code);
+  --color-code-foreground: var(--code-foreground);
+  --color-code-highlight: var(--code-highlight);
+  --color-sidebar: var(--sidebar);
+  --color-sidebar-foreground: var(--sidebar-foreground);
+  --color-sidebar-primary: var(--sidebar-primary);
+  --color-sidebar-primary-foreground: var(--sidebar-primary-foreground);
+  --color-sidebar-accent: var(--sidebar-accent);
+  --color-sidebar-accent-foreground: var(--sidebar-accent-foreground);
+  --color-sidebar-border: var(--sidebar-border);
+  --color-sidebar-ring: var(--sidebar-ring);
+  --color-surface-app: var(--surface-app);
+  --color-surface-subtle: var(--surface-subtle);
+  --color-surface-embedded: var(--surface-embedded);
+  --color-surface-bubble: var(--surface-bubble);
+  --color-scrim: var(--scrim);
+
+  --radius-xs: var(--radius-xs);
+  --radius-sm: var(--radius-sm);
+  --radius-md: var(--radius-md);
+  --radius-lg: var(--radius-lg);
+  --radius-xl: var(--radius-xl);
+  --radius-2xl: var(--radius-2xl);
+
+  --shadow-xs: var(--shadow-sm);
+  --shadow-sm: var(--shadow-sm);
+  --shadow-md: var(--shadow-md);
+  --shadow-lg: var(--shadow-lg);
+}
+
+@layer base {
+  * {
+    border-color: var(--border);
+  }
+
+  body {
+    background-color: var(--background);
+    color: var(--foreground);
+    font-family: var(--font-sans);
+  }
+}
+
+/* ── Craft Paper Surface & Tiptap v3 Frameless Editor Prose ── */
+@layer components {
+  .silan-editor-prose .ProseMirror {
+    outline: none;
+    color: var(--color-text-primary);
+    font-size: var(--type-body-size);
+    line-height: 1.72;
+  }
+
+  .silan-editor-prose .ProseMirror > * + * {
+    margin-top: 0.65em;
+  }
+
+  .silan-editor-prose .ProseMirror h1 {
+    font-size: var(--type-title-lg-size);
+    line-height: var(--type-title-lg-lh);
+    font-weight: var(--weight-semibold);
+    letter-spacing: -0.02em;
+    color: var(--color-text-primary);
+    margin-top: 1.1em;
+    margin-bottom: 0.35em;
+  }
+
+  .silan-editor-prose .ProseMirror h2 {
+    font-size: var(--type-title-md-size);
+    line-height: var(--type-title-md-lh);
+    font-weight: var(--weight-semibold);
+    letter-spacing: -0.015em;
+    color: var(--color-text-primary);
+    margin-top: 1em;
+    margin-bottom: 0.3em;
+  }
+
+  .silan-editor-prose .ProseMirror h3 {
+    font-size: var(--type-title-sm-size);
+    line-height: var(--type-title-sm-lh);
+    font-weight: var(--weight-semibold);
+    color: var(--color-text-primary);
+    margin-top: 0.85em;
+  }
+
+  .silan-editor-prose .ProseMirror ul {
+    list-style: disc;
+    padding-left: 1.35em;
+  }
+
+  .silan-editor-prose .ProseMirror ol {
+    list-style: decimal;
+    padding-left: 1.35em;
+  }
+
+  .silan-editor-prose .ProseMirror ul[data-type="taskList"] {
+    list-style: none;
+    padding-left: 0;
+  }
+
+  .silan-editor-prose .ProseMirror ul[data-type="taskList"] li {
+    display: flex;
+    align-items: flex-start;
+    gap: var(--space-2);
+  }
+
+  .silan-editor-prose .ProseMirror ul[data-type="taskList"] li > label {
+    margin-top: 3px;
+    user-select: none;
+  }
+
+  .silan-editor-prose .ProseMirror blockquote {
+    border-left: 2px solid var(--color-accent-solid);
+    padding-left: var(--space-4);
+    color: var(--color-text-secondary);
+    font-style: normal;
+  }
+
+  .silan-editor-prose .ProseMirror code {
+    font-family: var(--font-mono);
+    font-size: 0.88em;
+    background-color: var(--color-bg-subtle);
+    color: var(--color-text-primary);
+    padding: 0.12em 0.38em;
+    border-radius: var(--radius-xs);
+  }
+
+  .silan-editor-prose .ProseMirror pre {
+    background-color: var(--color-bg-subtle);
+    border: 1px solid var(--color-border-hairline);
+    border-radius: var(--radius-lg);
+    padding: var(--space-3) var(--space-4);
+    overflow-x: auto;
+  }
+
+  .silan-editor-prose .ProseMirror pre code {
+    background-color: transparent;
+    padding: 0;
+    border-radius: 0;
+  }
+
+  .silan-editor-prose .ProseMirror hr {
+    border: 0;
+    border-top: 1px solid var(--color-border-hairline);
+    margin: var(--space-5) 0;
+  }
+
+  .silan-editor-prose .ProseMirror p.is-editor-empty:first-child::before,
+  .silan-editor-prose .ProseMirror .is-empty::before {
+    content: attr(data-placeholder);
+    float: left;
+    color: var(--color-text-placeholder);
+    pointer-events: none;
+    height: 0;
+  }
+
+  /* ── Streamdown & Shiki dual-theme harmony ── */
+  [data-theme="dark"] .shiki,
+  [data-theme="dark"] .shiki span {
+    color: var(--shiki-dark, var(--color-text-primary));
+    background-color: var(--shiki-dark-bg, transparent);
+  }
+
+  .silan-streamdown pre {
+    background-color: var(--color-bg-subtle);
+    border: 1px solid var(--color-border-hairline);
+    border-radius: var(--radius-lg);
+    padding: var(--space-3) var(--space-4);
+    overflow-x: auto;
+  }
+
+  .silan-streamdown code {
+    font-family: var(--font-mono);
+    font-size: var(--type-mono-sm-size);
+  }
+
+  .silan-streamdown table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: var(--type-ui-size);
+  }
+
+  .silan-streamdown th,
+  .silan-streamdown td {
+    padding: var(--space-2) var(--space-3);
+    border-bottom: 1px solid var(--color-border-hairline);
+    text-align: left;
+  }
+
+  .silan-streamdown th {
+    color: var(--color-text-secondary);
+    font-weight: var(--weight-medium);
+    background-color: var(--color-table-header-bg);
+  }
+}

@@ -1,7 +1,6 @@
 import type { HTMLAttributes, ReactElement, ReactNode, Ref, RefObject } from "react";
-import { cx } from "../../foundation/index.ts";
+import { cn } from "../../lib/utils.ts";
 import { DialogPrimitive } from "../../primitives/index.ts";
-import styles from "./Dialog.module.css";
 
 export interface DialogProps {
   open?: boolean;
@@ -54,19 +53,33 @@ function DialogPortal({ children }: { children: ReactNode }) {
 }
 
 function DialogBackdrop({ ref, className, ...rest }: HTMLAttributes<HTMLDivElement> & { ref?: Ref<HTMLDivElement> }) {
-  return <DialogPrimitive.Backdrop ref={ref} className={cx(styles.backdrop, className)} {...rest} />;
+  return (
+    <DialogPrimitive.Backdrop
+      ref={ref}
+      className={cn(
+        "fixed inset-0 z-50 bg-[var(--color-scrim)] transition-opacity duration-150 data-ending-style:opacity-0 data-starting-style:opacity-0",
+        className,
+      )}
+      {...rest}
+    />
+  );
 }
 
 function DialogContent({ ref, initialFocus, finalFocus, className, children, ...rest }: DialogContentProps) {
   return (
     <>
       <DialogBackdrop />
-      <DialogPrimitive.Viewport className={styles.viewport}>
+      <DialogPrimitive.Viewport className="fixed inset-0 z-50 flex items-center justify-center p-4">
         <DialogPrimitive.Popup
           ref={ref}
           initialFocus={initialFocus}
           finalFocus={finalFocus}
-          className={cx(styles.popup, className)}
+          className={cn(
+            "relative flex max-h-[85%] w-full max-w-lg flex-col rounded-2xl border bg-popover not-dark:bg-clip-padding p-6 text-popover-foreground shadow-lg transition-[opacity,transform] duration-150",
+            "before:pointer-events-none before:absolute before:inset-0 before:rounded-[calc(var(--radius-xl)-1px)] before:shadow-[0_1px_--theme(--color-black/4%)] dark:before:shadow-[0_-1px_--theme(--color-white/6%)]",
+            "data-ending-style:scale-98 data-ending-style:opacity-0 data-starting-style:scale-98 data-starting-style:opacity-0",
+            className,
+          )}
           {...rest}
         >
           {children}
@@ -78,7 +91,7 @@ function DialogContent({ ref, initialFocus, finalFocus, className, children, ...
 
 function DialogHeader({ ref, className, children, ...rest }: HTMLAttributes<HTMLDivElement> & { ref?: Ref<HTMLDivElement>; children: ReactNode }) {
   return (
-    <div ref={ref} className={cx(styles.header, className)} {...rest}>
+    <div ref={ref} className={cn("flex flex-col gap-1.5 pb-4", className)} {...rest}>
       {children}
     </div>
   );
@@ -86,7 +99,7 @@ function DialogHeader({ ref, className, children, ...rest }: HTMLAttributes<HTML
 
 function DialogTitle({ ref, className, children, ...rest }: HTMLAttributes<HTMLHeadingElement> & { ref?: Ref<HTMLHeadingElement>; children: ReactNode }) {
   return (
-    <DialogPrimitive.Title ref={ref} className={cx(styles.title, className)} {...rest}>
+    <DialogPrimitive.Title ref={ref} className={cn("text-lg font-semibold tracking-tight text-foreground", className)} {...rest}>
       {children}
     </DialogPrimitive.Title>
   );
@@ -94,7 +107,7 @@ function DialogTitle({ ref, className, children, ...rest }: HTMLAttributes<HTMLH
 
 function DialogDescription({ ref, className, children, ...rest }: HTMLAttributes<HTMLParagraphElement> & { ref?: Ref<HTMLParagraphElement>; children: ReactNode }) {
   return (
-    <DialogPrimitive.Description ref={ref} className={cx(styles.description, className)} {...rest}>
+    <DialogPrimitive.Description ref={ref} className={cn("text-sm leading-relaxed text-muted-foreground", className)} {...rest}>
       {children}
     </DialogPrimitive.Description>
   );
@@ -102,7 +115,7 @@ function DialogDescription({ ref, className, children, ...rest }: HTMLAttributes
 
 function DialogBody({ ref, className, children, ...rest }: HTMLAttributes<HTMLDivElement> & { ref?: Ref<HTMLDivElement>; children: ReactNode }) {
   return (
-    <div ref={ref} className={cx(styles.body, className)} {...rest}>
+    <div ref={ref} className={cn("flex flex-col gap-3 py-1", className)} {...rest}>
       {children}
     </div>
   );
@@ -110,7 +123,15 @@ function DialogBody({ ref, className, children, ...rest }: HTMLAttributes<HTMLDi
 
 function DialogFooter({ ref, split = false, className, children, ...rest }: DialogFooterProps) {
   return (
-    <div ref={ref} className={cx(styles.footer, split && styles.footerSplit, className)} {...rest}>
+    <div
+      ref={ref}
+      className={cn(
+        "mt-5 flex items-center gap-2 pt-4 border-t border-border",
+        split ? "justify-between" : "justify-end",
+        className,
+      )}
+      {...rest}
+    >
       {children}
     </div>
   );

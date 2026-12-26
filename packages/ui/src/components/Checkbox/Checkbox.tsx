@@ -1,9 +1,8 @@
 import type { HTMLAttributes, ReactNode, Ref } from "react";
 import { useId } from "react";
-import { cx } from "../../foundation/index.ts";
+import { cn } from "../../lib/utils.ts";
 import { CheckboxPrimitive } from "../../primitives/index.ts";
 import { Icon } from "../Icon/Icon.tsx";
-import styles from "./Checkbox.module.css";
 
 export type CheckboxSize = "md" | "lg";
 export type CheckboxShape = "default" | "circle";
@@ -86,17 +85,24 @@ function CheckboxRoot({
       aria-invalid={invalid || undefined}
       data-invalid={invalid ? "true" : undefined}
       onCheckedChange={(next) => onCheckedChange?.(next)}
-      className={cx(
-        styles.box,
-        size === "lg" && styles.lg,
-        shape === "circle" && styles.circle,
-        tone === "neutral" && styles.neutral,
+      className={cn(
+        "relative inline-flex shrink-0 cursor-pointer items-center justify-center border border-input bg-background not-dark:bg-clip-padding shadow-xs/5 outline-none transition-shadow",
+        "before:pointer-events-none before:absolute before:inset-0 before:rounded-[calc(var(--radius-xs)-1px)] before:shadow-[0_1px_--theme(--color-black/4%)]",
+        "dark:bg-input/32 dark:before:shadow-[0_-1px_--theme(--color-white/6%)]",
+        "focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-1 focus-visible:ring-offset-background",
+        "disabled:cursor-not-allowed disabled:opacity-55",
+        size === "lg" ? "size-5" : "size-4",
+        shape === "circle" ? "rounded-full before:rounded-full" : "rounded-xs",
+        tone === "accent"
+          ? "data-checked:border-brand data-checked:bg-brand data-checked:text-brand-foreground data-indeterminate:border-brand data-indeterminate:bg-brand data-indeterminate:text-brand-foreground"
+          : "data-checked:border-primary data-checked:bg-primary data-checked:text-primary-foreground data-indeterminate:border-primary data-indeterminate:bg-primary data-indeterminate:text-primary-foreground",
+        invalid && "border-destructive",
         !label && className,
       )}
       {...rest}
     >
       <CheckboxPrimitive.Indicator
-        className={styles.indicator}
+        className="flex items-center justify-center text-current"
         render={(props, state) => (
           <span {...props}>
             {state.indeterminate ? (
@@ -113,9 +119,16 @@ function CheckboxRoot({
   if (!label) return control;
 
   return (
-    <div className={cx(styles.row, indent && styles.indent, disabled && styles.disabledRow, className)}>
+    <div
+      className={cn(
+        "inline-flex items-center gap-2 text-sm text-foreground",
+        indent && "pl-6",
+        disabled && "opacity-60 cursor-not-allowed",
+        className,
+      )}
+    >
       {control}
-      <label id={labelId} htmlFor={controlId}>
+      <label id={labelId} htmlFor={controlId} className="cursor-pointer select-none leading-snug">
         {label}
       </label>
     </div>
@@ -141,7 +154,7 @@ function CheckboxGroup({
       allValues={allValues}
       disabled={disabled}
       onValueChange={(next) => onValueChange?.(next)}
-      className={cx(styles.group, className)}
+      className={cn("flex flex-col gap-2", className)}
       {...rest}
     >
       {children}

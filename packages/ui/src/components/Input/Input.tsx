@@ -9,10 +9,10 @@ import type {
   Ref,
 } from "react";
 import { useRef, useState } from "react";
-import { type ControlSize, cx } from "../../foundation/index.ts";
+import { type ControlSize } from "../../foundation/index.ts";
+import { cn } from "../../lib/utils.ts";
 import { Icon } from "../Icon/Icon.tsx";
 import { useFieldContext } from "./Field.tsx";
-import styles from "./Input.module.css";
 
 export type InputVariant = "outline" | "subtle";
 
@@ -97,6 +97,7 @@ function InputRoot({
   return (
     <div
       ref={ref}
+      data-slot="input-control"
       data-size={size}
       data-variant={variant}
       data-focus-mode={focusMode}
@@ -107,11 +108,19 @@ function InputRoot({
       onKeyDownCapture={handleKeyDownCapture}
       onFocusCapture={handleFocusCapture}
       onBlurCapture={handleBlurCapture}
-      className={cx(
-        styles.wrap,
-        size === "sm" && styles.sm,
-        size === "lg" && styles.lg,
-        variant === "subtle" && styles.subtle,
+      className={cn(
+        "relative inline-flex w-full items-center gap-1.5 rounded-lg border text-sm text-foreground transition-shadow",
+        "before:pointer-events-none before:absolute before:inset-0 before:rounded-[calc(var(--radius-lg)-1px)]",
+        variant === "outline"
+          ? "border-input bg-background not-dark:bg-clip-padding shadow-xs/5 before:shadow-[0_1px_--theme(--color-black/4%)] dark:bg-input/32 dark:before:shadow-[0_-1px_--theme(--color-white/6%)]"
+          : "border-transparent bg-muted/75 hover:bg-muted",
+        size === "sm" && "h-7 px-2 text-xs",
+        size === "md" && "h-8 px-2.5 text-sm",
+        size === "lg" && "h-10 px-3 text-sm",
+        "has-focus-visible:border-ring has-focus-visible:ring-[3px] has-focus-visible:ring-ring/20",
+        "data-[focus-mode=pointer]:focus-within:border-ring",
+        invalid && "border-destructive/60 has-focus-visible:border-destructive has-focus-visible:ring-destructive/20",
+        disabled && "opacity-60 pointer-events-none",
         className,
       )}
       {...rest}
@@ -123,7 +132,11 @@ function InputRoot({
 
 function InputSlot({ ref, className, children, ...rest }: InputSlotProps) {
   return (
-    <span ref={ref} className={cx(styles.slot, className)} {...rest}>
+    <span
+      ref={ref}
+      className={cn("inline-flex shrink-0 items-center text-muted-foreground", className)}
+      {...rest}
+    >
       {children}
     </span>
   );
@@ -134,7 +147,16 @@ function InputControl({
   className,
   ...rest
 }: InputHTMLAttributes<HTMLInputElement> & { ref?: Ref<HTMLInputElement> }) {
-  return <input ref={ref} className={cx(styles.control, className)} {...rest} />;
+  return (
+    <input
+      ref={ref}
+      className={cn(
+        "min-w-0 flex-1 bg-transparent text-foreground outline-none placeholder:text-muted-foreground/70 disabled:cursor-not-allowed",
+        className,
+      )}
+      {...rest}
+    />
+  );
 }
 
 function InputComponent({
@@ -225,7 +247,7 @@ function InputComponent({
       {showClear ? (
         <button
           type="button"
-          className={styles.clearBtn}
+          className="inline-flex size-5 shrink-0 cursor-pointer items-center justify-center rounded-sm text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
           aria-label={clearLabel}
           onClick={handleClear}
         >

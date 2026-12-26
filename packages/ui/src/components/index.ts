@@ -97,3 +97,174 @@ export { Tabs } from "./Tabs/Tabs.tsx";
 export type { TabsContentProps, TabsListProps, TabsProps, TabsTabProps, TabsVariant } from "./Tabs/Tabs.tsx";
 export { Tooltip } from "./Tooltip/Tooltip.tsx";
 export type { TooltipProps, TooltipProviderProps } from "./Tooltip/Tooltip.tsx";
+
+// ── Plan A: Upstream coss ui (MIT, pure @base-ui/react + Tailwind v4) ──
+export { Accordion, AccordionItem, AccordionPanel, AccordionTrigger } from "./coss/accordion.tsx";
+export { Alert, AlertAction, AlertDescription, AlertTitle } from "./coss/alert.tsx";
+export { Avatar, AvatarFallback, AvatarImage } from "./coss/avatar.tsx";
+export { Calendar } from "./coss/calendar.tsx";
+export {
+  Card,
+  CardAction,
+  CardDescription,
+  CardFooter,
+  CardFrame,
+  CardFrameDescription,
+  CardFrameFooter,
+  CardFrameHeader,
+  CardFrameTitle,
+  CardHeader,
+  CardPanel,
+  CardTitle,
+} from "./coss/card.tsx";
+export { Collapsible, CollapsibleContent, CollapsiblePanel, CollapsibleTrigger } from "./coss/collapsible.tsx";
+export {
+  Combobox,
+  ComboboxChip,
+  ComboboxChips,
+  ComboboxChipsInput,
+  ComboboxClear,
+  ComboboxEmpty,
+  ComboboxGroup,
+  ComboboxGroupLabel,
+  ComboboxInput,
+  ComboboxItem,
+  ComboboxList,
+  ComboboxPopup,
+  ComboboxTrigger,
+  ComboboxValue,
+} from "./coss/combobox.tsx";
+export {
+  Command,
+  CommandCollection,
+  CommandDialog,
+  CommandDialogPopup,
+  CommandDialogTrigger,
+  CommandEmpty,
+  CommandFooter,
+  CommandGroup,
+  CommandGroupLabel,
+  CommandInput,
+  CommandItem,
+  CommandList,
+  CommandPanel,
+  CommandSeparator,
+  CommandShortcut,
+} from "./coss/command.tsx";
+export { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "./coss/empty.tsx";
+export { Frame, FrameDescription, FrameFooter, FrameHeader, FramePanel, FrameTitle } from "./coss/frame.tsx";
+export {
+  HoverCard,
+  HoverCardContent,
+  HoverCardTrigger,
+  PreviewCard,
+  PreviewCardPopup,
+  PreviewCardTrigger,
+} from "./coss/preview-card.tsx";
+export { Progress, ProgressIndicator, ProgressLabel, ProgressTrack, ProgressValue } from "./coss/progress.tsx";
+export { ScrollArea } from "./coss/scroll-area.tsx";
+export { Separator } from "./coss/separator.tsx";
+export {
+  Sheet,
+  SheetClose,
+  SheetDescription,
+  SheetFooter,
+  SheetHeader,
+  SheetPanel,
+  SheetPopup,
+  SheetTitle,
+  SheetTrigger,
+} from "./coss/sheet.tsx";
+export { Skeleton } from "./coss/skeleton.tsx";
+export { Spinner } from "./coss/spinner.tsx";
+export {
+  Table,
+  TableBody,
+  TableCaption,
+  TableCell,
+  TableFooter,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from "./coss/table.tsx";
+export {
+  AnchoredToastProvider,
+  ToastProvider,
+  anchoredToastManager,
+  toastManager,
+} from "./coss/toast.tsx";
+export { Toggle } from "./coss/toggle.tsx";
+export { ToggleGroup, ToggleGroupItem, ToggleGroupSeparator } from "./coss/toggle-group.tsx";
+
+// ── Plan A: Upstream Dice UI (MIT, native Base UI + Tiptap v3) ──
+export {
+  Editor,
+  EditorBlock,
+  EditorBlockSelect,
+  EditorBubbleMenu,
+  EditorCharacterCount,
+  EditorContent,
+  EditorLink,
+  EditorMark,
+  EditorRedo,
+  EditorSlashMenu,
+  EditorSlashMenuItem,
+  EditorToolbar,
+  EditorToolbarSeparator,
+  EditorUndo,
+  getDefaultSlashMenuItems,
+  useEditorInstance,
+} from "./diceui/editor.tsx";
+export type {
+  EditorBlockType,
+  EditorFormat,
+  EditorLabels,
+  EditorMarkType,
+  EditorProps,
+  EditorSlashMenuItemData,
+} from "./diceui/editor.tsx";
+export {
+  FileUpload,
+  FileUploadClear,
+  FileUploadDropzone,
+  FileUploadItem,
+  FileUploadItemDelete,
+  FileUploadItemMetadata,
+  FileUploadItemPreview,
+  FileUploadItemProgress,
+  FileUploadList,
+  FileUploadTrigger,
+  useFileUpload,
+} from "./diceui/file-upload.tsx";
+export { Mention, MentionContent, MentionInput, MentionItem, MentionLabel } from "./diceui/mention.tsx";
+export { Sortable, SortableContent, SortableItem, SortableItemHandle, SortableOverlay } from "./diceui/sortable.tsx";
+export {
+  TagsInput,
+  TagsInputClear,
+  TagsInputInput,
+  TagsInputItem,
+  TagsInputLabel,
+  TagsInputList,
+} from "./diceui/tags-input.tsx";
+
+// ── Plan A: Motion Primitives & SmoothUI (MIT) ──
+export { MorphSurface } from "./motion/morph-surface.tsx";
+export type { MorphSurfaceProps } from "./motion/morph-surface.tsx";
+export { TextMorph } from "./motion/text-morph.tsx";
+export type { TextMorphProps } from "./motion/text-morph.tsx";
+export { TextShimmer } from "./motion/text-shimmer.tsx";
+export type { TextShimmerProps } from "./motion/text-shimmer.tsx";
+export { TransitionPanel } from "./motion/transition-panel.tsx";
+export type { TransitionPanelProps } from "./motion/transition-panel.tsx";
+
+// ── Plan A: Workspace Infrastructure (react-resizable-panels, TanStack Table/Virtual) ──
+export { DataTable } from "./workspace/data-table.tsx";
+export type { DataTableProps } from "./workspace/data-table.tsx";
+export { ResizableHandle, ResizablePanel, ResizablePanelGroup } from "./workspace/resizable-panels.tsx";
+export type {
+  ResizableHandleProps,
+  ResizablePanelGroupProps,
+  ResizablePanelProps,
+} from "./workspace/resizable-panels.tsx";
+export { VirtualList } from "./workspace/virtual-list.tsx";
+export type { VirtualListProps } from "./workspace/virtual-list.tsx";

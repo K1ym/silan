@@ -1,13 +1,12 @@
 import type { HTMLAttributes, ReactNode, Ref } from "react";
-import { type SemanticTone, cx } from "../../foundation/index.ts";
+import { type SemanticTone } from "../../foundation/index.ts";
+import { cn } from "../../lib/utils.ts";
 import { Icon } from "../Icon/Icon.tsx";
-import styles from "./Badge.module.css";
 
 export type LiveExecutionStatus = "thinking" | "working" | "waiting" | "done" | "error";
 
 export interface StatusDotProps extends HTMLAttributes<HTMLSpanElement> {
   ref?: Ref<HTMLSpanElement>;
-  /** Canonical 5-state live execution copy (voice-copy.md §2.2). */
   status?: LiveExecutionStatus;
   tone?: SemanticTone;
   pulse?: boolean;
@@ -24,11 +23,11 @@ const DEFAULT_STATUS_LABELS: Readonly<Record<LiveExecutionStatus, string>> = {
 };
 
 const DOT_TONE_CLASS: Readonly<Record<SemanticTone, string>> = {
-  neutral: styles.dotNeutral,
-  accent: styles.dotAccent,
-  success: styles.dotSuccess,
-  warning: styles.dotWarning,
-  danger: styles.dotDanger,
+  neutral: "bg-muted-foreground",
+  accent: "bg-brand",
+  success: "bg-success",
+  warning: "bg-warning",
+  danger: "bg-destructive",
 };
 
 export function StatusDot({
@@ -65,11 +64,11 @@ export function StatusDot({
       data-tone={effectiveTone}
       role={roleProp ?? (!showLabel && accessibleName ? "status" : undefined)}
       aria-label={accessibleName}
-      className={cx(
-        styles.statusWrap,
-        status === "done" && styles.statusDone,
-        status === "error" && styles.statusError,
-        status === "waiting" && styles.statusWaiting,
+      className={cn(
+        "inline-flex items-center gap-1.5 text-xs font-medium text-muted-foreground",
+        status === "done" && "text-success-foreground",
+        status === "error" && "text-destructive-foreground",
+        status === "waiting" && "text-warning-foreground",
         className,
       )}
       {...rest}
@@ -80,7 +79,11 @@ export function StatusDot({
         <Icon name="alert-circle" size="xs" />
       ) : (
         <span
-          className={cx(styles.dot, DOT_TONE_CLASS[effectiveTone], shouldPulse && styles.pulse)}
+          className={cn(
+            "inline-block size-1.5 shrink-0 rounded-full",
+            DOT_TONE_CLASS[effectiveTone],
+            shouldPulse && "animate-pulse",
+          )}
           aria-hidden="true"
         />
       )}

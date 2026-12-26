@@ -1,7 +1,9 @@
 import type { ButtonHTMLAttributes, KeyboardEvent, MouseEvent, ReactNode, Ref } from "react";
-import { type ControlSize, cx } from "../../foundation/index.ts";
+import { type ControlSize } from "../../foundation/index.ts";
+import { cn } from "../../lib/utils.ts";
 import { ButtonPrimitive } from "../../primitives/index.ts";
-import styles from "./Button.module.css";
+import { buttonVariants } from "../coss/button.tsx";
+import { Spinner } from "../coss/spinner.tsx";
 import { Kbd } from "./Kbd.tsx";
 
 export type ButtonVariant = "primary" | "accent" | "secondary" | "ghost" | "danger" | "danger-ghost";
@@ -21,14 +23,20 @@ export interface ButtonProps extends Omit<ButtonHTMLAttributes<HTMLButtonElement
   children?: ReactNode;
 }
 
-const VARIANT_CLASS: Readonly<Record<ButtonVariant, string>> = {
-  primary: styles.primary,
-  accent: styles.accent,
-  secondary: styles.secondary,
-  ghost: styles.ghost,
-  danger: styles.danger,
-  "danger-ghost": styles.dangerGhost,
-};
+const COSS_VARIANT_MAP = {
+  primary: "default",
+  accent: "accent",
+  secondary: "outline",
+  ghost: "ghost",
+  danger: "destructive",
+  "danger-ghost": "destructive-outline",
+} as const;
+
+const COSS_SIZE_MAP = {
+  sm: "sm",
+  md: "default",
+  lg: "lg",
+} as const;
 
 export function Button({
   ref,
@@ -72,7 +80,16 @@ export function Button({
 
   const shortcutNode =
     shortcut === undefined || shortcut === null ? null : typeof shortcut === "string" ? (
-      <Kbd aria-hidden="true">{shortcut}</Kbd>
+      <Kbd
+        aria-hidden="true"
+        className={cn(
+          "ml-0.5 text-[11px]",
+          (variant === "primary" || variant === "accent" || variant === "danger") &&
+            "bg-white/15 text-current border-transparent",
+        )}
+      >
+        {shortcut}
+      </Kbd>
     ) : (
       shortcut
     );
@@ -89,31 +106,32 @@ export function Button({
       data-variant={variant}
       data-size={size}
       data-shape={shape}
-      className={cx(
-        styles.button,
-        VARIANT_CLASS[variant],
-        size === "sm" && styles.sm,
-        size === "lg" && styles.lg,
-        shape === "pill" && styles.pill,
-        Boolean(leading) && styles.hasLead,
-        Boolean(trailing) && styles.hasTrail,
-        Boolean(shortcutNode) && styles.hasKbd,
+      className={cn(
+        buttonVariants({
+          variant: COSS_VARIANT_MAP[variant],
+          size: COSS_SIZE_MAP[size],
+        }),
+        shape === "pill" && "rounded-full before:rounded-full",
+        isAriaDisabled && "opacity-55 cursor-not-allowed",
         className,
       )}
       onClick={handleClick}
       onKeyDown={handleKeyDown}
       {...rest}
     >
-      <span className={cx(styles.inner, loading && styles.innerHidden)}>
+      <span className={cn("inline-flex items-center gap-1.5", loading && "invisible")}>
         {leading}
         {children}
         {trailing}
         {shortcutNode}
       </span>
       {loading ? (
-        <span className={styles.loader} aria-live="polite">
-          <span className={styles.loaderDot} aria-hidden="true" />
-          {loadingLabel ? <span>{loadingLabel}</span> : null}
+        <span
+          className="pointer-events-none absolute inset-0 inline-flex items-center justify-center gap-1.5 text-current"
+          aria-live="polite"
+        >
+          <Spinner className="size-3.5" aria-hidden="true" />
+          {loadingLabel ? <span className="truncate text-xs">{loadingLabel}</span> : null}
         </span>
       ) : null}
     </ButtonPrimitive>

@@ -1,9 +1,8 @@
 import type { ButtonHTMLAttributes, ReactNode, Ref } from "react";
 import { useState } from "react";
 import { Badge, Icon } from "../../components/index.ts";
-import { cx } from "../../foundation/index.ts";
+import { cn } from "../../lib/utils.ts";
 import { AiSourceIcon, type AiSourceIconSpec, resolveAiSourceIconState } from "../SourceIcon/AiSourceIcon.tsx";
-import styles from "./ArtifactRefCard.module.css";
 
 export type ArtifactRefCardVariant = "compact" | "preview";
 export type ArtifactRefKind = "note" | "file" | "batch" | "canvas" | "surface";
@@ -11,10 +10,8 @@ export type ArtifactRefKind = "note" | "file" | "batch" | "canvas" | "surface";
 export interface ArtifactRefCardProps
   extends Omit<ButtonHTMLAttributes<HTMLButtonElement>, "type" | "onClick"> {
   ref?: Ref<HTMLButtonElement>;
-  /** Locked #A4 = A: defaults to "compact" (~46px) for receipts/reports; "preview" for standalone tools. */
   variant?: ArtifactRefCardVariant;
   kind: ArtifactRefKind;
-  /** Optional data-driven source/file icon; silently hidden with zero empty slot when absent or errored. */
   sourceIcon?: AiSourceIconSpec | null;
   title: string;
   metaLabel: string;
@@ -36,11 +33,6 @@ const DEFAULT_KIND_LABEL: Readonly<Record<ArtifactRefKind, string>> = {
   surface: "可运行成果",
 };
 
-/**
- * Cold-mineral Craft 3.7.4 ArtifactRefCard (receipts-approval-live.md §4.1, locked #A4 = A).
- * - Zero warm paper tint; crisp pure white / dark elevated mineral surface.
- * - Zero empty thumb box when sourceIcon is missing or fails to load.
- */
 export function ArtifactRefCard({
   ref,
   variant = "compact",
@@ -77,29 +69,31 @@ export function ArtifactRefCard({
         data-variant="compact"
         data-kind={kind}
         data-has-thumb={showThumb ? "true" : "false"}
-        className={cx(styles.compact, !showThumb && styles.compactNoThumb, className)}
+        className={cn(
+          "group flex w-full cursor-pointer items-center gap-3 rounded-xl border border-border bg-card px-3.5 py-2.5 text-left text-card-foreground shadow-xs/5 transition-colors hover:bg-accent/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+          className,
+        )}
         onClick={onOpen}
         {...rest}
       >
         {showThumb ? (
-          <span className={styles.thumb} data-artifact-thumb="">
+          <span
+            className="inline-flex size-8 shrink-0 items-center justify-center rounded-lg bg-muted text-muted-foreground"
+            data-artifact-thumb=""
+          >
             {thumbnailSlot ?? (
               <AiSourceIcon spec={sourceIcon} size={16} onLoadError={handleIconError} />
             )}
           </span>
         ) : null}
 
-        <span className={styles.mid}>
-          <span className={styles.title} style={{ display: "block" }}>
-            {title}
-          </span>
-          <span className={styles.meta} style={{ display: "block" }}>
-            {metaLabel}
-          </span>
+        <span className="min-w-0 flex-1">
+          <span className="block truncate text-sm font-medium text-foreground">{title}</span>
+          <span className="block truncate text-xs text-muted-foreground">{metaLabel}</span>
         </span>
 
-        <span className={styles.compactChevron}>
-          {openLabel ? <span className={styles.compactOpenLabel}>{openLabel}</span> : null}
+        <span className="inline-flex shrink-0 items-center gap-1 text-xs font-medium text-muted-foreground transition-colors group-hover:text-foreground">
+          {openLabel ? <span>{openLabel}</span> : null}
           <Icon name="chevron-right" size="xs" />
         </span>
       </button>
@@ -117,12 +111,15 @@ export function ArtifactRefCard({
       data-artifact-ref-card=""
       data-variant="preview"
       data-kind={kind}
-      className={cx(styles.preview, className)}
+      className={cn(
+        "group flex w-full cursor-pointer flex-col gap-2 rounded-2xl border border-border bg-card p-4 text-left text-card-foreground shadow-xs/5 transition-colors hover:bg-accent/45 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+        className,
+      )}
       onClick={onOpen}
       {...rest}
     >
-      <span className={styles.previewHead}>
-        <span className={styles.previewKindWrap}>
+      <span className="flex w-full items-center justify-between gap-2 text-xs text-muted-foreground">
+        <span className="inline-flex items-center gap-1.5 font-medium">
           {hasVisibleSourceIcon ? (
             <AiSourceIcon spec={sourceIcon} size={15} onLoadError={handleIconError} />
           ) : null}
@@ -135,13 +132,13 @@ export function ArtifactRefCard({
         ) : null}
       </span>
 
-      <span className={styles.previewTitle}>{title}</span>
+      <span className="text-[15px] font-semibold leading-snug text-foreground">{title}</span>
 
-      {excerpt ? <span className={styles.previewExcerpt}>{excerpt}</span> : null}
+      {excerpt ? <span className="line-clamp-2 text-xs leading-relaxed text-muted-foreground">{excerpt}</span> : null}
 
-      <span className={styles.previewFoot}>
+      <span className="mt-1 flex w-full items-center justify-between gap-2 border-t border-border pt-2.5 text-xs text-muted-foreground">
         <span>{updatedLabel ?? metaLabel}</span>
-        <span className={styles.openLink}>
+        <span className="inline-flex items-center gap-1 font-medium text-brand-text">
           <span>{resolvedPreviewOpenLabel}</span>
           <Icon name="chevron-right" size="xs" />
         </span>

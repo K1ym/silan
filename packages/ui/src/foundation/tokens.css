@@ -1,18 +1,36 @@
 @layer reset, tokens, base, components;
 
+@font-face {
+  font-family: "Inter Variable";
+  font-style: normal;
+  font-weight: 400 700;
+  font-display: swap;
+  src: url("./fonts/inter-latin-wght-normal.woff2") format("woff2-variations"),
+    url("./fonts/inter-latin-wght-normal.woff2") format("woff2");
+}
+
+@font-face {
+  font-family: "JetBrains Mono Variable";
+  font-style: normal;
+  font-weight: 400 700;
+  font-display: swap;
+  src: url("./fonts/jetbrains-mono-latin-wght-normal.woff2") format("woff2-variations"),
+    url("./fonts/jetbrains-mono-latin-wght-normal.woff2") format("woff2");
+}
+
 @layer tokens {
   :root {
     color-scheme: light;
 
-    /* ── Stage 1a Typography Stacks (typography.md §3) ── */
-    --font-sans: -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB",
-      "Segoe UI Variable", "Segoe UI", "Inter Variable", "Inter",
-      "Noto Sans SC", "Noto Sans CJK SC", "Microsoft YaHei", system-ui, sans-serif;
-    --font-display: -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB",
-      "Segoe UI Variable", "Segoe UI", "Inter Display", "Inter Variable", "Inter",
-      "Noto Sans SC", "Noto Sans CJK SC", "Microsoft YaHei", system-ui, sans-serif;
-    --font-mono: ui-monospace, "SF Mono", "Cascadia Mono", "JetBrains Mono",
-      "Menlo", "Consolas", "Liberation Mono", monospace;
+    /* ── Stage 1a Typography Stacks (bundled Inter + JetBrains Mono + CJK ladder) ── */
+    --font-sans: "Inter Variable", "Inter", -apple-system, BlinkMacSystemFont,
+      "PingFang SC", "Hiragino Sans GB", "Noto Sans CJK SC", "Noto Sans SC",
+      "Segoe UI Variable", "Segoe UI", "Microsoft YaHei", system-ui, sans-serif;
+    --font-display: "Inter Variable", "Inter", -apple-system, BlinkMacSystemFont,
+      "PingFang SC", "Hiragino Sans GB", "Noto Sans CJK SC", "Noto Sans SC",
+      "Segoe UI Variable", "Segoe UI", "Microsoft YaHei", system-ui, sans-serif;
+    --font-mono: "JetBrains Mono Variable", "JetBrains Mono", "SF Mono",
+      ui-monospace, "Cascadia Mono", "Menlo", "Consolas", monospace;
 
     /* ── Weight Discipline (400 / 500 / 600 + large-title 700) ── */
     --weight-regular: 400;

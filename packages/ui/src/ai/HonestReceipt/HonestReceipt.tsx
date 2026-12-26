@@ -1,8 +1,7 @@
 import type { HTMLAttributes, ReactNode, Ref } from "react";
 import { Button, Icon, type IconName } from "../../components/index.ts";
-import { cx } from "../../foundation/index.ts";
+import { cn } from "../../lib/utils.ts";
 import { AiSourceIcon, type AiSourceIconSpec } from "../SourceIcon/AiSourceIcon.tsx";
-import styles from "./HonestReceipt.module.css";
 
 export type HonestReceiptKind = "partial" | "rejected" | "outcome_unknown" | "interrupted";
 
@@ -17,7 +16,6 @@ export interface HonestReceiptRecoveryAction {
   readonly variant?: "secondary" | "ghost" | "primary";
   readonly disabled?: boolean;
   readonly disabledReason?: string;
-  /** Marks a replay action so replayForbidden=true forcibly locks it. */
   readonly isReplay?: boolean;
   readonly onSelect: () => void;
 }
@@ -25,16 +23,10 @@ export interface HonestReceiptRecoveryAction {
 export interface HonestReceiptProps extends HTMLAttributes<HTMLElement> {
   ref?: Ref<HTMLElement>;
   receiptKind: HonestReceiptKind;
-  /** Row 1: committed fact already persisted (projects C-2 TwoLineReceipt.actionLine). */
   committedLine: string;
   committedSourceIcon?: AiSourceIconSpec | null;
-  /** Row 2: remaining / rejected / unknown / interrupted fact (projects C-2 TwoLineReceipt.remainingLine). */
   remainingLine: string;
   remainingSourceIcon?: AiSourceIconSpec | null;
-  /**
-   * Projects C-2 DetachedRunStatusView.replayForbidden.
-   * When true, strictly locks replay with aria-disabled="true" and never fires blind replay.
-   */
   replayForbidden: boolean;
   replayForbiddenLabel?: string;
   replayForbiddenReason?: string;
@@ -45,17 +37,12 @@ export interface HonestReceiptProps extends HTMLAttributes<HTMLElement> {
 }
 
 const SECOND_ROW_META: Readonly<Record<HonestReceiptKind, { icon: IconName; toneClass: string }>> = {
-  partial: { icon: "alert-circle", toneClass: styles.toneDanger },
-  rejected: { icon: "minus", toneClass: styles.toneMuted },
-  outcome_unknown: { icon: "alert-triangle", toneClass: styles.toneWarning },
-  interrupted: { icon: "alert-circle", toneClass: styles.toneWarning },
+  partial: { icon: "alert-circle", toneClass: "text-destructive-foreground" },
+  rejected: { icon: "minus", toneClass: "text-muted-foreground" },
+  outcome_unknown: { icon: "alert-triangle", toneClass: "text-warning-foreground" },
+  interrupted: { icon: "alert-circle", toneClass: "text-warning-foreground" },
 };
 
-/**
- * Two-line honest receipt (receipts-approval-live.md §1.2, C-2 TwoLineReceipt).
- * Permanently separates committed truth (Row 1) from remaining/rejected/unknown/interrupted
- * truth (Row 2), and enforces an aria-disabled replay lock whenever replayForbidden === true.
- */
 export function HonestReceipt({
   ref,
   receiptKind,
@@ -85,39 +72,53 @@ export function HonestReceipt({
       data-honest-receipt=""
       data-receipt-kind={receiptKind}
       data-replay-forbidden={replayForbidden ? "true" : "false"}
-      className={cx(styles.receipt, className)}
+      className={cn(
+        "overflow-hidden rounded-2xl border border-border bg-card text-card-foreground shadow-xs/5",
+        className,
+      )}
       {...rest}
     >
-      {/* Row 1: Committed truth (physically separate) */}
-      <div data-receipt-row="committed" className={styles.receiptLine}>
-        <span className={cx(styles.recIcon, styles.toneSuccess)} aria-hidden="true">
+      {/* Row 1: Committed truth */}
+      <div data-receipt-row="committed" className="flex items-start gap-2.5 px-4 py-3 text-sm leading-snug">
+        <span className="mt-0.5 inline-flex shrink-0 text-success-foreground" aria-hidden="true">
           <Icon name="check" size="xs" />
         </span>
-        <div className={styles.recBody}>
-          <AiSourceIcon spec={committedSourceIcon} size={16} className={styles.recInlineSrc} />
+        <div className="flex min-w-0 flex-1 flex-wrap items-center gap-1.5 text-foreground">
+          <AiSourceIcon spec={committedSourceIcon} size={16} className="shrink-0" />
           <span>{committedLine}</span>
           {artifactAction ? (
-            <button type="button" className={styles.recLink} onClick={artifactAction.onOpen}>
+            <button
+              type="button"
+              className="cursor-pointer text-xs font-medium text-brand-text underline-offset-4 hover:underline"
+              onClick={artifactAction.onOpen}
+            >
               {artifactAction.label}
             </button>
           ) : null}
         </div>
-        {statusTag ? <span className={styles.recTag}>{statusTag}</span> : null}
+        {statusTag ? (
+          <span className="shrink-0 rounded-full bg-muted px-2 py-0.5 text-[11px] font-medium text-muted-foreground">
+            {statusTag}
+          </span>
+        ) : null}
       </div>
 
-      {/* Row 2: Remaining / rejected / unknown / interrupted truth (physically separate hairline row) */}
-      <div data-receipt-row="remaining" className={cx(styles.receiptLine, styles.receiptSecond)}>
-        <span className={cx(styles.recIcon, secondMeta.toneClass)} aria-hidden="true">
+      {/* Row 2: Remaining / rejected / unknown / interrupted truth */}
+      <div
+        data-receipt-row="remaining"
+        className="flex items-start gap-2.5 border-t border-border bg-muted/35 px-4 py-3 text-sm leading-snug"
+      >
+        <span className={cn("mt-0.5 inline-flex shrink-0", secondMeta.toneClass)} aria-hidden="true">
           <Icon name={secondMeta.icon} size="xs" />
         </span>
-        <div className={styles.recBody}>
-          <AiSourceIcon spec={remainingSourceIcon} size={16} className={styles.recInlineSrc} />
+        <div className="flex min-w-0 flex-1 flex-wrap items-center gap-1.5 text-muted-foreground">
+          <AiSourceIcon spec={remainingSourceIcon} size={16} className="shrink-0" />
           <span>{remainingLine}</span>
         </div>
       </div>
 
       {showActionRow ? (
-        <div className={styles.recActions}>
+        <div className="flex flex-wrap items-center gap-2 border-t border-border px-4 py-2.5">
           {showDefaultReplayLock ? (
             <Button
               size="sm"
@@ -126,7 +127,7 @@ export function HonestReceipt({
               data-replay-lock="true"
               title={replayForbiddenReason ?? "结果尚未确认，禁止盲目重放"}
               leading={<Icon name="lock" size="xs" />}
-              className={styles.recLockedBtn}
+              className="opacity-60"
             >
               {replayForbiddenLabel}
             </Button>
@@ -144,7 +145,7 @@ export function HonestReceipt({
                 data-replay-lock={lockedByReplay ? "true" : undefined}
                 title={lockedByReplay ? (act.disabledReason ?? replayForbiddenReason ?? "禁止盲目重放") : act.disabledReason}
                 leading={lockedByReplay ? <Icon name="lock" size="xs" /> : undefined}
-                className={lockedByReplay ? styles.recLockedBtn : undefined}
+                className={lockedByReplay ? "opacity-60" : undefined}
                 onClick={isLocked ? undefined : act.onSelect}
               >
                 {lockedByReplay ? replayForbiddenLabel : act.label}
@@ -155,10 +156,12 @@ export function HonestReceipt({
       ) : null}
 
       {replayForbidden && replayForbiddenReason ? (
-        <div className={styles.recHint}>{replayForbiddenReason}</div>
+        <div className="border-t border-border bg-muted/25 px-4 py-2 text-xs text-muted-foreground">
+          {replayForbiddenReason}
+        </div>
       ) : null}
 
-      {pendingSuspensionSlot ? <div className={styles.pendingSlot}>{pendingSuspensionSlot}</div> : null}
+      {pendingSuspensionSlot ? <div className="border-t border-border p-3.5">{pendingSuspensionSlot}</div> : null}
     </section>
   );
 }

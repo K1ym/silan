@@ -1,8 +1,7 @@
 import type { HTMLAttributes, ReactNode, Ref } from "react";
-import { cx } from "../../foundation/index.ts";
+import { cn } from "../../lib/utils.ts";
 import { ContextMenuPrimitive } from "../../primitives/index.ts";
 import { Icon } from "../Icon/Icon.tsx";
-import styles from "./Menu.module.css";
 
 export interface ContextMenuProps {
   open?: boolean;
@@ -29,6 +28,12 @@ export interface ContextMenuItemProps extends Omit<HTMLAttributes<HTMLElement>, 
   onSelect?: () => void;
   children: ReactNode;
 }
+
+const POPUP_CLS =
+  "relative min-w-44 rounded-xl border bg-popover not-dark:bg-clip-padding p-1 text-popover-foreground shadow-lg/5 outline-none before:pointer-events-none before:absolute before:inset-0 before:rounded-[calc(var(--radius-lg)-1px)] before:shadow-[0_1px_--theme(--color-black/4%)] dark:before:shadow-[0_-1px_--theme(--color-white/6%)]";
+
+const ITEM_CLS =
+  "flex cursor-default select-none items-center justify-between gap-2 rounded-md px-2.5 py-1.5 text-sm text-foreground outline-none data-highlighted:bg-accent data-highlighted:text-accent-foreground data-disabled:pointer-events-none data-disabled:opacity-50";
 
 function ContextMenuRoot({ open, defaultOpen, onOpenChange, children }: ContextMenuProps) {
   return (
@@ -57,9 +62,9 @@ function ContextMenuPortal({ children }: { children: ReactNode }) {
 function ContextMenuContent({ ref, className, children, ...rest }: ContextMenuContentProps) {
   return (
     <>
-      <ContextMenuPrimitive.Backdrop className={styles.backdrop} />
-      <ContextMenuPrimitive.Positioner collisionPadding={12} className={styles.positioner}>
-        <ContextMenuPrimitive.Popup ref={ref} className={cx(styles.popup, className)} {...rest}>
+      <ContextMenuPrimitive.Backdrop className="fixed inset-0 z-40" />
+      <ContextMenuPrimitive.Positioner collisionPadding={12} className="z-50">
+        <ContextMenuPrimitive.Popup ref={ref} className={cn(POPUP_CLS, className)} {...rest}>
           {children}
         </ContextMenuPrimitive.Popup>
       </ContextMenuPrimitive.Positioner>
@@ -89,11 +94,15 @@ function ContextMenuItem({
         }
       }}
       data-tone={tone}
-      className={cx(styles.item, tone === "danger" && styles.danger, className)}
+      className={cn(
+        ITEM_CLS,
+        tone === "danger" && "text-destructive-foreground data-highlighted:bg-destructive/10 data-highlighted:text-destructive-foreground",
+        className,
+      )}
       {...rest}
     >
-      <span className={styles.itemLeft}>
-        {leading ? <span className={styles.leadingSlot}>{leading}</span> : null}
+      <span className="inline-flex items-center gap-2">
+        {leading ? <span className="inline-flex shrink-0 opacity-80">{leading}</span> : null}
         <span>{children}</span>
       </span>
     </ContextMenuPrimitive.Item>
@@ -101,7 +110,7 @@ function ContextMenuItem({
 }
 
 function ContextMenuSeparator({ ref, className, ...rest }: HTMLAttributes<HTMLDivElement> & { ref?: Ref<HTMLDivElement> }) {
-  return <ContextMenuPrimitive.Separator ref={ref} className={cx(styles.separator, className)} {...rest} />;
+  return <ContextMenuPrimitive.Separator ref={ref} className={cn("my-1 h-px bg-border", className)} {...rest} />;
 }
 
 function ContextMenuSub({ children }: { children: ReactNode }) {
@@ -122,12 +131,12 @@ function ContextMenuSubTrigger({
   children: ReactNode;
 }) {
   return (
-    <ContextMenuPrimitive.SubmenuTrigger ref={ref} disabled={disabled} className={cx(styles.item, className)} {...rest}>
-      <span className={styles.itemLeft}>
-        {leading ? <span className={styles.leadingSlot}>{leading}</span> : null}
+    <ContextMenuPrimitive.SubmenuTrigger ref={ref} disabled={disabled} className={cn(ITEM_CLS, className)} {...rest}>
+      <span className="inline-flex items-center gap-2">
+        {leading ? <span className="inline-flex shrink-0 opacity-80">{leading}</span> : null}
         <span>{children}</span>
       </span>
-      <span className={styles.subArrow}>
+      <span className="opacity-65">
         <Icon name="chevron-right" size="xs" />
       </span>
     </ContextMenuPrimitive.SubmenuTrigger>
@@ -137,8 +146,8 @@ function ContextMenuSubTrigger({
 function ContextMenuSubContent({ ref, className, children, ...rest }: HTMLAttributes<HTMLDivElement> & { ref?: Ref<HTMLDivElement>; children: ReactNode }) {
   return (
     <ContextMenuPrimitive.Portal>
-      <ContextMenuPrimitive.Positioner side="right" align="start" sideOffset={4} collisionPadding={12} className={styles.positioner}>
-        <ContextMenuPrimitive.Popup ref={ref} className={cx(styles.popup, className)} {...rest}>
+      <ContextMenuPrimitive.Positioner side="right" align="start" sideOffset={4} collisionPadding={12} className="z-50">
+        <ContextMenuPrimitive.Popup ref={ref} className={cn(POPUP_CLS, className)} {...rest}>
           {children}
         </ContextMenuPrimitive.Popup>
       </ContextMenuPrimitive.Positioner>

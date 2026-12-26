@@ -691,6 +691,621 @@
       ]
     },
     {
+      "id": "ai/ChainOfThought",
+      "name": "ChainOfThought",
+      "layer": "ai",
+      "entry": "packages/ui/src/ai/prompt-kit/chain-of-thought.tsx",
+      "barrel": "packages/ui/src/ai/index.ts",
+      "exportName": "ChainOfThought",
+      "props": [
+        {
+          "name": "children",
+          "type": "React.ReactNode",
+          "required": true
+        },
+        {
+          "name": "className",
+          "type": "string",
+          "required": false
+        }
+      ],
+      "slots": [
+        "children"
+      ],
+      "examples": [
+        {
+          "name": "DefaultChainOfThought",
+          "file": "packages/ui/src/ai/prompt-kit/chain-of-thought.examples.tsx",
+          "exportName": "DefaultChainOfThought"
+        }
+      ]
+    },
+    {
+      "id": "ai/ChainOfThoughtContent",
+      "name": "ChainOfThoughtContent",
+      "layer": "ai",
+      "entry": "packages/ui/src/ai/prompt-kit/chain-of-thought.tsx",
+      "barrel": "packages/ui/src/ai/index.ts",
+      "exportName": "ChainOfThoughtContent",
+      "props": [],
+      "slots": [],
+      "examples": [
+        {
+          "name": "DefaultChainOfThought",
+          "file": "packages/ui/src/ai/prompt-kit/chain-of-thought.examples.tsx",
+          "exportName": "DefaultChainOfThought"
+        }
+      ]
+    },
+    {
+      "id": "ai/ChainOfThoughtItem",
+      "name": "ChainOfThoughtItem",
+      "layer": "ai",
+      "entry": "packages/ui/src/ai/prompt-kit/chain-of-thought.tsx",
+      "barrel": "packages/ui/src/ai/index.ts",
+      "exportName": "ChainOfThoughtItem",
+      "props": [],
+      "slots": [],
+      "examples": [
+        {
+          "name": "DefaultChainOfThought",
+          "file": "packages/ui/src/ai/prompt-kit/chain-of-thought.examples.tsx",
+          "exportName": "DefaultChainOfThought"
+        }
+      ]
+    },
+    {
+      "id": "ai/ChainOfThoughtStep",
+      "name": "ChainOfThoughtStep",
+      "layer": "ai",
+      "entry": "packages/ui/src/ai/prompt-kit/chain-of-thought.tsx",
+      "barrel": "packages/ui/src/ai/index.ts",
+      "exportName": "ChainOfThoughtStep",
+      "props": [
+        {
+          "name": "children",
+          "type": "React.ReactNode",
+          "required": true
+        },
+        {
+          "name": "className",
+          "type": "string",
+          "required": false
+        },
+        {
+          "name": "isLast",
+          "type": "boolean",
+          "required": false
+        }
+      ],
+      "slots": [
+        "children"
+      ],
+      "examples": [
+        {
+          "name": "DefaultChainOfThought",
+          "file": "packages/ui/src/ai/prompt-kit/chain-of-thought.examples.tsx",
+          "exportName": "DefaultChainOfThought"
+        }
+      ]
+    },
+    {
+      "id": "ai/ChainOfThoughtTrigger",
+      "name": "ChainOfThoughtTrigger",
+      "layer": "ai",
+      "entry": "packages/ui/src/ai/prompt-kit/chain-of-thought.tsx",
+      "barrel": "packages/ui/src/ai/index.ts",
+      "exportName": "ChainOfThoughtTrigger",
+      "props": [
+        {
+          "name": "leftIcon",
+          "type": "React.ReactNode",
+          "required": false
+        },
+        {
+          "name": "swapIconOnHover",
+          "type": "boolean",
+          "required": false
+        }
+      ],
+      "slots": [
+        "leftIcon"
+      ],
+      "examples": [
+        {
+          "name": "DefaultChainOfThought",
+          "file": "packages/ui/src/ai/prompt-kit/chain-of-thought.examples.tsx",
+          "exportName": "DefaultChainOfThought"
+        }
+      ]
+    },
+    {
+      "id": "ai/ChatContainerContent",
+      "name": "ChatContainerContent",
+      "layer": "ai",
+      "entry": "packages/ui/src/ai/prompt-kit/chat-container.tsx",
+      "barrel": "packages/ui/src/ai/index.ts",
+      "exportName": "ChatContainerContent",
+      "props": [
+        {
+          "name": "children",
+          "type": "React.ReactNode",
+          "required": true
+        },
+        {
+          "name": "className",
+          "type": "string",
+          "required": false
+        }
+      ],
+      "slots": [
+        "children"
+      ],
+      "examples": [
+        {
+          "name": "DefaultChatContainer",
+          "file": "packages/ui/src/ai/prompt-kit/chat-container.examples.tsx",
+          "exportName": "DefaultChatContainer"
+        }
+      ]
+    },
+    {
+      "id": "ai/ChatContainerRoot",
+      "name": "ChatContainerRoot",
+      "layer": "ai",
+      "entry": "packages/ui/src/ai/prompt-kit/chat-container.tsx",
+      "barrel": "packages/ui/src/ai/index.ts",
+      "exportName": "ChatContainerRoot",
+      "props": [
+        {
+          "name": "children",
+          "type": "React.ReactNode",
+          "required": true
+        },
+        {
+          "name": "className",
+          "type": "string",
+          "required": false
+        }
+      ],
+      "slots": [
+        "children"
+      ],
+      "examples": [
+        {
+          "name": "DefaultChatContainer",
+          "file": "packages/ui/src/ai/prompt-kit/chat-container.examples.tsx",
+          "exportName": "DefaultChatContainer"
+        }
+      ]
+    },
+    {
+      "id": "ai/ChatContainerScrollAnchor",
+      "name": "ChatContainerScrollAnchor",
+      "layer": "ai",
+      "entry": "packages/ui/src/ai/prompt-kit/chat-container.tsx",
+      "barrel": "packages/ui/src/ai/index.ts",
+      "exportName": "ChatContainerScrollAnchor",
+      "props": [
+        {
+          "name": "className",
+          "type": "string",
+          "required": false
+        },
+        {
+          "name": "ref",
+          "type": "React.RefObject<HTMLDivElement>",
+          "required": false
+        }
+      ],
+      "slots": [],
+      "examples": [
+        {
+          "name": "DefaultChatContainer",
+          "file": "packages/ui/src/ai/prompt-kit/chat-container.examples.tsx",
+          "exportName": "DefaultChatContainer"
+        }
+      ]
+    },
+    {
+      "id": "ai/CodeBlock",
+      "name": "CodeBlock",
+      "layer": "ai",
+      "entry": "packages/ui/src/ai/prompt-kit/code-block.tsx",
+      "barrel": "packages/ui/src/ai/index.ts",
+      "exportName": "CodeBlock",
+      "props": [
+        {
+          "name": "children",
+          "type": "React.ReactNode",
+          "required": false
+        },
+        {
+          "name": "className",
+          "type": "string",
+          "required": false
+        }
+      ],
+      "slots": [
+        "children"
+      ],
+      "examples": [
+        {
+          "name": "DefaultCodeBlock",
+          "file": "packages/ui/src/ai/prompt-kit/code-block.examples.tsx",
+          "exportName": "DefaultCodeBlock"
+        }
+      ]
+    },
+    {
+      "id": "ai/CodeBlockCode",
+      "name": "CodeBlockCode",
+      "layer": "ai",
+      "entry": "packages/ui/src/ai/prompt-kit/code-block.tsx",
+      "barrel": "packages/ui/src/ai/index.ts",
+      "exportName": "CodeBlockCode",
+      "props": [
+        {
+          "name": "className",
+          "type": "string",
+          "required": false
+        },
+        {
+          "name": "code",
+          "type": "string",
+          "required": true
+        },
+        {
+          "name": "language",
+          "type": "string",
+          "required": false
+        },
+        {
+          "name": "theme",
+          "type": "string",
+          "required": false
+        }
+      ],
+      "slots": [],
+      "examples": [
+        {
+          "name": "DefaultCodeBlock",
+          "file": "packages/ui/src/ai/prompt-kit/code-block.examples.tsx",
+          "exportName": "DefaultCodeBlock"
+        }
+      ]
+    },
+    {
+      "id": "ai/CodeBlockGroup",
+      "name": "CodeBlockGroup",
+      "layer": "ai",
+      "entry": "packages/ui/src/ai/prompt-kit/code-block.tsx",
+      "barrel": "packages/ui/src/ai/index.ts",
+      "exportName": "CodeBlockGroup",
+      "props": [],
+      "slots": [],
+      "examples": [
+        {
+          "name": "DefaultCodeBlock",
+          "file": "packages/ui/src/ai/prompt-kit/code-block.examples.tsx",
+          "exportName": "DefaultCodeBlock"
+        }
+      ]
+    },
+    {
+      "id": "ai/Composer",
+      "name": "Composer",
+      "layer": "ai",
+      "entry": "packages/ui/src/ai/Composer/Composer.tsx",
+      "barrel": "packages/ui/src/ai/index.ts",
+      "exportName": "Composer",
+      "props": [
+        {
+          "name": "layout",
+          "type": "ComposerLayout",
+          "required": false
+        }
+      ],
+      "slots": [],
+      "examples": [
+        {
+          "name": "DefaultComposer",
+          "file": "packages/ui/src/ai/Composer/Composer.examples.tsx",
+          "exportName": "DefaultComposer"
+        }
+      ]
+    },
+    {
+      "id": "ai/ComposerActionGroup",
+      "name": "ComposerActionGroup",
+      "layer": "ai",
+      "entry": "packages/ui/src/ai/Composer/Composer.tsx",
+      "barrel": "packages/ui/src/ai/index.ts",
+      "exportName": "ComposerActionGroup",
+      "props": [
+        {
+          "name": "align",
+          "type": "\"start\" | \"end\"",
+          "required": false
+        }
+      ],
+      "slots": [],
+      "examples": [
+        {
+          "name": "DefaultComposer",
+          "file": "packages/ui/src/ai/Composer/Composer.examples.tsx",
+          "exportName": "DefaultComposer"
+        }
+      ]
+    },
+    {
+      "id": "ai/ComposerActions",
+      "name": "ComposerActions",
+      "layer": "ai",
+      "entry": "packages/ui/src/ai/Composer/Composer.tsx",
+      "barrel": "packages/ui/src/ai/index.ts",
+      "exportName": "ComposerActions",
+      "props": [],
+      "slots": [],
+      "examples": [
+        {
+          "name": "DefaultComposer",
+          "file": "packages/ui/src/ai/Composer/Composer.examples.tsx",
+          "exportName": "DefaultComposer"
+        }
+      ]
+    },
+    {
+      "id": "ai/ComposerInput",
+      "name": "ComposerInput",
+      "layer": "ai",
+      "entry": "packages/ui/src/ai/Composer/Composer.tsx",
+      "barrel": "packages/ui/src/ai/index.ts",
+      "exportName": "ComposerInput",
+      "props": [
+        {
+          "name": "placeholder",
+          "type": "string",
+          "required": false
+        },
+        {
+          "name": "renderToken",
+          "type": "(token: ComposerTokenPart) => ReactNode",
+          "required": false
+        }
+      ],
+      "slots": [
+        "renderToken"
+      ],
+      "examples": [
+        {
+          "name": "DefaultComposer",
+          "file": "packages/ui/src/ai/Composer/Composer.examples.tsx",
+          "exportName": "DefaultComposer"
+        }
+      ]
+    },
+    {
+      "id": "ai/ComposerItem",
+      "name": "ComposerItem",
+      "layer": "ai",
+      "entry": "packages/ui/src/ai/Composer/Composer.tsx",
+      "barrel": "packages/ui/src/ai/index.ts",
+      "exportName": "ComposerItem",
+      "props": [
+        {
+          "name": "value",
+          "type": "ComposerItemValue",
+          "required": false
+        }
+      ],
+      "slots": [],
+      "examples": [
+        {
+          "name": "DefaultComposer",
+          "file": "packages/ui/src/ai/Composer/Composer.examples.tsx",
+          "exportName": "DefaultComposer"
+        }
+      ]
+    },
+    {
+      "id": "ai/ComposerList",
+      "name": "ComposerList",
+      "layer": "ai",
+      "entry": "packages/ui/src/ai/Composer/Composer.tsx",
+      "barrel": "packages/ui/src/ai/index.ts",
+      "exportName": "ComposerList",
+      "props": [
+        {
+          "name": "children",
+          "type": "| ReactNode | ((item: ComposerItemValue, index: number) => ReactNode)",
+          "required": false
+        }
+      ],
+      "slots": [
+        "children"
+      ],
+      "examples": [
+        {
+          "name": "DefaultComposer",
+          "file": "packages/ui/src/ai/Composer/Composer.examples.tsx",
+          "exportName": "DefaultComposer"
+        }
+      ]
+    },
+    {
+      "id": "ai/ComposerPopup",
+      "name": "ComposerPopup",
+      "layer": "ai",
+      "entry": "packages/ui/src/ai/Composer/Composer.tsx",
+      "barrel": "packages/ui/src/ai/index.ts",
+      "exportName": "ComposerPopup",
+      "props": [
+        {
+          "name": "align",
+          "type": "ComponentProps<typeof PopoverPrimitive.Positioner>[\"align\"]",
+          "required": false
+        },
+        {
+          "name": "alignOffset",
+          "type": "ComponentProps< typeof PopoverPrimitive.Positioner >[\"alignOffset\"]",
+          "required": false
+        },
+        {
+          "name": "anchor",
+          "type": "ComponentProps<typeof PopoverPrimitive.Positioner>[\"anchor\"]",
+          "required": false
+        },
+        {
+          "name": "portalProps",
+          "type": "ComponentProps<typeof PopoverPrimitive.Portal>",
+          "required": false
+        },
+        {
+          "name": "positionerClassName",
+          "type": "string",
+          "required": false
+        },
+        {
+          "name": "side",
+          "type": "ComponentProps<typeof PopoverPrimitive.Positioner>[\"side\"]",
+          "required": false
+        },
+        {
+          "name": "sideOffset",
+          "type": "ComponentProps<typeof PopoverPrimitive.Positioner>[\"sideOffset\"]",
+          "required": false
+        }
+      ],
+      "slots": [],
+      "examples": [
+        {
+          "name": "DefaultComposer",
+          "file": "packages/ui/src/ai/Composer/Composer.examples.tsx",
+          "exportName": "DefaultComposer"
+        }
+      ]
+    },
+    {
+      "id": "ai/ComposerStatus",
+      "name": "ComposerStatus",
+      "layer": "ai",
+      "entry": "packages/ui/src/ai/Composer/Composer.tsx",
+      "barrel": "packages/ui/src/ai/index.ts",
+      "exportName": "ComposerStatus",
+      "props": [],
+      "slots": [],
+      "examples": [
+        {
+          "name": "DefaultComposer",
+          "file": "packages/ui/src/ai/Composer/Composer.examples.tsx",
+          "exportName": "DefaultComposer"
+        }
+      ]
+    },
+    {
+      "id": "ai/ComposerSubmit",
+      "name": "ComposerSubmit",
+      "layer": "ai",
+      "entry": "packages/ui/src/ai/Composer/Composer.tsx",
+      "barrel": "packages/ui/src/ai/index.ts",
+      "exportName": "ComposerSubmit",
+      "props": [],
+      "slots": [],
+      "examples": [
+        {
+          "name": "DefaultComposer",
+          "file": "packages/ui/src/ai/Composer/Composer.examples.tsx",
+          "exportName": "DefaultComposer"
+        }
+      ]
+    },
+    {
+      "id": "ai/ComposerToken",
+      "name": "ComposerToken",
+      "layer": "ai",
+      "entry": "packages/ui/src/ai/Composer/Composer.tsx",
+      "barrel": "packages/ui/src/ai/index.ts",
+      "exportName": "ComposerToken",
+      "props": [
+        {
+          "name": "icon",
+          "type": "ReactNode",
+          "required": false
+        },
+        {
+          "name": "token",
+          "type": "ComposerTokenPart",
+          "required": true
+        },
+        {
+          "name": "variant",
+          "type": "ComposerTokenVariant",
+          "required": false
+        }
+      ],
+      "slots": [
+        "icon"
+      ],
+      "examples": [
+        {
+          "name": "DefaultComposer",
+          "file": "packages/ui/src/ai/Composer/Composer.examples.tsx",
+          "exportName": "DefaultComposer"
+        }
+      ]
+    },
+    {
+      "id": "ai/FeedbackBar",
+      "name": "FeedbackBar",
+      "layer": "ai",
+      "entry": "packages/ui/src/ai/prompt-kit/feedback-bar.tsx",
+      "barrel": "packages/ui/src/ai/index.ts",
+      "exportName": "FeedbackBar",
+      "props": [
+        {
+          "name": "className",
+          "type": "string",
+          "required": false
+        },
+        {
+          "name": "icon",
+          "type": "React.ReactNode",
+          "required": false
+        },
+        {
+          "name": "onClose",
+          "type": "() => void",
+          "required": false
+        },
+        {
+          "name": "onHelpful",
+          "type": "() => void",
+          "required": false
+        },
+        {
+          "name": "onNotHelpful",
+          "type": "() => void",
+          "required": false
+        },
+        {
+          "name": "title",
+          "type": "string",
+          "required": false
+        }
+      ],
+      "slots": [
+        "icon"
+      ],
+      "examples": [
+        {
+          "name": "DefaultFeedbackBar",
+          "file": "packages/ui/src/ai/prompt-kit/feedback-bar.examples.tsx",
+          "exportName": "DefaultFeedbackBar"
+        }
+      ]
+    },
+    {
       "id": "ai/HonestReceipt",
       "name": "HonestReceipt",
       "layer": "ai",
@@ -882,6 +1497,268 @@
       ]
     },
     {
+      "id": "ai/Loader",
+      "name": "Loader",
+      "layer": "ai",
+      "entry": "packages/ui/src/ai/prompt-kit/loader.tsx",
+      "barrel": "packages/ui/src/ai/index.ts",
+      "exportName": "Loader",
+      "props": [
+        {
+          "name": "className",
+          "type": "string",
+          "required": false
+        },
+        {
+          "name": "size",
+          "type": "\"sm\" | \"md\" | \"lg\"",
+          "required": false
+        },
+        {
+          "name": "text",
+          "type": "string",
+          "required": false
+        },
+        {
+          "name": "variant",
+          "type": "| \"circular\" | \"classic\" | \"pulse\" | \"pulse-dot\" | \"dots\" | \"typing\" | \"wave\" | \"bars\" | \"terminal\" | \"text-blink\" | \"text-shimmer\" | \"loading-dots\"",
+          "required": false
+        }
+      ],
+      "slots": [],
+      "examples": [
+        {
+          "name": "DefaultLoader",
+          "file": "packages/ui/src/ai/prompt-kit/loader.examples.tsx",
+          "exportName": "DefaultLoader"
+        }
+      ]
+    },
+    {
+      "id": "ai/Markdown",
+      "name": "Markdown",
+      "layer": "ai",
+      "entry": "packages/ui/src/ai/prompt-kit/markdown.tsx",
+      "barrel": "packages/ui/src/ai/index.ts",
+      "exportName": "Markdown",
+      "props": [
+        {
+          "name": "children",
+          "type": "string",
+          "required": true
+        },
+        {
+          "name": "className",
+          "type": "string",
+          "required": false
+        },
+        {
+          "name": "controls",
+          "type": "StreamdownProps[\"controls\"]",
+          "required": false
+        },
+        {
+          "name": "id",
+          "type": "string",
+          "required": false
+        },
+        {
+          "name": "isAnimating",
+          "type": "boolean",
+          "required": false
+        }
+      ],
+      "slots": [
+        "children"
+      ],
+      "examples": [
+        {
+          "name": "DefaultMarkdown",
+          "file": "packages/ui/src/ai/prompt-kit/markdown.examples.tsx",
+          "exportName": "DefaultMarkdown"
+        }
+      ]
+    },
+    {
+      "id": "ai/Message",
+      "name": "Message",
+      "layer": "ai",
+      "entry": "packages/ui/src/ai/prompt-kit/message.tsx",
+      "barrel": "packages/ui/src/ai/index.ts",
+      "exportName": "Message",
+      "props": [
+        {
+          "name": "children",
+          "type": "React.ReactNode",
+          "required": true
+        },
+        {
+          "name": "className",
+          "type": "string",
+          "required": false
+        }
+      ],
+      "slots": [
+        "children"
+      ],
+      "examples": [
+        {
+          "name": "DefaultMessage",
+          "file": "packages/ui/src/ai/prompt-kit/message.examples.tsx",
+          "exportName": "DefaultMessage"
+        }
+      ]
+    },
+    {
+      "id": "ai/MessageAction",
+      "name": "MessageAction",
+      "layer": "ai",
+      "entry": "packages/ui/src/ai/prompt-kit/message.tsx",
+      "barrel": "packages/ui/src/ai/index.ts",
+      "exportName": "MessageAction",
+      "props": [
+        {
+          "name": "children",
+          "type": "React.ReactNode",
+          "required": true
+        },
+        {
+          "name": "className",
+          "type": "string",
+          "required": false
+        },
+        {
+          "name": "side",
+          "type": "\"top\" | \"bottom\" | \"left\" | \"right\"",
+          "required": false
+        },
+        {
+          "name": "tooltip",
+          "type": "React.ReactNode",
+          "required": true
+        }
+      ],
+      "slots": [
+        "children",
+        "tooltip"
+      ],
+      "examples": [
+        {
+          "name": "DefaultMessage",
+          "file": "packages/ui/src/ai/prompt-kit/message.examples.tsx",
+          "exportName": "DefaultMessage"
+        }
+      ]
+    },
+    {
+      "id": "ai/MessageActions",
+      "name": "MessageActions",
+      "layer": "ai",
+      "entry": "packages/ui/src/ai/prompt-kit/message.tsx",
+      "barrel": "packages/ui/src/ai/index.ts",
+      "exportName": "MessageActions",
+      "props": [
+        {
+          "name": "children",
+          "type": "React.ReactNode",
+          "required": true
+        },
+        {
+          "name": "className",
+          "type": "string",
+          "required": false
+        }
+      ],
+      "slots": [
+        "children"
+      ],
+      "examples": [
+        {
+          "name": "DefaultMessage",
+          "file": "packages/ui/src/ai/prompt-kit/message.examples.tsx",
+          "exportName": "DefaultMessage"
+        }
+      ]
+    },
+    {
+      "id": "ai/MessageAvatar",
+      "name": "MessageAvatar",
+      "layer": "ai",
+      "entry": "packages/ui/src/ai/prompt-kit/message.tsx",
+      "barrel": "packages/ui/src/ai/index.ts",
+      "exportName": "MessageAvatar",
+      "props": [
+        {
+          "name": "alt",
+          "type": "string",
+          "required": true
+        },
+        {
+          "name": "className",
+          "type": "string",
+          "required": false
+        },
+        {
+          "name": "delayMs",
+          "type": "number",
+          "required": false
+        },
+        {
+          "name": "fallback",
+          "type": "string",
+          "required": false
+        },
+        {
+          "name": "src",
+          "type": "string",
+          "required": true
+        }
+      ],
+      "slots": [],
+      "examples": [
+        {
+          "name": "DefaultMessage",
+          "file": "packages/ui/src/ai/prompt-kit/message.examples.tsx",
+          "exportName": "DefaultMessage"
+        }
+      ]
+    },
+    {
+      "id": "ai/MessageContent",
+      "name": "MessageContent",
+      "layer": "ai",
+      "entry": "packages/ui/src/ai/prompt-kit/message.tsx",
+      "barrel": "packages/ui/src/ai/index.ts",
+      "exportName": "MessageContent",
+      "props": [
+        {
+          "name": "children",
+          "type": "React.ReactNode",
+          "required": true
+        },
+        {
+          "name": "className",
+          "type": "string",
+          "required": false
+        },
+        {
+          "name": "markdown",
+          "type": "boolean",
+          "required": false
+        }
+      ],
+      "slots": [
+        "children"
+      ],
+      "examples": [
+        {
+          "name": "DefaultMessage",
+          "file": "packages/ui/src/ai/prompt-kit/message.examples.tsx",
+          "exportName": "DefaultMessage"
+        }
+      ]
+    },
+    {
       "id": "ai/MessageTurn",
       "name": "MessageTurn",
       "layer": "ai",
@@ -1027,6 +1904,192 @@
       ]
     },
     {
+      "id": "ai/PromptInput",
+      "name": "PromptInput",
+      "layer": "ai",
+      "entry": "packages/ui/src/ai/prompt-kit/prompt-input.tsx",
+      "barrel": "packages/ui/src/ai/index.ts",
+      "exportName": "PromptInput",
+      "props": [
+        {
+          "name": "children",
+          "type": "React.ReactNode",
+          "required": true
+        },
+        {
+          "name": "className",
+          "type": "string",
+          "required": false
+        },
+        {
+          "name": "disabled",
+          "type": "boolean",
+          "required": false
+        },
+        {
+          "name": "isLoading",
+          "type": "boolean",
+          "required": false
+        },
+        {
+          "name": "maxHeight",
+          "type": "number | string",
+          "required": false
+        },
+        {
+          "name": "onSubmit",
+          "type": "() => void",
+          "required": false
+        },
+        {
+          "name": "onValueChange",
+          "type": "(value: string) => void",
+          "required": false
+        },
+        {
+          "name": "value",
+          "type": "string",
+          "required": false
+        }
+      ],
+      "slots": [
+        "children"
+      ],
+      "examples": [
+        {
+          "name": "DefaultPromptInput",
+          "file": "packages/ui/src/ai/prompt-kit/prompt-input.examples.tsx",
+          "exportName": "DefaultPromptInput"
+        }
+      ]
+    },
+    {
+      "id": "ai/PromptInputAction",
+      "name": "PromptInputAction",
+      "layer": "ai",
+      "entry": "packages/ui/src/ai/prompt-kit/prompt-input.tsx",
+      "barrel": "packages/ui/src/ai/index.ts",
+      "exportName": "PromptInputAction",
+      "props": [
+        {
+          "name": "children",
+          "type": "React.ReactNode",
+          "required": true
+        },
+        {
+          "name": "className",
+          "type": "string",
+          "required": false
+        },
+        {
+          "name": "side",
+          "type": "\"top\" | \"bottom\" | \"left\" | \"right\"",
+          "required": false
+        },
+        {
+          "name": "tooltip",
+          "type": "React.ReactNode",
+          "required": true
+        }
+      ],
+      "slots": [
+        "children",
+        "tooltip"
+      ],
+      "examples": [
+        {
+          "name": "DefaultPromptInput",
+          "file": "packages/ui/src/ai/prompt-kit/prompt-input.examples.tsx",
+          "exportName": "DefaultPromptInput"
+        }
+      ]
+    },
+    {
+      "id": "ai/PromptInputActions",
+      "name": "PromptInputActions",
+      "layer": "ai",
+      "entry": "packages/ui/src/ai/prompt-kit/prompt-input.tsx",
+      "barrel": "packages/ui/src/ai/index.ts",
+      "exportName": "PromptInputActions",
+      "props": [],
+      "slots": [],
+      "examples": [
+        {
+          "name": "DefaultPromptInput",
+          "file": "packages/ui/src/ai/prompt-kit/prompt-input.examples.tsx",
+          "exportName": "DefaultPromptInput"
+        }
+      ]
+    },
+    {
+      "id": "ai/PromptInputTextarea",
+      "name": "PromptInputTextarea",
+      "layer": "ai",
+      "entry": "packages/ui/src/ai/prompt-kit/prompt-input.tsx",
+      "barrel": "packages/ui/src/ai/index.ts",
+      "exportName": "PromptInputTextarea",
+      "props": [
+        {
+          "name": "disableAutosize",
+          "type": "boolean",
+          "required": false
+        }
+      ],
+      "slots": [],
+      "examples": [
+        {
+          "name": "DefaultPromptInput",
+          "file": "packages/ui/src/ai/prompt-kit/prompt-input.examples.tsx",
+          "exportName": "DefaultPromptInput"
+        }
+      ]
+    },
+    {
+      "id": "ai/PromptSuggestion",
+      "name": "PromptSuggestion",
+      "layer": "ai",
+      "entry": "packages/ui/src/ai/prompt-kit/prompt-suggestion.tsx",
+      "barrel": "packages/ui/src/ai/index.ts",
+      "exportName": "PromptSuggestion",
+      "props": [
+        {
+          "name": "children",
+          "type": "React.ReactNode",
+          "required": true
+        },
+        {
+          "name": "className",
+          "type": "string",
+          "required": false
+        },
+        {
+          "name": "highlight",
+          "type": "string",
+          "required": false
+        },
+        {
+          "name": "size",
+          "type": "VariantProps<typeof buttonVariants>[\"size\"]",
+          "required": false
+        },
+        {
+          "name": "variant",
+          "type": "VariantProps<typeof buttonVariants>[\"variant\"]",
+          "required": false
+        }
+      ],
+      "slots": [
+        "children"
+      ],
+      "examples": [
+        {
+          "name": "DefaultPromptSuggestion",
+          "file": "packages/ui/src/ai/prompt-kit/prompt-suggestion.examples.tsx",
+          "exportName": "DefaultPromptSuggestion"
+        }
+      ]
+    },
+    {
       "id": "ai/PyramidReport",
       "name": "PyramidReport",
       "layer": "ai",
@@ -1074,6 +2137,356 @@
           "name": "OffPagePyramidSummary",
           "file": "packages/ui/src/ai/HonestReceipt/PyramidReport.examples.tsx",
           "exportName": "OffPagePyramidSummary"
+        }
+      ]
+    },
+    {
+      "id": "ai/Reasoning",
+      "name": "Reasoning",
+      "layer": "ai",
+      "entry": "packages/ui/src/ai/prompt-kit/reasoning.tsx",
+      "barrel": "packages/ui/src/ai/index.ts",
+      "exportName": "Reasoning",
+      "props": [
+        {
+          "name": "children",
+          "type": "React.ReactNode",
+          "required": true
+        },
+        {
+          "name": "className",
+          "type": "string",
+          "required": false
+        },
+        {
+          "name": "isStreaming",
+          "type": "boolean",
+          "required": false
+        },
+        {
+          "name": "onOpenChange",
+          "type": "(open: boolean) => void",
+          "required": false
+        },
+        {
+          "name": "open",
+          "type": "boolean",
+          "required": false
+        }
+      ],
+      "slots": [
+        "children"
+      ],
+      "examples": [
+        {
+          "name": "DefaultReasoning",
+          "file": "packages/ui/src/ai/prompt-kit/reasoning.examples.tsx",
+          "exportName": "DefaultReasoning"
+        }
+      ]
+    },
+    {
+      "id": "ai/ReasoningContent",
+      "name": "ReasoningContent",
+      "layer": "ai",
+      "entry": "packages/ui/src/ai/prompt-kit/reasoning.tsx",
+      "barrel": "packages/ui/src/ai/index.ts",
+      "exportName": "ReasoningContent",
+      "props": [
+        {
+          "name": "children",
+          "type": "React.ReactNode",
+          "required": true
+        },
+        {
+          "name": "className",
+          "type": "string",
+          "required": false
+        },
+        {
+          "name": "contentClassName",
+          "type": "string",
+          "required": false
+        },
+        {
+          "name": "markdown",
+          "type": "boolean",
+          "required": false
+        }
+      ],
+      "slots": [
+        "children"
+      ],
+      "examples": [
+        {
+          "name": "DefaultReasoning",
+          "file": "packages/ui/src/ai/prompt-kit/reasoning.examples.tsx",
+          "exportName": "DefaultReasoning"
+        }
+      ]
+    },
+    {
+      "id": "ai/ReasoningTrigger",
+      "name": "ReasoningTrigger",
+      "layer": "ai",
+      "entry": "packages/ui/src/ai/prompt-kit/reasoning.tsx",
+      "barrel": "packages/ui/src/ai/index.ts",
+      "exportName": "ReasoningTrigger",
+      "props": [
+        {
+          "name": "children",
+          "type": "React.ReactNode",
+          "required": true
+        },
+        {
+          "name": "className",
+          "type": "string",
+          "required": false
+        }
+      ],
+      "slots": [
+        "children"
+      ],
+      "examples": [
+        {
+          "name": "DefaultReasoning",
+          "file": "packages/ui/src/ai/prompt-kit/reasoning.examples.tsx",
+          "exportName": "DefaultReasoning"
+        }
+      ]
+    },
+    {
+      "id": "ai/ScrollButton",
+      "name": "ScrollButton",
+      "layer": "ai",
+      "entry": "packages/ui/src/ai/prompt-kit/scroll-button.tsx",
+      "barrel": "packages/ui/src/ai/index.ts",
+      "exportName": "ScrollButton",
+      "props": [
+        {
+          "name": "className",
+          "type": "string",
+          "required": false
+        },
+        {
+          "name": "size",
+          "type": "VariantProps<typeof buttonVariants>[\"size\"]",
+          "required": false
+        },
+        {
+          "name": "variant",
+          "type": "VariantProps<typeof buttonVariants>[\"variant\"]",
+          "required": false
+        }
+      ],
+      "slots": [],
+      "examples": [
+        {
+          "name": "DefaultScrollButton",
+          "file": "packages/ui/src/ai/prompt-kit/scroll-button.examples.tsx",
+          "exportName": "DefaultScrollButton"
+        }
+      ]
+    },
+    {
+      "id": "ai/Source",
+      "name": "Source",
+      "layer": "ai",
+      "entry": "packages/ui/src/ai/prompt-kit/source.tsx",
+      "barrel": "packages/ui/src/ai/index.ts",
+      "exportName": "Source",
+      "props": [
+        {
+          "name": "children",
+          "type": "React.ReactNode",
+          "required": true
+        },
+        {
+          "name": "href",
+          "type": "string",
+          "required": true
+        }
+      ],
+      "slots": [
+        "children"
+      ],
+      "examples": [
+        {
+          "name": "DefaultSource",
+          "file": "packages/ui/src/ai/prompt-kit/source.examples.tsx",
+          "exportName": "DefaultSource"
+        }
+      ]
+    },
+    {
+      "id": "ai/SourceContent",
+      "name": "SourceContent",
+      "layer": "ai",
+      "entry": "packages/ui/src/ai/prompt-kit/source.tsx",
+      "barrel": "packages/ui/src/ai/index.ts",
+      "exportName": "SourceContent",
+      "props": [
+        {
+          "name": "className",
+          "type": "string",
+          "required": false
+        },
+        {
+          "name": "description",
+          "type": "string",
+          "required": true
+        },
+        {
+          "name": "title",
+          "type": "string",
+          "required": true
+        }
+      ],
+      "slots": [],
+      "examples": [
+        {
+          "name": "DefaultSource",
+          "file": "packages/ui/src/ai/prompt-kit/source.examples.tsx",
+          "exportName": "DefaultSource"
+        }
+      ]
+    },
+    {
+      "id": "ai/SourceTrigger",
+      "name": "SourceTrigger",
+      "layer": "ai",
+      "entry": "packages/ui/src/ai/prompt-kit/source.tsx",
+      "barrel": "packages/ui/src/ai/index.ts",
+      "exportName": "SourceTrigger",
+      "props": [
+        {
+          "name": "className",
+          "type": "string",
+          "required": false
+        },
+        {
+          "name": "label",
+          "type": "string | number",
+          "required": false
+        },
+        {
+          "name": "showFavicon",
+          "type": "boolean",
+          "required": false
+        }
+      ],
+      "slots": [],
+      "examples": [
+        {
+          "name": "DefaultSource",
+          "file": "packages/ui/src/ai/prompt-kit/source.examples.tsx",
+          "exportName": "DefaultSource"
+        }
+      ]
+    },
+    {
+      "id": "ai/Steps",
+      "name": "Steps",
+      "layer": "ai",
+      "entry": "packages/ui/src/ai/prompt-kit/steps.tsx",
+      "barrel": "packages/ui/src/ai/index.ts",
+      "exportName": "Steps",
+      "props": [],
+      "slots": [],
+      "examples": [
+        {
+          "name": "DefaultSteps",
+          "file": "packages/ui/src/ai/prompt-kit/steps.examples.tsx",
+          "exportName": "DefaultSteps"
+        }
+      ]
+    },
+    {
+      "id": "ai/StepsBar",
+      "name": "StepsBar",
+      "layer": "ai",
+      "entry": "packages/ui/src/ai/prompt-kit/steps.tsx",
+      "barrel": "packages/ui/src/ai/index.ts",
+      "exportName": "StepsBar",
+      "props": [],
+      "slots": [],
+      "examples": [
+        {
+          "name": "DefaultSteps",
+          "file": "packages/ui/src/ai/prompt-kit/steps.examples.tsx",
+          "exportName": "DefaultSteps"
+        }
+      ]
+    },
+    {
+      "id": "ai/StepsContent",
+      "name": "StepsContent",
+      "layer": "ai",
+      "entry": "packages/ui/src/ai/prompt-kit/steps.tsx",
+      "barrel": "packages/ui/src/ai/index.ts",
+      "exportName": "StepsContent",
+      "props": [
+        {
+          "name": "bar",
+          "type": "React.ReactNode",
+          "required": false
+        }
+      ],
+      "slots": [
+        "bar"
+      ],
+      "examples": [
+        {
+          "name": "DefaultSteps",
+          "file": "packages/ui/src/ai/prompt-kit/steps.examples.tsx",
+          "exportName": "DefaultSteps"
+        }
+      ]
+    },
+    {
+      "id": "ai/StepsItem",
+      "name": "StepsItem",
+      "layer": "ai",
+      "entry": "packages/ui/src/ai/prompt-kit/steps.tsx",
+      "barrel": "packages/ui/src/ai/index.ts",
+      "exportName": "StepsItem",
+      "props": [],
+      "slots": [],
+      "examples": [
+        {
+          "name": "DefaultSteps",
+          "file": "packages/ui/src/ai/prompt-kit/steps.examples.tsx",
+          "exportName": "DefaultSteps"
+        }
+      ]
+    },
+    {
+      "id": "ai/StepsTrigger",
+      "name": "StepsTrigger",
+      "layer": "ai",
+      "entry": "packages/ui/src/ai/prompt-kit/steps.tsx",
+      "barrel": "packages/ui/src/ai/index.ts",
+      "exportName": "StepsTrigger",
+      "props": [
+        {
+          "name": "leftIcon",
+          "type": "React.ReactNode",
+          "required": false
+        },
+        {
+          "name": "swapIconOnHover",
+          "type": "boolean",
+          "required": false
+        }
+      ],
+      "slots": [
+        "leftIcon"
+      ],
+      "examples": [
+        {
+          "name": "DefaultSteps",
+          "file": "packages/ui/src/ai/prompt-kit/steps.examples.tsx",
+          "exportName": "DefaultSteps"
         }
       ]
     },
@@ -1203,6 +2616,39 @@
       ]
     },
     {
+      "id": "ai/Tool",
+      "name": "Tool",
+      "layer": "ai",
+      "entry": "packages/ui/src/ai/prompt-kit/tool.tsx",
+      "barrel": "packages/ui/src/ai/index.ts",
+      "exportName": "Tool",
+      "props": [
+        {
+          "name": "className",
+          "type": "string",
+          "required": false
+        },
+        {
+          "name": "defaultOpen",
+          "type": "boolean",
+          "required": false
+        },
+        {
+          "name": "toolPart",
+          "type": "ToolPart",
+          "required": true
+        }
+      ],
+      "slots": [],
+      "examples": [
+        {
+          "name": "DefaultTool",
+          "file": "packages/ui/src/ai/prompt-kit/tool.examples.tsx",
+          "exportName": "DefaultTool"
+        }
+      ]
+    },
+    {
       "id": "ai/ToolProgress",
       "name": "ToolProgress",
       "layer": "ai",
@@ -1281,6 +2727,125 @@
       ]
     },
     {
+      "id": "components/Accordion",
+      "name": "Accordion",
+      "layer": "components",
+      "entry": "packages/ui/src/components/coss/accordion.tsx",
+      "barrel": "packages/ui/src/components/index.ts",
+      "exportName": "Accordion",
+      "props": [],
+      "slots": [],
+      "examples": [
+        {
+          "name": "DefaultAccordion",
+          "file": "packages/ui/src/components/coss/accordion.examples.tsx",
+          "exportName": "DefaultAccordion"
+        }
+      ]
+    },
+    {
+      "id": "components/AccordionItem",
+      "name": "AccordionItem",
+      "layer": "components",
+      "entry": "packages/ui/src/components/coss/accordion.tsx",
+      "barrel": "packages/ui/src/components/index.ts",
+      "exportName": "AccordionItem",
+      "props": [],
+      "slots": [],
+      "examples": [
+        {
+          "name": "DefaultAccordion",
+          "file": "packages/ui/src/components/coss/accordion.examples.tsx",
+          "exportName": "DefaultAccordion"
+        }
+      ]
+    },
+    {
+      "id": "components/AccordionPanel",
+      "name": "AccordionPanel",
+      "layer": "components",
+      "entry": "packages/ui/src/components/coss/accordion.tsx",
+      "barrel": "packages/ui/src/components/index.ts",
+      "exportName": "AccordionPanel",
+      "props": [],
+      "slots": [],
+      "examples": [
+        {
+          "name": "DefaultAccordion",
+          "file": "packages/ui/src/components/coss/accordion.examples.tsx",
+          "exportName": "DefaultAccordion"
+        }
+      ]
+    },
+    {
+      "id": "components/AccordionTrigger",
+      "name": "AccordionTrigger",
+      "layer": "components",
+      "entry": "packages/ui/src/components/coss/accordion.tsx",
+      "barrel": "packages/ui/src/components/index.ts",
+      "exportName": "AccordionTrigger",
+      "props": [],
+      "slots": [],
+      "examples": [
+        {
+          "name": "DefaultAccordion",
+          "file": "packages/ui/src/components/coss/accordion.examples.tsx",
+          "exportName": "DefaultAccordion"
+        }
+      ]
+    },
+    {
+      "id": "components/Alert",
+      "name": "Alert",
+      "layer": "components",
+      "entry": "packages/ui/src/components/coss/alert.tsx",
+      "barrel": "packages/ui/src/components/index.ts",
+      "exportName": "Alert",
+      "props": [],
+      "slots": [],
+      "examples": [
+        {
+          "name": "DefaultAlert",
+          "file": "packages/ui/src/components/coss/alert.examples.tsx",
+          "exportName": "DefaultAlert"
+        }
+      ]
+    },
+    {
+      "id": "components/AlertAction",
+      "name": "AlertAction",
+      "layer": "components",
+      "entry": "packages/ui/src/components/coss/alert.tsx",
+      "barrel": "packages/ui/src/components/index.ts",
+      "exportName": "AlertAction",
+      "props": [],
+      "slots": [],
+      "examples": [
+        {
+          "name": "DefaultAlert",
+          "file": "packages/ui/src/components/coss/alert.examples.tsx",
+          "exportName": "DefaultAlert"
+        }
+      ]
+    },
+    {
+      "id": "components/AlertDescription",
+      "name": "AlertDescription",
+      "layer": "components",
+      "entry": "packages/ui/src/components/coss/alert.tsx",
+      "barrel": "packages/ui/src/components/index.ts",
+      "exportName": "AlertDescription",
+      "props": [],
+      "slots": [],
+      "examples": [
+        {
+          "name": "DefaultAlert",
+          "file": "packages/ui/src/components/coss/alert.examples.tsx",
+          "exportName": "DefaultAlert"
+        }
+      ]
+    },
+    {
       "id": "components/AlertDialog",
       "name": "AlertDialog",
       "layer": "components",
@@ -1317,6 +2882,97 @@
           "name": "IrreversibleForgetConfirmation",
           "file": "packages/ui/src/components/Dialog/AlertDialog.examples.tsx",
           "exportName": "IrreversibleForgetConfirmation"
+        }
+      ]
+    },
+    {
+      "id": "components/AlertTitle",
+      "name": "AlertTitle",
+      "layer": "components",
+      "entry": "packages/ui/src/components/coss/alert.tsx",
+      "barrel": "packages/ui/src/components/index.ts",
+      "exportName": "AlertTitle",
+      "props": [],
+      "slots": [],
+      "examples": [
+        {
+          "name": "DefaultAlert",
+          "file": "packages/ui/src/components/coss/alert.examples.tsx",
+          "exportName": "DefaultAlert"
+        }
+      ]
+    },
+    {
+      "id": "components/AnchoredToastProvider",
+      "name": "AnchoredToastProvider",
+      "layer": "components",
+      "entry": "packages/ui/src/components/coss/toast.tsx",
+      "barrel": "packages/ui/src/components/index.ts",
+      "exportName": "AnchoredToastProvider",
+      "props": [
+        {
+          "name": "portalProps",
+          "type": "React.ComponentProps<typeof Toast.Portal>",
+          "required": false
+        }
+      ],
+      "slots": [],
+      "examples": [
+        {
+          "name": "DefaultToastProvider",
+          "file": "packages/ui/src/components/coss/toast.examples.tsx",
+          "exportName": "DefaultToastProvider"
+        }
+      ]
+    },
+    {
+      "id": "components/Avatar",
+      "name": "Avatar",
+      "layer": "components",
+      "entry": "packages/ui/src/components/coss/avatar.tsx",
+      "barrel": "packages/ui/src/components/index.ts",
+      "exportName": "Avatar",
+      "props": [],
+      "slots": [],
+      "examples": [
+        {
+          "name": "DefaultAvatar",
+          "file": "packages/ui/src/components/coss/avatar.examples.tsx",
+          "exportName": "DefaultAvatar"
+        }
+      ]
+    },
+    {
+      "id": "components/AvatarFallback",
+      "name": "AvatarFallback",
+      "layer": "components",
+      "entry": "packages/ui/src/components/coss/avatar.tsx",
+      "barrel": "packages/ui/src/components/index.ts",
+      "exportName": "AvatarFallback",
+      "props": [],
+      "slots": [],
+      "examples": [
+        {
+          "name": "DefaultAvatar",
+          "file": "packages/ui/src/components/coss/avatar.examples.tsx",
+          "exportName": "DefaultAvatar"
+        }
+      ]
+    },
+    {
+      "id": "components/AvatarImage",
+      "name": "AvatarImage",
+      "layer": "components",
+      "entry": "packages/ui/src/components/coss/avatar.tsx",
+      "barrel": "packages/ui/src/components/index.ts",
+      "exportName": "AvatarImage",
+      "props": [],
+      "slots": [],
+      "examples": [
+        {
+          "name": "DefaultAvatar",
+          "file": "packages/ui/src/components/coss/avatar.examples.tsx",
+          "exportName": "DefaultAvatar"
         }
       ]
     },
@@ -1471,6 +3127,227 @@
       ]
     },
     {
+      "id": "components/Calendar",
+      "name": "Calendar",
+      "layer": "components",
+      "entry": "packages/ui/src/components/coss/calendar.tsx",
+      "barrel": "packages/ui/src/components/index.ts",
+      "exportName": "Calendar",
+      "props": [],
+      "slots": [],
+      "examples": [
+        {
+          "name": "DefaultCalendar",
+          "file": "packages/ui/src/components/coss/calendar.examples.tsx",
+          "exportName": "DefaultCalendar"
+        }
+      ]
+    },
+    {
+      "id": "components/Card",
+      "name": "Card",
+      "layer": "components",
+      "entry": "packages/ui/src/components/coss/card.tsx",
+      "barrel": "packages/ui/src/components/index.ts",
+      "exportName": "Card",
+      "props": [],
+      "slots": [],
+      "examples": [
+        {
+          "name": "DefaultCard",
+          "file": "packages/ui/src/components/coss/card.examples.tsx",
+          "exportName": "DefaultCard"
+        }
+      ]
+    },
+    {
+      "id": "components/CardAction",
+      "name": "CardAction",
+      "layer": "components",
+      "entry": "packages/ui/src/components/coss/card.tsx",
+      "barrel": "packages/ui/src/components/index.ts",
+      "exportName": "CardAction",
+      "props": [],
+      "slots": [],
+      "examples": [
+        {
+          "name": "DefaultCard",
+          "file": "packages/ui/src/components/coss/card.examples.tsx",
+          "exportName": "DefaultCard"
+        }
+      ]
+    },
+    {
+      "id": "components/CardDescription",
+      "name": "CardDescription",
+      "layer": "components",
+      "entry": "packages/ui/src/components/coss/card.tsx",
+      "barrel": "packages/ui/src/components/index.ts",
+      "exportName": "CardDescription",
+      "props": [],
+      "slots": [],
+      "examples": [
+        {
+          "name": "DefaultCard",
+          "file": "packages/ui/src/components/coss/card.examples.tsx",
+          "exportName": "DefaultCard"
+        }
+      ]
+    },
+    {
+      "id": "components/CardFooter",
+      "name": "CardFooter",
+      "layer": "components",
+      "entry": "packages/ui/src/components/coss/card.tsx",
+      "barrel": "packages/ui/src/components/index.ts",
+      "exportName": "CardFooter",
+      "props": [],
+      "slots": [],
+      "examples": [
+        {
+          "name": "DefaultCard",
+          "file": "packages/ui/src/components/coss/card.examples.tsx",
+          "exportName": "DefaultCard"
+        }
+      ]
+    },
+    {
+      "id": "components/CardFrame",
+      "name": "CardFrame",
+      "layer": "components",
+      "entry": "packages/ui/src/components/coss/card.tsx",
+      "barrel": "packages/ui/src/components/index.ts",
+      "exportName": "CardFrame",
+      "props": [],
+      "slots": [],
+      "examples": [
+        {
+          "name": "DefaultCard",
+          "file": "packages/ui/src/components/coss/card.examples.tsx",
+          "exportName": "DefaultCard"
+        }
+      ]
+    },
+    {
+      "id": "components/CardFrameDescription",
+      "name": "CardFrameDescription",
+      "layer": "components",
+      "entry": "packages/ui/src/components/coss/card.tsx",
+      "barrel": "packages/ui/src/components/index.ts",
+      "exportName": "CardFrameDescription",
+      "props": [],
+      "slots": [],
+      "examples": [
+        {
+          "name": "DefaultCard",
+          "file": "packages/ui/src/components/coss/card.examples.tsx",
+          "exportName": "DefaultCard"
+        }
+      ]
+    },
+    {
+      "id": "components/CardFrameFooter",
+      "name": "CardFrameFooter",
+      "layer": "components",
+      "entry": "packages/ui/src/components/coss/card.tsx",
+      "barrel": "packages/ui/src/components/index.ts",
+      "exportName": "CardFrameFooter",
+      "props": [],
+      "slots": [],
+      "examples": [
+        {
+          "name": "DefaultCard",
+          "file": "packages/ui/src/components/coss/card.examples.tsx",
+          "exportName": "DefaultCard"
+        }
+      ]
+    },
+    {
+      "id": "components/CardFrameHeader",
+      "name": "CardFrameHeader",
+      "layer": "components",
+      "entry": "packages/ui/src/components/coss/card.tsx",
+      "barrel": "packages/ui/src/components/index.ts",
+      "exportName": "CardFrameHeader",
+      "props": [],
+      "slots": [],
+      "examples": [
+        {
+          "name": "DefaultCard",
+          "file": "packages/ui/src/components/coss/card.examples.tsx",
+          "exportName": "DefaultCard"
+        }
+      ]
+    },
+    {
+      "id": "components/CardFrameTitle",
+      "name": "CardFrameTitle",
+      "layer": "components",
+      "entry": "packages/ui/src/components/coss/card.tsx",
+      "barrel": "packages/ui/src/components/index.ts",
+      "exportName": "CardFrameTitle",
+      "props": [],
+      "slots": [],
+      "examples": [
+        {
+          "name": "DefaultCard",
+          "file": "packages/ui/src/components/coss/card.examples.tsx",
+          "exportName": "DefaultCard"
+        }
+      ]
+    },
+    {
+      "id": "components/CardHeader",
+      "name": "CardHeader",
+      "layer": "components",
+      "entry": "packages/ui/src/components/coss/card.tsx",
+      "barrel": "packages/ui/src/components/index.ts",
+      "exportName": "CardHeader",
+      "props": [],
+      "slots": [],
+      "examples": [
+        {
+          "name": "DefaultCard",
+          "file": "packages/ui/src/components/coss/card.examples.tsx",
+          "exportName": "DefaultCard"
+        }
+      ]
+    },
+    {
+      "id": "components/CardPanel",
+      "name": "CardPanel",
+      "layer": "components",
+      "entry": "packages/ui/src/components/coss/card.tsx",
+      "barrel": "packages/ui/src/components/index.ts",
+      "exportName": "CardPanel",
+      "props": [],
+      "slots": [],
+      "examples": [
+        {
+          "name": "DefaultCard",
+          "file": "packages/ui/src/components/coss/card.examples.tsx",
+          "exportName": "DefaultCard"
+        }
+      ]
+    },
+    {
+      "id": "components/CardTitle",
+      "name": "CardTitle",
+      "layer": "components",
+      "entry": "packages/ui/src/components/coss/card.tsx",
+      "barrel": "packages/ui/src/components/index.ts",
+      "exportName": "CardTitle",
+      "props": [],
+      "slots": [],
+      "examples": [
+        {
+          "name": "DefaultCard",
+          "file": "packages/ui/src/components/coss/card.examples.tsx",
+          "exportName": "DefaultCard"
+        }
+      ]
+    },
+    {
       "id": "components/Checkbox",
       "name": "Checkbox",
       "layer": "components",
@@ -1586,6 +3463,667 @@
       ]
     },
     {
+      "id": "components/Collapsible",
+      "name": "Collapsible",
+      "layer": "components",
+      "entry": "packages/ui/src/components/coss/collapsible.tsx",
+      "barrel": "packages/ui/src/components/index.ts",
+      "exportName": "Collapsible",
+      "props": [],
+      "slots": [],
+      "examples": [
+        {
+          "name": "DefaultCollapsible",
+          "file": "packages/ui/src/components/coss/collapsible.examples.tsx",
+          "exportName": "DefaultCollapsible"
+        }
+      ]
+    },
+    {
+      "id": "components/CollapsibleContent",
+      "name": "CollapsibleContent",
+      "layer": "components",
+      "entry": "packages/ui/src/components/coss/collapsible.tsx",
+      "barrel": "packages/ui/src/components/index.ts",
+      "exportName": "CollapsibleContent",
+      "props": [],
+      "slots": [],
+      "examples": [
+        {
+          "name": "DefaultCollapsible",
+          "file": "packages/ui/src/components/coss/collapsible.examples.tsx",
+          "exportName": "DefaultCollapsible"
+        }
+      ]
+    },
+    {
+      "id": "components/CollapsiblePanel",
+      "name": "CollapsiblePanel",
+      "layer": "components",
+      "entry": "packages/ui/src/components/coss/collapsible.tsx",
+      "barrel": "packages/ui/src/components/index.ts",
+      "exportName": "CollapsiblePanel",
+      "props": [],
+      "slots": [],
+      "examples": [
+        {
+          "name": "DefaultCollapsible",
+          "file": "packages/ui/src/components/coss/collapsible.examples.tsx",
+          "exportName": "DefaultCollapsible"
+        }
+      ]
+    },
+    {
+      "id": "components/CollapsibleTrigger",
+      "name": "CollapsibleTrigger",
+      "layer": "components",
+      "entry": "packages/ui/src/components/coss/collapsible.tsx",
+      "barrel": "packages/ui/src/components/index.ts",
+      "exportName": "CollapsibleTrigger",
+      "props": [],
+      "slots": [],
+      "examples": [
+        {
+          "name": "DefaultCollapsible",
+          "file": "packages/ui/src/components/coss/collapsible.examples.tsx",
+          "exportName": "DefaultCollapsible"
+        }
+      ]
+    },
+    {
+      "id": "components/Combobox",
+      "name": "Combobox",
+      "layer": "components",
+      "entry": "packages/ui/src/components/coss/combobox.tsx",
+      "barrel": "packages/ui/src/components/index.ts",
+      "exportName": "Combobox",
+      "props": [],
+      "slots": [],
+      "examples": [
+        {
+          "name": "DefaultCombobox",
+          "file": "packages/ui/src/components/coss/combobox.examples.tsx",
+          "exportName": "DefaultCombobox"
+        }
+      ]
+    },
+    {
+      "id": "components/ComboboxChip",
+      "name": "ComboboxChip",
+      "layer": "components",
+      "entry": "packages/ui/src/components/coss/combobox.tsx",
+      "barrel": "packages/ui/src/components/index.ts",
+      "exportName": "ComboboxChip",
+      "props": [
+        {
+          "name": "removeProps",
+          "type": "ComboboxPrimitive.ChipRemove.Props",
+          "required": false
+        }
+      ],
+      "slots": [],
+      "examples": [
+        {
+          "name": "DefaultCombobox",
+          "file": "packages/ui/src/components/coss/combobox.examples.tsx",
+          "exportName": "DefaultCombobox"
+        }
+      ]
+    },
+    {
+      "id": "components/ComboboxChips",
+      "name": "ComboboxChips",
+      "layer": "components",
+      "entry": "packages/ui/src/components/coss/combobox.tsx",
+      "barrel": "packages/ui/src/components/index.ts",
+      "exportName": "ComboboxChips",
+      "props": [
+        {
+          "name": "startAddon",
+          "type": "React.ReactNode",
+          "required": false
+        }
+      ],
+      "slots": [
+        "startAddon"
+      ],
+      "examples": [
+        {
+          "name": "DefaultCombobox",
+          "file": "packages/ui/src/components/coss/combobox.examples.tsx",
+          "exportName": "DefaultCombobox"
+        }
+      ]
+    },
+    {
+      "id": "components/ComboboxChipsInput",
+      "name": "ComboboxChipsInput",
+      "layer": "components",
+      "entry": "packages/ui/src/components/coss/combobox.tsx",
+      "barrel": "packages/ui/src/components/index.ts",
+      "exportName": "ComboboxChipsInput",
+      "props": [
+        {
+          "name": "ref",
+          "type": "React.Ref<HTMLInputElement>",
+          "required": false
+        },
+        {
+          "name": "size",
+          "type": "\"sm\" | \"default\" | \"lg\" | number",
+          "required": false
+        }
+      ],
+      "slots": [],
+      "examples": [
+        {
+          "name": "DefaultCombobox",
+          "file": "packages/ui/src/components/coss/combobox.examples.tsx",
+          "exportName": "DefaultCombobox"
+        }
+      ]
+    },
+    {
+      "id": "components/ComboboxClear",
+      "name": "ComboboxClear",
+      "layer": "components",
+      "entry": "packages/ui/src/components/coss/combobox.tsx",
+      "barrel": "packages/ui/src/components/index.ts",
+      "exportName": "ComboboxClear",
+      "props": [],
+      "slots": [],
+      "examples": [
+        {
+          "name": "DefaultCombobox",
+          "file": "packages/ui/src/components/coss/combobox.examples.tsx",
+          "exportName": "DefaultCombobox"
+        }
+      ]
+    },
+    {
+      "id": "components/ComboboxEmpty",
+      "name": "ComboboxEmpty",
+      "layer": "components",
+      "entry": "packages/ui/src/components/coss/combobox.tsx",
+      "barrel": "packages/ui/src/components/index.ts",
+      "exportName": "ComboboxEmpty",
+      "props": [],
+      "slots": [],
+      "examples": [
+        {
+          "name": "DefaultCombobox",
+          "file": "packages/ui/src/components/coss/combobox.examples.tsx",
+          "exportName": "DefaultCombobox"
+        }
+      ]
+    },
+    {
+      "id": "components/ComboboxGroup",
+      "name": "ComboboxGroup",
+      "layer": "components",
+      "entry": "packages/ui/src/components/coss/combobox.tsx",
+      "barrel": "packages/ui/src/components/index.ts",
+      "exportName": "ComboboxGroup",
+      "props": [],
+      "slots": [],
+      "examples": [
+        {
+          "name": "DefaultCombobox",
+          "file": "packages/ui/src/components/coss/combobox.examples.tsx",
+          "exportName": "DefaultCombobox"
+        }
+      ]
+    },
+    {
+      "id": "components/ComboboxGroupLabel",
+      "name": "ComboboxGroupLabel",
+      "layer": "components",
+      "entry": "packages/ui/src/components/coss/combobox.tsx",
+      "barrel": "packages/ui/src/components/index.ts",
+      "exportName": "ComboboxGroupLabel",
+      "props": [],
+      "slots": [],
+      "examples": [
+        {
+          "name": "DefaultCombobox",
+          "file": "packages/ui/src/components/coss/combobox.examples.tsx",
+          "exportName": "DefaultCombobox"
+        }
+      ]
+    },
+    {
+      "id": "components/ComboboxInput",
+      "name": "ComboboxInput",
+      "layer": "components",
+      "entry": "packages/ui/src/components/coss/combobox.tsx",
+      "barrel": "packages/ui/src/components/index.ts",
+      "exportName": "ComboboxInput",
+      "props": [
+        {
+          "name": "clearProps",
+          "type": "ComboboxPrimitive.Clear.Props",
+          "required": false
+        },
+        {
+          "name": "ref",
+          "type": "React.Ref<HTMLInputElement>",
+          "required": false
+        },
+        {
+          "name": "showClear",
+          "type": "boolean",
+          "required": false
+        },
+        {
+          "name": "showTrigger",
+          "type": "boolean",
+          "required": false
+        },
+        {
+          "name": "size",
+          "type": "\"sm\" | \"default\" | \"lg\" | number",
+          "required": false
+        },
+        {
+          "name": "startAddon",
+          "type": "React.ReactNode",
+          "required": false
+        },
+        {
+          "name": "triggerProps",
+          "type": "ComboboxPrimitive.Trigger.Props",
+          "required": false
+        }
+      ],
+      "slots": [
+        "startAddon"
+      ],
+      "examples": [
+        {
+          "name": "DefaultCombobox",
+          "file": "packages/ui/src/components/coss/combobox.examples.tsx",
+          "exportName": "DefaultCombobox"
+        }
+      ]
+    },
+    {
+      "id": "components/ComboboxItem",
+      "name": "ComboboxItem",
+      "layer": "components",
+      "entry": "packages/ui/src/components/coss/combobox.tsx",
+      "barrel": "packages/ui/src/components/index.ts",
+      "exportName": "ComboboxItem",
+      "props": [],
+      "slots": [],
+      "examples": [
+        {
+          "name": "DefaultCombobox",
+          "file": "packages/ui/src/components/coss/combobox.examples.tsx",
+          "exportName": "DefaultCombobox"
+        }
+      ]
+    },
+    {
+      "id": "components/ComboboxList",
+      "name": "ComboboxList",
+      "layer": "components",
+      "entry": "packages/ui/src/components/coss/combobox.tsx",
+      "barrel": "packages/ui/src/components/index.ts",
+      "exportName": "ComboboxList",
+      "props": [],
+      "slots": [],
+      "examples": [
+        {
+          "name": "DefaultCombobox",
+          "file": "packages/ui/src/components/coss/combobox.examples.tsx",
+          "exportName": "DefaultCombobox"
+        }
+      ]
+    },
+    {
+      "id": "components/ComboboxPopup",
+      "name": "ComboboxPopup",
+      "layer": "components",
+      "entry": "packages/ui/src/components/coss/combobox.tsx",
+      "barrel": "packages/ui/src/components/index.ts",
+      "exportName": "ComboboxPopup",
+      "props": [
+        {
+          "name": "align",
+          "type": "ComboboxPrimitive.Positioner.Props[\"align\"]",
+          "required": false
+        },
+        {
+          "name": "alignOffset",
+          "type": "ComboboxPrimitive.Positioner.Props[\"alignOffset\"]",
+          "required": false
+        },
+        {
+          "name": "anchor",
+          "type": "ComboboxPrimitive.Positioner.Props[\"anchor\"]",
+          "required": false
+        },
+        {
+          "name": "portalProps",
+          "type": "ComboboxPrimitive.Portal.Props",
+          "required": false
+        },
+        {
+          "name": "side",
+          "type": "ComboboxPrimitive.Positioner.Props[\"side\"]",
+          "required": false
+        },
+        {
+          "name": "sideOffset",
+          "type": "ComboboxPrimitive.Positioner.Props[\"sideOffset\"]",
+          "required": false
+        }
+      ],
+      "slots": [],
+      "examples": [
+        {
+          "name": "DefaultCombobox",
+          "file": "packages/ui/src/components/coss/combobox.examples.tsx",
+          "exportName": "DefaultCombobox"
+        }
+      ]
+    },
+    {
+      "id": "components/ComboboxTrigger",
+      "name": "ComboboxTrigger",
+      "layer": "components",
+      "entry": "packages/ui/src/components/coss/combobox.tsx",
+      "barrel": "packages/ui/src/components/index.ts",
+      "exportName": "ComboboxTrigger",
+      "props": [],
+      "slots": [],
+      "examples": [
+        {
+          "name": "DefaultCombobox",
+          "file": "packages/ui/src/components/coss/combobox.examples.tsx",
+          "exportName": "DefaultCombobox"
+        }
+      ]
+    },
+    {
+      "id": "components/ComboboxValue",
+      "name": "ComboboxValue",
+      "layer": "components",
+      "entry": "packages/ui/src/components/coss/combobox.tsx",
+      "barrel": "packages/ui/src/components/index.ts",
+      "exportName": "ComboboxValue",
+      "props": [],
+      "slots": [],
+      "examples": [
+        {
+          "name": "DefaultCombobox",
+          "file": "packages/ui/src/components/coss/combobox.examples.tsx",
+          "exportName": "DefaultCombobox"
+        }
+      ]
+    },
+    {
+      "id": "components/Command",
+      "name": "Command",
+      "layer": "components",
+      "entry": "packages/ui/src/components/coss/command.tsx",
+      "barrel": "packages/ui/src/components/index.ts",
+      "exportName": "Command",
+      "props": [],
+      "slots": [],
+      "examples": [
+        {
+          "name": "DefaultCommand",
+          "file": "packages/ui/src/components/coss/command.examples.tsx",
+          "exportName": "DefaultCommand"
+        }
+      ]
+    },
+    {
+      "id": "components/CommandCollection",
+      "name": "CommandCollection",
+      "layer": "components",
+      "entry": "packages/ui/src/components/coss/command.tsx",
+      "barrel": "packages/ui/src/components/index.ts",
+      "exportName": "CommandCollection",
+      "props": [],
+      "slots": [],
+      "examples": [
+        {
+          "name": "DefaultCommand",
+          "file": "packages/ui/src/components/coss/command.examples.tsx",
+          "exportName": "DefaultCommand"
+        }
+      ]
+    },
+    {
+      "id": "components/CommandDialog",
+      "name": "CommandDialog",
+      "layer": "components",
+      "entry": "packages/ui/src/components/coss/command.tsx",
+      "barrel": "packages/ui/src/components/index.ts",
+      "exportName": "CommandDialog",
+      "props": [],
+      "slots": [],
+      "examples": [
+        {
+          "name": "DefaultCommand",
+          "file": "packages/ui/src/components/coss/command.examples.tsx",
+          "exportName": "DefaultCommand"
+        }
+      ]
+    },
+    {
+      "id": "components/CommandDialogPopup",
+      "name": "CommandDialogPopup",
+      "layer": "components",
+      "entry": "packages/ui/src/components/coss/command.tsx",
+      "barrel": "packages/ui/src/components/index.ts",
+      "exportName": "CommandDialogPopup",
+      "props": [
+        {
+          "name": "portalProps",
+          "type": "CommandDialogPrimitive.Portal.Props",
+          "required": false
+        }
+      ],
+      "slots": [],
+      "examples": [
+        {
+          "name": "DefaultCommand",
+          "file": "packages/ui/src/components/coss/command.examples.tsx",
+          "exportName": "DefaultCommand"
+        }
+      ]
+    },
+    {
+      "id": "components/CommandDialogTrigger",
+      "name": "CommandDialogTrigger",
+      "layer": "components",
+      "entry": "packages/ui/src/components/coss/command.tsx",
+      "barrel": "packages/ui/src/components/index.ts",
+      "exportName": "CommandDialogTrigger",
+      "props": [],
+      "slots": [],
+      "examples": [
+        {
+          "name": "DefaultCommand",
+          "file": "packages/ui/src/components/coss/command.examples.tsx",
+          "exportName": "DefaultCommand"
+        }
+      ]
+    },
+    {
+      "id": "components/CommandEmpty",
+      "name": "CommandEmpty",
+      "layer": "components",
+      "entry": "packages/ui/src/components/coss/command.tsx",
+      "barrel": "packages/ui/src/components/index.ts",
+      "exportName": "CommandEmpty",
+      "props": [],
+      "slots": [],
+      "examples": [
+        {
+          "name": "DefaultCommand",
+          "file": "packages/ui/src/components/coss/command.examples.tsx",
+          "exportName": "DefaultCommand"
+        }
+      ]
+    },
+    {
+      "id": "components/CommandFooter",
+      "name": "CommandFooter",
+      "layer": "components",
+      "entry": "packages/ui/src/components/coss/command.tsx",
+      "barrel": "packages/ui/src/components/index.ts",
+      "exportName": "CommandFooter",
+      "props": [],
+      "slots": [],
+      "examples": [
+        {
+          "name": "DefaultCommand",
+          "file": "packages/ui/src/components/coss/command.examples.tsx",
+          "exportName": "DefaultCommand"
+        }
+      ]
+    },
+    {
+      "id": "components/CommandGroup",
+      "name": "CommandGroup",
+      "layer": "components",
+      "entry": "packages/ui/src/components/coss/command.tsx",
+      "barrel": "packages/ui/src/components/index.ts",
+      "exportName": "CommandGroup",
+      "props": [],
+      "slots": [],
+      "examples": [
+        {
+          "name": "DefaultCommand",
+          "file": "packages/ui/src/components/coss/command.examples.tsx",
+          "exportName": "DefaultCommand"
+        }
+      ]
+    },
+    {
+      "id": "components/CommandGroupLabel",
+      "name": "CommandGroupLabel",
+      "layer": "components",
+      "entry": "packages/ui/src/components/coss/command.tsx",
+      "barrel": "packages/ui/src/components/index.ts",
+      "exportName": "CommandGroupLabel",
+      "props": [],
+      "slots": [],
+      "examples": [
+        {
+          "name": "DefaultCommand",
+          "file": "packages/ui/src/components/coss/command.examples.tsx",
+          "exportName": "DefaultCommand"
+        }
+      ]
+    },
+    {
+      "id": "components/CommandInput",
+      "name": "CommandInput",
+      "layer": "components",
+      "entry": "packages/ui/src/components/coss/command.tsx",
+      "barrel": "packages/ui/src/components/index.ts",
+      "exportName": "CommandInput",
+      "props": [],
+      "slots": [],
+      "examples": [
+        {
+          "name": "DefaultCommand",
+          "file": "packages/ui/src/components/coss/command.examples.tsx",
+          "exportName": "DefaultCommand"
+        }
+      ]
+    },
+    {
+      "id": "components/CommandItem",
+      "name": "CommandItem",
+      "layer": "components",
+      "entry": "packages/ui/src/components/coss/command.tsx",
+      "barrel": "packages/ui/src/components/index.ts",
+      "exportName": "CommandItem",
+      "props": [],
+      "slots": [],
+      "examples": [
+        {
+          "name": "DefaultCommand",
+          "file": "packages/ui/src/components/coss/command.examples.tsx",
+          "exportName": "DefaultCommand"
+        }
+      ]
+    },
+    {
+      "id": "components/CommandList",
+      "name": "CommandList",
+      "layer": "components",
+      "entry": "packages/ui/src/components/coss/command.tsx",
+      "barrel": "packages/ui/src/components/index.ts",
+      "exportName": "CommandList",
+      "props": [],
+      "slots": [],
+      "examples": [
+        {
+          "name": "DefaultCommand",
+          "file": "packages/ui/src/components/coss/command.examples.tsx",
+          "exportName": "DefaultCommand"
+        }
+      ]
+    },
+    {
+      "id": "components/CommandPanel",
+      "name": "CommandPanel",
+      "layer": "components",
+      "entry": "packages/ui/src/components/coss/command.tsx",
+      "barrel": "packages/ui/src/components/index.ts",
+      "exportName": "CommandPanel",
+      "props": [],
+      "slots": [],
+      "examples": [
+        {
+          "name": "DefaultCommand",
+          "file": "packages/ui/src/components/coss/command.examples.tsx",
+          "exportName": "DefaultCommand"
+        }
+      ]
+    },
+    {
+      "id": "components/CommandSeparator",
+      "name": "CommandSeparator",
+      "layer": "components",
+      "entry": "packages/ui/src/components/coss/command.tsx",
+      "barrel": "packages/ui/src/components/index.ts",
+      "exportName": "CommandSeparator",
+      "props": [],
+      "slots": [],
+      "examples": [
+        {
+          "name": "DefaultCommand",
+          "file": "packages/ui/src/components/coss/command.examples.tsx",
+          "exportName": "DefaultCommand"
+        }
+      ]
+    },
+    {
+      "id": "components/CommandShortcut",
+      "name": "CommandShortcut",
+      "layer": "components",
+      "entry": "packages/ui/src/components/coss/command.tsx",
+      "barrel": "packages/ui/src/components/index.ts",
+      "exportName": "CommandShortcut",
+      "props": [],
+      "slots": [],
+      "examples": [
+        {
+          "name": "DefaultCommand",
+          "file": "packages/ui/src/components/coss/command.examples.tsx",
+          "exportName": "DefaultCommand"
+        }
+      ]
+    },
+    {
       "id": "components/ContextMenu",
       "name": "ContextMenu",
       "layer": "components",
@@ -1626,6 +4164,56 @@
       ]
     },
     {
+      "id": "components/DataTable",
+      "name": "DataTable",
+      "layer": "components",
+      "entry": "packages/ui/src/components/workspace/data-table.tsx",
+      "barrel": "packages/ui/src/components/index.ts",
+      "exportName": "DataTable",
+      "props": [
+        {
+          "name": "className",
+          "type": "string",
+          "required": false
+        },
+        {
+          "name": "columns",
+          "type": "ColumnDef<TData, TValue>[]",
+          "required": true
+        },
+        {
+          "name": "data",
+          "type": "TData[]",
+          "required": true
+        },
+        {
+          "name": "emptyLabel",
+          "type": "ReactNode",
+          "required": false
+        },
+        {
+          "name": "onRowClick",
+          "type": "(row: TData) => void",
+          "required": false
+        },
+        {
+          "name": "searchQuery",
+          "type": "string",
+          "required": false
+        }
+      ],
+      "slots": [
+        "emptyLabel"
+      ],
+      "examples": [
+        {
+          "name": "DefaultDataTable",
+          "file": "packages/ui/src/components/workspace/data-table.examples.tsx",
+          "exportName": "DefaultDataTable"
+        }
+      ]
+    },
+    {
       "id": "components/Dialog",
       "name": "Dialog",
       "layer": "components",
@@ -1662,6 +4250,479 @@
           "name": "RenameSpaceDialog",
           "file": "packages/ui/src/components/Dialog/Dialog.examples.tsx",
           "exportName": "RenameSpaceDialog"
+        }
+      ]
+    },
+    {
+      "id": "components/Editor",
+      "name": "Editor",
+      "layer": "components",
+      "entry": "packages/ui/src/components/diceui/editor-core.tsx",
+      "barrel": "packages/ui/src/components/index.ts",
+      "exportName": "Editor",
+      "props": [
+        {
+          "name": "autoFocus",
+          "type": "boolean",
+          "required": false
+        },
+        {
+          "name": "defaultValue",
+          "type": "EditorValueMap[TFormat]",
+          "required": false
+        },
+        {
+          "name": "disabled",
+          "type": "boolean",
+          "required": false
+        },
+        {
+          "name": "extensions",
+          "type": "AnyExtension[]",
+          "required": false
+        },
+        {
+          "name": "format",
+          "type": "TFormat",
+          "required": false
+        },
+        {
+          "name": "labels",
+          "type": "Partial<EditorLabels>",
+          "required": false
+        },
+        {
+          "name": "limit",
+          "type": "number",
+          "required": false
+        },
+        {
+          "name": "onValueChange",
+          "type": "(value: EditorValueMap[TFormat]) => void",
+          "required": false
+        },
+        {
+          "name": "placeholder",
+          "type": "string",
+          "required": false
+        },
+        {
+          "name": "readOnly",
+          "type": "boolean",
+          "required": false
+        },
+        {
+          "name": "value",
+          "type": "EditorValueMap[TFormat]",
+          "required": false
+        }
+      ],
+      "slots": [],
+      "examples": [
+        {
+          "name": "DefaultCraftEditor",
+          "file": "packages/ui/src/components/diceui/editor-core.examples.tsx",
+          "exportName": "DefaultCraftEditor"
+        }
+      ]
+    },
+    {
+      "id": "components/EditorBlock",
+      "name": "EditorBlock",
+      "layer": "components",
+      "entry": "packages/ui/src/components/diceui/editor-controls.tsx",
+      "barrel": "packages/ui/src/components/index.ts",
+      "exportName": "EditorBlock",
+      "props": [
+        {
+          "name": "block",
+          "type": "EditorBlockType",
+          "required": true
+        }
+      ],
+      "slots": [],
+      "examples": [
+        {
+          "name": "DefaultEditorControls",
+          "file": "packages/ui/src/components/diceui/editor-controls.examples.tsx",
+          "exportName": "DefaultEditorControls"
+        }
+      ]
+    },
+    {
+      "id": "components/EditorBlockSelect",
+      "name": "EditorBlockSelect",
+      "layer": "components",
+      "entry": "packages/ui/src/components/diceui/editor-controls.tsx",
+      "barrel": "packages/ui/src/components/index.ts",
+      "exportName": "EditorBlockSelect",
+      "props": [
+        {
+          "name": "blocks",
+          "type": "EditorBlockType[]",
+          "required": false
+        }
+      ],
+      "slots": [],
+      "examples": [
+        {
+          "name": "DefaultEditorControls",
+          "file": "packages/ui/src/components/diceui/editor-controls.examples.tsx",
+          "exportName": "DefaultEditorControls"
+        }
+      ]
+    },
+    {
+      "id": "components/EditorBubbleMenu",
+      "name": "EditorBubbleMenu",
+      "layer": "components",
+      "entry": "packages/ui/src/components/diceui/editor-menus.tsx",
+      "barrel": "packages/ui/src/components/index.ts",
+      "exportName": "EditorBubbleMenu",
+      "props": [],
+      "slots": [],
+      "examples": [
+        {
+          "name": "DefaultEditorMenus",
+          "file": "packages/ui/src/components/diceui/editor-menus.examples.tsx",
+          "exportName": "DefaultEditorMenus"
+        }
+      ]
+    },
+    {
+      "id": "components/EditorCharacterCount",
+      "name": "EditorCharacterCount",
+      "layer": "components",
+      "entry": "packages/ui/src/components/diceui/editor-controls.tsx",
+      "barrel": "packages/ui/src/components/index.ts",
+      "exportName": "EditorCharacterCount",
+      "props": [
+        {
+          "name": "children",
+          "type": "(count: { characters: number; words: number; limit?: number; }) => React.ReactNode",
+          "required": false
+        },
+        {
+          "name": "mode",
+          "type": "\"characters\" | \"words\"",
+          "required": false
+        }
+      ],
+      "slots": [
+        "children"
+      ],
+      "examples": [
+        {
+          "name": "DefaultEditorControls",
+          "file": "packages/ui/src/components/diceui/editor-controls.examples.tsx",
+          "exportName": "DefaultEditorControls"
+        }
+      ]
+    },
+    {
+      "id": "components/EditorContent",
+      "name": "EditorContent",
+      "layer": "components",
+      "entry": "packages/ui/src/components/diceui/editor-core.tsx",
+      "barrel": "packages/ui/src/components/index.ts",
+      "exportName": "EditorContent",
+      "props": [],
+      "slots": [],
+      "examples": [
+        {
+          "name": "DefaultCraftEditor",
+          "file": "packages/ui/src/components/diceui/editor-core.examples.tsx",
+          "exportName": "DefaultCraftEditor"
+        }
+      ]
+    },
+    {
+      "id": "components/EditorLink",
+      "name": "EditorLink",
+      "layer": "components",
+      "entry": "packages/ui/src/components/diceui/editor-controls.tsx",
+      "barrel": "packages/ui/src/components/index.ts",
+      "exportName": "EditorLink",
+      "props": [
+        {
+          "name": "onOpenChange",
+          "type": "(open: boolean) => void",
+          "required": false
+        },
+        {
+          "name": "open",
+          "type": "boolean",
+          "required": false
+        }
+      ],
+      "slots": [],
+      "examples": [
+        {
+          "name": "DefaultEditorControls",
+          "file": "packages/ui/src/components/diceui/editor-controls.examples.tsx",
+          "exportName": "DefaultEditorControls"
+        }
+      ]
+    },
+    {
+      "id": "components/EditorMark",
+      "name": "EditorMark",
+      "layer": "components",
+      "entry": "packages/ui/src/components/diceui/editor-controls.tsx",
+      "barrel": "packages/ui/src/components/index.ts",
+      "exportName": "EditorMark",
+      "props": [
+        {
+          "name": "mark",
+          "type": "EditorMarkType",
+          "required": true
+        }
+      ],
+      "slots": [],
+      "examples": [
+        {
+          "name": "DefaultEditorControls",
+          "file": "packages/ui/src/components/diceui/editor-controls.examples.tsx",
+          "exportName": "DefaultEditorControls"
+        }
+      ]
+    },
+    {
+      "id": "components/EditorRedo",
+      "name": "EditorRedo",
+      "layer": "components",
+      "entry": "packages/ui/src/components/diceui/editor-controls.tsx",
+      "barrel": "packages/ui/src/components/index.ts",
+      "exportName": "EditorRedo",
+      "props": [],
+      "slots": [],
+      "examples": [
+        {
+          "name": "DefaultEditorControls",
+          "file": "packages/ui/src/components/diceui/editor-controls.examples.tsx",
+          "exportName": "DefaultEditorControls"
+        }
+      ]
+    },
+    {
+      "id": "components/EditorSlashMenu",
+      "name": "EditorSlashMenu",
+      "layer": "components",
+      "entry": "packages/ui/src/components/diceui/editor-menus.tsx",
+      "barrel": "packages/ui/src/components/index.ts",
+      "exportName": "EditorSlashMenu",
+      "props": [
+        {
+          "name": "char",
+          "type": "string",
+          "required": false
+        },
+        {
+          "name": "children",
+          "type": "(item: EditorSlashMenuItemData) => React.ReactNode",
+          "required": false
+        },
+        {
+          "name": "items",
+          "type": "| EditorSlashMenuItemData[] | ((defaultItems: EditorSlashMenuItemData[]) => EditorSlashMenuItemData[])",
+          "required": false
+        },
+        {
+          "name": "side",
+          "type": "\"top\" | \"bottom\"",
+          "required": false
+        }
+      ],
+      "slots": [
+        "children"
+      ],
+      "examples": [
+        {
+          "name": "DefaultEditorMenus",
+          "file": "packages/ui/src/components/diceui/editor-menus.examples.tsx",
+          "exportName": "DefaultEditorMenus"
+        }
+      ]
+    },
+    {
+      "id": "components/EditorSlashMenuItem",
+      "name": "EditorSlashMenuItem",
+      "layer": "components",
+      "entry": "packages/ui/src/components/diceui/editor-menus.tsx",
+      "barrel": "packages/ui/src/components/index.ts",
+      "exportName": "EditorSlashMenuItem",
+      "props": [
+        {
+          "name": "item",
+          "type": "EditorSlashMenuItemData",
+          "required": true
+        }
+      ],
+      "slots": [],
+      "examples": [
+        {
+          "name": "DefaultEditorMenus",
+          "file": "packages/ui/src/components/diceui/editor-menus.examples.tsx",
+          "exportName": "DefaultEditorMenus"
+        }
+      ]
+    },
+    {
+      "id": "components/EditorToolbar",
+      "name": "EditorToolbar",
+      "layer": "components",
+      "entry": "packages/ui/src/components/diceui/editor-controls.tsx",
+      "barrel": "packages/ui/src/components/index.ts",
+      "exportName": "EditorToolbar",
+      "props": [
+        {
+          "name": "orientation",
+          "type": "\"horizontal\" | \"vertical\"",
+          "required": false
+        }
+      ],
+      "slots": [],
+      "examples": [
+        {
+          "name": "DefaultEditorControls",
+          "file": "packages/ui/src/components/diceui/editor-controls.examples.tsx",
+          "exportName": "DefaultEditorControls"
+        }
+      ]
+    },
+    {
+      "id": "components/EditorToolbarSeparator",
+      "name": "EditorToolbarSeparator",
+      "layer": "components",
+      "entry": "packages/ui/src/components/diceui/editor-controls.tsx",
+      "barrel": "packages/ui/src/components/index.ts",
+      "exportName": "EditorToolbarSeparator",
+      "props": [],
+      "slots": [],
+      "examples": [
+        {
+          "name": "DefaultEditorControls",
+          "file": "packages/ui/src/components/diceui/editor-controls.examples.tsx",
+          "exportName": "DefaultEditorControls"
+        }
+      ]
+    },
+    {
+      "id": "components/EditorUndo",
+      "name": "EditorUndo",
+      "layer": "components",
+      "entry": "packages/ui/src/components/diceui/editor-controls.tsx",
+      "barrel": "packages/ui/src/components/index.ts",
+      "exportName": "EditorUndo",
+      "props": [],
+      "slots": [],
+      "examples": [
+        {
+          "name": "DefaultEditorControls",
+          "file": "packages/ui/src/components/diceui/editor-controls.examples.tsx",
+          "exportName": "DefaultEditorControls"
+        }
+      ]
+    },
+    {
+      "id": "components/Empty",
+      "name": "Empty",
+      "layer": "components",
+      "entry": "packages/ui/src/components/coss/empty.tsx",
+      "barrel": "packages/ui/src/components/index.ts",
+      "exportName": "Empty",
+      "props": [],
+      "slots": [],
+      "examples": [
+        {
+          "name": "DefaultEmpty",
+          "file": "packages/ui/src/components/coss/empty.examples.tsx",
+          "exportName": "DefaultEmpty"
+        }
+      ]
+    },
+    {
+      "id": "components/EmptyContent",
+      "name": "EmptyContent",
+      "layer": "components",
+      "entry": "packages/ui/src/components/coss/empty.tsx",
+      "barrel": "packages/ui/src/components/index.ts",
+      "exportName": "EmptyContent",
+      "props": [],
+      "slots": [],
+      "examples": [
+        {
+          "name": "DefaultEmpty",
+          "file": "packages/ui/src/components/coss/empty.examples.tsx",
+          "exportName": "DefaultEmpty"
+        }
+      ]
+    },
+    {
+      "id": "components/EmptyDescription",
+      "name": "EmptyDescription",
+      "layer": "components",
+      "entry": "packages/ui/src/components/coss/empty.tsx",
+      "barrel": "packages/ui/src/components/index.ts",
+      "exportName": "EmptyDescription",
+      "props": [],
+      "slots": [],
+      "examples": [
+        {
+          "name": "DefaultEmpty",
+          "file": "packages/ui/src/components/coss/empty.examples.tsx",
+          "exportName": "DefaultEmpty"
+        }
+      ]
+    },
+    {
+      "id": "components/EmptyHeader",
+      "name": "EmptyHeader",
+      "layer": "components",
+      "entry": "packages/ui/src/components/coss/empty.tsx",
+      "barrel": "packages/ui/src/components/index.ts",
+      "exportName": "EmptyHeader",
+      "props": [],
+      "slots": [],
+      "examples": [
+        {
+          "name": "DefaultEmpty",
+          "file": "packages/ui/src/components/coss/empty.examples.tsx",
+          "exportName": "DefaultEmpty"
+        }
+      ]
+    },
+    {
+      "id": "components/EmptyMedia",
+      "name": "EmptyMedia",
+      "layer": "components",
+      "entry": "packages/ui/src/components/coss/empty.tsx",
+      "barrel": "packages/ui/src/components/index.ts",
+      "exportName": "EmptyMedia",
+      "props": [],
+      "slots": [],
+      "examples": [
+        {
+          "name": "DefaultEmpty",
+          "file": "packages/ui/src/components/coss/empty.examples.tsx",
+          "exportName": "DefaultEmpty"
+        }
+      ]
+    },
+    {
+      "id": "components/EmptyTitle",
+      "name": "EmptyTitle",
+      "layer": "components",
+      "entry": "packages/ui/src/components/coss/empty.tsx",
+      "barrel": "packages/ui/src/components/index.ts",
+      "exportName": "EmptyTitle",
+      "props": [],
+      "slots": [],
+      "examples": [
+        {
+          "name": "DefaultEmpty",
+          "file": "packages/ui/src/components/coss/empty.examples.tsx",
+          "exportName": "DefaultEmpty"
         }
       ]
     },
@@ -1717,6 +4778,494 @@
           "name": "LabelHelperErrorAndCounter",
           "file": "packages/ui/src/components/Input/Field.examples.tsx",
           "exportName": "LabelHelperErrorAndCounter"
+        }
+      ]
+    },
+    {
+      "id": "components/FileUpload",
+      "name": "FileUpload",
+      "layer": "components",
+      "entry": "packages/ui/src/components/diceui/file-upload-core.tsx",
+      "barrel": "packages/ui/src/components/index.ts",
+      "exportName": "FileUpload",
+      "props": [
+        {
+          "name": "accept",
+          "type": "string",
+          "required": false
+        },
+        {
+          "name": "defaultValue",
+          "type": "File[]",
+          "required": false
+        },
+        {
+          "name": "dir",
+          "type": "Direction",
+          "required": false
+        },
+        {
+          "name": "disabled",
+          "type": "boolean",
+          "required": false
+        },
+        {
+          "name": "invalid",
+          "type": "boolean",
+          "required": false
+        },
+        {
+          "name": "label",
+          "type": "string",
+          "required": false
+        },
+        {
+          "name": "maxFiles",
+          "type": "number",
+          "required": false
+        },
+        {
+          "name": "maxSize",
+          "type": "number",
+          "required": false
+        },
+        {
+          "name": "multiple",
+          "type": "boolean",
+          "required": false
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "required": false
+        },
+        {
+          "name": "onAccept",
+          "type": "(files: File[]) => void",
+          "required": false
+        },
+        {
+          "name": "onFileAccept",
+          "type": "(file: File) => void",
+          "required": false
+        },
+        {
+          "name": "onFileReject",
+          "type": "(file: File, message: string) => void",
+          "required": false
+        },
+        {
+          "name": "onFileValidate",
+          "type": "(file: File) => string | null | undefined",
+          "required": false
+        },
+        {
+          "name": "onUpload",
+          "type": "( files: File[], options: { onProgress: (file: File, progress: number) => void; onSuccess: (file: File) => void; onError: (file: File, error: Error) => void; }, ) => Promise<void> | void",
+          "required": false
+        },
+        {
+          "name": "onValueChange",
+          "type": "(files: File[]) => void",
+          "required": false
+        },
+        {
+          "name": "required",
+          "type": "boolean",
+          "required": false
+        },
+        {
+          "name": "value",
+          "type": "File[]",
+          "required": false
+        }
+      ],
+      "slots": [],
+      "examples": [
+        {
+          "name": "DefaultFileUpload",
+          "file": "packages/ui/src/components/diceui/file-upload-core.examples.tsx",
+          "exportName": "DefaultFileUpload"
+        }
+      ]
+    },
+    {
+      "id": "components/FileUploadClear",
+      "name": "FileUploadClear",
+      "layer": "components",
+      "entry": "packages/ui/src/components/diceui/file-upload-item.tsx",
+      "barrel": "packages/ui/src/components/index.ts",
+      "exportName": "FileUploadClear",
+      "props": [
+        {
+          "name": "forceMount",
+          "type": "boolean",
+          "required": false
+        }
+      ],
+      "slots": [],
+      "examples": [
+        {
+          "name": "DefaultFileUploadItems",
+          "file": "packages/ui/src/components/diceui/file-upload-item.examples.tsx",
+          "exportName": "DefaultFileUploadItems"
+        }
+      ]
+    },
+    {
+      "id": "components/FileUploadDropzone",
+      "name": "FileUploadDropzone",
+      "layer": "components",
+      "entry": "packages/ui/src/components/diceui/file-upload-core.tsx",
+      "barrel": "packages/ui/src/components/index.ts",
+      "exportName": "FileUploadDropzone",
+      "props": [],
+      "slots": [],
+      "examples": [
+        {
+          "name": "DefaultFileUpload",
+          "file": "packages/ui/src/components/diceui/file-upload-core.examples.tsx",
+          "exportName": "DefaultFileUpload"
+        }
+      ]
+    },
+    {
+      "id": "components/FileUploadItem",
+      "name": "FileUploadItem",
+      "layer": "components",
+      "entry": "packages/ui/src/components/diceui/file-upload-item.tsx",
+      "barrel": "packages/ui/src/components/index.ts",
+      "exportName": "FileUploadItem",
+      "props": [
+        {
+          "name": "value",
+          "type": "File",
+          "required": true
+        }
+      ],
+      "slots": [],
+      "examples": [
+        {
+          "name": "DefaultFileUploadItems",
+          "file": "packages/ui/src/components/diceui/file-upload-item.examples.tsx",
+          "exportName": "DefaultFileUploadItems"
+        }
+      ]
+    },
+    {
+      "id": "components/FileUploadItemDelete",
+      "name": "FileUploadItemDelete",
+      "layer": "components",
+      "entry": "packages/ui/src/components/diceui/file-upload-item.tsx",
+      "barrel": "packages/ui/src/components/index.ts",
+      "exportName": "FileUploadItemDelete",
+      "props": [],
+      "slots": [],
+      "examples": [
+        {
+          "name": "DefaultFileUploadItems",
+          "file": "packages/ui/src/components/diceui/file-upload-item.examples.tsx",
+          "exportName": "DefaultFileUploadItems"
+        }
+      ]
+    },
+    {
+      "id": "components/FileUploadItemMetadata",
+      "name": "FileUploadItemMetadata",
+      "layer": "components",
+      "entry": "packages/ui/src/components/diceui/file-upload-item.tsx",
+      "barrel": "packages/ui/src/components/index.ts",
+      "exportName": "FileUploadItemMetadata",
+      "props": [
+        {
+          "name": "size",
+          "type": "\"default\" | \"sm\"",
+          "required": false
+        }
+      ],
+      "slots": [],
+      "examples": [
+        {
+          "name": "DefaultFileUploadItems",
+          "file": "packages/ui/src/components/diceui/file-upload-item.examples.tsx",
+          "exportName": "DefaultFileUploadItems"
+        }
+      ]
+    },
+    {
+      "id": "components/FileUploadItemPreview",
+      "name": "FileUploadItemPreview",
+      "layer": "components",
+      "entry": "packages/ui/src/components/diceui/file-upload-item.tsx",
+      "barrel": "packages/ui/src/components/index.ts",
+      "exportName": "FileUploadItemPreview",
+      "props": [
+        {
+          "name": "previewRender",
+          "type": "( file: File, fallback: () => React.ReactNode, ) => React.ReactNode",
+          "required": false
+        }
+      ],
+      "slots": [
+        "previewRender"
+      ],
+      "examples": [
+        {
+          "name": "DefaultFileUploadItems",
+          "file": "packages/ui/src/components/diceui/file-upload-item.examples.tsx",
+          "exportName": "DefaultFileUploadItems"
+        }
+      ]
+    },
+    {
+      "id": "components/FileUploadItemProgress",
+      "name": "FileUploadItemProgress",
+      "layer": "components",
+      "entry": "packages/ui/src/components/diceui/file-upload-item.tsx",
+      "barrel": "packages/ui/src/components/index.ts",
+      "exportName": "FileUploadItemProgress",
+      "props": [
+        {
+          "name": "forceMount",
+          "type": "boolean",
+          "required": false
+        },
+        {
+          "name": "size",
+          "type": "number",
+          "required": false
+        },
+        {
+          "name": "variant",
+          "type": "\"linear\" | \"circular\" | \"fill\"",
+          "required": false
+        }
+      ],
+      "slots": [],
+      "examples": [
+        {
+          "name": "DefaultFileUploadItems",
+          "file": "packages/ui/src/components/diceui/file-upload-item.examples.tsx",
+          "exportName": "DefaultFileUploadItems"
+        }
+      ]
+    },
+    {
+      "id": "components/FileUploadList",
+      "name": "FileUploadList",
+      "layer": "components",
+      "entry": "packages/ui/src/components/diceui/file-upload-core.tsx",
+      "barrel": "packages/ui/src/components/index.ts",
+      "exportName": "FileUploadList",
+      "props": [
+        {
+          "name": "forceMount",
+          "type": "boolean",
+          "required": false
+        },
+        {
+          "name": "orientation",
+          "type": "\"horizontal\" | \"vertical\"",
+          "required": false
+        }
+      ],
+      "slots": [],
+      "examples": [
+        {
+          "name": "DefaultFileUpload",
+          "file": "packages/ui/src/components/diceui/file-upload-core.examples.tsx",
+          "exportName": "DefaultFileUpload"
+        }
+      ]
+    },
+    {
+      "id": "components/FileUploadTrigger",
+      "name": "FileUploadTrigger",
+      "layer": "components",
+      "entry": "packages/ui/src/components/diceui/file-upload-core.tsx",
+      "barrel": "packages/ui/src/components/index.ts",
+      "exportName": "FileUploadTrigger",
+      "props": [],
+      "slots": [],
+      "examples": [
+        {
+          "name": "DefaultFileUpload",
+          "file": "packages/ui/src/components/diceui/file-upload-core.examples.tsx",
+          "exportName": "DefaultFileUpload"
+        }
+      ]
+    },
+    {
+      "id": "components/Frame",
+      "name": "Frame",
+      "layer": "components",
+      "entry": "packages/ui/src/components/coss/frame.tsx",
+      "barrel": "packages/ui/src/components/index.ts",
+      "exportName": "Frame",
+      "props": [],
+      "slots": [],
+      "examples": [
+        {
+          "name": "DefaultFrame",
+          "file": "packages/ui/src/components/coss/frame.examples.tsx",
+          "exportName": "DefaultFrame"
+        }
+      ]
+    },
+    {
+      "id": "components/FrameDescription",
+      "name": "FrameDescription",
+      "layer": "components",
+      "entry": "packages/ui/src/components/coss/frame.tsx",
+      "barrel": "packages/ui/src/components/index.ts",
+      "exportName": "FrameDescription",
+      "props": [],
+      "slots": [],
+      "examples": [
+        {
+          "name": "DefaultFrame",
+          "file": "packages/ui/src/components/coss/frame.examples.tsx",
+          "exportName": "DefaultFrame"
+        }
+      ]
+    },
+    {
+      "id": "components/FrameFooter",
+      "name": "FrameFooter",
+      "layer": "components",
+      "entry": "packages/ui/src/components/coss/frame.tsx",
+      "barrel": "packages/ui/src/components/index.ts",
+      "exportName": "FrameFooter",
+      "props": [],
+      "slots": [],
+      "examples": [
+        {
+          "name": "DefaultFrame",
+          "file": "packages/ui/src/components/coss/frame.examples.tsx",
+          "exportName": "DefaultFrame"
+        }
+      ]
+    },
+    {
+      "id": "components/FrameHeader",
+      "name": "FrameHeader",
+      "layer": "components",
+      "entry": "packages/ui/src/components/coss/frame.tsx",
+      "barrel": "packages/ui/src/components/index.ts",
+      "exportName": "FrameHeader",
+      "props": [],
+      "slots": [],
+      "examples": [
+        {
+          "name": "DefaultFrame",
+          "file": "packages/ui/src/components/coss/frame.examples.tsx",
+          "exportName": "DefaultFrame"
+        }
+      ]
+    },
+    {
+      "id": "components/FramePanel",
+      "name": "FramePanel",
+      "layer": "components",
+      "entry": "packages/ui/src/components/coss/frame.tsx",
+      "barrel": "packages/ui/src/components/index.ts",
+      "exportName": "FramePanel",
+      "props": [],
+      "slots": [],
+      "examples": [
+        {
+          "name": "DefaultFrame",
+          "file": "packages/ui/src/components/coss/frame.examples.tsx",
+          "exportName": "DefaultFrame"
+        }
+      ]
+    },
+    {
+      "id": "components/FrameTitle",
+      "name": "FrameTitle",
+      "layer": "components",
+      "entry": "packages/ui/src/components/coss/frame.tsx",
+      "barrel": "packages/ui/src/components/index.ts",
+      "exportName": "FrameTitle",
+      "props": [],
+      "slots": [],
+      "examples": [
+        {
+          "name": "DefaultFrame",
+          "file": "packages/ui/src/components/coss/frame.examples.tsx",
+          "exportName": "DefaultFrame"
+        }
+      ]
+    },
+    {
+      "id": "components/HoverCard",
+      "name": "HoverCard",
+      "layer": "components",
+      "entry": "packages/ui/src/components/coss/preview-card.tsx",
+      "barrel": "packages/ui/src/components/index.ts",
+      "exportName": "HoverCard",
+      "props": [],
+      "slots": [],
+      "examples": [
+        {
+          "name": "DefaultPreviewCard",
+          "file": "packages/ui/src/components/coss/preview-card.examples.tsx",
+          "exportName": "DefaultPreviewCard"
+        }
+      ]
+    },
+    {
+      "id": "components/HoverCardContent",
+      "name": "HoverCardContent",
+      "layer": "components",
+      "entry": "packages/ui/src/components/coss/preview-card.tsx",
+      "barrel": "packages/ui/src/components/index.ts",
+      "exportName": "HoverCardContent",
+      "props": [
+        {
+          "name": "align",
+          "type": "PreviewCardPrimitive.Positioner.Props[\"align\"]",
+          "required": false
+        },
+        {
+          "name": "anchor",
+          "type": "PreviewCardPrimitive.Positioner.Props[\"anchor\"]",
+          "required": false
+        },
+        {
+          "name": "portalProps",
+          "type": "PreviewCardPrimitive.Portal.Props",
+          "required": false
+        },
+        {
+          "name": "sideOffset",
+          "type": "PreviewCardPrimitive.Positioner.Props[\"sideOffset\"]",
+          "required": false
+        }
+      ],
+      "slots": [],
+      "examples": [
+        {
+          "name": "DefaultPreviewCard",
+          "file": "packages/ui/src/components/coss/preview-card.examples.tsx",
+          "exportName": "DefaultPreviewCard"
+        }
+      ]
+    },
+    {
+      "id": "components/HoverCardTrigger",
+      "name": "HoverCardTrigger",
+      "layer": "components",
+      "entry": "packages/ui/src/components/coss/preview-card.tsx",
+      "barrel": "packages/ui/src/components/index.ts",
+      "exportName": "HoverCardTrigger",
+      "props": [],
+      "slots": [],
+      "examples": [
+        {
+          "name": "DefaultPreviewCard",
+          "file": "packages/ui/src/components/coss/preview-card.examples.tsx",
+          "exportName": "DefaultPreviewCard"
         }
       ]
     },
@@ -2043,6 +5592,91 @@
       ]
     },
     {
+      "id": "components/Mention",
+      "name": "Mention",
+      "layer": "components",
+      "entry": "packages/ui/src/components/diceui/mention.tsx",
+      "barrel": "packages/ui/src/components/index.ts",
+      "exportName": "Mention",
+      "props": [],
+      "slots": [],
+      "examples": [
+        {
+          "name": "DefaultMention",
+          "file": "packages/ui/src/components/diceui/mention.examples.tsx",
+          "exportName": "DefaultMention"
+        }
+      ]
+    },
+    {
+      "id": "components/MentionContent",
+      "name": "MentionContent",
+      "layer": "components",
+      "entry": "packages/ui/src/components/diceui/mention.tsx",
+      "barrel": "packages/ui/src/components/index.ts",
+      "exportName": "MentionContent",
+      "props": [],
+      "slots": [],
+      "examples": [
+        {
+          "name": "DefaultMention",
+          "file": "packages/ui/src/components/diceui/mention.examples.tsx",
+          "exportName": "DefaultMention"
+        }
+      ]
+    },
+    {
+      "id": "components/MentionInput",
+      "name": "MentionInput",
+      "layer": "components",
+      "entry": "packages/ui/src/components/diceui/mention.tsx",
+      "barrel": "packages/ui/src/components/index.ts",
+      "exportName": "MentionInput",
+      "props": [],
+      "slots": [],
+      "examples": [
+        {
+          "name": "DefaultMention",
+          "file": "packages/ui/src/components/diceui/mention.examples.tsx",
+          "exportName": "DefaultMention"
+        }
+      ]
+    },
+    {
+      "id": "components/MentionItem",
+      "name": "MentionItem",
+      "layer": "components",
+      "entry": "packages/ui/src/components/diceui/mention.tsx",
+      "barrel": "packages/ui/src/components/index.ts",
+      "exportName": "MentionItem",
+      "props": [],
+      "slots": [],
+      "examples": [
+        {
+          "name": "DefaultMention",
+          "file": "packages/ui/src/components/diceui/mention.examples.tsx",
+          "exportName": "DefaultMention"
+        }
+      ]
+    },
+    {
+      "id": "components/MentionLabel",
+      "name": "MentionLabel",
+      "layer": "components",
+      "entry": "packages/ui/src/components/diceui/mention.tsx",
+      "barrel": "packages/ui/src/components/index.ts",
+      "exportName": "MentionLabel",
+      "props": [],
+      "slots": [],
+      "examples": [
+        {
+          "name": "DefaultMention",
+          "file": "packages/ui/src/components/diceui/mention.examples.tsx",
+          "exportName": "DefaultMention"
+        }
+      ]
+    },
+    {
       "id": "components/Menu",
       "name": "Menu",
       "layer": "components",
@@ -2083,6 +5717,76 @@
       ]
     },
     {
+      "id": "components/MorphSurface",
+      "name": "MorphSurface",
+      "layer": "components",
+      "entry": "packages/ui/src/components/motion/morph-surface.tsx",
+      "barrel": "packages/ui/src/components/index.ts",
+      "exportName": "MorphSurface",
+      "props": [
+        {
+          "name": "children",
+          "type": "ReactNode",
+          "required": false
+        },
+        {
+          "name": "className",
+          "type": "string",
+          "required": false
+        },
+        {
+          "name": "defaultOpen",
+          "type": "boolean",
+          "required": false
+        },
+        {
+          "name": "onOpenChange",
+          "type": "(open: boolean) => void",
+          "required": false
+        },
+        {
+          "name": "onSubmit",
+          "type": "(value: string) => void",
+          "required": false
+        },
+        {
+          "name": "open",
+          "type": "boolean",
+          "required": false
+        },
+        {
+          "name": "placeholder",
+          "type": "string",
+          "required": false
+        },
+        {
+          "name": "submitLabel",
+          "type": "string",
+          "required": false
+        },
+        {
+          "name": "title",
+          "type": "string",
+          "required": false
+        },
+        {
+          "name": "triggerLabel",
+          "type": "string",
+          "required": false
+        }
+      ],
+      "slots": [
+        "children"
+      ],
+      "examples": [
+        {
+          "name": "DefaultMorphSurface",
+          "file": "packages/ui/src/components/motion/morph-surface.examples.tsx",
+          "exportName": "DefaultMorphSurface"
+        }
+      ]
+    },
+    {
       "id": "components/Popover",
       "name": "Popover",
       "layer": "components",
@@ -2119,6 +5823,263 @@
           "name": "SolidCardAndCraftMicroBar",
           "file": "packages/ui/src/components/Popover/Popover.examples.tsx",
           "exportName": "SolidCardAndCraftMicroBar"
+        }
+      ]
+    },
+    {
+      "id": "components/PreviewCard",
+      "name": "PreviewCard",
+      "layer": "components",
+      "entry": "packages/ui/src/components/coss/preview-card.tsx",
+      "barrel": "packages/ui/src/components/index.ts",
+      "exportName": "PreviewCard",
+      "props": [],
+      "slots": [],
+      "examples": [
+        {
+          "name": "DefaultPreviewCard",
+          "file": "packages/ui/src/components/coss/preview-card.examples.tsx",
+          "exportName": "DefaultPreviewCard"
+        }
+      ]
+    },
+    {
+      "id": "components/PreviewCardPopup",
+      "name": "PreviewCardPopup",
+      "layer": "components",
+      "entry": "packages/ui/src/components/coss/preview-card.tsx",
+      "barrel": "packages/ui/src/components/index.ts",
+      "exportName": "PreviewCardPopup",
+      "props": [
+        {
+          "name": "align",
+          "type": "PreviewCardPrimitive.Positioner.Props[\"align\"]",
+          "required": false
+        },
+        {
+          "name": "anchor",
+          "type": "PreviewCardPrimitive.Positioner.Props[\"anchor\"]",
+          "required": false
+        },
+        {
+          "name": "portalProps",
+          "type": "PreviewCardPrimitive.Portal.Props",
+          "required": false
+        },
+        {
+          "name": "sideOffset",
+          "type": "PreviewCardPrimitive.Positioner.Props[\"sideOffset\"]",
+          "required": false
+        }
+      ],
+      "slots": [],
+      "examples": [
+        {
+          "name": "DefaultPreviewCard",
+          "file": "packages/ui/src/components/coss/preview-card.examples.tsx",
+          "exportName": "DefaultPreviewCard"
+        }
+      ]
+    },
+    {
+      "id": "components/PreviewCardTrigger",
+      "name": "PreviewCardTrigger",
+      "layer": "components",
+      "entry": "packages/ui/src/components/coss/preview-card.tsx",
+      "barrel": "packages/ui/src/components/index.ts",
+      "exportName": "PreviewCardTrigger",
+      "props": [],
+      "slots": [],
+      "examples": [
+        {
+          "name": "DefaultPreviewCard",
+          "file": "packages/ui/src/components/coss/preview-card.examples.tsx",
+          "exportName": "DefaultPreviewCard"
+        }
+      ]
+    },
+    {
+      "id": "components/Progress",
+      "name": "Progress",
+      "layer": "components",
+      "entry": "packages/ui/src/components/coss/progress.tsx",
+      "barrel": "packages/ui/src/components/index.ts",
+      "exportName": "Progress",
+      "props": [],
+      "slots": [],
+      "examples": [
+        {
+          "name": "DefaultProgress",
+          "file": "packages/ui/src/components/coss/progress.examples.tsx",
+          "exportName": "DefaultProgress"
+        }
+      ]
+    },
+    {
+      "id": "components/ProgressIndicator",
+      "name": "ProgressIndicator",
+      "layer": "components",
+      "entry": "packages/ui/src/components/coss/progress.tsx",
+      "barrel": "packages/ui/src/components/index.ts",
+      "exportName": "ProgressIndicator",
+      "props": [],
+      "slots": [],
+      "examples": [
+        {
+          "name": "DefaultProgress",
+          "file": "packages/ui/src/components/coss/progress.examples.tsx",
+          "exportName": "DefaultProgress"
+        }
+      ]
+    },
+    {
+      "id": "components/ProgressLabel",
+      "name": "ProgressLabel",
+      "layer": "components",
+      "entry": "packages/ui/src/components/coss/progress.tsx",
+      "barrel": "packages/ui/src/components/index.ts",
+      "exportName": "ProgressLabel",
+      "props": [],
+      "slots": [],
+      "examples": [
+        {
+          "name": "DefaultProgress",
+          "file": "packages/ui/src/components/coss/progress.examples.tsx",
+          "exportName": "DefaultProgress"
+        }
+      ]
+    },
+    {
+      "id": "components/ProgressTrack",
+      "name": "ProgressTrack",
+      "layer": "components",
+      "entry": "packages/ui/src/components/coss/progress.tsx",
+      "barrel": "packages/ui/src/components/index.ts",
+      "exportName": "ProgressTrack",
+      "props": [],
+      "slots": [],
+      "examples": [
+        {
+          "name": "DefaultProgress",
+          "file": "packages/ui/src/components/coss/progress.examples.tsx",
+          "exportName": "DefaultProgress"
+        }
+      ]
+    },
+    {
+      "id": "components/ProgressValue",
+      "name": "ProgressValue",
+      "layer": "components",
+      "entry": "packages/ui/src/components/coss/progress.tsx",
+      "barrel": "packages/ui/src/components/index.ts",
+      "exportName": "ProgressValue",
+      "props": [],
+      "slots": [],
+      "examples": [
+        {
+          "name": "DefaultProgress",
+          "file": "packages/ui/src/components/coss/progress.examples.tsx",
+          "exportName": "DefaultProgress"
+        }
+      ]
+    },
+    {
+      "id": "components/ResizableHandle",
+      "name": "ResizableHandle",
+      "layer": "components",
+      "entry": "packages/ui/src/components/workspace/resizable-panels.tsx",
+      "barrel": "packages/ui/src/components/index.ts",
+      "exportName": "ResizableHandle",
+      "props": [
+        {
+          "name": "withHandle",
+          "type": "boolean",
+          "required": false
+        }
+      ],
+      "slots": [],
+      "examples": [
+        {
+          "name": "DefaultResizablePanels",
+          "file": "packages/ui/src/components/workspace/resizable-panels.examples.tsx",
+          "exportName": "DefaultResizablePanels"
+        }
+      ]
+    },
+    {
+      "id": "components/ResizablePanel",
+      "name": "ResizablePanel",
+      "layer": "components",
+      "entry": "packages/ui/src/components/workspace/resizable-panels.tsx",
+      "barrel": "packages/ui/src/components/index.ts",
+      "exportName": "ResizablePanel",
+      "props": [],
+      "slots": [],
+      "examples": [
+        {
+          "name": "DefaultResizablePanels",
+          "file": "packages/ui/src/components/workspace/resizable-panels.examples.tsx",
+          "exportName": "DefaultResizablePanels"
+        }
+      ]
+    },
+    {
+      "id": "components/ResizablePanelGroup",
+      "name": "ResizablePanelGroup",
+      "layer": "components",
+      "entry": "packages/ui/src/components/workspace/resizable-panels.tsx",
+      "barrel": "packages/ui/src/components/index.ts",
+      "exportName": "ResizablePanelGroup",
+      "props": [],
+      "slots": [],
+      "examples": [
+        {
+          "name": "DefaultResizablePanels",
+          "file": "packages/ui/src/components/workspace/resizable-panels.examples.tsx",
+          "exportName": "DefaultResizablePanels"
+        }
+      ]
+    },
+    {
+      "id": "components/ScrollArea",
+      "name": "ScrollArea",
+      "layer": "components",
+      "entry": "packages/ui/src/components/coss/scroll-area.tsx",
+      "barrel": "packages/ui/src/components/index.ts",
+      "exportName": "ScrollArea",
+      "props": [
+        {
+          "name": "clampContentMinWidth",
+          "type": "boolean",
+          "required": false
+        },
+        {
+          "name": "fill",
+          "type": "boolean",
+          "required": false
+        },
+        {
+          "name": "overscrollContain",
+          "type": "boolean",
+          "required": false
+        },
+        {
+          "name": "scrollbarGutter",
+          "type": "boolean",
+          "required": false
+        },
+        {
+          "name": "scrollFade",
+          "type": "boolean",
+          "required": false
+        }
+      ],
+      "slots": [],
+      "examples": [
+        {
+          "name": "DefaultScrollArea",
+          "file": "packages/ui/src/components/coss/scroll-area.examples.tsx",
+          "exportName": "DefaultScrollArea"
         }
       ]
     },
@@ -2269,6 +6230,417 @@
           "name": "FieldAndInlineGhost",
           "file": "packages/ui/src/components/Select/Select.examples.tsx",
           "exportName": "FieldAndInlineGhost"
+        }
+      ]
+    },
+    {
+      "id": "components/Separator",
+      "name": "Separator",
+      "layer": "components",
+      "entry": "packages/ui/src/components/coss/separator.tsx",
+      "barrel": "packages/ui/src/components/index.ts",
+      "exportName": "Separator",
+      "props": [],
+      "slots": [],
+      "examples": [
+        {
+          "name": "DefaultSeparator",
+          "file": "packages/ui/src/components/coss/separator.examples.tsx",
+          "exportName": "DefaultSeparator"
+        }
+      ]
+    },
+    {
+      "id": "components/Sheet",
+      "name": "Sheet",
+      "layer": "components",
+      "entry": "packages/ui/src/components/coss/sheet.tsx",
+      "barrel": "packages/ui/src/components/index.ts",
+      "exportName": "Sheet",
+      "props": [],
+      "slots": [],
+      "examples": [
+        {
+          "name": "DefaultSheet",
+          "file": "packages/ui/src/components/coss/sheet.examples.tsx",
+          "exportName": "DefaultSheet"
+        }
+      ]
+    },
+    {
+      "id": "components/SheetClose",
+      "name": "SheetClose",
+      "layer": "components",
+      "entry": "packages/ui/src/components/coss/sheet.tsx",
+      "barrel": "packages/ui/src/components/index.ts",
+      "exportName": "SheetClose",
+      "props": [],
+      "slots": [],
+      "examples": [
+        {
+          "name": "DefaultSheet",
+          "file": "packages/ui/src/components/coss/sheet.examples.tsx",
+          "exportName": "DefaultSheet"
+        }
+      ]
+    },
+    {
+      "id": "components/SheetDescription",
+      "name": "SheetDescription",
+      "layer": "components",
+      "entry": "packages/ui/src/components/coss/sheet.tsx",
+      "barrel": "packages/ui/src/components/index.ts",
+      "exportName": "SheetDescription",
+      "props": [],
+      "slots": [],
+      "examples": [
+        {
+          "name": "DefaultSheet",
+          "file": "packages/ui/src/components/coss/sheet.examples.tsx",
+          "exportName": "DefaultSheet"
+        }
+      ]
+    },
+    {
+      "id": "components/SheetFooter",
+      "name": "SheetFooter",
+      "layer": "components",
+      "entry": "packages/ui/src/components/coss/sheet.tsx",
+      "barrel": "packages/ui/src/components/index.ts",
+      "exportName": "SheetFooter",
+      "props": [
+        {
+          "name": "variant",
+          "type": "\"default\" | \"bare\"",
+          "required": false
+        }
+      ],
+      "slots": [],
+      "examples": [
+        {
+          "name": "DefaultSheet",
+          "file": "packages/ui/src/components/coss/sheet.examples.tsx",
+          "exportName": "DefaultSheet"
+        }
+      ]
+    },
+    {
+      "id": "components/SheetHeader",
+      "name": "SheetHeader",
+      "layer": "components",
+      "entry": "packages/ui/src/components/coss/sheet.tsx",
+      "barrel": "packages/ui/src/components/index.ts",
+      "exportName": "SheetHeader",
+      "props": [],
+      "slots": [],
+      "examples": [
+        {
+          "name": "DefaultSheet",
+          "file": "packages/ui/src/components/coss/sheet.examples.tsx",
+          "exportName": "DefaultSheet"
+        }
+      ]
+    },
+    {
+      "id": "components/SheetPanel",
+      "name": "SheetPanel",
+      "layer": "components",
+      "entry": "packages/ui/src/components/coss/sheet.tsx",
+      "barrel": "packages/ui/src/components/index.ts",
+      "exportName": "SheetPanel",
+      "props": [
+        {
+          "name": "scrollFade",
+          "type": "boolean",
+          "required": false
+        }
+      ],
+      "slots": [],
+      "examples": [
+        {
+          "name": "DefaultSheet",
+          "file": "packages/ui/src/components/coss/sheet.examples.tsx",
+          "exportName": "DefaultSheet"
+        }
+      ]
+    },
+    {
+      "id": "components/SheetPopup",
+      "name": "SheetPopup",
+      "layer": "components",
+      "entry": "packages/ui/src/components/coss/sheet.tsx",
+      "barrel": "packages/ui/src/components/index.ts",
+      "exportName": "SheetPopup",
+      "props": [
+        {
+          "name": "closeProps",
+          "type": "SheetPrimitive.Close.Props",
+          "required": false
+        },
+        {
+          "name": "portalProps",
+          "type": "SheetPrimitive.Portal.Props",
+          "required": false
+        },
+        {
+          "name": "showCloseButton",
+          "type": "boolean",
+          "required": false
+        },
+        {
+          "name": "side",
+          "type": "\"right\" | \"left\" | \"top\" | \"bottom\"",
+          "required": false
+        },
+        {
+          "name": "variant",
+          "type": "\"default\" | \"inset\"",
+          "required": false
+        }
+      ],
+      "slots": [],
+      "examples": [
+        {
+          "name": "DefaultSheet",
+          "file": "packages/ui/src/components/coss/sheet.examples.tsx",
+          "exportName": "DefaultSheet"
+        }
+      ]
+    },
+    {
+      "id": "components/SheetTitle",
+      "name": "SheetTitle",
+      "layer": "components",
+      "entry": "packages/ui/src/components/coss/sheet.tsx",
+      "barrel": "packages/ui/src/components/index.ts",
+      "exportName": "SheetTitle",
+      "props": [],
+      "slots": [],
+      "examples": [
+        {
+          "name": "DefaultSheet",
+          "file": "packages/ui/src/components/coss/sheet.examples.tsx",
+          "exportName": "DefaultSheet"
+        }
+      ]
+    },
+    {
+      "id": "components/SheetTrigger",
+      "name": "SheetTrigger",
+      "layer": "components",
+      "entry": "packages/ui/src/components/coss/sheet.tsx",
+      "barrel": "packages/ui/src/components/index.ts",
+      "exportName": "SheetTrigger",
+      "props": [],
+      "slots": [],
+      "examples": [
+        {
+          "name": "DefaultSheet",
+          "file": "packages/ui/src/components/coss/sheet.examples.tsx",
+          "exportName": "DefaultSheet"
+        }
+      ]
+    },
+    {
+      "id": "components/Skeleton",
+      "name": "Skeleton",
+      "layer": "components",
+      "entry": "packages/ui/src/components/coss/skeleton.tsx",
+      "barrel": "packages/ui/src/components/index.ts",
+      "exportName": "Skeleton",
+      "props": [],
+      "slots": [],
+      "examples": [
+        {
+          "name": "DefaultSkeleton",
+          "file": "packages/ui/src/components/coss/skeleton.examples.tsx",
+          "exportName": "DefaultSkeleton"
+        }
+      ]
+    },
+    {
+      "id": "components/Sortable",
+      "name": "Sortable",
+      "layer": "components",
+      "entry": "packages/ui/src/components/diceui/sortable.tsx",
+      "barrel": "packages/ui/src/components/index.ts",
+      "exportName": "Sortable",
+      "props": [
+        {
+          "name": "flatCursor",
+          "type": "boolean",
+          "required": false
+        },
+        {
+          "name": "getItemLabel",
+          "type": "(item: T) => string",
+          "required": false
+        },
+        {
+          "name": "onMove",
+          "type": "( event: DragEndEvent & { activeIndex: number; overIndex: number }, ) => void",
+          "required": false
+        },
+        {
+          "name": "onValueChange",
+          "type": "(items: T[]) => void",
+          "required": false
+        },
+        {
+          "name": "orientation",
+          "type": "\"horizontal\" | \"vertical\" | \"mixed\"",
+          "required": false
+        },
+        {
+          "name": "strategy",
+          "type": "SortableContextProps[\"strategy\"]",
+          "required": false
+        },
+        {
+          "name": "value",
+          "type": "T[]",
+          "required": true
+        }
+      ],
+      "slots": [],
+      "examples": [
+        {
+          "name": "DefaultSortable",
+          "file": "packages/ui/src/components/diceui/sortable.examples.tsx",
+          "exportName": "DefaultSortable"
+        }
+      ]
+    },
+    {
+      "id": "components/SortableContent",
+      "name": "SortableContent",
+      "layer": "components",
+      "entry": "packages/ui/src/components/diceui/sortable.tsx",
+      "barrel": "packages/ui/src/components/index.ts",
+      "exportName": "SortableContent",
+      "props": [
+        {
+          "name": "children",
+          "type": "React.ReactNode",
+          "required": true
+        },
+        {
+          "name": "strategy",
+          "type": "SortableContextProps[\"strategy\"]",
+          "required": false
+        },
+        {
+          "name": "withoutSlot",
+          "type": "boolean",
+          "required": false
+        }
+      ],
+      "slots": [
+        "children",
+        "withoutSlot"
+      ],
+      "examples": [
+        {
+          "name": "DefaultSortable",
+          "file": "packages/ui/src/components/diceui/sortable.examples.tsx",
+          "exportName": "DefaultSortable"
+        }
+      ]
+    },
+    {
+      "id": "components/SortableItem",
+      "name": "SortableItem",
+      "layer": "components",
+      "entry": "packages/ui/src/components/diceui/sortable.tsx",
+      "barrel": "packages/ui/src/components/index.ts",
+      "exportName": "SortableItem",
+      "props": [
+        {
+          "name": "asHandle",
+          "type": "boolean",
+          "required": false
+        },
+        {
+          "name": "disabled",
+          "type": "boolean",
+          "required": false
+        },
+        {
+          "name": "value",
+          "type": "UniqueIdentifier",
+          "required": true
+        }
+      ],
+      "slots": [],
+      "examples": [
+        {
+          "name": "DefaultSortable",
+          "file": "packages/ui/src/components/diceui/sortable.examples.tsx",
+          "exportName": "DefaultSortable"
+        }
+      ]
+    },
+    {
+      "id": "components/SortableItemHandle",
+      "name": "SortableItemHandle",
+      "layer": "components",
+      "entry": "packages/ui/src/components/diceui/sortable.tsx",
+      "barrel": "packages/ui/src/components/index.ts",
+      "exportName": "SortableItemHandle",
+      "props": [],
+      "slots": [],
+      "examples": [
+        {
+          "name": "DefaultSortable",
+          "file": "packages/ui/src/components/diceui/sortable.examples.tsx",
+          "exportName": "DefaultSortable"
+        }
+      ]
+    },
+    {
+      "id": "components/SortableOverlay",
+      "name": "SortableOverlay",
+      "layer": "components",
+      "entry": "packages/ui/src/components/diceui/sortable.tsx",
+      "barrel": "packages/ui/src/components/index.ts",
+      "exportName": "SortableOverlay",
+      "props": [
+        {
+          "name": "children",
+          "type": "| ((params: { value: UniqueIdentifier }) => React.ReactNode) | React.ReactNode",
+          "required": false
+        },
+        {
+          "name": "container",
+          "type": "Element | DocumentFragment | null",
+          "required": false
+        }
+      ],
+      "slots": [
+        "children"
+      ],
+      "examples": [
+        {
+          "name": "DefaultSortable",
+          "file": "packages/ui/src/components/diceui/sortable.examples.tsx",
+          "exportName": "DefaultSortable"
+        }
+      ]
+    },
+    {
+      "id": "components/Spinner",
+      "name": "Spinner",
+      "layer": "components",
+      "entry": "packages/ui/src/components/coss/spinner.tsx",
+      "barrel": "packages/ui/src/components/index.ts",
+      "exportName": "Spinner",
+      "props": [],
+      "slots": [],
+      "examples": [
+        {
+          "name": "DefaultSpinner",
+          "file": "packages/ui/src/components/coss/spinner.examples.tsx",
+          "exportName": "DefaultSpinner"
         }
       ]
     },
@@ -2462,6 +6834,155 @@
       ]
     },
     {
+      "id": "components/Table",
+      "name": "Table",
+      "layer": "components",
+      "entry": "packages/ui/src/components/coss/table.tsx",
+      "barrel": "packages/ui/src/components/index.ts",
+      "exportName": "Table",
+      "props": [
+        {
+          "name": "render",
+          "type": "useRender.ComponentProps<\"div\">[\"render\"]",
+          "required": false
+        },
+        {
+          "name": "variant",
+          "type": "TableVariant",
+          "required": false
+        }
+      ],
+      "slots": [
+        "render"
+      ],
+      "examples": [
+        {
+          "name": "DefaultTable",
+          "file": "packages/ui/src/components/coss/table.examples.tsx",
+          "exportName": "DefaultTable"
+        }
+      ]
+    },
+    {
+      "id": "components/TableBody",
+      "name": "TableBody",
+      "layer": "components",
+      "entry": "packages/ui/src/components/coss/table.tsx",
+      "barrel": "packages/ui/src/components/index.ts",
+      "exportName": "TableBody",
+      "props": [],
+      "slots": [],
+      "examples": [
+        {
+          "name": "DefaultTable",
+          "file": "packages/ui/src/components/coss/table.examples.tsx",
+          "exportName": "DefaultTable"
+        }
+      ]
+    },
+    {
+      "id": "components/TableCaption",
+      "name": "TableCaption",
+      "layer": "components",
+      "entry": "packages/ui/src/components/coss/table.tsx",
+      "barrel": "packages/ui/src/components/index.ts",
+      "exportName": "TableCaption",
+      "props": [],
+      "slots": [],
+      "examples": [
+        {
+          "name": "DefaultTable",
+          "file": "packages/ui/src/components/coss/table.examples.tsx",
+          "exportName": "DefaultTable"
+        }
+      ]
+    },
+    {
+      "id": "components/TableCell",
+      "name": "TableCell",
+      "layer": "components",
+      "entry": "packages/ui/src/components/coss/table.tsx",
+      "barrel": "packages/ui/src/components/index.ts",
+      "exportName": "TableCell",
+      "props": [],
+      "slots": [],
+      "examples": [
+        {
+          "name": "DefaultTable",
+          "file": "packages/ui/src/components/coss/table.examples.tsx",
+          "exportName": "DefaultTable"
+        }
+      ]
+    },
+    {
+      "id": "components/TableFooter",
+      "name": "TableFooter",
+      "layer": "components",
+      "entry": "packages/ui/src/components/coss/table.tsx",
+      "barrel": "packages/ui/src/components/index.ts",
+      "exportName": "TableFooter",
+      "props": [],
+      "slots": [],
+      "examples": [
+        {
+          "name": "DefaultTable",
+          "file": "packages/ui/src/components/coss/table.examples.tsx",
+          "exportName": "DefaultTable"
+        }
+      ]
+    },
+    {
+      "id": "components/TableHead",
+      "name": "TableHead",
+      "layer": "components",
+      "entry": "packages/ui/src/components/coss/table.tsx",
+      "barrel": "packages/ui/src/components/index.ts",
+      "exportName": "TableHead",
+      "props": [],
+      "slots": [],
+      "examples": [
+        {
+          "name": "DefaultTable",
+          "file": "packages/ui/src/components/coss/table.examples.tsx",
+          "exportName": "DefaultTable"
+        }
+      ]
+    },
+    {
+      "id": "components/TableHeader",
+      "name": "TableHeader",
+      "layer": "components",
+      "entry": "packages/ui/src/components/coss/table.tsx",
+      "barrel": "packages/ui/src/components/index.ts",
+      "exportName": "TableHeader",
+      "props": [],
+      "slots": [],
+      "examples": [
+        {
+          "name": "DefaultTable",
+          "file": "packages/ui/src/components/coss/table.examples.tsx",
+          "exportName": "DefaultTable"
+        }
+      ]
+    },
+    {
+      "id": "components/TableRow",
+      "name": "TableRow",
+      "layer": "components",
+      "entry": "packages/ui/src/components/coss/table.tsx",
+      "barrel": "packages/ui/src/components/index.ts",
+      "exportName": "TableRow",
+      "props": [],
+      "slots": [],
+      "examples": [
+        {
+          "name": "DefaultTable",
+          "file": "packages/ui/src/components/coss/table.examples.tsx",
+          "exportName": "DefaultTable"
+        }
+      ]
+    },
+    {
       "id": "components/Tabs",
       "name": "Tabs",
       "layer": "components",
@@ -2522,6 +7043,108 @@
       ]
     },
     {
+      "id": "components/TagsInput",
+      "name": "TagsInput",
+      "layer": "components",
+      "entry": "packages/ui/src/components/diceui/tags-input.tsx",
+      "barrel": "packages/ui/src/components/index.ts",
+      "exportName": "TagsInput",
+      "props": [],
+      "slots": [],
+      "examples": [
+        {
+          "name": "DefaultTagsInput",
+          "file": "packages/ui/src/components/diceui/tags-input.examples.tsx",
+          "exportName": "DefaultTagsInput"
+        }
+      ]
+    },
+    {
+      "id": "components/TagsInputClear",
+      "name": "TagsInputClear",
+      "layer": "components",
+      "entry": "packages/ui/src/components/diceui/tags-input.tsx",
+      "barrel": "packages/ui/src/components/index.ts",
+      "exportName": "TagsInputClear",
+      "props": [],
+      "slots": [],
+      "examples": [
+        {
+          "name": "DefaultTagsInput",
+          "file": "packages/ui/src/components/diceui/tags-input.examples.tsx",
+          "exportName": "DefaultTagsInput"
+        }
+      ]
+    },
+    {
+      "id": "components/TagsInputInput",
+      "name": "TagsInputInput",
+      "layer": "components",
+      "entry": "packages/ui/src/components/diceui/tags-input.tsx",
+      "barrel": "packages/ui/src/components/index.ts",
+      "exportName": "TagsInputInput",
+      "props": [],
+      "slots": [],
+      "examples": [
+        {
+          "name": "DefaultTagsInput",
+          "file": "packages/ui/src/components/diceui/tags-input.examples.tsx",
+          "exportName": "DefaultTagsInput"
+        }
+      ]
+    },
+    {
+      "id": "components/TagsInputItem",
+      "name": "TagsInputItem",
+      "layer": "components",
+      "entry": "packages/ui/src/components/diceui/tags-input.tsx",
+      "barrel": "packages/ui/src/components/index.ts",
+      "exportName": "TagsInputItem",
+      "props": [],
+      "slots": [],
+      "examples": [
+        {
+          "name": "DefaultTagsInput",
+          "file": "packages/ui/src/components/diceui/tags-input.examples.tsx",
+          "exportName": "DefaultTagsInput"
+        }
+      ]
+    },
+    {
+      "id": "components/TagsInputLabel",
+      "name": "TagsInputLabel",
+      "layer": "components",
+      "entry": "packages/ui/src/components/diceui/tags-input.tsx",
+      "barrel": "packages/ui/src/components/index.ts",
+      "exportName": "TagsInputLabel",
+      "props": [],
+      "slots": [],
+      "examples": [
+        {
+          "name": "DefaultTagsInput",
+          "file": "packages/ui/src/components/diceui/tags-input.examples.tsx",
+          "exportName": "DefaultTagsInput"
+        }
+      ]
+    },
+    {
+      "id": "components/TagsInputList",
+      "name": "TagsInputList",
+      "layer": "components",
+      "entry": "packages/ui/src/components/diceui/tags-input.tsx",
+      "barrel": "packages/ui/src/components/index.ts",
+      "exportName": "TagsInputList",
+      "props": [],
+      "slots": [],
+      "examples": [
+        {
+          "name": "DefaultTagsInput",
+          "file": "packages/ui/src/components/diceui/tags-input.examples.tsx",
+          "exportName": "DefaultTagsInput"
+        }
+      ]
+    },
+    {
       "id": "components/Textarea",
       "name": "Textarea",
       "layer": "components",
@@ -2571,6 +7194,203 @@
           "name": "AutoResizeWithCounter",
           "file": "packages/ui/src/components/Input/Textarea.examples.tsx",
           "exportName": "AutoResizeWithCounter"
+        }
+      ]
+    },
+    {
+      "id": "components/TextMorph",
+      "name": "TextMorph",
+      "layer": "components",
+      "entry": "packages/ui/src/components/motion/text-morph.tsx",
+      "barrel": "packages/ui/src/components/index.ts",
+      "exportName": "TextMorph",
+      "props": [
+        {
+          "name": "as",
+          "type": "React.ElementType",
+          "required": false
+        },
+        {
+          "name": "children",
+          "type": "string",
+          "required": true
+        },
+        {
+          "name": "className",
+          "type": "string",
+          "required": false
+        },
+        {
+          "name": "style",
+          "type": "React.CSSProperties",
+          "required": false
+        },
+        {
+          "name": "transition",
+          "type": "Transition",
+          "required": false
+        },
+        {
+          "name": "variants",
+          "type": "Variants",
+          "required": false
+        }
+      ],
+      "slots": [
+        "children"
+      ],
+      "examples": [
+        {
+          "name": "DefaultTextMorph",
+          "file": "packages/ui/src/components/motion/text-morph.examples.tsx",
+          "exportName": "DefaultTextMorph"
+        }
+      ]
+    },
+    {
+      "id": "components/TextShimmer",
+      "name": "TextShimmer",
+      "layer": "components",
+      "entry": "packages/ui/src/components/motion/text-shimmer.tsx",
+      "barrel": "packages/ui/src/components/index.ts",
+      "exportName": "TextShimmer",
+      "props": [
+        {
+          "name": "as",
+          "type": "React.ElementType",
+          "required": false
+        },
+        {
+          "name": "children",
+          "type": "string",
+          "required": true
+        },
+        {
+          "name": "className",
+          "type": "string",
+          "required": false
+        },
+        {
+          "name": "duration",
+          "type": "number",
+          "required": false
+        },
+        {
+          "name": "spread",
+          "type": "number",
+          "required": false
+        }
+      ],
+      "slots": [
+        "children"
+      ],
+      "examples": [
+        {
+          "name": "DefaultTextShimmer",
+          "file": "packages/ui/src/components/motion/text-shimmer.examples.tsx",
+          "exportName": "DefaultTextShimmer"
+        }
+      ]
+    },
+    {
+      "id": "components/ToastProvider",
+      "name": "ToastProvider",
+      "layer": "components",
+      "entry": "packages/ui/src/components/coss/toast.tsx",
+      "barrel": "packages/ui/src/components/index.ts",
+      "exportName": "ToastProvider",
+      "props": [
+        {
+          "name": "portalProps",
+          "type": "React.ComponentProps<typeof Toast.Portal>",
+          "required": false
+        },
+        {
+          "name": "position",
+          "type": "ToastPosition",
+          "required": false
+        }
+      ],
+      "slots": [],
+      "examples": [
+        {
+          "name": "DefaultToastProvider",
+          "file": "packages/ui/src/components/coss/toast.examples.tsx",
+          "exportName": "DefaultToastProvider"
+        }
+      ]
+    },
+    {
+      "id": "components/Toggle",
+      "name": "Toggle",
+      "layer": "components",
+      "entry": "packages/ui/src/components/coss/toggle.tsx",
+      "barrel": "packages/ui/src/components/index.ts",
+      "exportName": "Toggle",
+      "props": [],
+      "slots": [],
+      "examples": [
+        {
+          "name": "DefaultToggle",
+          "file": "packages/ui/src/components/coss/toggle.examples.tsx",
+          "exportName": "DefaultToggle"
+        }
+      ]
+    },
+    {
+      "id": "components/ToggleGroup",
+      "name": "ToggleGroup",
+      "layer": "components",
+      "entry": "packages/ui/src/components/coss/toggle-group.tsx",
+      "barrel": "packages/ui/src/components/index.ts",
+      "exportName": "ToggleGroup",
+      "props": [],
+      "slots": [],
+      "examples": [
+        {
+          "name": "DefaultToggleGroup",
+          "file": "packages/ui/src/components/coss/toggle-group.examples.tsx",
+          "exportName": "DefaultToggleGroup"
+        }
+      ]
+    },
+    {
+      "id": "components/ToggleGroupItem",
+      "name": "ToggleGroupItem",
+      "layer": "components",
+      "entry": "packages/ui/src/components/coss/toggle-group.tsx",
+      "barrel": "packages/ui/src/components/index.ts",
+      "exportName": "ToggleGroupItem",
+      "props": [],
+      "slots": [],
+      "examples": [
+        {
+          "name": "DefaultToggleGroup",
+          "file": "packages/ui/src/components/coss/toggle-group.examples.tsx",
+          "exportName": "DefaultToggleGroup"
+        }
+      ]
+    },
+    {
+      "id": "components/ToggleGroupSeparator",
+      "name": "ToggleGroupSeparator",
+      "layer": "components",
+      "entry": "packages/ui/src/components/coss/toggle-group.tsx",
+      "barrel": "packages/ui/src/components/index.ts",
+      "exportName": "ToggleGroupSeparator",
+      "props": [
+        {
+          "name": "className",
+          "type": "string",
+          "required": false
+        }
+      ],
+      "slots": [],
+      "examples": [
+        {
+          "name": "DefaultToggleGroup",
+          "file": "packages/ui/src/components/coss/toggle-group.examples.tsx",
+          "exportName": "DefaultToggleGroup"
         }
       ]
     },
@@ -2632,6 +7452,101 @@
           "name": "WarmupGroup",
           "file": "packages/ui/src/components/Tooltip/Tooltip.examples.tsx",
           "exportName": "WarmupGroup"
+        }
+      ]
+    },
+    {
+      "id": "components/TransitionPanel",
+      "name": "TransitionPanel",
+      "layer": "components",
+      "entry": "packages/ui/src/components/motion/transition-panel.tsx",
+      "barrel": "packages/ui/src/components/index.ts",
+      "exportName": "TransitionPanel",
+      "props": [
+        {
+          "name": "activeIndex",
+          "type": "number",
+          "required": true
+        },
+        {
+          "name": "children",
+          "type": "React.ReactNode[]",
+          "required": true
+        },
+        {
+          "name": "className",
+          "type": "string",
+          "required": false
+        },
+        {
+          "name": "transition",
+          "type": "Transition",
+          "required": false
+        },
+        {
+          "name": "variants",
+          "type": "{ enter: Variant; center: Variant; exit: Variant }",
+          "required": false
+        }
+      ],
+      "slots": [
+        "children"
+      ],
+      "examples": [
+        {
+          "name": "DefaultTransitionPanel",
+          "file": "packages/ui/src/components/motion/transition-panel.examples.tsx",
+          "exportName": "DefaultTransitionPanel"
+        }
+      ]
+    },
+    {
+      "id": "components/VirtualList",
+      "name": "VirtualList",
+      "layer": "components",
+      "entry": "packages/ui/src/components/workspace/virtual-list.tsx",
+      "barrel": "packages/ui/src/components/index.ts",
+      "exportName": "VirtualList",
+      "props": [
+        {
+          "name": "className",
+          "type": "string",
+          "required": false
+        },
+        {
+          "name": "estimateSize",
+          "type": "number",
+          "required": true
+        },
+        {
+          "name": "getItemKey",
+          "type": "(item: T, index: number) => string | number",
+          "required": false
+        },
+        {
+          "name": "items",
+          "type": "readonly T[]",
+          "required": true
+        },
+        {
+          "name": "overscan",
+          "type": "number",
+          "required": false
+        },
+        {
+          "name": "renderItem",
+          "type": "(item: T, index: number) => ReactNode",
+          "required": true
+        }
+      ],
+      "slots": [
+        "renderItem"
+      ],
+      "examples": [
+        {
+          "name": "DefaultVirtualList",
+          "file": "packages/ui/src/components/workspace/virtual-list.examples.tsx",
+          "exportName": "DefaultVirtualList"
         }
       ]
     },

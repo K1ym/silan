@@ -1,15 +1,13 @@
 import type { CSSProperties, HTMLAttributes, KeyboardEvent, ReactNode, Ref } from "react";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
-import { cx } from "../../foundation/index.ts";
+import { cn } from "../../lib/utils.ts";
 import { RadioPrimitive } from "../../primitives/index.ts";
-import styles from "./SegmentedControl.module.css";
 
 export type SegmentedControlVariant = "floating" | "recessed";
 export type SegmentedControlSize = "sm" | "md";
 
 export interface SegmentedControlProps extends Omit<HTMLAttributes<HTMLDivElement>, "defaultValue"> {
   ref?: Ref<HTMLDivElement>;
-  /** Craft 3.7.4 floating pill preferred for view switching; recessed (R8-2=R6) for compact forms. */
   variant?: SegmentedControlVariant;
   size?: SegmentedControlSize;
   value?: string;
@@ -140,17 +138,28 @@ function SegmentedControlRoot({
           onValueChange?.(next);
         }
       }}
-      className={cx(
-        styles.root,
-        variant === "floating" && styles.floating,
-        size === "sm" && styles.sm,
-        fullWidth && styles.fullWidth,
+      className={cn(
+        "relative inline-flex items-center p-0.5 text-xs font-medium",
+        variant === "floating"
+          ? "rounded-full border border-border bg-card shadow-xs"
+          : "rounded-lg bg-muted",
+        size === "sm" ? "h-7" : "h-8",
+        fullWidth && "flex w-full",
         className,
       )}
       {...rest}
     >
       {isMeasured ? (
-        <span className={styles.thumb} style={thumbStyle} aria-hidden="true" />
+        <span
+          className={cn(
+            "pointer-events-none absolute top-0.5 bottom-0.5 left-0.5 transition-transform duration-150",
+            variant === "floating"
+              ? "rounded-full bg-muted"
+              : "rounded-md bg-background shadow-xs",
+          )}
+          style={thumbStyle}
+          aria-hidden="true"
+        />
       ) : null}
       {children}
     </RadioPrimitive.Group>
@@ -170,7 +179,12 @@ function SegmentedControlItem({
       ref={ref}
       value={value}
       disabled={disabled}
-      className={cx(styles.item, className)}
+      className={cn(
+        "relative z-1 inline-flex h-full flex-1 cursor-pointer items-center justify-center rounded-full px-3 text-xs font-medium whitespace-nowrap text-muted-foreground outline-none transition-colors",
+        "hover:text-foreground data-checked:text-foreground data-disabled:pointer-events-none data-disabled:opacity-45",
+        "focus-visible:ring-2 focus-visible:ring-ring",
+        className,
+      )}
       {...rest}
     >
       {children}
