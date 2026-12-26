@@ -37,6 +37,7 @@ import {
   toastManager,
 } from "@silan/ui/components";
 import { useState } from "react";
+import { SILAN_EDITOR_LABELS } from "../editor-labels.ts";
 import type { StudioRouteId } from "../nav-catalog.ts";
 
 interface OverviewViewProps {
@@ -44,22 +45,22 @@ interface OverviewViewProps {
   onOpenCommand: () => void;
 }
 
-const OVERVIEW_MARKDOWN = `已对比本地 **3 份春季花材报价单**，推荐优先锁定青禾花艺（单扎 ¥240，含明早 07:15 冷链直达）。
+const OVERVIEW_MARKDOWN = `已汇总 **京都秋季 5 日行程草稿**，按动线顺路程度优先安排岚山晨间步行与东山慢逛，预算控制在 **¥8,600** 以内。
 
 \`\`\`ts
-export const selectedVendor = {
-  name: "青禾花艺",
-  unitPrice: 240,
-  coldChainWindow: "07:15",
+export const kyotoPlan = {
+  days: 5,
+  season: "深秋红叶",
+  budgetCny: 8600,
 } as const;
 \`\`\``;
 
-const CRAFT_SAMPLE_MD = `# 春季花材与冷链备货
+const CRAFT_SAMPLE_MD = `# 周度阅读摘录与思考
 
-本周末前需确认白玫瑰与洋桔梗的冷链到货时段。选中任意文字可唤起浮动格式条，输入 \`/\` 可直接插入标题、待办或引用块。
+本周精读《建筑的模式语言》前三章。选中任意文字可唤起浮动格式条，输入 \`/\` 可直接插入标题、待办或引用块。
 
-- [x] 核对青禾花艺与云栖园艺最新报价
-- [ ] 确认冷链一号车 07:15 卸货窗口
+- [x] 摘录「室内自然采光」与「安静角落」段落
+- [ ] 整理 3 条可落地的书房收纳改进点
 
 > 保持纸面留白与清晰层次，让长期笔记与协作对话自然共生。`;
 
@@ -118,7 +119,7 @@ export function OverviewView({ onNavigate, onOpenCommand }: OverviewViewProps) {
         </div>
 
         <p className="m-0 pt-1 text-xs text-muted-foreground">
-          基于 Base UI · Tailwind v4 · Tiptap v3 · Streamdown · 零运行时冗余
+          冷润矿物灰 · 同心圆角 · 暗态 0.5px 顶高光 · 零运行时冗余
         </p>
       </section>
 
@@ -180,7 +181,7 @@ export function OverviewView({ onNavigate, onOpenCommand }: OverviewViewProps) {
                     <AvatarFallback>SL</AvatarFallback>
                   </Avatar>
                   <div>
-                    <div className="text-sm font-medium text-foreground">春季冷链核对空间</div>
+                    <div className="text-sm font-medium text-foreground">个人阅读与摘录空间</div>
                     <div className="text-xs text-muted-foreground">
                       模式：{viewMode === "paper" ? "纸面阅读" : viewMode === "outline" ? "目录大纲" : "时间轴"} ·{" "}
                       {autoSync ? "已开启归档" : "仅手动保存"}
@@ -199,7 +200,7 @@ export function OverviewView({ onNavigate, onOpenCommand }: OverviewViewProps) {
                     <Popover.Content size="sm" side="bottom" align="start">
                       <Popover.Title>本地文档来源</Popover.Title>
                       <Popover.Description className="mt-1">
-                        引用自「春季备货核对单」第 3 段，所有内容仅存于本机加密空间。
+                        引用自「周度阅读摘录」第 2 节，所有内容仅存于本机加密空间。
                       </Popover.Description>
                     </Popover.Content>
                   </Popover.Portal>
@@ -227,7 +228,7 @@ export function OverviewView({ onNavigate, onOpenCommand }: OverviewViewProps) {
                   onClick={() =>
                     toastManager.add({
                       title: "已保存快照",
-                      description: "刚刚完成「春季冷链核对空间」本地增量校验。",
+                      description: "刚刚完成「个人阅读与摘录空间」本地增量校验。",
                       type: "success",
                     })
                   }
@@ -268,17 +269,17 @@ export function OverviewView({ onNavigate, onOpenCommand }: OverviewViewProps) {
           <div className="mx-auto flex max-w-2xl flex-col gap-5">
             <div className="flex justify-end">
               <div className="max-w-md rounded-2xl bg-surface-bubble px-4 py-2.5 text-sm text-foreground">
-                帮我核对春季花材报价，选出冷链最稳的一家。
+                帮我整理京都秋季 5 日行程草稿，按动线顺路度排好预算。
               </div>
             </div>
 
             <div className="flex flex-col gap-3">
               <ChainOfThought>
                 <ChainOfThoughtStep defaultOpen>
-                  <ChainOfThoughtTrigger>已核对本机 3 份花材报价与冷链排班</ChainOfThoughtTrigger>
+                  <ChainOfThoughtTrigger>已核对本机 3 篇旅行攻略与预算笔记</ChainOfThoughtTrigger>
                   <ChainOfThoughtContent>
-                    <ChainOfThoughtItem>读取「春季花材报价.md」与「冷链一号车时刻表」</ChainOfThoughtItem>
-                    <ChainOfThoughtItem>对比单价、损耗率与早班送达窗口</ChainOfThoughtItem>
+                    <ChainOfThoughtItem>读取「京都红叶季清单.md」与「机酒预算记录」</ChainOfThoughtItem>
+                    <ChainOfThoughtItem>按片区合并步行路线，避开早高峰拥堵时段</ChainOfThoughtItem>
                   </ChainOfThoughtContent>
                 </ChainOfThoughtStep>
               </ChainOfThought>
@@ -286,14 +287,15 @@ export function OverviewView({ onNavigate, onOpenCommand }: OverviewViewProps) {
               <Markdown>{OVERVIEW_MARKDOWN}</Markdown>
 
               <div className="flex flex-wrap items-center gap-2 pt-1">
-                <Source href="#vendor-quote">
-                  <SourceTrigger label="1 · 青禾花艺报价" showFavicon={false} />
+                <Source href="#kyoto-notes">
+                  <SourceTrigger label="1 · 京都红叶季清单" showFavicon />
                   <SourceContent
-                    title="春季花材报价单（本地）"
-                    description="青禾花艺：白玫瑰 ¥240 / 扎，冷链一号车 07:15 准点送达。"
+                    sourceLabel="本地文档"
+                    title="京都红叶季清单（本地）"
+                    description="岚山晨间步行、东山寺社与 5 日餐宿预算明细。"
                   />
                 </Source>
-                <TextShimmer className="text-xs">可继续追问或生成采购单…</TextShimmer>
+                <TextShimmer className="text-xs">可继续追问或生成每日清单…</TextShimmer>
               </div>
 
               {lastSent ? (
@@ -355,6 +357,7 @@ export function OverviewView({ onNavigate, onOpenCommand }: OverviewViewProps) {
               format="markdown"
               value={noteMd}
               onValueChange={setNoteMd}
+              labels={SILAN_EDITOR_LABELS}
               placeholder="开始记录，输入 / 唤起命令菜单…"
               className="border-0 bg-transparent shadow-none focus-within:ring-0 dark:bg-transparent"
             >

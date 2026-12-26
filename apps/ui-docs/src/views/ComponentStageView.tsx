@@ -100,6 +100,7 @@ import {
   ToggleGroup,
   ToggleGroupItem,
   Tooltip,
+  formatCalendarDate,
   toastManager,
 } from "@silan/ui/components";
 import { useState, type ReactNode } from "react";
@@ -111,11 +112,18 @@ interface ComponentStageViewProps {
 }
 
 const SAMPLE_TABLE_DATA = [
-  { name: "春季花材冷链核对单", space: "门店日常", updated: "5 分钟前", status: "已同步" },
-  { name: "周报与客户反馈整理", space: "工作空间", updated: "2 小时前", status: "待确认" },
-  { name: "冬季采购复盘记录", space: "归档资料", updated: "昨天", status: "离线可用" },
+  { name: "京都秋季 5 日行程清单", space: "旅行规划", updated: "5 分钟前", status: "已同步" },
+  { name: "12 月家庭支出与预算", space: "生活账本", updated: "2 小时前", status: "待确认" },
+  { name: "公开课 · 认知科学第 4 讲", space: "学习资料", updated: "昨天", status: "离线可用" },
   { name: "阅读摘录 · 建筑与秩序", space: "个人阅读", updated: "3 天前", status: "已同步" },
 ];
+
+const SELECT_TERM_ITEMS: Record<string, string> = {
+  once: "仅限本次",
+  today: "今天内有效",
+  "7d": "7 天内有效",
+  until_revoked: "持续有效直到撤销",
+};
 
 const COMMAND_ITEMS = [
   { value: "new-note", label: "新建动态笔记", hint: "⌘N" },
@@ -146,7 +154,7 @@ function StageFrame({
         {controls ? <div className="flex items-center gap-2">{controls}</div> : null}
       </header>
 
-      <div className="flex min-h-[400px] w-full flex-col items-center justify-center rounded-2xl border border-border bg-card p-10 shadow-xs/5">
+      <div className="flex min-h-[400px] w-full flex-col items-center justify-center rounded-2xl bg-surface-app/75 p-10">
         {children}
       </div>
     </div>
@@ -159,18 +167,18 @@ export function ComponentStageView({ route, onOpenCommand }: ComponentStageViewP
   // Interactive states for each single-component stage
   const [btnSize, setBtnSize] = useState<"sm" | "md" | "lg">("md");
   const [btnLoading, setBtnLoading] = useState(false);
-  const [inputVal, setInputVal] = useState("春季冷链核对空间");
+  const [inputVal, setInputVal] = useState("京都秋季旅行规划");
   const [inputInvalid, setInputInvalid] = useState(false);
   const [selectVal, setSelectVal] = useState("7d");
   const [checks, setChecks] = useState<string[]>(["notes"]);
   const [segVal, setSegVal] = useState("today");
   const [date, setDate] = useState<Date | undefined>(new Date(2026, 11, 26));
-  const [tags, setTags] = useState<string[]>(["冷链配送", "春季计划", "长期记忆"]);
+  const [tags, setTags] = useState<string[]>(["旅行清单", "阅读摘录", "长期记忆"]);
   const [files, setFiles] = useState<File[]>([]);
   const [sortItems, setSortItems] = useState([
-    { id: "1", title: "确认冷链一号车到达时间" },
-    { id: "2", title: "对比青禾与云栖白玫瑰单价" },
-    { id: "3", title: "更新今日门店补货清单" },
+    { id: "1", title: "确认往返航班与酒店入住时间" },
+    { id: "2", title: "整理本周公开课核心复习要点" },
+    { id: "3", title: "核对 12 月家庭固定开支明细" },
   ]);
 
   if (route === "comp-button") {
@@ -266,7 +274,7 @@ export function ComponentStageView({ route, onOpenCommand }: ComponentStageViewP
             <Field.Label optionalLabel="可选">空间备注</Field.Label>
             <Textarea
               autoResize
-              defaultValue="用于跟踪春季花材供应商报价、冷链送达记录与门店周度复盘。"
+              defaultValue="集中存放 5 日行程草稿、交通卡攻略、餐宿预算与同行确认清单。"
               placeholder="添加简短说明…"
             />
           </Field.Root>
@@ -281,7 +289,11 @@ export function ComponentStageView({ route, onOpenCommand }: ComponentStageViewP
         <div className="grid w-full max-w-xl gap-6 sm:grid-cols-2">
           <Field.Root>
             <Field.Label>授权有效期限</Field.Label>
-            <Select.Root value={selectVal} onValueChange={setSelectVal}>
+            <Select.Root
+              value={selectVal}
+              onValueChange={setSelectVal}
+              items={SELECT_TERM_ITEMS}
+            >
               <Select.Trigger>
                 <Select.Value placeholder="选择有效期" />
               </Select.Trigger>
@@ -303,7 +315,7 @@ export function ComponentStageView({ route, onOpenCommand }: ComponentStageViewP
 
           <Field.Root>
             <Field.Label>快速归档空间（Combobox）</Field.Label>
-            <Combobox items={["门店日常", "春季备货", "个人阅读", "旅行规划", "财务账单"]}>
+            <Combobox items={["个人阅读", "旅行规划", "课程资料", "家庭预算", "周度复盘"]}>
               <ComboboxInput placeholder="输入关键字筛选空间…" />
               <ComboboxPopup>
                 <ComboboxList>
@@ -418,7 +430,7 @@ export function ComponentStageView({ route, onOpenCommand }: ComponentStageViewP
                 <div className="flex flex-col gap-3 text-sm text-muted-foreground">
                   <div className="flex justify-between">
                     <span>所属空间</span>
-                    <span className="font-medium text-foreground">门店日常</span>
+                    <span className="font-medium text-foreground">个人阅读</span>
                   </div>
                   <Separator />
                   <div className="flex justify-between">
@@ -456,7 +468,7 @@ export function ComponentStageView({ route, onOpenCommand }: ComponentStageViewP
               <Popover.Content size="sm">
                 <Popover.Title>引用原文摘录</Popover.Title>
                 <Popover.Description className="mt-1">
-                  青禾花艺承诺明早 07:15 前冷链直达，单扎价格锁定 ¥240。
+                  岚山竹林建议清晨 07:30 前抵达，避开人流后可沿渡月桥步行至天龙寺。
                 </Popover.Description>
               </Popover.Content>
             </Popover.Portal>
@@ -466,11 +478,13 @@ export function ComponentStageView({ route, onOpenCommand }: ComponentStageViewP
             <Menu.Trigger render={<Button variant="secondary">操作菜单 Menu</Button>} />
             <Menu.Portal>
               <Menu.Content>
-                <Menu.GroupLabel>文档操作</Menu.GroupLabel>
-                <Menu.Item leading={<Icon name="copy" size="xs" />} shortcut="⌘C">
-                  复制 Markdown
-                </Menu.Item>
-                <Menu.CheckboxItem defaultChecked>置顶到侧栏</Menu.CheckboxItem>
+                <Menu.Group>
+                  <Menu.GroupLabel>文档操作</Menu.GroupLabel>
+                  <Menu.Item leading={<Icon name="copy" size="xs" />} shortcut="⌘C">
+                    复制 Markdown
+                  </Menu.Item>
+                  <Menu.CheckboxItem defaultChecked>置顶到侧栏</Menu.CheckboxItem>
+                </Menu.Group>
                 <Menu.Separator />
                 <Menu.Item tone="danger" leading={<Icon name="trash-2" size="xs" />}>
                   移至废纸篓
@@ -480,11 +494,14 @@ export function ComponentStageView({ route, onOpenCommand }: ComponentStageViewP
           </Menu.Root>
 
           <HoverCard>
-            <HoverCardTrigger render={<Button variant="ghost">悬停预览 HoverCard</Button>} />
+            <HoverCardTrigger
+              delay={150}
+              render={<Button variant="ghost">悬停预览 HoverCard</Button>}
+            />
             <HoverCardContent className="w-72 p-4">
-              <div className="text-sm font-semibold text-foreground">春季花材核对单</div>
+              <div className="text-sm font-semibold text-foreground">京都秋季 5 日行程清单</div>
               <p className="mt-1 text-xs leading-relaxed text-muted-foreground">
-                包含 3 家供应商单价对比表与冷链损耗测算，支持直接展开编辑。
+                包含每日步行路线、交通票券对比与餐宿预算表，支持直接展开编辑。
               </p>
             </HoverCardContent>
           </HoverCard>
@@ -662,9 +679,9 @@ export function ComponentStageView({ route, onOpenCommand }: ComponentStageViewP
           </div>
           <div className="flex flex-col gap-3">
             <div className="flex items-center justify-between text-xs text-muted-foreground">
-              <span>点击表头可实时排序（@tanstack/react-table）</span>
+              <span>点击表头可实时排序</span>
               <span className="font-mono tabular-nums">
-                已选日期：{date ? date.toISOString().slice(0, 10) : "未选择"}
+                已选日期：{formatCalendarDate(date) || "未选择"}
               </span>
             </div>
             <DataTable
@@ -714,9 +731,9 @@ export function ComponentStageView({ route, onOpenCommand }: ComponentStageViewP
               <span className="text-xs font-medium text-muted-foreground">Mention · 输入 @ 提及</span>
               <MentionInput placeholder="输入 @ 引用空间文档…" />
               <MentionContent>
-                <MentionItem value="春季花材报价">春季花材报价</MentionItem>
-                <MentionItem value="冷链排班表">冷链排班表</MentionItem>
-                <MentionItem value="今日计划">今日计划</MentionItem>
+                <MentionItem value="京都秋季行程清单">京都秋季行程清单</MentionItem>
+                <MentionItem value="12 月家庭预算">12 月家庭预算</MentionItem>
+                <MentionItem value="本周学习复盘">本周学习复盘</MentionItem>
               </MentionContent>
             </Mention>
 

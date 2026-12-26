@@ -54,11 +54,11 @@ const BRAND_AND_SEMANTIC_TOKENS: readonly ColorSwatch[] = [
 ];
 
 const TYPE_SCALE = [
-  { name: "页面大标题", token: "--type-title-lg-size", sizePx: "26px / 34px", weight: "600", sample: "春季花材与冷链核对" },
+  { name: "页面大标题", token: "--type-title-lg-size", sizePx: "26px / 34px", weight: "600", sample: "周度复盘与下周计划" },
   { name: "区块标题", token: "--type-title-md-size", sizePx: "20px / 28px", weight: "600", sample: "今日计划与待确认事项" },
-  { name: "卡片标题", token: "--type-title-sm-size", sizePx: "17px / 24px", weight: "600", sample: "青禾花艺冷链报价摘要" },
+  { name: "卡片标题", token: "--type-title-sm-size", sizePx: "17px / 24px", weight: "600", sample: "秋季旅行预算与交通清单" },
   { name: "标准阅读正文", token: "--type-body-size", sizePx: "15px / 24px", weight: "400", sample: "保持冷静清晰的信息层级，让每一次阅读与协作都轻松自然。" },
-  { name: "紧凑正文", token: "--type-body-sm-size", sizePx: "14px / 22px", weight: "400", sample: "已完成 3 份供应商报价比对，明早 07:15 准点送达。" },
+  { name: "紧凑正文", token: "--type-body-sm-size", sizePx: "14px / 22px", weight: "400", sample: "已整理 3 篇公开课笔记，重点提炼为 5 条复习卡片。" },
   { name: "界面控件字号", token: "--type-ui-size", sizePx: "13px / 18px", weight: "500", sample: "授权至今日 23:59 · 仅限当前目录整理" },
   { name: "辅助说明", token: "--type-caption-size", sizePx: "12px / 17px", weight: "400", sample: "最后更新于 2026-12-26 09:42 · 离线可用" },
   { name: "微标与键帽", token: "--type-micro-size", sizePx: "11px / 15px", weight: "500", sample: "PROPERTIES · ⌘K · TABULAR 12,480.00" },
@@ -240,14 +240,30 @@ export function FoundationView({ route }: { route: StudioRouteId }) {
           <h2 className="m-0 text-lg font-semibold text-foreground">四级实体层次与暗态顶高光</h2>
           <div className="grid gap-5 rounded-2xl bg-surface-app p-7 md:grid-cols-4">
             {[
-              { name: "层级 0 · 平面画布", shadow: "shadow-none", desc: "长文阅读与编辑底纸" },
-              { name: "层级 1 · 轻卡片", shadow: "shadow-sm", desc: "条目卡片与次要按钮" },
-              { name: "层级 2 · 悬浮菜单", shadow: "shadow-md", desc: "Popover、下拉与气泡条" },
-              { name: "层级 3 · 模态浮层", shadow: "shadow-lg", desc: "Dialog、命令面板与助手" },
+              {
+                name: "层级 0 · 平面画布",
+                surface: "bg-background shadow-none",
+                desc: "长文阅读与编辑底纸，零阴影与零高光",
+              },
+              {
+                name: "层级 1 · 轻卡片",
+                surface: "bg-card shadow-sm",
+                desc: "条目卡片与次要控件，发丝边与轻微浮起",
+              },
+              {
+                name: "层级 2 · 悬浮菜单",
+                surface: "bg-card shadow-md",
+                desc: "Popover、下拉与气泡条，清晰实体投影",
+              },
+              {
+                name: "层级 3 · 模态浮层",
+                surface: "bg-card shadow-lg",
+                desc: "Dialog、命令面板与助手，最高层级与暗态顶高光",
+              },
             ].map((lvl) => (
               <div
                 key={lvl.name}
-                className={`relative flex flex-col gap-2 rounded-2xl border border-border bg-card p-5 ${lvl.shadow} dark:before:pointer-events-none dark:before:absolute dark:before:inset-0 dark:before:rounded-[calc(var(--radius-xl)-1px)] dark:before:shadow-[0_-1px_--theme(--color-white/8%)]`}
+                className={`relative flex flex-col gap-2 rounded-2xl p-5 ${lvl.surface}`}
               >
                 <span className="text-sm font-semibold text-foreground">{lvl.name}</span>
                 <span className="text-xs leading-relaxed text-muted-foreground">{lvl.desc}</span>
@@ -306,10 +322,10 @@ export function FoundationView({ route }: { route: StudioRouteId }) {
           <TransitionPanel activeIndex={Number(panelTab)}>
             {[
               <p key="0" className="m-0 text-sm leading-relaxed text-foreground">
-                今日 3 项冷链核对均已完成，预计明早 07:15 准点送达门店。
+                本周 3 篇公开课摘录已整理完毕，并汇总出 5 条待复习要点。
               </p>,
               <p key="1" className="m-0 text-sm leading-relaxed text-foreground">
-                引用自「春季花材报价.md」与「冷链排班记录」。
+                引用自「设计心理学摘录.md」与「第 4 周学习复盘」。
               </p>,
               <p key="2" className="m-0 text-sm leading-relaxed text-foreground">
                 最近一次人工修订于 10 分钟前，已生成可回滚快照。

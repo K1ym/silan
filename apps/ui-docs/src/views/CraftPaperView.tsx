@@ -21,6 +21,7 @@ import {
 } from "@silan/ui/components";
 import { RemoteExecutionAttributionBar } from "@silan/ui/patterns";
 import { useMemo, useState } from "react";
+import { SILAN_EDITOR_LABELS } from "../editor-labels.ts";
 import { findNavItem, type StudioRouteId } from "../nav-catalog.ts";
 
 interface CraftPaperViewProps {
@@ -60,37 +61,37 @@ const ASSISTANT_SUGGESTIONS = [
 const COLLECTIONS_ITEMS = [
   {
     id: "c1",
-    title: "春季花材备货",
-    count: "6 篇文档",
-    updated: "刚刚更新",
-    tag: "日常经营",
-    tintClass: "bg-brand-soft/60",
-    accentIcon: "book-open" as const,
-  },
-  {
-    id: "c2",
     title: "每周复盘与计划",
     count: "12 篇文档",
-    updated: "昨天",
+    updated: "刚刚更新",
     tag: "周期笔记",
-    tintClass: "bg-muted/85",
+    tintClass: "bg-brand-soft/60",
     accentIcon: "calendar" as const,
   },
   {
+    id: "c2",
+    title: "京都秋季旅行",
+    count: "6 篇文档",
+    updated: "昨天",
+    tag: "行程攻略",
+    tintClass: "bg-muted/85",
+    accentIcon: "book-open" as const,
+  },
+  {
     id: "c3",
-    title: "设计系统规范",
-    count: "8 篇文档",
+    title: "公开课学习资料",
+    count: "9 篇文档",
     updated: "3 天前",
-    tag: "参考手册",
+    tag: "长期积累",
     tintClass: "bg-surface-bubble",
     accentIcon: "layers" as const,
   },
   {
     id: "c4",
-    title: "个人灵感剪藏",
-    count: "19 篇文档",
+    title: "家庭月度预算",
+    count: "14 篇文档",
     updated: "上周",
-    tag: "长期积累",
+    tag: "生活账本",
     tintClass: "bg-muted/65",
     accentIcon: "bookmark" as const,
   },
@@ -209,6 +210,7 @@ export function CraftPaperView({ route }: CraftPaperViewProps) {
                   format="markdown"
                   value={markdown}
                   onValueChange={setMarkdown}
+                  labels={SILAN_EDITOR_LABELS}
                   placeholder="直接输入正文，或输入 / 唤起斜杠菜单…"
                   className="border-0 bg-transparent shadow-none focus-within:ring-0 dark:bg-transparent"
                 >
@@ -225,7 +227,7 @@ export function CraftPaperView({ route }: CraftPaperViewProps) {
               ) : (
                 <div className="flex flex-col gap-2">
                   <span className="text-xs text-muted-foreground">
-                    与纸面编辑器实时双向同步（@tiptap/markdown）
+                    与纸面编辑器实时双向同步 Markdown
                   </span>
                   <Textarea
                     value={markdown}
@@ -616,11 +618,11 @@ export function CraftPaperView({ route }: CraftPaperViewProps) {
             </div>
           </section>
 
-          {/* Live ResizablePanelGroup (react-resizable-panels) */}
+          {/* Live ResizablePanelGroup */}
           <section className="flex flex-col gap-3">
             <div className="flex items-center justify-between">
               <h2 className="m-0 text-sm font-medium text-foreground">
-                可拖拽三栏工作台（react-resizable-panels）
+                可拖拽三栏工作台
               </h2>
               <span className="text-xs text-muted-foreground">拖动发丝分割线实时调整栏宽</span>
             </div>
@@ -633,13 +635,13 @@ export function CraftPaperView({ route }: CraftPaperViewProps) {
                       导航目录
                     </span>
                     <div className="rounded-lg bg-background px-2.5 py-1.5 text-xs font-medium text-foreground shadow-xs/5">
-                      春季花材与冷链备货
+                      京都秋季 5 日行程清单
                     </div>
                     <div className="rounded-lg px-2.5 py-1.5 text-xs text-muted-foreground">
-                      冷链一号车时刻表
+                      交通周游券对比
                     </div>
                     <div className="rounded-lg px-2.5 py-1.5 text-xs text-muted-foreground">
-                      青禾花艺质检记录
+                      行前必备物品
                     </div>
                   </div>
                 </ResizablePanel>
@@ -651,7 +653,7 @@ export function CraftPaperView({ route }: CraftPaperViewProps) {
                     <div className="flex flex-col gap-2">
                       <span className="text-xs text-brand-text">主纸面画布</span>
                       <h3 className="m-0 text-lg font-semibold text-foreground">
-                        春季花材与冷链备货手册
+                        京都秋季 5 日行程清单
                       </h3>
                       <p className="m-0 text-sm leading-relaxed text-muted-foreground">
                         左右任意拖拽分割线，纸面始终保持舒适的阅读留白，不会出现生硬滚动条或重叠裁剪。
@@ -671,9 +673,9 @@ export function CraftPaperView({ route }: CraftPaperViewProps) {
                       大纲与属性
                     </span>
                     <div className="flex flex-col gap-1 px-2 text-xs text-muted-foreground">
-                      <span>· 本周关键核对</span>
-                      <span>· 冷链一号车窗口</span>
-                      <span>· 首单试单明细</span>
+                      <span>· 第 1 天：岚山与渡月桥</span>
+                      <span>· 第 2 天：东山与哲学之道</span>
+                      <span>· 预算与交通汇总</span>
                     </div>
                   </div>
                 </ResizablePanel>
@@ -689,7 +691,7 @@ export function CraftPaperView({ route }: CraftPaperViewProps) {
               executorDeviceKind="laptop"
               runStatus={remoteStopped ? "done" : "working"}
               stopped={remoteStopped}
-              taskSummary="正在整理春季花材供应商报价与冷链时刻表，完成后将同步摘要至当前设备。"
+              taskSummary="正在整理本周公开课摘录与复习清单，完成后将同步摘要至当前设备。"
               elapsedLabel="00:24"
               dataLocalityNote="原始文件仅留在书房 MacBook Pro，不上传至第三方云端。"
               onInspectProgress={() =>
@@ -720,10 +722,10 @@ export function CraftPaperView({ route }: CraftPaperViewProps) {
                 mode={takeoverMode}
                 title={
                   takeoverMode === "manual_edit_unread"
-                    ? "你刚刚手动修改了第 2 节报价单"
+                    ? "你刚刚手动修改了第 2 天行程安排"
                     : takeoverMode === "revision_conflict"
                       ? "检测到两处并发修改，已完整保留双版本"
-                      : "应用重启中断了上一轮冷链排班核对"
+                      : "应用重启中断了上一轮家庭月度预算汇总"
                 }
                 description={
                   takeoverMode === "manual_edit_unread"

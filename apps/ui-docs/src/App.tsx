@@ -4,6 +4,7 @@ import {
   CommandDialog,
   CommandDialogPopup,
   CommandEmpty,
+  CommandFooter,
   CommandGroup,
   CommandGroupLabel,
   CommandInput,
@@ -229,7 +230,7 @@ export function App() {
                 onValueChange={setCommandQuery}
               >
                 <CommandInput placeholder="输入组件、色彩或页面名称直达…" />
-                <CommandPanel className="max-h-80 overflow-y-auto">
+                <CommandPanel className="max-h-72 overflow-y-auto">
                   <CommandEmpty>没有找到匹配页面，试试输入「按钮」「色彩」或「笔记」。</CommandEmpty>
                   <CommandList>
                     {(group: CommandGroupBucket) => (
@@ -262,6 +263,23 @@ export function App() {
                     )}
                   </CommandList>
                 </CommandPanel>
+                <CommandFooter>
+                  <span className="inline-flex items-center gap-2">
+                    <span className="inline-flex items-center gap-1">
+                      <Kbd>↑</Kbd>
+                      <Kbd>↓</Kbd>
+                      <span>选择</span>
+                    </span>
+                    <span className="inline-flex items-center gap-1">
+                      <Kbd>↵</Kbd>
+                      <span>跳转</span>
+                    </span>
+                  </span>
+                  <span className="inline-flex items-center gap-1">
+                    <Kbd>Esc</Kbd>
+                    <span>关闭</span>
+                  </span>
+                </CommandFooter>
               </Command>
             </CommandDialogPopup>
           </CommandDialog>

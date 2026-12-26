@@ -56,35 +56,35 @@ interface AiNativeViewProps {
   route: Extract<StudioRouteId, "ai-stream" | "ai-governance">;
 }
 
-const FULL_STREAM_MARKDOWN = `已对比本地 **3 份春季花材报价单**，推荐优先锁定 **青禾花艺**（白玫瑰 ¥240 / 扎，冷链一号车 **07:15** 准点直达，损耗率 **1.8%**）。
+const FULL_STREAM_MARKDOWN = `已整理本地 **3 份京都秋季行程笔记**，建议优先按「岚山清晨 → 东山慢逛」串联 5 日路线，总预算可稳定控制在 **¥8,600** 以内。
 
 \`\`\`ts
-export const springDraft = {
-  vendor: "青禾花艺",
-  coldChainSlot: "07:15",
-  bundles: 12,
-  unitCny: 240,
+export const kyotoItinerary = {
+  days: 5,
+  season: "深秋红叶",
+  dailyPace: "舒缓步行",
+  budgetCny: 8600,
 } as const;
 \`\`\``;
 
 const MENTION_ITEMS: readonly ComposerItemValue[] = [
   {
-    id: "doc-quotes",
-    label: "春季花材报价.md",
-    description: "本机空间 · 3 家供应商最新单价",
+    id: "doc-itinerary",
+    label: "京都红叶季行程.md",
+    description: "本机空间 · 5 日动线与寺社开放时间",
     type: "mention",
     kind: "file",
   },
   {
-    id: "doc-coldchain",
-    label: "冷链一号车排班.md",
-    description: "本机空间 · 早班 07:15 卸货窗口",
+    id: "doc-budget",
+    label: "秋季旅行预算表.md",
+    description: "本机空间 · 机酒与交通费用预估",
     type: "mention",
     kind: "file",
   },
   {
     id: "doc-checklist",
-    label: "本周备货清单.md",
+    label: "出发前行装清单.md",
     description: "动态笔记 · 今日更新",
     type: "mention",
     kind: "note",
@@ -94,22 +94,22 @@ const MENTION_ITEMS: readonly ComposerItemValue[] = [
 const SLASH_ITEMS: readonly ComposerItemValue[] = [
   {
     id: "cmd-compare",
-    label: "对比供应商报价",
-    description: "生成单价、损耗率与到货时间对比表",
+    label: "对比交通方案",
+    description: "生成周游券与单次购票费用对比表",
     type: "action",
     kind: "command",
   },
   {
     id: "cmd-draft",
-    label: "草拟试单邮件",
-    description: "仅生成草稿，发出前由你最终确认",
+    label: "整理行程摘要",
+    description: "仅生成本地草稿，分享前由你最终确认",
     type: "action",
     kind: "command",
   },
   {
     id: "cmd-summary",
-    label: "提炼今日待办",
-    description: "从对话中提取 3 条可执行行动项",
+    label: "提炼行前待办",
+    description: "从对话中提取 3 条可执行准备事项",
     type: "action",
     kind: "command",
   },
@@ -227,7 +227,7 @@ export function AiNativeView({ route }: AiNativeViewProps) {
               {/* User turn */}
               <div className="flex justify-end">
                 <div className="max-w-lg rounded-2xl bg-surface-bubble px-4 py-2.5 text-sm leading-relaxed text-foreground">
-                  帮我核对本地 3 份春季花材报价，选出冷链最稳的一家并整理成 TypeScript 试单结构。
+                  帮我整合本地 3 份京都秋季行程笔记，排出一份步调舒缓的 5 日预算结构。
                 </div>
               </div>
 
@@ -236,14 +236,14 @@ export function AiNativeView({ route }: AiNativeViewProps) {
                 <ChainOfThought>
                   <ChainOfThoughtStep defaultOpen={false}>
                     <ChainOfThoughtTrigger leftIcon={<Icon name="search" size="xs" />}>
-                      检索本机 3 份花材报价与冷链排班（已完成 2 步）
+                      检索本机 3 份旅行笔记与预算表（已完成 2 步）
                     </ChainOfThoughtTrigger>
                     <ChainOfThoughtContent>
                       <ChainOfThoughtItem>
-                        已读取「春季花材报价.md」与「冷链一号车排班.md」
+                        已读取「京都红叶季行程.md」与「秋季旅行预算表.md」
                       </ChainOfThoughtItem>
                       <ChainOfThoughtItem>
-                        对比 3 家供应商单价、近 30 天损耗率与早班直达窗口
+                        按区域合并岚山、东山与宇治动线，避免重复折返
                       </ChainOfThoughtItem>
                     </ChainOfThoughtContent>
                   </ChainOfThoughtStep>
@@ -251,11 +251,11 @@ export function AiNativeView({ route }: AiNativeViewProps) {
 
                 <Steps defaultOpen={false}>
                   <StepsTrigger leftIcon={<Icon name="list" size="xs" />}>
-                    查看执行步骤（仅只读解析，未触发外部动作）
+                    查看执行步骤（仅只读整理，未触发外部动作）
                   </StepsTrigger>
                   <StepsContent>
-                    <StepsItem>1. 解析本地报价单 Markdown 表格（耗时 0.14s）</StepsItem>
-                    <StepsItem>2. 生成只读试单结构，未触发任何外部发送</StepsItem>
+                    <StepsItem>1. 读取本地行程文档与预算清单（耗时 0.14s）</StepsItem>
+                    <StepsItem>2. 生成只读结构化草案，未发起任何外部预订</StepsItem>
                   </StepsContent>
                 </Steps>
 
@@ -263,17 +263,16 @@ export function AiNativeView({ route }: AiNativeViewProps) {
                   className="mt-0"
                   defaultOpen={false}
                   toolPart={{
-                    type: "read_local_quotes",
+                    type: "检索本地行程文档",
                     state: "output-available",
-                    toolCallId: "call_local_01",
                     input: {
-                      folder: "春季冷链备货",
-                      files: ["春季花材报价.md", "冷链一号车排班.md"],
+                      空间: "旅行规划",
+                      文档: ["京都红叶季行程.md", "秋季旅行预算表.md"],
                     },
                     output: {
-                      recommended: "青禾花艺",
-                      lossRate: "1.8%",
-                      coldChainSlot: "07:15",
+                      行程天数: 5,
+                      预估总预算: "¥8,600",
+                      节奏建议: "舒缓步行",
                     },
                   }}
                 />
@@ -293,18 +292,20 @@ export function AiNativeView({ route }: AiNativeViewProps) {
                 </MessageContent>
 
                 <div className="flex flex-wrap items-center gap-2 pt-1">
-                  <Source href="#quote-local">
-                    <SourceTrigger label="1 · 春季花材报价.md" showFavicon={false} />
+                  <Source href="#kyoto-itinerary">
+                    <SourceTrigger label="1 · 京都红叶季行程.md" showFavicon />
                     <SourceContent
-                      title="春季花材报价.md（本地）"
-                      description="青禾花艺白玫瑰 ¥240/扎，洋桔梗 ¥185/扎，近 30 天冷链损耗率 1.8%。"
+                      sourceLabel="本地文档"
+                      title="京都红叶季行程.md（本地）"
+                      description="岚山清晨步行、东山寺社开放时段与周边餐馆备选清单。"
                     />
                   </Source>
-                  <Source href="#coldchain-local">
-                    <SourceTrigger label="2 · 冷链一号车排班.md" showFavicon={false} />
+                  <Source href="#kyoto-budget">
+                    <SourceTrigger label="2 · 秋季旅行预算表.md" showFavicon />
                     <SourceContent
-                      title="冷链一号车排班.md（本地）"
-                      description="每日 07:15 准点直达门店后门卸货口，含温度监控记录。"
+                      sourceLabel="本地文档"
+                      title="秋季旅行预算表.md（本地）"
+                      description="机酒、交通周游券与 5 日餐饮明细，合计预估 ¥8,600。"
                     />
                   </Source>
                 </div>
@@ -312,7 +313,7 @@ export function AiNativeView({ route }: AiNativeViewProps) {
                 {feedbackOpen ? (
                   <div className="pt-1">
                     <FeedbackBar
-                      title="这份报价对比是否清晰？"
+                      title="这份行程与预算整理是否清晰？"
                       onHelpful={() =>
                         toastManager.add({ title: "已记录正向反馈", type: "success" })
                       }
