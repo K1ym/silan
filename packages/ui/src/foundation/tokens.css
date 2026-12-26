@@ -111,6 +111,8 @@
     --color-control-primary-hover: #262626;
     --color-control-primary-active: #0A0A0A;
     --color-control-primary-fg: #FFFFFF;
+    --bg-control-primary: linear-gradient(180deg, #242426 0%, #141414 100%);
+    --bg-control-primary-hover: linear-gradient(180deg, #323236 0%, #1E1E21 100%);
 
     --color-control-border-hover: #B4B4B4;
     --color-control-border-focus: #737373;
@@ -206,6 +208,14 @@
     --color-tag-stone-fg: #57534E;
     --color-tag-stone-border: #DFDDD6;
 
+    /* ── Low-Chroma Paper Diff Surface Tokens (Light) ── */
+    --color-diff-add-bg: #EEF8F1;
+    --color-diff-add-fg: #1F5B35;
+    --color-diff-add-gutter: #2B7A4B;
+    --color-diff-del-bg: #FDF1F2;
+    --color-diff-del-fg: #992B31;
+    --color-diff-del-gutter: #C43B42;
+
     /* ── Optical Color Picker Surface Primitives (theme-invariant) ── */
     --color-cp-white: #FFFFFF;
     --color-cp-black: #000000;
@@ -276,6 +286,10 @@
     --shadow-card-lifted:
       0 2px 4px rgba(0, 0, 0, 0.05),
       0 12px 24px -6px rgba(0, 0, 0, 0.08);
+    --shadow-keycap-primary:
+      inset 0 1px 0 rgba(255, 255, 255, 0.14),
+      0 1px 2px rgba(0, 0, 0, 0.14);
+    --shadow-keycap-secondary: 0 1px 1px rgba(0, 0, 0, 0.035);
     --shadow-composer: 0 1px 3px rgba(0, 0, 0, 0.04);
     --shadow-live-expanded:
       inset 0 0 0 var(--hairline) var(--color-border-hairline),
@@ -459,6 +473,8 @@
     --color-control-primary-hover: #FFFFFF;
     --color-control-primary-active: #D4D4D8;
     --color-control-primary-fg: #0F0F10;
+    --bg-control-primary: linear-gradient(180deg, #FAFAFB 0%, #E7E7EA 100%);
+    --bg-control-primary-hover: linear-gradient(180deg, #FFFFFF 0%, #F1F1F3 100%);
 
     --color-control-border-hover: #56565F;
     --color-control-border-focus: #74747E;
@@ -549,6 +565,14 @@
     --color-tag-stone-fg: #C8C5BF;
     --color-tag-stone-border: #393734;
 
+    /* ── Low-Chroma Paper Diff Surface Tokens (Dark) ── */
+    --color-diff-add-bg: #13251B;
+    --color-diff-add-fg: #96DDB0;
+    --color-diff-add-gutter: #58C882;
+    --color-diff-del-bg: #2B171A;
+    --color-diff-del-fg: #F5A3A7;
+    --color-diff-del-gutter: #E36970;
+
     --shadow-xs-drop: 0 1px 2px rgba(0, 0, 0, 0.24);
     --shadow-card:
       inset 0 1px 0 rgba(255, 255, 255, 0.07),
@@ -558,6 +582,12 @@
       inset 0 1px 0 rgba(255, 255, 255, 0.10),
       0 4px 10px rgba(0, 0, 0, 0.40),
       0 14px 28px -6px rgba(0, 0, 0, 0.48);
+    --shadow-keycap-primary:
+      inset 0 1px 0 rgba(255, 255, 255, 0.82),
+      0 1px 2px rgba(0, 0, 0, 0.36);
+    --shadow-keycap-secondary:
+      inset 0 1px 0 rgba(255, 255, 255, 0.05),
+      0 1px 2px rgba(0, 0, 0, 0.24);
     --shadow-composer: 0 1px 3px rgba(0, 0, 0, 0.24);
     --shadow-live-expanded:
       inset 0 var(--hairline) 0 0 var(--color-border-specular),

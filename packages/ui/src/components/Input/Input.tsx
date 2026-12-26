@@ -109,10 +109,9 @@ function InputRoot({
       onFocusCapture={handleFocusCapture}
       onBlurCapture={handleBlurCapture}
       className={cn(
-        "relative inline-flex w-full items-center gap-1.5 rounded-md border text-sm text-foreground transition-shadow",
-        "before:pointer-events-none before:absolute before:inset-0 before:rounded-[calc(var(--radius-md)-1px)]",
+        "relative inline-flex w-full items-center gap-1.5 rounded-md border text-sm text-foreground transition-[box-shadow,border-color,background-color] duration-150",
         variant === "outline"
-          ? "border-input bg-background not-dark:bg-clip-padding shadow-xs/5 before:shadow-[0_1px_--theme(--color-black/4%)] dark:bg-input/32 dark:before:shadow-[0_-1px_--theme(--color-white/6%)]"
+          ? "border-input bg-background not-dark:bg-clip-padding shadow-keycap-secondary hover:border-border-strong dark:bg-input/32"
           : "border-transparent bg-muted/75 hover:bg-muted",
         size === "sm" && "h-7 px-2 text-xs",
         size === "md" && "h-8 px-2.5 text-sm",

@@ -97,6 +97,8 @@
     "--artifact-width",
     "--available-height",
     "--available-width",
+    "--bg-control-primary",
+    "--bg-control-primary-hover",
     "--color-accent-border",
     "--color-accent-on-solid",
     "--color-accent-soft",
@@ -146,6 +148,12 @@
     "--color-danger-solid-active",
     "--color-danger-solid-hover",
     "--color-danger-text",
+    "--color-diff-add-bg",
+    "--color-diff-add-fg",
+    "--color-diff-add-gutter",
+    "--color-diff-del-bg",
+    "--color-diff-del-fg",
+    "--color-diff-del-gutter",
     "--color-editor-check-bg",
     "--color-editor-check-fg",
     "--color-fill-active",
@@ -294,6 +302,8 @@
     "--shadow-input-invalid",
     "--shadow-input-invalid-focus",
     "--shadow-insert-card",
+    "--shadow-keycap-primary",
+    "--shadow-keycap-secondary",
     "--shadow-lg",
     "--shadow-live-expanded",
     "--shadow-md",
@@ -633,6 +643,69 @@
           "name": "FourTierApprovalMatrix",
           "file": "packages/ui/src/ai/ApprovalCard/ApprovalCard.examples.tsx",
           "exportName": "FourTierApprovalMatrix"
+        }
+      ]
+    },
+    {
+      "id": "ai/ArtifactCard",
+      "name": "ArtifactCard",
+      "layer": "ai",
+      "entry": "packages/ui/src/ai/ArtifactCard/ArtifactCard.tsx",
+      "barrel": "packages/ui/src/ai/index.ts",
+      "exportName": "ArtifactCard",
+      "props": [
+        {
+          "name": "actionLabel",
+          "type": "string",
+          "required": false
+        },
+        {
+          "name": "active",
+          "type": "boolean",
+          "required": false
+        },
+        {
+          "name": "excerpt",
+          "type": "string",
+          "required": false
+        },
+        {
+          "name": "kind",
+          "type": "ArtifactCardKind",
+          "required": false
+        },
+        {
+          "name": "kindLabel",
+          "type": "string",
+          "required": false
+        },
+        {
+          "name": "onOpen",
+          "type": "() => void",
+          "required": false
+        },
+        {
+          "name": "statusLabel",
+          "type": "string",
+          "required": false
+        },
+        {
+          "name": "title",
+          "type": "string",
+          "required": true
+        },
+        {
+          "name": "updatedLabel",
+          "type": "string",
+          "required": false
+        }
+      ],
+      "slots": [],
+      "examples": [
+        {
+          "name": "DefaultArtifactCard",
+          "file": "packages/ui/src/ai/ArtifactCard/ArtifactCard.examples.tsx",
+          "exportName": "DefaultArtifactCard"
         }
       ]
     },
@@ -1335,6 +1408,54 @@
       ]
     },
     {
+      "id": "ai/DiffPreview",
+      "name": "DiffPreview",
+      "layer": "ai",
+      "entry": "packages/ui/src/ai/DiffPreview/DiffPreview.tsx",
+      "barrel": "packages/ui/src/ai/index.ts",
+      "exportName": "DiffPreview",
+      "props": [
+        {
+          "name": "className",
+          "type": "string",
+          "required": false
+        },
+        {
+          "name": "defaultView",
+          "type": "\"inline\" | \"split\"",
+          "required": false
+        },
+        {
+          "name": "hunks",
+          "type": "readonly DiffHunk[]",
+          "required": true
+        },
+        {
+          "name": "metaLabel",
+          "type": "string",
+          "required": false
+        },
+        {
+          "name": "onDecision",
+          "type": "(hunkId: string, decision: \"accepted\" | \"kept\") => void",
+          "required": false
+        },
+        {
+          "name": "title",
+          "type": "string",
+          "required": false
+        }
+      ],
+      "slots": [],
+      "examples": [
+        {
+          "name": "DefaultDiffPreview",
+          "file": "packages/ui/src/ai/DiffPreview/DiffPreview.examples.tsx",
+          "exportName": "DefaultDiffPreview"
+        }
+      ]
+    },
+    {
       "id": "ai/FeedbackBar",
       "name": "FeedbackBar",
       "layer": "ai",
@@ -1909,6 +2030,69 @@
           "name": "ConversationTurnExample",
           "file": "packages/ui/src/ai/MessageTurn/MessageTurn.examples.tsx",
           "exportName": "ConversationTurnExample"
+        }
+      ]
+    },
+    {
+      "id": "ai/ModelSelector",
+      "name": "ModelSelector",
+      "layer": "ai",
+      "entry": "packages/ui/src/ai/ModelSelector/ModelSelector.tsx",
+      "barrel": "packages/ui/src/ai/index.ts",
+      "exportName": "ModelSelector",
+      "props": [
+        {
+          "name": "align",
+          "type": "\"start\" | \"center\" | \"end\"",
+          "required": false
+        },
+        {
+          "name": "aria-label",
+          "type": "string",
+          "required": false
+        },
+        {
+          "name": "className",
+          "type": "string",
+          "required": false
+        },
+        {
+          "name": "defaultValue",
+          "type": "string",
+          "required": false
+        },
+        {
+          "name": "disabled",
+          "type": "boolean",
+          "required": false
+        },
+        {
+          "name": "groups",
+          "type": "readonly ModelExecutorGroup[]",
+          "required": false
+        },
+        {
+          "name": "onValueChange",
+          "type": "(id: string) => void",
+          "required": false
+        },
+        {
+          "name": "side",
+          "type": "\"top\" | \"bottom\"",
+          "required": false
+        },
+        {
+          "name": "value",
+          "type": "string",
+          "required": false
+        }
+      ],
+      "slots": [],
+      "examples": [
+        {
+          "name": "DefaultModelSelector",
+          "file": "packages/ui/src/ai/ModelSelector/ModelSelector.examples.tsx",
+          "exportName": "DefaultModelSelector"
         }
       ]
     },
@@ -2855,6 +3039,69 @@
       ]
     },
     {
+      "id": "ai/VoiceRecorderBar",
+      "name": "VoiceRecorderBar",
+      "layer": "ai",
+      "entry": "packages/ui/src/ai/VoiceRecorderBar/VoiceRecorderBar.tsx",
+      "barrel": "packages/ui/src/ai/index.ts",
+      "exportName": "VoiceRecorderBar",
+      "props": [
+        {
+          "name": "className",
+          "type": "string",
+          "required": false
+        },
+        {
+          "name": "defaultStatus",
+          "type": "VoiceRecorderStatus",
+          "required": false
+        },
+        {
+          "name": "durationSeconds",
+          "type": "number",
+          "required": false
+        },
+        {
+          "name": "levels",
+          "type": "readonly number[]",
+          "required": false
+        },
+        {
+          "name": "onCancel",
+          "type": "() => void",
+          "required": false
+        },
+        {
+          "name": "onFinish",
+          "type": "() => void",
+          "required": false
+        },
+        {
+          "name": "onStatusChange",
+          "type": "(status: VoiceRecorderStatus) => void",
+          "required": false
+        },
+        {
+          "name": "status",
+          "type": "VoiceRecorderStatus",
+          "required": false
+        },
+        {
+          "name": "transcript",
+          "type": "string",
+          "required": false
+        }
+      ],
+      "slots": [],
+      "examples": [
+        {
+          "name": "DefaultVoiceRecorderBar",
+          "file": "packages/ui/src/ai/VoiceRecorderBar/VoiceRecorderBar.examples.tsx",
+          "exportName": "DefaultVoiceRecorderBar"
+        }
+      ]
+    },
+    {
       "id": "brand/SilanLogo",
       "name": "SilanLogo",
       "layer": "brand",
@@ -3098,6 +3345,44 @@
           "name": "DefaultToastProvider",
           "file": "packages/ui/src/components/coss/toast.examples.tsx",
           "exportName": "DefaultToastProvider"
+        }
+      ]
+    },
+    {
+      "id": "components/AttachmentGallery",
+      "name": "AttachmentGallery",
+      "layer": "components",
+      "entry": "packages/ui/src/components/AttachmentGallery/AttachmentGallery.tsx",
+      "barrel": "packages/ui/src/components/index.ts",
+      "exportName": "AttachmentGallery",
+      "props": [
+        {
+          "name": "className",
+          "type": "string",
+          "required": false
+        },
+        {
+          "name": "columns",
+          "type": "2 | 3 | 4",
+          "required": false
+        },
+        {
+          "name": "items",
+          "type": "readonly AttachmentItem[]",
+          "required": true
+        },
+        {
+          "name": "onSelect",
+          "type": "(item: AttachmentItem) => void",
+          "required": false
+        }
+      ],
+      "slots": [],
+      "examples": [
+        {
+          "name": "DefaultAttachmentGallery",
+          "file": "packages/ui/src/components/AttachmentGallery/AttachmentGallery.examples.tsx",
+          "exportName": "DefaultAttachmentGallery"
         }
       ]
     },
@@ -5241,6 +5526,59 @@
       ]
     },
     {
+      "id": "components/CopyField",
+      "name": "CopyField",
+      "layer": "components",
+      "entry": "packages/ui/src/components/SecretField/SecretField.tsx",
+      "barrel": "packages/ui/src/components/index.ts",
+      "exportName": "CopyField",
+      "props": [
+        {
+          "name": "aria-label",
+          "type": "string",
+          "required": false
+        },
+        {
+          "name": "className",
+          "type": "string",
+          "required": false
+        },
+        {
+          "name": "copiedLabel",
+          "type": "string",
+          "required": false
+        },
+        {
+          "name": "copyLabel",
+          "type": "string",
+          "required": false
+        },
+        {
+          "name": "mono",
+          "type": "boolean",
+          "required": false
+        },
+        {
+          "name": "onCopy",
+          "type": "(value: string) => void",
+          "required": false
+        },
+        {
+          "name": "value",
+          "type": "string",
+          "required": true
+        }
+      ],
+      "slots": [],
+      "examples": [
+        {
+          "name": "DefaultSecretField",
+          "file": "packages/ui/src/components/SecretField/SecretField.examples.tsx",
+          "exportName": "DefaultSecretField"
+        }
+      ]
+    },
+    {
       "id": "components/DataTable",
       "name": "DataTable",
       "layer": "components",
@@ -5291,6 +5629,132 @@
       ]
     },
     {
+      "id": "components/DatePicker",
+      "name": "DatePicker",
+      "layer": "components",
+      "entry": "packages/ui/src/components/DatePicker/DatePicker.tsx",
+      "barrel": "packages/ui/src/components/index.ts",
+      "exportName": "DatePicker",
+      "props": [
+        {
+          "name": "aria-label",
+          "type": "string",
+          "required": false
+        },
+        {
+          "name": "className",
+          "type": "string",
+          "required": false
+        },
+        {
+          "name": "defaultValue",
+          "type": "Date",
+          "required": false
+        },
+        {
+          "name": "disabled",
+          "type": "boolean",
+          "required": false
+        },
+        {
+          "name": "onValueChange",
+          "type": "(date: Date | undefined) => void",
+          "required": false
+        },
+        {
+          "name": "placeholder",
+          "type": "string",
+          "required": false
+        },
+        {
+          "name": "referenceDate",
+          "type": "Date",
+          "required": false
+        },
+        {
+          "name": "showPresets",
+          "type": "boolean",
+          "required": false
+        },
+        {
+          "name": "value",
+          "type": "Date",
+          "required": false
+        }
+      ],
+      "slots": [],
+      "examples": [
+        {
+          "name": "DefaultDatePicker",
+          "file": "packages/ui/src/components/DatePicker/DatePicker.examples.tsx",
+          "exportName": "DefaultDatePicker"
+        }
+      ]
+    },
+    {
+      "id": "components/DateRangePicker",
+      "name": "DateRangePicker",
+      "layer": "components",
+      "entry": "packages/ui/src/components/DatePicker/DatePicker.tsx",
+      "barrel": "packages/ui/src/components/index.ts",
+      "exportName": "DateRangePicker",
+      "props": [
+        {
+          "name": "aria-label",
+          "type": "string",
+          "required": false
+        },
+        {
+          "name": "className",
+          "type": "string",
+          "required": false
+        },
+        {
+          "name": "defaultValue",
+          "type": "DateRangeValue",
+          "required": false
+        },
+        {
+          "name": "disabled",
+          "type": "boolean",
+          "required": false
+        },
+        {
+          "name": "onValueChange",
+          "type": "(range: DateRangeValue | undefined) => void",
+          "required": false
+        },
+        {
+          "name": "placeholder",
+          "type": "string",
+          "required": false
+        },
+        {
+          "name": "referenceDate",
+          "type": "Date",
+          "required": false
+        },
+        {
+          "name": "showPresets",
+          "type": "boolean",
+          "required": false
+        },
+        {
+          "name": "value",
+          "type": "DateRangeValue",
+          "required": false
+        }
+      ],
+      "slots": [],
+      "examples": [
+        {
+          "name": "DefaultDatePicker",
+          "file": "packages/ui/src/components/DatePicker/DatePicker.examples.tsx",
+          "exportName": "DefaultDatePicker"
+        }
+      ]
+    },
+    {
       "id": "components/Dialog",
       "name": "Dialog",
       "layer": "components",
@@ -5327,6 +5791,51 @@
           "name": "RenameSpaceDialog",
           "file": "packages/ui/src/components/Dialog/Dialog.examples.tsx",
           "exportName": "RenameSpaceDialog"
+        }
+      ]
+    },
+    {
+      "id": "components/DocumentOutline",
+      "name": "DocumentOutline",
+      "layer": "components",
+      "entry": "packages/ui/src/components/DocumentOutline/DocumentOutline.tsx",
+      "barrel": "packages/ui/src/components/index.ts",
+      "exportName": "DocumentOutline",
+      "props": [
+        {
+          "name": "activeId",
+          "type": "string",
+          "required": false
+        },
+        {
+          "name": "headerAction",
+          "type": "ReactNode",
+          "required": false
+        },
+        {
+          "name": "items",
+          "type": "readonly OutlineHeading[]",
+          "required": true
+        },
+        {
+          "name": "onSelect",
+          "type": "(id: string) => void",
+          "required": false
+        },
+        {
+          "name": "title",
+          "type": "string",
+          "required": false
+        }
+      ],
+      "slots": [
+        "headerAction"
+      ],
+      "examples": [
+        {
+          "name": "DefaultDocumentOutline",
+          "file": "packages/ui/src/components/DocumentOutline/DocumentOutline.examples.tsx",
+          "exportName": "DefaultDocumentOutline"
         }
       ]
     },
@@ -7000,6 +7509,109 @@
       ]
     },
     {
+      "id": "components/FilterBar",
+      "name": "FilterBar",
+      "layer": "components",
+      "entry": "packages/ui/src/components/FilterBar/FilterBar.tsx",
+      "barrel": "packages/ui/src/components/index.ts",
+      "exportName": "FilterBar",
+      "props": [
+        {
+          "name": "addLabel",
+          "type": "string",
+          "required": false
+        },
+        {
+          "name": "className",
+          "type": "string",
+          "required": false
+        },
+        {
+          "name": "defaultValue",
+          "type": "readonly ActiveFilter[]",
+          "required": false
+        },
+        {
+          "name": "fields",
+          "type": "readonly FilterField[]",
+          "required": true
+        },
+        {
+          "name": "onValueChange",
+          "type": "(filters: ActiveFilter[]) => void",
+          "required": false
+        },
+        {
+          "name": "resetLabel",
+          "type": "string",
+          "required": false
+        },
+        {
+          "name": "trailing",
+          "type": "ReactNode",
+          "required": false
+        },
+        {
+          "name": "value",
+          "type": "readonly ActiveFilter[]",
+          "required": false
+        }
+      ],
+      "slots": [
+        "trailing"
+      ],
+      "examples": [
+        {
+          "name": "DefaultFilterBar",
+          "file": "packages/ui/src/components/FilterBar/FilterBar.examples.tsx",
+          "exportName": "DefaultFilterBar"
+        }
+      ]
+    },
+    {
+      "id": "components/FloatingDock",
+      "name": "FloatingDock",
+      "layer": "components",
+      "entry": "packages/ui/src/components/FloatingDock/FloatingDock.tsx",
+      "barrel": "packages/ui/src/components/index.ts",
+      "exportName": "FloatingDock",
+      "props": [
+        {
+          "name": "actions",
+          "type": "readonly FloatingDockAction[]",
+          "required": true
+        },
+        {
+          "name": "clearLabel",
+          "type": "string",
+          "required": false
+        },
+        {
+          "name": "count",
+          "type": "number",
+          "required": true
+        },
+        {
+          "name": "countLabel",
+          "type": "(count: number) => string",
+          "required": false
+        },
+        {
+          "name": "onClear",
+          "type": "() => void",
+          "required": false
+        }
+      ],
+      "slots": [],
+      "examples": [
+        {
+          "name": "DefaultFloatingDock",
+          "file": "packages/ui/src/components/FloatingDock/FloatingDock.examples.tsx",
+          "exportName": "DefaultFloatingDock"
+        }
+      ]
+    },
+    {
       "id": "components/Form",
       "name": "Form",
       "layer": "components",
@@ -8414,6 +9026,54 @@
       ]
     },
     {
+      "id": "components/PageHeader",
+      "name": "PageHeader",
+      "layer": "components",
+      "entry": "packages/ui/src/components/TopBar/TopBar.tsx",
+      "barrel": "packages/ui/src/components/index.ts",
+      "exportName": "PageHeader",
+      "props": [
+        {
+          "name": "actions",
+          "type": "ReactNode",
+          "required": false
+        },
+        {
+          "name": "bordered",
+          "type": "boolean",
+          "required": false
+        },
+        {
+          "name": "description",
+          "type": "ReactNode",
+          "required": false
+        },
+        {
+          "name": "eyebrow",
+          "type": "ReactNode",
+          "required": false
+        },
+        {
+          "name": "title",
+          "type": "ReactNode",
+          "required": true
+        }
+      ],
+      "slots": [
+        "actions",
+        "description",
+        "eyebrow",
+        "title"
+      ],
+      "examples": [
+        {
+          "name": "DefaultTopBar",
+          "file": "packages/ui/src/components/TopBar/TopBar.examples.tsx",
+          "exportName": "DefaultTopBar"
+        }
+      ]
+    },
+    {
       "id": "components/Pagination",
       "name": "Pagination",
       "layer": "components",
@@ -8737,6 +9397,87 @@
           "name": "DefaultProgress",
           "file": "packages/ui/src/components/coss/progress.examples.tsx",
           "exportName": "DefaultProgress"
+        }
+      ]
+    },
+    {
+      "id": "components/PropertyList",
+      "name": "PropertyList",
+      "layer": "components",
+      "entry": "packages/ui/src/components/SettingsRow/SettingsRow.tsx",
+      "barrel": "packages/ui/src/components/index.ts",
+      "exportName": "PropertyList",
+      "props": [
+        {
+          "name": "dense",
+          "type": "boolean",
+          "required": false
+        },
+        {
+          "name": "items",
+          "type": "readonly PropertyItem[]",
+          "required": true
+        }
+      ],
+      "slots": [],
+      "examples": [
+        {
+          "name": "DefaultSettingsRow",
+          "file": "packages/ui/src/components/SettingsRow/SettingsRow.examples.tsx",
+          "exportName": "DefaultSettingsRow"
+        }
+      ]
+    },
+    {
+      "id": "components/QuotaMeter",
+      "name": "QuotaMeter",
+      "layer": "components",
+      "entry": "packages/ui/src/components/QuotaMeter/QuotaMeter.tsx",
+      "barrel": "packages/ui/src/components/index.ts",
+      "exportName": "QuotaMeter",
+      "props": [
+        {
+          "name": "hint",
+          "type": "string",
+          "required": false
+        },
+        {
+          "name": "label",
+          "type": "string",
+          "required": true
+        },
+        {
+          "name": "percent",
+          "type": "number",
+          "required": true
+        },
+        {
+          "name": "segments",
+          "type": "readonly QuotaSegment[]",
+          "required": false
+        },
+        {
+          "name": "showLegend",
+          "type": "boolean",
+          "required": false
+        },
+        {
+          "name": "totalLabel",
+          "type": "string",
+          "required": false
+        },
+        {
+          "name": "usedLabel",
+          "type": "string",
+          "required": true
+        }
+      ],
+      "slots": [],
+      "examples": [
+        {
+          "name": "DefaultQuotaMeter",
+          "file": "packages/ui/src/components/QuotaMeter/QuotaMeter.examples.tsx",
+          "exportName": "DefaultQuotaMeter"
         }
       ]
     },
@@ -9244,6 +9985,74 @@
       ]
     },
     {
+      "id": "components/SecretField",
+      "name": "SecretField",
+      "layer": "components",
+      "entry": "packages/ui/src/components/SecretField/SecretField.tsx",
+      "barrel": "packages/ui/src/components/index.ts",
+      "exportName": "SecretField",
+      "props": [
+        {
+          "name": "allowCopy",
+          "type": "boolean",
+          "required": false
+        },
+        {
+          "name": "aria-label",
+          "type": "string",
+          "required": false
+        },
+        {
+          "name": "className",
+          "type": "string",
+          "required": false
+        },
+        {
+          "name": "defaultRevealed",
+          "type": "boolean",
+          "required": false
+        },
+        {
+          "name": "defaultValue",
+          "type": "string",
+          "required": false
+        },
+        {
+          "name": "onCopy",
+          "type": "(value: string) => void",
+          "required": false
+        },
+        {
+          "name": "onValueChange",
+          "type": "(value: string) => void",
+          "required": false
+        },
+        {
+          "name": "placeholder",
+          "type": "string",
+          "required": false
+        },
+        {
+          "name": "readOnly",
+          "type": "boolean",
+          "required": false
+        },
+        {
+          "name": "value",
+          "type": "string",
+          "required": false
+        }
+      ],
+      "slots": [],
+      "examples": [
+        {
+          "name": "DefaultSecretField",
+          "file": "packages/ui/src/components/SecretField/SecretField.examples.tsx",
+          "exportName": "DefaultSecretField"
+        }
+      ]
+    },
+    {
       "id": "components/SegmentedControl",
       "name": "SegmentedControl",
       "layer": "components",
@@ -9407,6 +10216,49 @@
           "name": "DefaultSeparator",
           "file": "packages/ui/src/components/coss/separator.examples.tsx",
           "exportName": "DefaultSeparator"
+        }
+      ]
+    },
+    {
+      "id": "components/SettingsRow",
+      "name": "SettingsRow",
+      "layer": "components",
+      "entry": "packages/ui/src/components/SettingsRow/SettingsRow.tsx",
+      "barrel": "packages/ui/src/components/index.ts",
+      "exportName": "SettingsRow",
+      "props": [
+        {
+          "name": "control",
+          "type": "ReactNode",
+          "required": true
+        },
+        {
+          "name": "description",
+          "type": "ReactNode",
+          "required": false
+        },
+        {
+          "name": "icon",
+          "type": "ReactNode",
+          "required": false
+        },
+        {
+          "name": "title",
+          "type": "ReactNode",
+          "required": true
+        }
+      ],
+      "slots": [
+        "control",
+        "description",
+        "icon",
+        "title"
+      ],
+      "examples": [
+        {
+          "name": "DefaultSettingsRow",
+          "file": "packages/ui/src/components/SettingsRow/SettingsRow.examples.tsx",
+          "exportName": "DefaultSettingsRow"
         }
       ]
     },
@@ -10414,6 +11266,49 @@
       ]
     },
     {
+      "id": "components/Stepper",
+      "name": "Stepper",
+      "layer": "components",
+      "entry": "packages/ui/src/components/Stepper/Stepper.tsx",
+      "barrel": "packages/ui/src/components/index.ts",
+      "exportName": "Stepper",
+      "props": [
+        {
+          "name": "activeIndex",
+          "type": "number",
+          "required": true
+        },
+        {
+          "name": "allowStepClick",
+          "type": "boolean",
+          "required": false
+        },
+        {
+          "name": "onStepChange",
+          "type": "(index: number) => void",
+          "required": false
+        },
+        {
+          "name": "orientation",
+          "type": "\"horizontal\" | \"vertical\"",
+          "required": false
+        },
+        {
+          "name": "steps",
+          "type": "readonly StepperStep[]",
+          "required": true
+        }
+      ],
+      "slots": [],
+      "examples": [
+        {
+          "name": "DefaultStepper",
+          "file": "packages/ui/src/components/Stepper/Stepper.examples.tsx",
+          "exportName": "DefaultStepper"
+        }
+      ]
+    },
+    {
       "id": "components/Switch",
       "name": "Switch",
       "layer": "components",
@@ -11409,6 +12304,63 @@
       ]
     },
     {
+      "id": "components/TopBar",
+      "name": "TopBar",
+      "layer": "components",
+      "entry": "packages/ui/src/components/TopBar/TopBar.tsx",
+      "barrel": "packages/ui/src/components/index.ts",
+      "exportName": "TopBar",
+      "props": [
+        {
+          "name": "breadcrumbs",
+          "type": "readonly TopBarBreadcrumb[]",
+          "required": false
+        },
+        {
+          "name": "center",
+          "type": "ReactNode",
+          "required": false
+        },
+        {
+          "name": "left",
+          "type": "ReactNode",
+          "required": false
+        },
+        {
+          "name": "onSearchClick",
+          "type": "() => void",
+          "required": false
+        },
+        {
+          "name": "right",
+          "type": "ReactNode",
+          "required": false
+        },
+        {
+          "name": "searchPlaceholder",
+          "type": "string",
+          "required": false
+        },
+        {
+          "name": "searchShortcut",
+          "type": "string",
+          "required": false
+        }
+      ],
+      "slots": [
+        "center",
+        "left",
+        "right"
+      ],
+      "examples": [
+        {
+          "name": "DefaultTopBar",
+          "file": "packages/ui/src/components/TopBar/TopBar.examples.tsx",
+          "exportName": "DefaultTopBar"
+        }
+      ]
+    },
+    {
       "id": "components/TransitionPanel",
       "name": "TransitionPanel",
       "layer": "components",
@@ -11450,6 +12402,74 @@
           "name": "DefaultTransitionPanel",
           "file": "packages/ui/src/components/motion/transition-panel.examples.tsx",
           "exportName": "DefaultTransitionPanel"
+        }
+      ]
+    },
+    {
+      "id": "components/TreeView",
+      "name": "TreeView",
+      "layer": "components",
+      "entry": "packages/ui/src/components/TreeView/TreeView.tsx",
+      "barrel": "packages/ui/src/components/index.ts",
+      "exportName": "TreeView",
+      "props": [
+        {
+          "name": "aria-label",
+          "type": "string",
+          "required": false
+        },
+        {
+          "name": "defaultExpandedIds",
+          "type": "readonly string[]",
+          "required": false
+        },
+        {
+          "name": "defaultSelectedId",
+          "type": "string",
+          "required": false
+        },
+        {
+          "name": "expandedIds",
+          "type": "readonly string[]",
+          "required": false
+        },
+        {
+          "name": "nodes",
+          "type": "readonly TreeNode[]",
+          "required": true
+        },
+        {
+          "name": "onAddChild",
+          "type": "(parentId: string) => void",
+          "required": false
+        },
+        {
+          "name": "onExpandedChange",
+          "type": "(ids: string[]) => void",
+          "required": false
+        },
+        {
+          "name": "onMoreAction",
+          "type": "(nodeId: string) => void",
+          "required": false
+        },
+        {
+          "name": "onSelect",
+          "type": "(id: string) => void",
+          "required": false
+        },
+        {
+          "name": "selectedId",
+          "type": "string",
+          "required": false
+        }
+      ],
+      "slots": [],
+      "examples": [
+        {
+          "name": "DefaultTreeView",
+          "file": "packages/ui/src/components/TreeView/TreeView.examples.tsx",
+          "exportName": "DefaultTreeView"
         }
       ]
     },

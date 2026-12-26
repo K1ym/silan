@@ -1,8 +1,9 @@
 import type { AtomDocMeta } from "../components/AtomicDocStage.tsx";
 import type { GeneralAtomRouteId, NavigationAtomRouteId } from "../nav-catalog.ts";
+import type { V26AtomRouteId } from "./atom-docs-v26.ts";
 
 export const GENERAL_AND_NAV_ATOM_DOCS: Record<
-  GeneralAtomRouteId | NavigationAtomRouteId,
+  GeneralAtomRouteId | Exclude<NavigationAtomRouteId, V26AtomRouteId>,
   AtomDocMeta
 > = {
   "atom-button": {

@@ -38,27 +38,33 @@ const ARCHITECTURE_INDEX = [
     route: "atom-button" as StudioRouteId,
   },
   {
-    title: "导航与侧栏骨架",
-    count: "3",
-    desc: "Sidebar (248px / 54px), RightInspector (32px 紧凑条), Resizable",
+    title: "表单与设置原语",
+    count: "6",
+    desc: "DatePicker, Stepper, SettingsRow, FilterBar, SecretField, QuotaMeter",
+    route: "atom-datepicker" as StudioRouteId,
+  },
+  {
+    title: "导航与布局骨架",
+    count: "6",
+    desc: "Sidebar (248px / 54px), RightInspector, TopBar, DocumentOutline, FloatingDock",
     route: "atom-sidebar" as StudioRouteId,
   },
   {
     title: "AI 原生与治理原语",
-    count: "18",
-    desc: "PromptBar, Streamdown, 思维链, ApprovalCard, HonestReceipt",
+    count: "22",
+    desc: "PromptBar, DiffPreview, VoiceRecorderBar, ArtifactCard, ModelSelector, ApprovalCard",
     route: "atom-promptbar" as StudioRouteId,
   },
   {
     title: "高阶与文档原语",
-    count: "11",
-    desc: "无框纸面 Editor, CollectionView, DataTable, Kanban, Timeline",
+    count: "13",
+    desc: "无框纸面 Editor, CollectionView, TreeView, AttachmentGallery, Kanban",
     route: "atom-editor" as StudioRouteId,
   },
   {
     title: "整页组合样板",
-    count: "4",
-    desc: "主工作台装配, Craft 纸面与检查器, 今日合集, 审批与跨设备",
+    count: "6",
+    desc: "主工作台, Craft 纸面, 今日合集, 审批跨设备, 全部文档画廊, 2 栏设置中心",
     route: "demo-workbench" as StudioRouteId,
   },
 ] as const;
@@ -91,7 +97,7 @@ export function OverviewView({
       {/* Editorial Minimalist Header (coss.com/ui & Craft discipline) */}
       <header className="flex flex-col gap-4">
         <div className="text-xs font-normal text-muted-foreground">
-          Silan Design System · 54 枚独立原子 · 4 套整页组合
+          Silan Design System · 69 枚独立原子 · 6 套整页组合
         </div>
 
         <h1 className="m-0 max-w-xl text-[28px] font-semibold leading-[1.2] tracking-[-0.02em] text-foreground">
@@ -112,7 +118,7 @@ export function OverviewView({
             shortcut="⌘K"
             onClick={onOpenCommand}
           >
-            检索 54 枚原子
+            检索 69 枚原子
           </Button>
         </div>
       </header>

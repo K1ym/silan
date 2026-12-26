@@ -181,3 +181,17 @@ export type { SystemMessageProps } from "./prompt-kit/system-message.tsx";
 export { Tool } from "./prompt-kit/tool.tsx";
 export { ContextWindowRing } from "./ContextWindowRing/ContextWindowRing.tsx";
 export type { ContextWindowRingProps } from "./ContextWindowRing/ContextWindowRing.tsx";
+
+// ── Plan A v2.6: AI Co-Authoring, Voice, Artifact & Executor Routing ──
+export { DiffPreview } from "./DiffPreview/DiffPreview.tsx";
+export type { DiffHunk, DiffHunkDecision, DiffPreviewProps } from "./DiffPreview/DiffPreview.tsx";
+export { VoiceRecorderBar } from "./VoiceRecorderBar/VoiceRecorderBar.tsx";
+export type { VoiceRecorderBarProps, VoiceRecorderStatus } from "./VoiceRecorderBar/VoiceRecorderBar.tsx";
+export { ArtifactCard } from "./ArtifactCard/ArtifactCard.tsx";
+export type { ArtifactCardKind, ArtifactCardProps } from "./ArtifactCard/ArtifactCard.tsx";
+export { DEFAULT_MODEL_EXECUTOR_GROUPS, ModelSelector } from "./ModelSelector/ModelSelector.tsx";
+export type {
+  ModelExecutorGroup,
+  ModelExecutorOption,
+  ModelSelectorProps,
+} from "./ModelSelector/ModelSelector.tsx";

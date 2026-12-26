@@ -1,4 +1,14 @@
-import { ChevronDown, ChevronRight, Columns3, LayoutGrid, Plus, Table2 } from "lucide-react";
+import {
+  ArrowDown,
+  ArrowUp,
+  ChevronDown,
+  ChevronRight,
+  Columns3,
+  LayoutGrid,
+  Plus,
+  Table2,
+  X,
+} from "lucide-react";
 import type { HTMLAttributes, ReactNode } from "react";
 import { useMemo, useState } from "react";
 import { cn } from "../../lib/utils.ts";
@@ -140,6 +150,9 @@ export function CollectionView({
   ...rest
 }: CollectionViewProps) {
   const [activeTabId, setActiveTabId] = useState(defaultTabId);
+  const [extraDoneTab, setExtraDoneTab] = useState(false);
+  const [sortCol, setSortCol] = useState<"title" | "topic" | "groupId" | "creator" | null>(null);
+  const [sortDir, setSortDir] = useState<"asc" | "desc">("asc");
   const [internalLayout, setInternalLayout] = useState<CollectionLayoutMode>(defaultLayout);
   const [collapsedGroups, setCollapsedGroups] = useState<Record<string, boolean>>({});
   const [addingGroupId, setAddingGroupId] = useState<string | null>(null);
@@ -165,15 +178,52 @@ export function CollectionView({
     return m;
   }, [groups]);
 
+  const effectiveTabs = useMemo(() => {
+    if (!extraDoneTab) return filterTabs;
+    return [
+      ...filterTabs,
+      { id: "__done__", label: "已整理", groupByType: false, statusFilter: "done" as const },
+    ];
+  }, [filterTabs, extraDoneTab]);
+
   const activeTab = useMemo(
-    () => filterTabs.find((t) => t.id === activeTabId) ?? filterTabs[0]!,
-    [filterTabs, activeTabId],
+    () => effectiveTabs.find((t) => t.id === activeTabId) ?? effectiveTabs[0]!,
+    [effectiveTabs, activeTabId],
   );
 
   const visibleItems = useMemo(() => {
-    if (!activeTab?.statusFilter) return items;
-    return items.filter((item) => item.status === activeTab.statusFilter);
-  }, [items, activeTab]);
+    const filtered = activeTab?.statusFilter
+      ? items.filter((item) => item.status === activeTab.statusFilter)
+      : items;
+    if (!sortCol) return filtered;
+    const dir = sortDir === "asc" ? 1 : -1;
+    return [...filtered].sort((a, b) => {
+      const av = sortCol === "groupId" ? (groupMap.get(a.groupId)?.label ?? a.groupId) : a[sortCol];
+      const bv = sortCol === "groupId" ? (groupMap.get(b.groupId)?.label ?? b.groupId) : b[sortCol];
+      return av.localeCompare(bv, "zh-Hans-CN") * dir;
+    });
+  }, [items, activeTab, sortCol, sortDir, groupMap]);
+
+  const toggleSort = (col: "title" | "topic" | "groupId" | "creator") => {
+    if (sortCol !== col) {
+      setSortCol(col);
+      setSortDir("asc");
+    } else if (sortDir === "asc") {
+      setSortDir("desc");
+    } else {
+      setSortCol(null);
+    }
+  };
+
+  const cycleItemGroup = (item: CollectionItem) => {
+    if (!onItemsChange || groups.length < 2) return;
+    const idx = groups.findIndex((g) => g.id === item.groupId);
+    const nextGroup = groups[(idx + 1) % groups.length];
+    if (!nextGroup) return;
+    onItemsChange(
+      items.map((entry) => (entry.id === item.id ? { ...entry, groupId: nextGroup.id } : entry)),
+    );
+  };
 
   const toggleGroup = (groupId: string) => {
     setCollapsedGroups((prev) => ({ ...prev, [groupId]: !prev[groupId] }));
@@ -242,7 +292,24 @@ export function CollectionView({
           <span className="truncate">{item.topic}</span>
         </div>
         <div role="cell" className="flex h-full items-center px-2.5">
-          {grp ? <CollectionTag tone={grp.tone}>{grp.label}</CollectionTag> : null}
+          {grp ? (
+            onItemsChange && groups.length > 1 ? (
+              <button
+                type="button"
+                title="点击原地切换类型分组"
+                aria-label={`切换「${item.title}」类型（当前：${grp.label}）`}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  cycleItemGroup(item);
+                }}
+                className="cursor-pointer rounded-[5px] transition-opacity hover:opacity-80 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+              >
+                <CollectionTag tone={grp.tone}>{grp.label}</CollectionTag>
+              </button>
+            ) : (
+              <CollectionTag tone={grp.tone}>{grp.label}</CollectionTag>
+            )
+          ) : null}
         </div>
         <div role="cell" className="flex h-full min-w-0 items-center px-3 text-foreground/85">
           <span className="truncate">{item.creator}</span>
@@ -362,31 +429,61 @@ export function CollectionView({
           aria-label="合集筛选视图"
           className="flex flex-wrap items-center gap-1"
         >
-          {filterTabs.map((tab) => {
+          {effectiveTabs.map((tab) => {
             const active = tab.id === activeTab?.id;
+            const isExtra = tab.id === "__done__";
             return (
-              <button
-                key={tab.id}
-                type="button"
-                role="tab"
-                aria-selected={active}
-                onClick={() => setActiveTabId(tab.id)}
-                className={cn(
-                  "h-7 cursor-pointer rounded-[6px] px-2.5 text-xs transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring",
-                  active
-                    ? "bg-fill-active font-medium text-foreground"
-                    : "font-normal text-muted-foreground hover:bg-accent/60 hover:text-foreground",
-                )}
-              >
-                {tab.label}
-              </button>
+              <span key={tab.id} className="inline-flex items-center">
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={active}
+                  onClick={() => setActiveTabId(tab.id)}
+                  className={cn(
+                    "inline-flex h-7 cursor-pointer items-center gap-1 rounded-[6px] px-2.5 text-xs transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                    active
+                      ? "bg-fill-active font-medium text-foreground"
+                      : "font-normal text-muted-foreground hover:bg-accent/60 hover:text-foreground",
+                  )}
+                >
+                  <span>{tab.label}</span>
+                  {isExtra ? (
+                    <span
+                      role="button"
+                      tabIndex={0}
+                      aria-label="移除已整理视图"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setExtraDoneTab(false);
+                        if (activeTabId === "__done__") setActiveTabId(defaultTabId);
+                      }}
+                      onKeyDown={(e) => {
+                        if (e.key === "Enter" || e.key === " ") {
+                          e.preventDefault();
+                          e.stopPropagation();
+                          setExtraDoneTab(false);
+                          if (activeTabId === "__done__") setActiveTabId(defaultTabId);
+                        }
+                      }}
+                      className="inline-flex size-4 items-center justify-center rounded text-muted-foreground/80 hover:text-foreground"
+                    >
+                      <X className="size-3" aria-hidden="true" />
+                    </span>
+                  ) : null}
+                </button>
+              </span>
             );
           })}
-          {onCreateView ? (
+          {!extraDoneTab ? (
             <button
               type="button"
-              aria-label="新建合集视图"
-              onClick={onCreateView}
+              aria-label="新建已整理筛选视图"
+              title="新增「已整理」筛选视图"
+              onClick={() => {
+                setExtraDoneTab(true);
+                setActiveTabId("__done__");
+                onCreateView?.();
+              }}
               className="inline-flex size-7 cursor-pointer items-center justify-center rounded-[6px] text-muted-foreground transition-colors hover:bg-accent/60 hover:text-foreground"
             >
               <Plus className="size-3.5" aria-hidden="true" />
@@ -430,16 +527,43 @@ export function CollectionView({
           className="overflow-x-auto rounded-[14px] border border-border/55 bg-card-tray p-2.5"
         >
           <div className="min-w-[540px]">
-            {/* Quiet tray-level column header row */}
+            {/* Quiet tray-level clickable sortable column header row */}
             <div
               role="row"
               className="grid grid-cols-[36px_minmax(150px,1.45fr)_minmax(100px,1fr)_84px_minmax(90px,0.85fr)] items-center pb-2 text-[11.5px] font-normal text-muted-foreground"
             >
               <span className="text-center font-mono">#</span>
-              <span className="px-3">{cols.title}</span>
-              <span className="px-3">{cols.topic}</span>
-              <span className="px-2.5">{cols.type}</span>
-              <span className="px-3">{cols.creator}</span>
+              {(
+                [
+                  { id: "title", label: cols.title, px: "px-3" },
+                  { id: "topic", label: cols.topic, px: "px-3" },
+                  { id: "groupId", label: cols.type, px: "px-2.5" },
+                  { id: "creator", label: cols.creator, px: "px-3" },
+                ] as const
+              ).map((col) => {
+                const isSorted = sortCol === col.id;
+                return (
+                  <button
+                    key={col.id}
+                    type="button"
+                    onClick={() => toggleSort(col.id)}
+                    className={cn(
+                      "inline-flex cursor-pointer items-center gap-1 text-left transition-colors hover:text-foreground",
+                      col.px,
+                      isSorted && "font-medium text-foreground",
+                    )}
+                  >
+                    <span>{col.label}</span>
+                    {isSorted ? (
+                      sortDir === "asc" ? (
+                        <ArrowUp className="size-3 opacity-75" aria-hidden="true" />
+                      ) : (
+                        <ArrowDown className="size-3 opacity-75" aria-hidden="true" />
+                      )
+                    ) : null}
+                  </button>
+                );
+              })}
             </div>
 
             {activeTab?.groupByType ? (

@@ -501,3 +501,32 @@ export type {
 } from "./workspace/resizable-panels.tsx";
 export { VirtualList } from "./workspace/virtual-list.tsx";
 export type { VirtualListProps } from "./workspace/virtual-list.tsx";
+
+// ── Plan A v2.6: Desktop Form, Settings, Navigation & Document Primitives ──
+export { DatePicker, DateRangePicker } from "./DatePicker/DatePicker.tsx";
+export type { DatePickerProps, DateRangePickerProps, DateRangeValue } from "./DatePicker/DatePicker.tsx";
+export { Stepper } from "./Stepper/Stepper.tsx";
+export type { StepperProps, StepperStep } from "./Stepper/Stepper.tsx";
+export { PropertyList, SettingsRow } from "./SettingsRow/SettingsRow.tsx";
+export type { PropertyItem, PropertyListProps, SettingsRowProps } from "./SettingsRow/SettingsRow.tsx";
+export { FilterBar } from "./FilterBar/FilterBar.tsx";
+export type { ActiveFilter, FilterBarProps, FilterField, FilterOption } from "./FilterBar/FilterBar.tsx";
+export { CopyField, SecretField } from "./SecretField/SecretField.tsx";
+export type { CopyFieldProps, SecretFieldProps } from "./SecretField/SecretField.tsx";
+export { QuotaMeter } from "./QuotaMeter/QuotaMeter.tsx";
+export type { QuotaMeterProps, QuotaSegment, QuotaSegmentTone } from "./QuotaMeter/QuotaMeter.tsx";
+export { PageHeader, TopBar } from "./TopBar/TopBar.tsx";
+export type { PageHeaderProps, TopBarBreadcrumb, TopBarProps } from "./TopBar/TopBar.tsx";
+export { DocumentOutline } from "./DocumentOutline/DocumentOutline.tsx";
+export type { DocumentOutlineProps, OutlineHeading } from "./DocumentOutline/DocumentOutline.tsx";
+export { FloatingDock } from "./FloatingDock/FloatingDock.tsx";
+export type { FloatingDockAction, FloatingDockProps } from "./FloatingDock/FloatingDock.tsx";
+export { TreeView } from "./TreeView/TreeView.tsx";
+export type { TreeNode, TreeViewProps } from "./TreeView/TreeView.tsx";
+export { AttachmentGallery } from "./AttachmentGallery/AttachmentGallery.tsx";
+export type {
+  AttachmentGalleryProps,
+  AttachmentItem,
+  AttachmentKind,
+  AttachmentTone,
+} from "./AttachmentGallery/AttachmentGallery.tsx";

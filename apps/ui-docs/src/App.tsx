@@ -18,25 +18,50 @@ import {
   Tooltip,
 } from "@silan/ui/components";
 import { SILAN_ACCENT_PRESETS, type AccentPresetId } from "@silan/ui/foundation";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { Suspense, lazy, useEffect, useMemo, useRef, useState } from "react";
 import {
   STUDIO_NAV_GROUPS,
   type AdvancedAtomRouteId,
   type AiAtomRouteId,
   type ComposedDemoRouteId,
+  type FormSettingsAtomRouteId,
   type FoundationRouteId,
   type NavigationAtomRouteId,
   type StudioNavItem,
   type StudioRouteId,
 } from "./nav-catalog.ts";
-import { AtomsAdvancedView } from "./views/AtomsAdvancedView.tsx";
-import { AtomsAiView } from "./views/AtomsAiView.tsx";
-import { AtomsGeneralAView, type GeneralAtomARouteId } from "./views/AtomsGeneralAView.tsx";
-import { AtomsGeneralBView, type GeneralAtomBRouteId } from "./views/AtomsGeneralBView.tsx";
-import { AtomsNavigationView } from "./views/AtomsNavigationView.tsx";
-import { ComposedDemosView } from "./views/ComposedDemosView.tsx";
-import { FoundationView } from "./views/FoundationView.tsx";
+import type { GeneralAtomARouteId } from "./views/AtomsGeneralAView.tsx";
+import type { GeneralAtomBRouteId } from "./views/AtomsGeneralBView.tsx";
+import type { V26ExtendedAtomRouteId } from "./views/AtomsV26ExtendedView.tsx";
 import { OverviewView } from "./views/OverviewView.tsx";
+
+const FoundationView = lazy(() =>
+  import("./views/FoundationView.tsx").then((m) => ({ default: m.FoundationView })),
+);
+const AtomsGeneralAView = lazy(() =>
+  import("./views/AtomsGeneralAView.tsx").then((m) => ({ default: m.AtomsGeneralAView })),
+);
+const AtomsGeneralBView = lazy(() =>
+  import("./views/AtomsGeneralBView.tsx").then((m) => ({ default: m.AtomsGeneralBView })),
+);
+const AtomsFormSettingsView = lazy(() =>
+  import("./views/AtomsFormSettingsView.tsx").then((m) => ({ default: m.AtomsFormSettingsView })),
+);
+const AtomsNavigationView = lazy(() =>
+  import("./views/AtomsNavigationView.tsx").then((m) => ({ default: m.AtomsNavigationView })),
+);
+const AtomsAiView = lazy(() =>
+  import("./views/AtomsAiView.tsx").then((m) => ({ default: m.AtomsAiView })),
+);
+const AtomsAdvancedView = lazy(() =>
+  import("./views/AtomsAdvancedView.tsx").then((m) => ({ default: m.AtomsAdvancedView })),
+);
+const AtomsV26ExtendedView = lazy(() =>
+  import("./views/AtomsV26ExtendedView.tsx").then((m) => ({ default: m.AtomsV26ExtendedView })),
+);
+const ComposedDemosView = lazy(() =>
+  import("./views/ComposedDemosView.tsx").then((m) => ({ default: m.ComposedDemosView })),
+);
 
 type StudioTheme = "light" | "dark";
 type StudioMotion = "standard" | "reduced";
@@ -72,6 +97,27 @@ const GENERAL_B_ROUTES = new Set<string>([
   "atom-breadcrumb-empty",
   "atom-calendar",
   "atom-command-toolbar",
+]);
+
+const FORM_SETTINGS_ROUTES = new Set<string>([
+  "atom-datepicker",
+  "atom-stepper",
+  "atom-settings-row",
+  "atom-filter-bar",
+  "atom-secret-field",
+  "atom-quota-meter",
+]);
+
+const V26_EXTENDED_ROUTES = new Set<string>([
+  "atom-topbar",
+  "atom-document-outline",
+  "atom-floating-dock",
+  "atom-diff-preview",
+  "atom-voice-recorder",
+  "atom-artifact-card",
+  "atom-model-selector",
+  "atom-tree-view",
+  "atom-attachment-gallery",
 ]);
 
 const NAV_ROUTES = new Set<string>(["atom-sidebar", "atom-right-inspector", "atom-resizable"]);
@@ -361,51 +407,67 @@ export function App() {
               ref={mainRef}
               className="min-w-0 flex-1 overflow-y-auto bg-background"
             >
-              {route === "overview" ? (
-                <OverviewView
-                  theme={theme}
-                  accent={accent}
-                  onAccentChange={setAccent}
-                  onNavigate={navigateTo}
-                  onOpenCommand={() => setCommandOpen(true)}
-                />
-              ) : null}
+              <Suspense
+                fallback={
+                  <div className="flex h-64 items-center justify-center text-xs text-muted-foreground">
+                    正在加载视图…
+                  </div>
+                }
+              >
+                {route === "overview" ? (
+                  <OverviewView
+                    theme={theme}
+                    accent={accent}
+                    onAccentChange={setAccent}
+                    onNavigate={navigateTo}
+                    onOpenCommand={() => setCommandOpen(true)}
+                  />
+                ) : null}
 
-              {route.startsWith("foundation-") ? (
-                <FoundationView
-                  route={route as FoundationRouteId}
-                  accent={accent}
-                  onAccentChange={setAccent}
-                />
-              ) : null}
+                {route.startsWith("foundation-") ? (
+                  <FoundationView
+                    route={route as FoundationRouteId}
+                    accent={accent}
+                    onAccentChange={setAccent}
+                  />
+                ) : null}
 
-              {GENERAL_A_ROUTES.has(route) ? (
-                <AtomsGeneralAView route={route as GeneralAtomARouteId} theme={theme} />
-              ) : null}
+                {GENERAL_A_ROUTES.has(route) ? (
+                  <AtomsGeneralAView route={route as GeneralAtomARouteId} theme={theme} />
+                ) : null}
 
-              {GENERAL_B_ROUTES.has(route) ? (
-                <AtomsGeneralBView
-                  route={route as GeneralAtomBRouteId}
-                  theme={theme}
-                  onOpenCommand={() => setCommandOpen(true)}
-                />
-              ) : null}
+                {GENERAL_B_ROUTES.has(route) ? (
+                  <AtomsGeneralBView
+                    route={route as GeneralAtomBRouteId}
+                    theme={theme}
+                    onOpenCommand={() => setCommandOpen(true)}
+                  />
+                ) : null}
 
-              {NAV_ROUTES.has(route) ? (
-                <AtomsNavigationView route={route as NavigationAtomRouteId} theme={theme} />
-              ) : null}
+                {FORM_SETTINGS_ROUTES.has(route) ? (
+                  <AtomsFormSettingsView route={route as FormSettingsAtomRouteId} theme={theme} />
+                ) : null}
 
-              {AI_ROUTES.has(route) ? (
-                <AtomsAiView route={route as AiAtomRouteId} theme={theme} />
-              ) : null}
+                {NAV_ROUTES.has(route) ? (
+                  <AtomsNavigationView route={route as NavigationAtomRouteId} theme={theme} />
+                ) : null}
 
-              {ADVANCED_ROUTES.has(route) ? (
-                <AtomsAdvancedView route={route as AdvancedAtomRouteId} theme={theme} />
-              ) : null}
+                {AI_ROUTES.has(route) ? (
+                  <AtomsAiView route={route as AiAtomRouteId} theme={theme} />
+                ) : null}
 
-              {route.startsWith("demo-") ? (
-                <ComposedDemosView route={route as ComposedDemoRouteId} />
-              ) : null}
+                {ADVANCED_ROUTES.has(route) ? (
+                  <AtomsAdvancedView route={route as AdvancedAtomRouteId} theme={theme} />
+                ) : null}
+
+                {V26_EXTENDED_ROUTES.has(route) ? (
+                  <AtomsV26ExtendedView route={route as V26ExtendedAtomRouteId} theme={theme} />
+                ) : null}
+
+                {route.startsWith("demo-") ? (
+                  <ComposedDemosView route={route as ComposedDemoRouteId} />
+                ) : null}
+              </Suspense>
             </main>
           </div>
 

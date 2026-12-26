@@ -1,4 +1,5 @@
 import {
+  ArtifactCard,
   ChatContainerContent,
   ChatContainerRoot,
   ChatContainerScrollAnchor,
@@ -13,6 +14,7 @@ import {
   ContextWindowRing,
   FeedbackBar,
   Markdown,
+  ModelSelector,
   PromptSuggestion,
   Source,
   SourceContent,
@@ -26,6 +28,7 @@ import {
 import { SilanLogo } from "@silan/ui/brand";
 import {
   Button,
+  DocumentOutline,
   Editor,
   EditorBubbleMenu,
   EditorContent,
@@ -72,6 +75,7 @@ import {
 } from "../components/CraftInspectorContent.tsx";
 import { SILAN_EDITOR_LABELS } from "../editor-labels.ts";
 import { findNavItem, type ComposedDemoRouteId } from "../nav-catalog.ts";
+import { DemoAllDocsAndSettingsView } from "./DemoAllDocsAndSettingsView.tsx";
 import { DemoTodayAndGovView } from "./DemoTodayAndGovView.tsx";
 
 interface Props {
@@ -132,9 +136,20 @@ const WORKBENCH_CONTEXT_TABS = [
   { id: "artifacts", label: "产物草稿" },
 ] as const;
 
+const CRAFT_DOC_OUTLINE = [
+  { id: "doc-title", label: "京都秋季 5 日慢逛手册", level: 1 as const },
+  { id: "doc-check", label: "出发前核对清单", level: 2 as const },
+  { id: "doc-tip", label: "岚山错峰步行建议", level: 3 as const },
+  { id: "sub-arashiyama", label: "岚山清晨步行路线", level: 2 as const, kind: "subpage" as const, meta: "子页" },
+  { id: "sub-budget", label: "5 日交通与餐宿预算", level: 2 as const, kind: "subpage" as const, meta: "子页" },
+] as const;
+
 export function ComposedDemosView({ route }: Props) {
   if (route === "demo-today-collections" || route === "demo-governance-collab") {
     return <DemoTodayAndGovView route={route} />;
+  }
+  if (route === "demo-all-docs" || route === "demo-settings-security") {
+    return <DemoAllDocsAndSettingsView route={route} />;
   }
 
   return <WorkbenchAndCraftView route={route} />;
@@ -151,11 +166,14 @@ function WorkbenchAndCraftView({
   const [wbContextOpen, setWbContextOpen] = useState(true);
   const [wbContextTab, setWbContextTab] = useState<"context" | "artifacts">("context");
   const [wbActiveNav, setWbActiveNav] = useState("chat");
+  const [wbExecutor, setWbExecutor] = useState("s2-local");
   const [wbComposer, setWbComposer] = useState<ComposerValue>([]);
   const [wbTurns, setWbTurns] = useState<{ q: string; a: string }[]>([]);
 
   const [docMd, setDocMd] = useState(INITIAL_CRAFT_DOC);
   const [docMode, setDocMode] = useState<"paper" | "source">("paper");
+  const [docOutlineOpen, setDocOutlineOpen] = useState(true);
+  const [docActiveHeading, setDocActiveHeading] = useState("doc-check");
   const [rightSlotMode, setRightSlotMode] = useState<"inspector" | "assistant" | "closed">(
     "inspector",
   );
@@ -349,6 +367,19 @@ function WorkbenchAndCraftView({
 
                       <Markdown>{WORKBENCH_REPLY}</Markdown>
 
+                      <ArtifactCard
+                        title="京都 5 日慢逛摘要与预算清单"
+                        kind="plan"
+                        statusLabel="v2 草稿 · ¥8,600"
+                        updatedLabel="已自动留存本机可回滚草稿"
+                        excerpt="涵盖岚山清晨步行、东山寺社与宇治半日行程，点击可在右侧面板直接核对并保存为动态笔记。"
+                        active={wbContextOpen && wbContextTab === "artifacts"}
+                        onOpen={() => {
+                          setWbContextOpen(true);
+                          setWbContextTab("artifacts");
+                        }}
+                      />
+
                       <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
                         <div className="flex flex-wrap items-center gap-2">
                           <Source href="#wb-kyoto">
@@ -445,6 +476,15 @@ function WorkbenchAndCraftView({
                           >
                             / 指令
                           </button>
+                          <span className="mx-0.5 h-3.5 w-px bg-border" aria-hidden="true" />
+                          <ModelSelector
+                            value={wbExecutor}
+                            onValueChange={(next) => {
+                              setWbExecutor(next);
+                              toastManager.add({ title: `已切换执行器：${next}`, type: "info" });
+                            }}
+                            side="top"
+                          />
                         </ComposerActionGroup>
                         <div className="flex items-center gap-1.5">
                           <ContextWindowRing percent={34} usageLabel="43k / 128k" />
@@ -589,6 +629,14 @@ function WorkbenchAndCraftView({
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
+          <Button
+            size="sm"
+            variant="secondary"
+            leading={<Icon name="panel-left" size="xs" />}
+            onClick={() => setDocOutlineOpen((o) => !o)}
+          >
+            {docOutlineOpen ? "收起大纲" : "展开大纲"}
+          </Button>
           <SegmentedControl
             aria-label="文档视图"
             size="sm"
@@ -614,9 +662,33 @@ function WorkbenchAndCraftView({
 
       <section
         data-demo-craft-doc=""
-        className="h-[640px] w-full overflow-hidden rounded-xl border border-border bg-surface-app shadow-xs"
+        className="flex h-[640px] w-full overflow-hidden rounded-xl border border-border bg-surface-app shadow-xs"
       >
-        <ResizablePanelGroup orientation="horizontal">
+        {docOutlineOpen ? (
+          <aside
+            aria-label="左侧文档大纲"
+            className="hidden w-52 shrink-0 flex-col border-r border-border/75 bg-surface-subtle/75 p-3 lg:flex"
+          >
+            <div className="mb-3 flex flex-col gap-0.5 px-2 pt-0.5">
+              <span className="truncate text-[13px] font-semibold text-foreground">
+                京都秋季 5 日慢逛手册
+              </span>
+              <span className="text-[11px] text-muted-foreground">刚刚编辑 · {docStats.chars} 字</span>
+            </div>
+            <DocumentOutline
+              title="目录与子页"
+              items={CRAFT_DOC_OUTLINE}
+              activeId={docActiveHeading}
+              onSelect={(id) => {
+                setDocActiveHeading(id);
+                const hit = CRAFT_DOC_OUTLINE.find((item) => item.id === id);
+                if (hit) toastManager.add({ title: `定位至「${hit.label}」`, type: "info" });
+              }}
+            />
+          </aside>
+        ) : null}
+
+        <ResizablePanelGroup orientation="horizontal" className="min-w-0 flex-1">
           <ResizablePanel defaultSize={rightSlotMode === "closed" ? "100%" : "68%"} minSize="48%">
             <div
               data-craft-backdrop=""

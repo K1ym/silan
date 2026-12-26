@@ -4,6 +4,7 @@ export type StudioGroupId =
   | "overview"
   | "foundation"
   | "atoms-general"
+  | "atoms-form-settings"
   | "atoms-navigation"
   | "atoms-ai"
   | "atoms-advanced"
@@ -33,10 +34,21 @@ export type GeneralAtomRouteId =
   | "atom-calendar"
   | "atom-command-toolbar";
 
+export type FormSettingsAtomRouteId =
+  | "atom-datepicker"
+  | "atom-stepper"
+  | "atom-settings-row"
+  | "atom-filter-bar"
+  | "atom-secret-field"
+  | "atom-quota-meter";
+
 export type NavigationAtomRouteId =
   | "atom-sidebar"
   | "atom-right-inspector"
-  | "atom-resizable";
+  | "atom-resizable"
+  | "atom-topbar"
+  | "atom-document-outline"
+  | "atom-floating-dock";
 
 export type AiAtomRouteId =
   | "atom-promptbar"
@@ -56,7 +68,11 @@ export type AiAtomRouteId =
   | "atom-context-ring"
   | "atom-approval-card"
   | "atom-honest-receipt"
-  | "atom-live-activity";
+  | "atom-live-activity"
+  | "atom-diff-preview"
+  | "atom-voice-recorder"
+  | "atom-artifact-card"
+  | "atom-model-selector";
 
 export type AdvancedAtomRouteId =
   | "atom-editor"
@@ -69,13 +85,17 @@ export type AdvancedAtomRouteId =
   | "atom-sortable"
   | "atom-timeline"
   | "atom-color-picker"
-  | "atom-virtual-list";
+  | "atom-virtual-list"
+  | "atom-tree-view"
+  | "atom-attachment-gallery";
 
 export type ComposedDemoRouteId =
   | "demo-workbench"
   | "demo-craft-doc"
   | "demo-today-collections"
-  | "demo-governance-collab";
+  | "demo-governance-collab"
+  | "demo-all-docs"
+  | "demo-settings-security";
 
 export type FoundationRouteId =
   | "foundation-colors"
@@ -87,6 +107,7 @@ export type StudioRouteId =
   | "overview"
   | FoundationRouteId
   | GeneralAtomRouteId
+  | FormSettingsAtomRouteId
   | NavigationAtomRouteId
   | AiAtomRouteId
   | AdvancedAtomRouteId
@@ -119,7 +140,7 @@ export const STUDIO_NAV_GROUPS: readonly StudioNavGroup[] = [
         group: "overview",
         groupLabel: "概览",
         title: "设计系统总览",
-        summary: "冷润纸面美学、6 套旗舰主题色实时切换、54 枚原子组件与 4 套高保真组合场景",
+        summary: "纯中性架构灰与 96% 无彩色墨黑秩序、6 套微点缀色、69 枚独立原子与 6 套组合场景",
         icon: "home",
         keywords: ["overview", "home", "silan", "总览", "首页"],
       },
@@ -134,7 +155,7 @@ export const STUDIO_NAV_GROUPS: readonly StudioNavGroup[] = [
         group: "foundation",
         groupLabel: "视觉基础",
         title: "色彩与主题色实验室",
-        summary: "6 套 2026 旗舰候选主题色同屏对比、12 阶矿物中性色与明暗双态语义变量",
+        summary: "纯中性架构灰与 96% 无彩色墨黑秩序，搭配 6 套外科手术式微点缀色同屏对比",
         icon: "sun",
         keywords: ["color", "accent", "theme", "token", "色彩", "主题色", "对比度"],
       },
@@ -394,13 +415,79 @@ export const STUDIO_NAV_GROUPS: readonly StudioNavGroup[] = [
     ],
   },
   {
+    id: "atoms-form-settings",
+    label: "原子组件 · 表单与设置",
+    items: [
+      {
+        id: "atom-datepicker",
+        group: "atoms-form-settings",
+        groupLabel: "原子组件 · 表单与设置",
+        title: "DatePicker",
+        subtitle: "日期与区间选择器",
+        summary: "基于 Popover + Calendar 的中文单日与区间选择器，内置快捷区间预设",
+        icon: "calendar",
+        keywords: ["datepicker", "daterangepicker", "date", "日期选择", "区间"],
+      },
+      {
+        id: "atom-stepper",
+        group: "atoms-form-settings",
+        groupLabel: "原子组件 · 表单与设置",
+        title: "Stepper",
+        subtitle: "多步骤流程引导",
+        summary: "水平与垂直步进条，支持已完成 / 当前 / 待处理状态与步进面板切换",
+        icon: "list",
+        keywords: ["stepper", "wizard", "onboarding", "步骤", "向导", "恢复"],
+      },
+      {
+        id: "atom-settings-row",
+        group: "atoms-form-settings",
+        groupLabel: "原子组件 · 表单与设置",
+        title: "SettingsRow & PropertyList",
+        subtitle: "高密度设置与属性行",
+        summary: "Apple / Linear 风格双列设置项与只读键值属性表，无缝嵌入 Frame 容器",
+        icon: "sliders",
+        keywords: ["settingsrow", "propertylist", "settings", "设置行", "属性列表"],
+      },
+      {
+        id: "atom-filter-bar",
+        group: "atoms-form-settings",
+        groupLabel: "原子组件 · 表单与设置",
+        title: "FilterBar",
+        subtitle: "轻量多维筛选条",
+        summary: "支持按维度弹层勾选、6px 可移除条件芯片与一键重置的工作区筛选条",
+        icon: "filter",
+        keywords: ["filterbar", "filter", "chips", "筛选条", "多维筛选"],
+      },
+      {
+        id: "atom-secret-field",
+        group: "atoms-form-settings",
+        groupLabel: "原子组件 · 表单与设置",
+        title: "SecretField & CopyField",
+        subtitle: "脱敏密钥与复制条",
+        summary: "默认脱敏掩码、一键显隐与一键复制反馈的 Vault 密钥与配对码原语",
+        icon: "lock",
+        keywords: ["secretfield", "copyfield", "vault", "token", "密钥", "配对码"],
+      },
+      {
+        id: "atom-quota-meter",
+        group: "atoms-form-settings",
+        groupLabel: "原子组件 · 表单与设置",
+        title: "QuotaMeter",
+        subtitle: "多段配额与预算计量",
+        summary: "支持多段占比、温和预警阈值与图例说明的本机存储与认知预算计量条",
+        icon: "clock",
+        keywords: ["quotameter", "quota", "storage", "budget", "配额", "预算", "存储"],
+      },
+    ],
+  },
+  {
     id: "atoms-navigation",
-    label: "原子组件 · 导航与侧栏",
+    label: "原子组件 · 导航与布局",
     items: [
       {
         id: "atom-sidebar",
         group: "atoms-navigation",
-        groupLabel: "原子组件 · 导航与侧栏",
+        groupLabel: "原子组件 · 导航与布局",
         title: "Sidebar",
         subtitle: "可收起主侧边栏",
         summary: "展开态 / 极细图标轨收起态、悬停 Tooltip、折叠空间子树与 ⌘B 快捷键",
@@ -410,22 +497,52 @@ export const STUDIO_NAV_GROUPS: readonly StudioNavGroup[] = [
       {
         id: "atom-right-inspector",
         group: "atoms-navigation",
-        groupLabel: "原子组件 · 导航与侧栏",
+        groupLabel: "原子组件 · 导航与布局",
         title: "RightInspector",
         subtitle: "Craft 级右侧检查器",
-        summary: "纯文本无框 4 页签（插入 / 格式 / 样式 / 信息）、纯白插入胶囊与一键收起",
+        summary: "纯文本无框 4 页签（插入 / 格式 / 样式 / 信息）、32px 纯白插入条与一键收起",
         icon: "panel-right",
         keywords: ["rightinspector", "inspector", "craft", "右侧边栏", "检查器"],
       },
       {
         id: "atom-resizable",
         group: "atoms-navigation",
-        groupLabel: "原子组件 · 导航与侧栏",
+        groupLabel: "原子组件 · 导航与布局",
         title: "ResizablePanels",
         subtitle: "可拖拽多栏布局",
         summary: "丝滑发丝拖拽手柄与键盘方向键微调的水平 / 垂直多栏容器",
         icon: "layers",
         keywords: ["resizable", "split", "panels", "分栏", "拖拽"],
+      },
+      {
+        id: "atom-topbar",
+        group: "atoms-navigation",
+        groupLabel: "原子组件 · 导航与布局",
+        title: "TopBar & PageHeader",
+        subtitle: "48px 通栏与页面头",
+        summary: "左侧面包屑、居中 ⌘K 快速打开检索条与建筑感编辑排版的页面头原语",
+        icon: "monitor",
+        keywords: ["topbar", "pageheader", "header", "顶栏", "通栏", "页头"],
+      },
+      {
+        id: "atom-document-outline",
+        group: "atoms-navigation",
+        groupLabel: "原子组件 · 导航与布局",
+        title: "DocumentOutline",
+        subtitle: "Craft 左侧文档大纲",
+        summary: "支持 H1–H3 缩进、子页节点与中性聚焦指示轨的左侧目录树原语",
+        icon: "align-left",
+        keywords: ["documentoutline", "toc", "outline", "大纲", "目录"],
+      },
+      {
+        id: "atom-floating-dock",
+        group: "atoms-navigation",
+        groupLabel: "原子组件 · 导航与布局",
+        title: "FloatingDock",
+        subtitle: "多选批量操作浮条",
+        summary: "选中条目后浮现的 40px 物理轻影批量动作栏，支持归档、移动与取消",
+        icon: "layers",
+        keywords: ["floatingdock", "dock", "batch", "selection", "批量操作", "浮条"],
       },
     ],
   },
@@ -448,8 +565,8 @@ export const STUDIO_NAV_GROUPS: readonly StudioNavGroup[] = [
         group: "atoms-ai",
         groupLabel: "原子组件 · AI 原生",
         title: "PromptSuggestion",
-        subtitle: "灵感提示胶囊",
-        summary: "空白页冷启动建议胶囊与关键字匹配高亮列表模式",
+        subtitle: "轻量灵感建议",
+        summary: "无描边柔底提示条与 Craft 助手式无框关键字高亮建议列表",
         icon: "star",
         keywords: ["promptsuggestion", "suggestion", "建议", "提示词"],
       },
@@ -528,18 +645,18 @@ export const STUDIO_NAV_GROUPS: readonly StudioNavGroup[] = [
         group: "atoms-ai",
         groupLabel: "原子组件 · AI 原生",
         title: "Tool",
-        subtitle: "工具调用检视卡",
-        summary: "中文化状态标识与结构化输入输出参数展开视图",
+        subtitle: "静默工具调用轨迹",
+        summary: "无框单行自然语言轨迹与左侧 1px 竖线展开详情，原始参数按需折叠",
         icon: "sliders",
-        keywords: ["tool", "call", "mcp", "工具调用"],
+        keywords: ["tool", "call", "mcp", "工具调用", "轨迹"],
       },
       {
         id: "atom-source",
         group: "atoms-ai",
         groupLabel: "原子组件 · AI 原生",
         title: "Source",
-        subtitle: "本机引用来源胶囊",
-        summary: "零外网请求的本地文档与网页来源芯片，悬停展示原文摘要",
+        subtitle: "本机引用来源轻标",
+        summary: "零外网请求的 6px 紧凑文档来源标签，悬停展示原文摘要",
         icon: "link",
         keywords: ["source", "citation", "来源", "引用"],
       },
@@ -609,9 +726,49 @@ export const STUDIO_NAV_GROUPS: readonly StudioNavGroup[] = [
         groupLabel: "原子组件 · AI 原生",
         title: "LiveActivityBar",
         subtitle: "底部实时运行条",
-        summary: "执行中 / 等待确认 / 已完成三态底栏胶囊与步骤抽屉",
+        summary: "执行中 / 等待确认 / 已完成三态底栏浮条与步骤抽屉",
         icon: "clock",
         keywords: ["liveactivity", "activity", "status", "运行条", "进度"],
+      },
+      {
+        id: "atom-diff-preview",
+        group: "atoms-ai",
+        groupLabel: "原子组件 · AI 原生",
+        title: "DiffPreview",
+        subtitle: "修订对比与冲突合并",
+        summary: "低饱和纸面对比原语，支持行内 / 双栏切换与单段采纳修改或保留原稿",
+        icon: "code",
+        keywords: ["diff", "diffpreview", "merge", "conflict", "对比", "冲突合并"],
+      },
+      {
+        id: "atom-voice-recorder",
+        group: "atoms-ai",
+        groupLabel: "原子组件 · AI 原生",
+        title: "VoiceRecorderBar",
+        subtitle: "语音记录与实时转写",
+        summary: "声波柱、等宽计时、暂停/继续/完成控制与下方轻量实时转写预览条",
+        icon: "bell",
+        keywords: ["voice", "recorder", "asr", "audio", "语音", "转写", "纪要"],
+      },
+      {
+        id: "atom-artifact-card",
+        group: "atoms-ai",
+        groupLabel: "原子组件 · AI 原生",
+        title: "ArtifactCard",
+        subtitle: "对话内嵌产物直达卡",
+        summary: "对标 Claude Artifacts 的物理实体产物卡，点击联动右侧草稿或文档视图",
+        icon: "file-text",
+        keywords: ["artifact", "artifactcard", "draft", "产物卡", "动态文档"],
+      },
+      {
+        id: "atom-model-selector",
+        group: "atoms-ai",
+        groupLabel: "原子组件 · AI 原生",
+        title: "ModelSelector",
+        subtitle: "五执行器轻量路由菜单",
+        summary: "面向 S2 本机 / Claude Code / Codex / Pi / ACP 的无框底栏执行器选择器",
+        icon: "sliders",
+        keywords: ["model", "modelselector", "executor", "router", "执行器", "模型选择"],
       },
     ],
   },
@@ -729,6 +886,26 @@ export const STUDIO_NAV_GROUPS: readonly StudioNavGroup[] = [
         icon: "layers",
         keywords: ["virtuallist", "scroller", "virtual", "虚拟列表", "长列表"],
       },
+      {
+        id: "atom-tree-view",
+        group: "atoms-advanced",
+        groupLabel: "原子组件 · 高阶与文档",
+        title: "TreeView",
+        subtitle: "空间与文件夹层级树",
+        summary: "丝滑展开折叠、单中性高亮与悬停淡入新建子页动作的侧栏文件树",
+        icon: "folder",
+        keywords: ["treeview", "tree", "folder", "files", "目录树", "文件夹"],
+      },
+      {
+        id: "atom-attachment-gallery",
+        group: "atoms-advanced",
+        groupLabel: "原子组件 · 高阶与文档",
+        title: "AttachmentGallery",
+        subtitle: "多模态附件网格与灯箱",
+        summary: "图片 / PDF / 表格 / 音频四类原件画廊，支持点击预览灯箱与方向键切换",
+        icon: "book-open",
+        keywords: ["attachment", "gallery", "lightbox", "media", "附件", "画廊", "预览"],
+      },
     ],
   },
   {
@@ -740,7 +917,7 @@ export const STUDIO_NAV_GROUPS: readonly StudioNavGroup[] = [
         group: "demos",
         groupLabel: "组合场景 Demo",
         title: "主工作台完整装配",
-        summary: "可收起 Sidebar + 静默对话流 & PromptBar + 对话上下文与产物面板",
+        summary: "可收起 Sidebar + 静默对话流、ArtifactCard & ModelSelector + 上下文面板",
         icon: "monitor",
         keywords: ["demo", "workbench", "workspace", "主工作台", "完整装配"],
       },
@@ -749,7 +926,7 @@ export const STUDIO_NAV_GROUPS: readonly StudioNavGroup[] = [
         group: "demos",
         groupLabel: "组合场景 Demo",
         title: "Craft 纸面文档 + 检查器",
-        summary: "纯白圆角纸面、右侧 4 页签检查器与零遮挡无缝切换助手模式",
+        summary: "左侧可展开 DocumentOutline + 纯白圆角纸面 + 32px 右侧检查器与零遮挡助手",
         icon: "book-open",
         keywords: ["demo", "craft", "doc", "inspector", "纸面文档", "检查器", "助手"],
       },
@@ -758,7 +935,7 @@ export const STUDIO_NAV_GROUPS: readonly StudioNavGroup[] = [
         group: "demos",
         groupLabel: "组合场景 Demo",
         title: "今日日程与结构化合集",
-        summary: "Craft 风格 Today 随笔与多视图可折叠结构化合集（表格 / 画廊 / 看板）",
+        summary: "Craft 风格 Today 随笔与支持排序、切组、三视图的可折叠结构化合集",
         icon: "calendar",
         keywords: ["demo", "today", "daily", "collections", "今日日程", "合集"],
       },
@@ -770,6 +947,24 @@ export const STUDIO_NAV_GROUPS: readonly StudioNavGroup[] = [
         summary: "限时授权确认、诚实回执、跨设备远程执行与版本冲突接管全流程",
         icon: "shield-check",
         keywords: ["demo", "governance", "approval", "crossdevice", "授权", "跨设备"],
+      },
+      {
+        id: "demo-all-docs",
+        group: "demos",
+        groupLabel: "组合场景 Demo",
+        title: "全部文档与空间画廊",
+        summary: "1:1 对齐 Craft All Docs：TopBar + FilterBar + 纸面文档画廊与多选 FloatingDock",
+        icon: "folder-open",
+        keywords: ["demo", "alldocs", "gallery", "craft", "floatingdock", "全部文档", "画廊"],
+      },
+      {
+        id: "demo-settings-security",
+        group: "demos",
+        groupLabel: "组合场景 Demo",
+        title: "个人设置与安全隐私中心",
+        summary: "现代 2 栏设置中心：Frame + SettingsRow + SecretField + QuotaMeter + 恢复向导",
+        icon: "sliders",
+        keywords: ["demo", "settings", "security", "vault", "quota", "设置中心", "安全隐私"],
       },
     ],
   },

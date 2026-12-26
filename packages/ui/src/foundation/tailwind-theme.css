@@ -204,6 +204,22 @@
   box-shadow: var(--shadow-card-lifted);
 }
 
+@utility bg-keycap-primary {
+  background: var(--bg-control-primary);
+}
+
+@utility bg-keycap-primary-hover {
+  background: var(--bg-control-primary-hover);
+}
+
+@utility shadow-keycap-primary {
+  box-shadow: var(--shadow-keycap-primary);
+}
+
+@utility shadow-keycap-secondary {
+  box-shadow: var(--shadow-keycap-secondary);
+}
+
 @utility shadow-insert-card {
   box-shadow: var(--shadow-insert-card);
 }
@@ -469,6 +485,25 @@
     background-color: var(--color-tag-stone-bg);
     color: var(--color-tag-stone-fg);
     border-color: var(--color-tag-stone-border);
+  }
+
+  /* ── Low-Chroma Paper Diff Surface Classes (100% Token-Backed) ── */
+  .silan-diff-add {
+    background-color: var(--color-diff-add-bg);
+    color: var(--color-diff-add-fg);
+  }
+
+  .silan-diff-add-gutter {
+    color: var(--color-diff-add-gutter);
+  }
+
+  .silan-diff-del {
+    background-color: var(--color-diff-del-bg);
+    color: var(--color-diff-del-fg);
+  }
+
+  .silan-diff-del-gutter {
+    color: var(--color-diff-del-gutter);
   }
 
   /* ── Optical Color Picker Canvases (100% Token-Backed) ── */

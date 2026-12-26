@@ -1,8 +1,9 @@
 import type { AtomDocMeta } from "../components/AtomicDocStage.tsx";
 import type { AdvancedAtomRouteId, AiAtomRouteId } from "../nav-catalog.ts";
+import type { V26AtomRouteId } from "./atom-docs-v26.ts";
 
 export const AI_AND_ADVANCED_ATOM_DOCS: Record<
-  AiAtomRouteId | AdvancedAtomRouteId,
+  Exclude<AiAtomRouteId | AdvancedAtomRouteId, V26AtomRouteId>,
   AtomDocMeta
 > = {
   "atom-promptbar": {
@@ -75,7 +76,7 @@ export function PromptSuggestionExample() {
   );
 }`,
     props: [
-      { name: "layout", type: '"chip" | "list"', defaultValue: '"chip"', description: "chip 为无描边柔底胶囊；list 为 Craft 助手无框建议行" },
+      { name: "layout", type: '"chip" | "list"', defaultValue: '"chip"', description: "chip 为无描边柔底提示条；list 为 Craft 助手无框建议行" },
       { name: "highlight", type: "string", description: "传入搜索词时自动高亮匹配词段" },
     ],
   },
