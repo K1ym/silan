@@ -42,7 +42,7 @@ type NoteRouteDeps = Pick<RouteStorageCoreDeps, "kernel" | "store"> &
   Partial<Pick<RouteStorageCoreDeps, "nowMs">> &
   Pick<AuthSecurityDeps, "scanner" | "getScannerForSpace"> &
   Partial<Pick<AuthSecurityDeps, "leakFirewall" | "getLeakFirewallForAuth" | "getLeakFirewallForSpace">> &
-  Pick<RouteMemoryWikiDeps, "memoryStore" | "marginNoteStore"> &
+  Pick<RouteMemoryWikiDeps, "memoryStore" | "marginNoteStore" | "idleCognitionScheduler"> &
   Pick<RouteNotesDeps, "noteStore">;
 
 const NoteBlockKindSchema = z.enum(NOTE_BLOCK_KINDS);
@@ -351,6 +351,9 @@ export function registerNoteRoutes(
         authorityEpoch: deps.kernel.getAuthorityEpoch(),
         payload: { title: note.title, revision: note.revision, blockCount: note.blocks.length },
       });
+      if (author === "user") {
+        deps.idleCognitionScheduler?.recordHumanNoteEdit(space.id, note.id, note.blocks.map((b) => b.id));
+      }
       return c.json({ note }, 201);
     } catch (err) {
       return mapNoteError(c, err);
@@ -453,6 +456,16 @@ export function registerNoteRoutes(
       if (priorNote) {
         scheduleNoteOverrideFeedbackFromDiff(deps, { auth, spaceId: resolved.spaceId, priorNote, updatedNote: note });
       }
+      if (author === "user") {
+        const editedBlockIds = parsed.data.operations
+          .map((op) => (op.op === "insert" ? op.id : op.op === "delete" ? undefined : op.blockId))
+          .filter((id): id is string => typeof id === "string" && id.length > 0);
+        if (priorNote) {
+          const prevIds = new Set(priorNote.blocks.map((b) => b.id));
+          for (const b of note.blocks) if (!prevIds.has(b.id) && !editedBlockIds.includes(b.id)) editedBlockIds.push(b.id);
+        }
+        deps.idleCognitionScheduler?.recordHumanNoteEdit(resolved.spaceId, note.id, editedBlockIds);
+      }
       return c.json({ note });
     } catch (err) {
       return mapNoteError(c, err);
@@ -542,6 +555,11 @@ export function registerNoteRoutes(
       });
       if (priorNote) {
         scheduleNoteOverrideFeedbackFromDiff(deps, { auth, spaceId: resolved.spaceId, priorNote, updatedNote: note });
+      }
+      if (author === "user") {
+        const prevById = new Map(priorNote?.blocks.map((b) => [b.id, b.content]) ?? []);
+        const editedBlockIds = note.blocks.filter((b) => prevById.get(b.id) !== b.content).map((b) => b.id);
+        deps.idleCognitionScheduler?.recordHumanNoteEdit(resolved.spaceId, note.id, editedBlockIds);
       }
       return c.json({ note });
     } catch (err) {

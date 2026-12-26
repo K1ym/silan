@@ -6,7 +6,7 @@ import path from "node:path";
 import test from "node:test";
 import zlib from "node:zlib";
 import { normalizeRelayWsUrl } from "../apps/cli/src/commands-nodes.ts";
-import { createDaemon } from "../apps/daemon/src/index.ts";
+import { createDaemon, DaemonStore } from "../apps/daemon/src/index.ts";
 import { setPaymentGatewayExecutor } from "../apps/daemon/src/connectors/payment-approval.ts";
 import { getDefaultShredParticipantRegistry } from "../apps/daemon/src/services/shred-participants.ts";
 import type { DaemonAuthContext, DaemonAuthRequest } from "../apps/daemon/src/types.ts";
@@ -722,9 +722,14 @@ test("R1-M4: Sidecar symlink fails closed (symlink_blocked); HTTP rollback retur
   assert.equal(rbHttp.data.snapshotId, "r1_m4_live_snap");
   assert.ok(rbHttp.data.rollback.sqliteIntegrityChecked >= 2);
   assert.equal(fs.existsSync(path.join(dataDir, UPGRADE_SNAPSHOTS_DIR_NAME, PENDING_ROLLBACK_FILE_NAME)), true);
-  assert.equal(daemon.store.getSpace("sp_after")?.name, "After Snapshot", "Live SQLite handles must remain untouched while daemon is running");
 
   await daemon.close();
+  const preRollbackStore = new DaemonStore({ dataDir });
+  try {
+    assert.equal(preRollbackStore.getSpace("sp_after")?.name, "After Snapshot", "Live SQLite handles must remain untouched before offline rollback apply");
+  } finally {
+    preRollbackStore.close();
+  }
   const applied = await applyPendingUpgradeRollbackIfPresent(dataDir);
   assert.equal(applied.applied, true);
   assert.equal(applied.snapshotId, "r1_m4_live_snap");

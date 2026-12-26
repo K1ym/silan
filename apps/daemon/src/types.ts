@@ -59,6 +59,10 @@ import type { CognitionPurgeCounters } from "./routes/helpers.ts";
 import type { BrowserSessionManager } from "./security/session-auth.ts";
 import type { ActiveWorkStore } from "./s2/active-work-store.ts";
 import type { S2AssetRegistry } from "./s2/asset-loader.ts";
+import type {
+  IdleCognitionScheduler,
+  IdleCognitionSchedulerOptions,
+} from "./services/idle-cognition-scheduler.ts";
 import type { BackgroundCognitionBudgetStore } from "./stores/background-cognition-budget.ts";
 import type { BrainExecutorSessionStore } from "./stores/brain-executor-sessions.ts";
 import type { CognitionQueryStore } from "./stores/cognition-queries.ts";
@@ -133,6 +137,10 @@ export interface DaemonConfig {
   kekMasterKey?: Uint8Array;
   kekPassphrase?: string;
   kekTtlMs?: number;
+  /** Periodic unlocked KEK renewal interval in ms (defaults to 6h; pass 0 to disable). */
+  kekRenewalIntervalMs?: number;
+  /** Optional F-02.07/F-02.08 idle cognition cruise & quiet margin scheduler options. */
+  idleCognition?: IdleCognitionSchedulerOptions;
   kernelConfig?: Partial<Omit<KernelConfig, "dir" | "clock">>;
   spendBudget?: Partial<SpendBudgetConfig>;
   /** Optional injectable pi-ai Models instance (e.g., fauxProvider for deterministic tests/evals). */
@@ -199,6 +207,15 @@ export interface DaemonStartupReport {
   reconciledDetachedAttempts?: Array<{ attemptId: string; runId: string; spaceId: string | null; stopReason: string }>;
   deferredPendingShreds?: Array<{ compartmentId: string; error: string }>;
   skippedGateways?: Array<{ id: string; providerId: string; code: string; reason: string }>;
+  appliedUpgradeRollback?: { snapshotId: string; restoredEntries: number };
+  authorizationModeTransition?: {
+    previousMode: DaemonAuthorizationMode | null;
+    currentMode: DaemonAuthorizationMode;
+    transitioned: boolean;
+    rolledBackFromDefaultB: boolean;
+    revokedGrantCount: number;
+    revokedGrantIds: string[];
+  };
 }
 
 export interface PendingShredCompartment {
@@ -305,6 +322,7 @@ export interface DaemonHandle {
   readonly activeWorkStore: ActiveWorkStore;
   readonly backgroundCognitionBudgetStore: BackgroundCognitionBudgetStore;
   readonly backgroundCognitionPort: ControlledBackgroundCognitionPort;
+  readonly idleCognitionScheduler?: IdleCognitionScheduler;
   /** Controlled KEK TTL renewal bound to an unlocked keychain and active user session (locks & zeroes KEKs on lock/idle). */
   renewUnlockedKeks(params: Omit<RenewUnlockedKeksParams, "kernel">): RenewUnlockedKeksResult;
   /** Deterministic clock-driven outbox flush & WS broadcast helper for detached runs. */
@@ -365,6 +383,7 @@ export interface RouteStorageCoreDeps {
   store: RouteSafeDaemonStore;
   envelopeStore: CompartmentEnvelopeStore;
   startupReport: DaemonStartupReport;
+  requestControlledShutdown?: () => void;
   nowMs: () => number;
 }
 
@@ -429,6 +448,7 @@ export interface RouteMemoryWikiDeps {
   preferenceRecorder: PreferenceRecorder<DaemonAuthRequest>;
   backgroundCognitionBudgetStore?: BackgroundCognitionBudgetStore;
   backgroundCognitionPort?: BackgroundCognitionInferencePort;
+  idleCognitionScheduler?: IdleCognitionScheduler;
 }
 
 /** Full internal Memory & Wiki slice (adds raw `MemoryProjectionStore` & `CommitmentStore` for store/service wiring). */

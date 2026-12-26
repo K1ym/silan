@@ -38,7 +38,7 @@ import type {
   SpaceConversationDeps,
 } from "../types.ts";
 
-type BackupRouteDeps = Pick<RouteStorageCoreDeps, "dataDir" | "kernel" | "store" | "nowMs"> &
+type BackupRouteDeps = Pick<RouteStorageCoreDeps, "dataDir" | "kernel" | "store" | "nowMs" | "requestControlledShutdown"> &
   Pick<AuthSecurityDeps, "kekManager" | "vault" | "redactor"> &
   Pick<SpaceConversationDeps, "shredCompartment"> &
   Pick<RouteMemoryWikiDeps, "memoryStore" | "commitmentStore"> &
@@ -530,7 +530,7 @@ export function registerPrivacyAndBackupRoutes(
     }
     try {
       const staged = await stagePendingUpgradeRollback(deps.dataDir, rawId, deps.nowMs());
-      const shutdownHook = (deps as { requestControlledShutdown?: () => void }).requestControlledShutdown;
+      const shutdownHook = deps.requestControlledShutdown;
       if (typeof shutdownHook === "function") {
         setImmediate(() => {
           try { shutdownHook(); } catch { /* ignore */ }

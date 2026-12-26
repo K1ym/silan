@@ -6,13 +6,14 @@ import test from "node:test";
 import { createModels, fauxAssistantMessage, fauxProvider, fauxText } from "@earendil-works/pi-ai";
 import { Hono } from "hono";
 import { createInitialPurgeCounters, initializeBackgroundCognitionServices, initializeCognitionStores } from "../apps/daemon/src/bootstrap-stores.ts";
+import { createDaemon } from "../apps/daemon/src/index.ts";
 import { registerDailyRoutes } from "../apps/daemon/src/routes/daily.ts";
 import { registerMemoryConsolidationRoutes } from "../apps/daemon/src/routes/memory-consolidation.ts";
 import { registerWikiRoutes } from "../apps/daemon/src/routes/wiki.ts";
 import { createReadOnlyFolderSnapshotProvider } from "../apps/daemon/src/services/folder-snapshot.ts";
 import { IdleCognitionScheduler } from "../apps/daemon/src/services/idle-cognition-scheduler.ts";
 import { DaemonStore } from "../apps/daemon/src/stores/daemon-store.ts";
-import type { DaemonAuthContext, DaemonVariables } from "../apps/daemon/src/types.ts";
+import type { DaemonAuthContext, DaemonSessionLockSignal, DaemonVariables } from "../apps/daemon/src/types.ts";
 import { Microkernel } from "../packages/kernel/src/index.ts";
 import { createWikiNoteStoragePort } from "../packages/notes/src/index.ts";
 import { ExecutorRegistry, ModelPort } from "../packages/ports/src/index.ts";
@@ -258,4 +259,35 @@ test("F-02.08: draft_closed, real mounted folder_new_material, and commitment_du
     assert.equal((await scheduler.evaluateDueSoonMarginNotes(sp.id)).some((r) => r.created), false);
     assert.equal(env.cog.marginNoteStore.listMarginNotes({ spaceId: sp.id, noteId: noteDue.id }).length, 0);
   } finally { bg.close(); env.close(); fs.rmSync(mountDir, { recursive: true, force: true }); }
+});
+
+// 5. DEF-02: Real createDaemon periodic KEK renewal keeps KEKs alive across >24h and stops after lock
+test("DEF-02 E2E: createDaemon periodic KEK timer renews across 24h TTL under controllable clock and never revives after lock", async (t) => {
+  const dataDir = makeTmp("silan-def02-e2e-");
+  let wallMs = T0, bootMs = 10_000;
+  const clock = { wallNowMs: () => wallMs, bootNowMs: () => bootMs, monoNowMs: () => bootMs };
+  const lockListeners: Array<(sig: DaemonSessionLockSignal) => void> = [];
+  const daemon = await createDaemon({
+    dataDir, port: 0, clock, kekRenewalIntervalMs: 20, watchS2Assets: false, idleCognition: { enabled: false },
+    onSessionLockSignal: (cb) => { lockListeners.push(cb); },
+  });
+  t.after(async () => { try { await daemon.close(); } finally { fs.rmSync(dataDir, { recursive: true, force: true }); } });
+  const sp = daemon.store.createSpace({ id: "sp_kek", name: "KEK", status: "active", compartmentId: "cmp_kek_e2e", mountedFolders: [], tags: [] }, daemon.kernel.getAuthorityEpoch());
+  daemon.kekManager.ensureCompartmentKek(daemon.kernel, sp.compartmentId);
+  const waitUntil = async (fn: () => boolean) => { for (let i = 0; i < 40 && !fn(); i++) await new Promise((r) => setTimeout(r, 15)); };
+  const exp0 = daemon.kekManager.getLeaseInfo(sp.compartmentId)[0]!.expiresAtMs;
+  wallMs += 14 * 3_600_000; bootMs += 14 * 3_600_000;
+  await waitUntil(() => (daemon.kekManager.getLeaseInfo(sp.compartmentId)[0]?.expiresAtMs ?? 0) > exp0);
+  const exp1 = daemon.kekManager.getLeaseInfo(sp.compartmentId)[0]!.expiresAtMs;
+  assert.ok(exp1 > exp0);
+
+  wallMs += 14 * 3_600_000; bootMs += 14 * 3_600_000; // +28h > 24h TTL
+  await waitUntil(() => (daemon.kekManager.getLeaseInfo(sp.compartmentId)[0]?.expiresAtMs ?? 0) > exp1);
+  daemon.kernel.appendRecord({ id: "rec_post_28h", compartment: sp.compartmentId, worldScope: "real", modality: "Is", provenance: "stated", portId: "daemon-port", plaintext: "alive-after-28h" });
+  assert.equal(daemon.kernel.readPlaintext("rec_post_28h", sp.compartmentId), "alive-after-28h");
+
+  lockListeners[0]!({ sessionUnlocked: false, screenLocked: true, idleExpired: false });
+  assert.deepEqual({ locked: daemon.kekManager.isLocked(), leases: daemon.kekManager.getLeaseInfo().length }, { locked: true, leases: 0 });
+  await new Promise((r) => setTimeout(r, 70));
+  assert.deepEqual({ locked: daemon.kekManager.isLocked(), leases: daemon.kekManager.getLeaseInfo().length }, { locked: true, leases: 0 });
 });

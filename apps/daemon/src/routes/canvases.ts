@@ -53,7 +53,7 @@ type CanvasRouteDeps = Pick<RouteStorageCoreDeps, "kernel" | "store"> &
   Partial<Pick<RouteStorageCoreDeps, "nowMs">> &
   Pick<AuthSecurityDeps, "scanner" | "getScannerForSpace"> &
   Partial<Pick<AuthSecurityDeps, "leakFirewall" | "getLeakFirewallForAuth" | "getLeakFirewallForSpace">> &
-  Pick<RouteMemoryWikiDeps, "memoryStore" | "cognitionQueries"> &
+  Pick<RouteMemoryWikiDeps, "memoryStore" | "cognitionQueries" | "idleCognitionScheduler"> &
   Pick<RouteNotesDeps, "noteStore">;
 
 const FORBIDDEN_ENVELOPE_AUTHOR_FIELDS = new Set([
@@ -394,6 +394,7 @@ export function registerCanvasRoutes(
         author,
         actorId,
       });
+      if (auth.isHuman) deps.idleCognitionScheduler?.recordForegroundActivity();
       return c.json({ canvas }, 201);
     } catch (err) {
       return mapCanvasError(c, err);
@@ -464,6 +465,7 @@ export function registerCanvasRoutes(
         author,
         actorId,
       });
+      if (auth.isHuman) deps.idleCognitionScheduler?.recordForegroundActivity();
       return c.json({ canvas }, 201);
     } catch (err) {
       return mapCanvasError(c, err);
@@ -546,6 +548,7 @@ export function registerCanvasRoutes(
         actorId,
         spaceId: space.id,
       });
+      if (auth.isHuman) deps.idleCognitionScheduler?.recordForegroundActivity();
       return c.json({ canvas, rebased });
     } catch (err) {
       return mapCanvasError(c, err);
@@ -563,6 +566,7 @@ export function registerCanvasRoutes(
     const canvasId = c.req.param("canvasId");
     try {
       const deleted = deps.noteStore.deleteCanvas(canvasId, space.id);
+      deps.idleCognitionScheduler?.recordForegroundActivity();
       return c.json(deleted);
     } catch (err) {
       return mapCanvasError(c, err);
@@ -625,6 +629,7 @@ export function registerCanvasRoutes(
         actorId,
         isHuman: auth.isHuman === true,
       });
+      if (auth.isHuman) deps.idleCognitionScheduler?.recordForegroundActivity();
       return c.json({ record }, 201);
     } catch (err) {
       return mapCanvasError(c, err);
@@ -711,6 +716,7 @@ export function registerCanvasRoutes(
         actorId,
         isHuman: true,
       });
+      deps.idleCognitionScheduler?.recordForegroundActivity();
       return c.json({ result });
     } catch (err) {
       return mapCanvasError(c, err);

@@ -54,7 +54,7 @@ import type {
 type TodayRouteDeps = Pick<RouteStorageCoreDeps, "kernel" | "store" | "nowMs"> &
   Pick<AuthSecurityDeps, "getLeakFirewallForAuth" | "scanner" | "getScannerForSpace"> &
   Partial<Pick<AuthSecurityDeps, "leakFirewall" | "getLeakFirewallForSpace">> &
-  Pick<RouteMemoryWikiDeps, "memoryStore"> &
+  Pick<RouteMemoryWikiDeps, "memoryStore" | "idleCognitionScheduler"> &
   Pick<RouteNotesDeps, "noteStore">;
 
 const NoteBlockKindSchema = z.enum(NOTE_BLOCK_KINDS);
@@ -306,6 +306,7 @@ export function registerTodayAndMountRoutes(
         spaceId: note.spaceId, entityId: note.id, authorityEpoch: deps.kernel.getAuthorityEpoch(),
         payload: { title: note.title, revision: note.revision, blockCount: note.blocks.length },
       });
+      deps.idleCognitionScheduler?.recordHumanNoteEdit(note.spaceId, note.id, note.blocks.map((b) => b.id));
       return c.json({ note });
     } catch (err) {
       return mapRouteNoteError(c, err);
@@ -418,6 +419,7 @@ export function registerTodayAndMountRoutes(
         excludedCompartmentIds: exclusions.excludedCompartmentIds,
         nowMs: deps.nowMs(),
       });
+      deps.idleCognitionScheduler?.recordForegroundActivity();
       return c.json(pinned, 201);
     } catch (err) {
       return mapRouteNoteError(c, err);
@@ -490,6 +492,7 @@ export function registerTodayAndMountRoutes(
     }
     try {
       const widget = deps.noteStore.updatePinnedTodayWidget(idParsed.data, { ...parsed.data, nowMs: deps.nowMs() });
+      deps.idleCognitionScheduler?.recordForegroundActivity();
       return c.json({ widget });
     } catch (err) {
       return mapRouteNoteError(c, err);
@@ -506,7 +509,9 @@ export function registerTodayAndMountRoutes(
     const idParsed = IdSchema.safeParse(c.req.param("widgetId"));
     if (!idParsed.success) return c.json({ error: "InvalidWidgetId" }, 400);
     try {
-      return c.json(deps.noteStore.unpinTodayWidget(idParsed.data));
+      const unpinned = deps.noteStore.unpinTodayWidget(idParsed.data);
+      deps.idleCognitionScheduler?.recordForegroundActivity();
+      return c.json(unpinned);
     } catch (err) {
       return mapRouteNoteError(c, err);
     }
@@ -637,12 +642,14 @@ export function registerTodayAndMountRoutes(
           type: "note.created", spaceId: targetSpace.id, entityId: snapshotNote.id, authorityEpoch: deps.kernel.getAuthorityEpoch(),
           payload: { title: snapshotNote.title, revision: snapshotNote.revision, blockCount: snapshotNote.blocks.length, ownershipMode: "shared_snapshot" },
         });
+        deps.idleCognitionScheduler?.recordForegroundActivity();
         return c.json({ snapshotNote, ...(updatedMounts !== undefined ? { mounts: updatedMounts } : {}) }, 201);
       } catch (err) {
         return mapRouteNoteError(c, err);
       }
     }
 
+    deps.idleCognitionScheduler?.recordForegroundActivity();
     return c.json({ noteId: idParsed.data, mounts: updatedMounts ?? [] });
   });
 }

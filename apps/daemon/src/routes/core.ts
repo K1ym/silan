@@ -48,13 +48,14 @@ import {
   parseJsonBody,
   resolveAuthorizedSpaceId,
 } from "./helpers.ts";
+import { DAEMON_VERSION } from "./index.ts";
 
-type CoreRouteDeps = Pick<RouteStorageCoreDeps, "dataDir" | "kernel" | "store" | "envelopeStore" | "nowMs"> &
+type CoreRouteDeps = Pick<RouteStorageCoreDeps, "dataDir" | "kernel" | "store" | "envelopeStore" | "startupReport" | "nowMs"> &
   Pick<AuthSecurityDeps, "kekManager" | "vault" | "getRedactorForAuth" | "getRedactorForSpace"> &
   Pick<SpaceConversationDeps, "shredCompartment" | "teardownSpaceExternalPorts"> &
   Pick<RouteMemoryWikiDeps, "memoryStore" | "cognitionQueries" | "deliberationSearchStore"> &
   Pick<CognitionRuntimeDeps, "modelPort" | "planStore" | "trustCellStore" | "workspaceGrantStore" | "activeCollaborationAborts"> &
-  Pick<S2Deps, "activeS2RunAborts"> &
+  Pick<S2Deps, "activeS2RunAborts" | "authorizationMode" | "enableDetachedRuns"> &
   Pick<RouteConnectorsDeps, "nodeHub">;
 
 /**
@@ -65,6 +66,20 @@ export function registerCoreRoutes(
   app: Hono<{ Variables: DaemonVariables }>,
   deps: CoreRouteDeps,
 ): void {
+  // --- Authenticated Health & Policy Mode Exposure ---
+  app.get("/api/health", (c) => {
+    return c.json({
+      ok: true,
+      status: "ready",
+      version: DAEMON_VERSION,
+      chainValid: deps.startupReport.chainValid,
+      startupPhases: deps.startupReport.phases,
+      reconciledCount: deps.startupReport.reconciledEffects.length,
+      authorizationMode: deps.authorizationMode ?? "legacy_trust_cell",
+      enableDetachedRuns: deps.enableDetachedRuns === true,
+    });
+  });
+
   // --- Events catch-up ---
   app.get("/api/events", (c) => {
     const auth = c.get("auth");

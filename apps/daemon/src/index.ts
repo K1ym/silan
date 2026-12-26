@@ -6,6 +6,7 @@ import { CognitiveRuntime, createPreferenceRecorder } from "../../../packages/co
 import { S2AuthorizationModeSchema } from "../../../packages/contracts/src/index.ts";
 import { Microkernel } from "../../../packages/kernel/src/index.ts";
 import { AudioMemoPort } from "../../../packages/ports/src/audio/index.ts";
+import { applyPendingUpgradeRollbackIfPresent } from "../../../packages/ports/src/backup/index.ts";
 import { WebClipperPort } from "../../../packages/ports/src/clipper/index.ts";
 import { ImeEventInbox, ImePairingService } from "../../../packages/ports/src/ime/index.ts";
 import { ConnectorOAuthManager } from "../../../packages/ports/src/index.ts";
@@ -41,6 +42,8 @@ import { createS2AssetRegistry, type S2AssetRegistry } from "./s2/asset-loader.t
 import { abortAllActiveDaemonRuns, createS2AssetAuditLogger } from "./s2/space-instructions.ts";
 import { abortS2RunsForTarget, createDaemonS2Factories, recoverIncompleteS2BatchesOnStartup } from "./s2/tool-backend.ts";
 import { createReadOnlyFolderSnapshotProvider } from "./services/folder-snapshot.ts";
+import { IdleCognitionScheduler } from "./services/idle-cognition-scheduler.ts";
+import { canCallProviderModel, findConfiguredCustomGateway, resolveProviderApiKey } from "./runtime/tools.ts";
 import { createNodeHonoHandler, normalizeOriginConfig } from "./http-bridge.ts";
 import type { DaemonLockHandle } from "./lock.ts";
 import { acquireDaemonLock } from "./lock.ts";
@@ -58,9 +61,10 @@ import { BrowserSessionManager } from "./security/session-auth.ts";
 import {
   hydrateRuntimeModelSettings,
   readEffectiveRuntimeModelSettings,
+  reconcileAuthorizationModeTransition,
 } from "./stores/settings.ts";
 import { DaemonStore } from "./stores/daemon-store.ts";
-import type { ActiveCollaborationAbort, ActiveS2RunAbort, DaemonAuthRequest, DaemonConfig, DaemonHandle, DaemonRouterDeps, DaemonStartupReport, PendingTrustEffectMeta, StartupPhase } from "./types.ts";
+import type { ActiveCollaborationAbort, ActiveS2RunAbort, DaemonAuthContext, DaemonAuthRequest, DaemonConfig, DaemonHandle, DaemonRouterDeps, DaemonStartupReport, PendingTrustEffectMeta, StartupPhase } from "./types.ts";
 import { DAEMON_PORT_ID, SYSTEM_AUDIT_COMPARTMENT } from "./types.ts";
 import { createWaveC2Runtime, type WaveC2Runtime } from "./connectors/bootstrap.ts";
 import { WsHub } from "./runtime/ws-hub.ts";
@@ -127,11 +131,14 @@ export async function createDaemon(config: DaemonConfig): Promise<DaemonHandle> 
   let nodeHub: PrimaryNodeHub | null = null;
   let sharedSpaceHubClose: (() => void) | null = null;
   let outboxFlushScheduler: OutboxFlushSchedulerHandle | null = null;
+  let idleCognitionScheduler: IdleCognitionScheduler | null = null;
+  let kekRenewalTimer: ReturnType<typeof setInterval> | null = null;
   let unsubscribeSessionLockSignal: (() => void) | null = null;
   let detachPreferenceRecorderShred: (() => void) | null = null;
   let detachNodeHubShred: (() => void) | null = null;
   let detachPaymentApprovalStore: (() => void) | null = null;
   let closed = false;
+  let closePromise: Promise<void> | null = null;
   let s2AssetRegistry: S2AssetRegistry | null = null;
   let server: http.Server | null = null;
   const activeIsolatedRunAborts = new Map<string, AbortController>();
@@ -144,12 +151,22 @@ export async function createDaemon(config: DaemonConfig): Promise<DaemonHandle> 
   const redactorMgr = createRedactorManager(() => vault, scanner);
   const { redactor, leakFirewall, syncRedactor, getRedactorForAuth, getRedactorForSpace, getLeakFirewallForAuth, getLeakFirewallForSpace, getScannerForSpace } = redactorMgr;
 
-  const closeAllStores = () => {
-    closed = true;
+  const stopBackgroundTimers = () => {
+    if (kekRenewalTimer) {
+      clearInterval(kekRenewalTimer);
+      kekRenewalTimer = null;
+    }
+    idleCognitionScheduler?.stop();
     unsubscribeSessionLockSignal?.();
     unsubscribeSessionLockSignal = null;
     outboxFlushScheduler?.stop();
     outboxFlushScheduler = null;
+  };
+
+  const closeAllStores = () => {
+    closed = true;
+    stopBackgroundTimers();
+    idleCognitionScheduler = null;
     detachPreferenceRecorderShred?.();
     detachPreferenceRecorderShred = null;
     detachNodeHubShred?.();
@@ -177,10 +194,7 @@ export async function createDaemon(config: DaemonConfig): Promise<DaemonHandle> 
 
   const cleanupOnAbort = async () => {
     closed = true;
-    unsubscribeSessionLockSignal?.();
-    unsubscribeSessionLockSignal = null;
-    outboxFlushScheduler?.stop();
-    outboxFlushScheduler = null;
+    stopBackgroundTimers();
     bgCognition?.backgroundCognitionBudgetStore.abortAllForForegroundActivity("daemon_shutdown");
     abortAllActiveDaemonRuns({ activeIsolatedRunAborts, activeCollaborationAborts, activeS2RunAborts, activeConnectorAborts });
     sharedSpaceHubClose?.();
@@ -194,6 +208,9 @@ export async function createDaemon(config: DaemonConfig): Promise<DaemonHandle> 
   };
 
   try {
+    // DEF-01: Apply any staged offline pre-upgrade rollback BEFORE opening any SQLite handles.
+    const appliedRollback = await applyPendingUpgradeRollbackIfPresent(dataDir);
+
     // Phase 1: Open Ring-0 Microkernel (schema v2)
     recordPhase("open_kernel");
     kernel = new Microkernel({
@@ -276,6 +293,12 @@ export async function createDaemon(config: DaemonConfig): Promise<DaemonHandle> 
       trustCellStore,
       workspaceGrantStore,
     } = cogStores;
+    const authorizationModeTransition = reconcileAuthorizationModeTransition({
+      settingsStore: store,
+      workspaceGrantStore,
+      currentMode: authorizationMode,
+      nowMs: nowMs(),
+    });
     const activeStoreRef = store;
 
     const activeKernelRef = kernel;
@@ -460,14 +483,77 @@ export async function createDaemon(config: DaemonConfig): Promise<DaemonHandle> 
       globalRedactor: getRedactorForAuth({ ok: true, isHuman: true, spaceId: null }),
       scanner,
       defaultModel: config.defaultModel,
+      resolveDirectModel: async ({ spaceId, provider: reqProvider, modelId: reqModelId }) => {
+        const settings = routerDepsRef
+          ? routerDepsRef.getRuntimeModelSettings()
+          : readEffectiveRuntimeModelSettings(activeStoreRef.getDatabase(), modelPort, {
+              daemonHost: host,
+              daemonPort: boundPort,
+            });
+        const activeDefault =
+          settings.defaultProvider && settings.defaultModelId
+            ? { provider: settings.defaultProvider, modelId: settings.defaultModelId }
+            : (routerDepsRef?.defaultModel ?? config.defaultModel);
+        const provider = reqProvider ?? activeDefault?.provider;
+        const modelId = reqModelId ?? activeDefault?.modelId;
+        if (!provider || !modelId) return null;
+        const lookupDeps = {
+          vault: activeVaultRef,
+          modelPort,
+          getRuntimeModelSettings: () => settings,
+          hasInjectedModels: Boolean(config.models || config.modelPort),
+        };
+        const customGw = findConfiguredCustomGateway(lookupDeps, provider);
+        if (customGw && !customGw.enabled) return null;
+        const space = spaceId ? activeStoreRef.getSpace(spaceId) : null;
+        const bgAuth: DaemonAuthContext =
+          space?.spaceKind === "shared"
+            ? { ok: true, principal: "system:background_cognition", isHuman: false, spaceId }
+            : { ok: true, principal: "system:background_cognition", isHuman: true };
+        const apiKey = await resolveProviderApiKey(lookupDeps, provider, spaceId, bgAuth);
+        if (!canCallProviderModel(lookupDeps, provider, modelId, apiKey)) return null;
+        return {
+          provider,
+          modelId,
+          ...(apiKey ? { apiKey } : {}),
+          ...(customGw ? { baseUrl: customGw.baseUrl, apiFormat: customGw.apiFormat } : {}),
+        };
+      },
       nowMs,
     });
     const { backgroundCognitionBudgetStore, backgroundCognitionPort } = bgCognition;
+    idleCognitionScheduler = new IdleCognitionScheduler(
+      {
+        kernel,
+        store,
+        memoryStore,
+        cognitionQueries,
+        noteStore,
+        commitmentStore,
+        marginNoteStore,
+        folderSnapshotProvider,
+        backgroundCognitionBudgetStore,
+        backgroundCognitionPort,
+        scanner,
+        getScannerForSpace,
+        dataDir,
+        secretsDir: kekManager.secretsDir,
+        getActiveForegroundRunCount: () =>
+          activeS2RunAborts.size + activeIsolatedRunAborts.size + activeCollaborationAborts.size,
+        nowMs,
+      },
+      config.idleCognition,
+    );
+    const activeIdleScheduler = idleCognitionScheduler;
     sharedSpacesRef = createSharedSpaceStoreWithBootRecovery({ kernel, store, memoryStore, envelopeStore: waveC1.envelopeStore, nowMs });
     const deferredPendingShreds = recoverPendingShredsOnStartup({ kernel, kekManager, store, activeIsolatedRunAborts, nowMs }, runShredForCompartment);
     sweepShreddedSharedRecordsOnStartup({ kernel, store, memoryStore, sharedSpaces: sharedSpacesRef });
     const startupReport: DaemonStartupReport = {
       phases, chainValid: chainResult.valid, chainCount: chainResult.count, unlockedKekIds, reconciledEffects,
+      ...(appliedRollback.applied && appliedRollback.snapshotId && appliedRollback.result
+        ? { appliedUpgradeRollback: { snapshotId: appliedRollback.snapshotId, restoredEntries: appliedRollback.result.restoredEntries } }
+        : {}),
+      authorizationModeTransition,
       ...(waveC1.reconciledCollaborations.length > 0 ? { reconciledCollaborations: waveC1.reconciledCollaborations } : {}),
       ...(deferredPendingShreds.length > 0 ? { deferredPendingShreds } : {}),
     };
@@ -524,6 +610,45 @@ export async function createDaemon(config: DaemonConfig): Promise<DaemonHandle> 
       watch: config.watchS2Assets, nowMs, onAuditReload: createS2AssetAuditLogger(activeKernelRef, nowMs),
     });
     const activeS2Assets = s2AssetRegistry;
+    const closeDaemon = (opts?: { gracefulHttp?: boolean }): Promise<void> => {
+      if (closePromise) {
+        if (!opts?.gracefulHttp) server?.closeAllConnections?.();
+        return closePromise;
+      }
+      closed = true;
+      closePromise = (async () => {
+        stopBackgroundTimers();
+        backgroundCognitionBudgetStore.abortAllForForegroundActivity("daemon_shutdown");
+        for (const entry of activeS2RunAborts.values()) {
+          if (entry.abortReason === undefined) entry.abortReason = "shutdown";
+        }
+        abortAllActiveDaemonRuns({ activeIsolatedRunAborts, activeCollaborationAborts, activeS2RunAborts, activeConnectorAborts });
+        await drainDetachedDaemonRuns(activeS2RunAborts, 3_000);
+        waveE3.sharedSpaceHub.close();
+        await activeNodeHub.closeAll();
+        await activeWaveC2.closeAll();
+        if (wsHub) await wsHub.closeAll();
+        if (server && server.listening) {
+          const activeSrv = server;
+          await new Promise<void>((resolve) => {
+            if (opts?.gracefulHttp) {
+              activeSrv.closeIdleConnections?.();
+              const forceTimer = setTimeout(() => activeSrv.closeAllConnections?.(), 100);
+              forceTimer.unref?.();
+              activeSrv.close(() => {
+                clearTimeout(forceTimer);
+                resolve();
+              });
+            } else {
+              activeSrv.closeAllConnections?.();
+              activeSrv.close(() => resolve());
+            }
+          });
+        }
+        closeAllStores();
+      })();
+      return closePromise;
+    };
     const routerDeps: DaemonRouterDeps = {
       dataDir,
       daemonHost: host,
@@ -549,6 +674,7 @@ export async function createDaemon(config: DaemonConfig): Promise<DaemonHandle> 
       deliberationSearchStore, planStore, playbookStore, trustCellStore, workspaceGrantStore,
       pendingTrustEffectMeta, preferenceRecorder, synthesisStore, tensionStore, cognitiveRuntime,
       backgroundCognitionBudgetStore, backgroundCognitionPort,
+      idleCognitionScheduler: activeIdleScheduler,
       imePairing, imeInbox, clipperPort, audioPort, folderSnapshotProvider, modelPort,
       envelopeStore: waveC1.envelopeStore, executorRegistry: waveC1.executorRegistry,
       executorIsolationLauncher: waveC1.executorIsolationLauncher,
@@ -587,6 +713,9 @@ export async function createDaemon(config: DaemonConfig): Promise<DaemonHandle> 
       allowedOrigins: originConfig.allowedOrigins,
       webDistDir: config.webDistDir,
       startupReport,
+      requestControlledShutdown: () => {
+        void closeDaemon({ gracefulHttp: true }).catch(() => {});
+      },
       s2AssetRegistry: activeS2Assets,
       authorizationMode,
       enableDetachedRuns,
@@ -645,6 +774,26 @@ export async function createDaemon(config: DaemonConfig): Promise<DaemonHandle> 
               outbox: outboxDeliveryStore,
             });
           }
+          activeIdleScheduler.start();
+          const kekRenewalIntervalMs = config.kekRenewalIntervalMs ?? 6 * 60 * 60_000;
+          if (Number.isFinite(kekRenewalIntervalMs) && kekRenewalIntervalMs > 0) {
+            kekRenewalTimer = setInterval(() => {
+              if (closed || activeKekRef.isLocked() || activeKernelRef.isClockTrapped()) return;
+              try {
+                activeKekRef.renewUnlockedKeks({
+                  sessionUnlocked: true,
+                  screenLocked: false,
+                  idleExpired: false,
+                  kernel: activeKernelRef,
+                  nowMs,
+                  expectedLockEpoch: activeKekRef.getLockEpoch(),
+                });
+              } catch {
+                // Fail closed on lock/clock-trap/close races
+              }
+            }, kekRenewalIntervalMs);
+            kekRenewalTimer.unref?.();
+          }
           if (config.onSessionLockSignal) {
             const unsub = config.onSessionLockSignal((signal) => {
               if (closed) return;
@@ -668,9 +817,6 @@ export async function createDaemon(config: DaemonConfig): Promise<DaemonHandle> 
     const urlHost = host.includes(":") ? `[${host}]` : host;
     const url = `http://${urlHost}:${boundPort}`;
     const wsUrl = `ws://${urlHost}:${boundPort}/ws`;
-
-    const activeWs = wsHub;
-    const activeServer = server;
 
     return {
       host,
@@ -702,6 +848,7 @@ export async function createDaemon(config: DaemonConfig): Promise<DaemonHandle> 
       activeWorkStore,
       backgroundCognitionBudgetStore,
       backgroundCognitionPort,
+      idleCognitionScheduler: activeIdleScheduler,
       renewUnlockedKeks(params) {
         return activeKekRef.renewUnlockedKeks({
           ...params,
@@ -719,28 +866,8 @@ export async function createDaemon(config: DaemonConfig): Promise<DaemonHandle> 
       createModelSpendStore() {
         return activeStoreRef.createSpendStore(() => activeKernelRef.getAuthorityEpoch());
       },
-      async close(): Promise<void> {
-        if (closed) return;
-        closed = true;
-        unsubscribeSessionLockSignal?.();
-        unsubscribeSessionLockSignal = null;
-        outboxFlushScheduler?.stop();
-        outboxFlushScheduler = null;
-        backgroundCognitionBudgetStore.abortAllForForegroundActivity("daemon_shutdown");
-        for (const entry of activeS2RunAborts.values()) {
-          if (entry.abortReason === undefined) entry.abortReason = "shutdown";
-        }
-        abortAllActiveDaemonRuns({ activeIsolatedRunAborts, activeCollaborationAborts, activeS2RunAborts, activeConnectorAborts });
-        await drainDetachedDaemonRuns(activeS2RunAborts, 3_000);
-        waveE3.sharedSpaceHub.close();
-        await activeNodeHub.closeAll();
-        await activeWaveC2.closeAll();
-        await activeWs.closeAll();
-        await new Promise<void>((resolve) => {
-          activeServer.closeAllConnections?.();
-          activeServer.close(() => resolve());
-        });
-        closeAllStores();
+      close(): Promise<void> {
+        return closeDaemon();
       },
     };
   } catch (err) {

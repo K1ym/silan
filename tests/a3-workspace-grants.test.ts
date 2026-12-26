@@ -719,12 +719,16 @@ test("A3 S2/S3: 3-step revocation, live per-file check, directory isolation, unm
 
   await h.restart("legacy_trust_cell");
   assert.equal(h.daemon.trustCellStore.getCell(legacySubCell.id)?.state, "revoked", "legacy switchback must not revive revoked TrustCell");
+  assert.equal(h.daemon.workspaceGrantStore.getGrant(grantB)?.status, "revoked", "mode rollback must revoke active WorkspaceGrant");
+  assert.equal(h.daemon.workspaceGrantStore.getGrant(grantB)?.revokedReason, "authorization_mode_rollback");
 
-  // 3. Unmount mountB revokes grantB; remounting mountB does NOT revive it!
+  // 3. Re-enabling explicit_default_b must NOT revive grantB; fresh grantB2 revoked on unmount & stays revoked on remount!
   await h.restart("explicit_default_b");
+  assert.equal(h.daemon.workspaceGrantStore.getGrant(grantB)?.status, "revoked", "re-enabling explicit_default_b must never revive rolled-back grant");
+  const grantB2 = await entrustDir(h.mountB, "b1.md", "b1-post", "b1-reentrusted");
   const unmountRes = await h.rawApi("PATCH", base, { mountedFolders: [h.mountA] });
   assert.equal(unmountRes.status, 200);
-  const gBAfterUnmount = h.daemon.workspaceGrantStore.getGrant(grantB);
+  const gBAfterUnmount = h.daemon.workspaceGrantStore.getGrant(grantB2);
   assert.equal(gBAfterUnmount?.status, "revoked");
   assert.equal(gBAfterUnmount?.revokedReason, "mount_removed");
 
@@ -732,7 +736,7 @@ test("A3 S2/S3: 3-step revocation, live per-file check, directory isolation, unm
   assert.equal(remountRes.status, 200);
   const afterRemountB = await h.api(`${base}/s2/batches`, {
     summary: "Remounted mountB must require fresh entrustment",
-    files: [{ path: path.join(h.mountB, "b1.md"), newContent: "b1-remount", expectedPreState: { existed: true, sha256: sha256("b1-post") } }],
+    files: [{ path: path.join(h.mountB, "b1.md"), newContent: "b1-remount", expectedPreState: { existed: true, sha256: sha256("b1-reentrusted") } }],
   });
   assert.equal(afterRemountB.status, "suspended");
 

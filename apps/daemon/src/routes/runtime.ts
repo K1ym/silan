@@ -104,6 +104,9 @@ export function registerRuntimeRoutes(app: Hono<{ Variables: DaemonVariables }>,
         ...(result.budgetExhausted ? { budgetExhausted: true } : {}),
       },
     });
+    await deps.idleCognitionScheduler
+      ?.evaluateDueSoonMarginNotes(space.id, parsed.data.dueSoonWindowMs !== undefined ? { dueSoonWindowMs: parsed.data.dueSoonWindowMs } : undefined)
+      .catch(() => undefined);
     return c.json({ ...result, previousEpoch, authorityEpoch });
   });
 
@@ -156,6 +159,7 @@ export function registerRuntimeRoutes(app: Hono<{ Variables: DaemonVariables }>,
     }
 
     const turnStartMs = performance.now();
+    deps.idleCognitionScheduler?.recordForegroundActivity();
     deps.backgroundCognitionBudgetStore?.abortAllForForegroundActivity(`foreground_turn:${space.id}`);
     const now = deps.nowMs();
     const actorId = deriveActorId(auth);

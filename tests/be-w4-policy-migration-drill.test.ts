@@ -11,6 +11,7 @@ import { loadS2ResumeSnapshot } from "../apps/daemon/src/s2/trajectory-store.ts"
 import { getLastAuthorizationMode, reconcileAuthorizationModeTransition } from "../apps/daemon/src/stores/settings.ts";
 import { S2_COEDIT_ACTION_CLASS, hasWorkspaceGrantsTable } from "../packages/cognition/src/index.ts";
 import { ApiConflictErrorSchema, S2SuspendedFiberStateSchema, type WorkspaceGrantProposal, type WorkspaceGrantRevokeProposal } from "../packages/contracts/src/index.ts";
+import { PENDING_ROLLBACK_FILE_NAME, UPGRADE_SNAPSHOTS_DIR_NAME } from "../packages/ports/src/backup/index.ts";
 
 const sha256 = (s: string) => crypto.createHash("sha256").update(s, "utf8").digest("hex");
 
@@ -126,8 +127,12 @@ test("BE-W4-C Drill: real-disk SQLite 4-stage migration, rollback revoke, cross-
 
   // === Stage 1: legacy_trust_cell + enableDetachedRuns=false (defaults) ===
   let d = await openDaemon();
-  const s1 = reconcileAuthorizationModeTransition({ settingsStore: d.store, workspaceGrantStore: d.workspaceGrantStore, currentMode: "legacy_trust_cell", nowMs: wallMs });
+  const s1 = d.startupReport.authorizationModeTransition!;
   assert.deepEqual({ t: s1.transitioned, rb: s1.rolledBackFromDefaultB, n: s1.revokedGrantCount }, { t: false, rb: false, n: 0 });
+  assert.equal(reconcileAuthorizationModeTransition({ settingsStore: d.store, workspaceGrantStore: d.workspaceGrantStore, currentMode: "legacy_trust_cell", nowMs: wallMs }).transitioned, false);
+  const h1 = await api("GET", "/api/health");
+  assert.equal(h1.status, 200);
+  assert.deepEqual({ mode: h1.json.authorizationMode, det: h1.json.enableDetachedRuns }, { mode: "legacy_trust_cell", det: false });
   assert.equal(getLastAuthorizationMode(d.store.getDatabase()), "legacy_trust_cell");
   assert.equal(hasWorkspaceGrantsTable(d.memoryStore.getDatabase()), false);
   assert.equal(d.outboxDeliveryStore.hasSchema(), false);
@@ -152,8 +157,10 @@ test("BE-W4-C Drill: real-disk SQLite 4-stage migration, rollback revoke, cross-
 
   // === Stage 2: forward switch -> explicit_default_b + enableDetachedRuns=true ===
   d = await openDaemon({ authorizationMode: "explicit_default_b", enableDetachedRuns: true });
-  const s2 = reconcileAuthorizationModeTransition({ settingsStore: d.store, workspaceGrantStore: d.workspaceGrantStore, currentMode: "explicit_default_b", nowMs: wallMs });
+  const s2 = d.startupReport.authorizationModeTransition!;
   assert.deepEqual({ t: s2.transitioned, rb: s2.rolledBackFromDefaultB, n: s2.revokedGrantCount }, { t: true, rb: false, n: 0 });
+  const h2 = await api("GET", "/api/health");
+  assert.deepEqual({ mode: h2.json.authorizationMode, det: h2.json.enableDetachedRuns }, { mode: "explicit_default_b", det: true });
   assert.deepEqual(d.workspaceGrantStore.listGrants("mig_sp"), [], "amortized TrustCell must NEVER auto-upgrade to Grant");
 
   const stageGrant = await api("POST", "/api/spaces/mig_sp/s2/batches", {
@@ -188,8 +195,10 @@ test("BE-W4-C Drill: real-disk SQLite 4-stage migration, rollback revoke, cross-
 
   // === Stage 3: rollback -> legacy_trust_cell + enableDetachedRuns=false ===
   d = await openDaemon({ authorizationMode: "legacy_trust_cell", enableDetachedRuns: false });
-  const s3 = reconcileAuthorizationModeTransition({ settingsStore: d.store, workspaceGrantStore: d.workspaceGrantStore, currentMode: "legacy_trust_cell", nowMs: wallMs });
+  const s3 = d.startupReport.authorizationModeTransition!;
   assert.deepEqual({ rb: s3.rolledBackFromDefaultB, n: s3.revokedGrantCount, ids: s3.revokedGrantIds }, { rb: true, n: 1, ids: [grantId] });
+  const h3 = await api("GET", "/api/health");
+  assert.deepEqual({ mode: h3.json.authorizationMode, det: h3.json.enableDetachedRuns }, { mode: "legacy_trust_cell", det: false });
   assert.equal(d.workspaceGrantStore.getGrant(grantId)?.status, "revoked");
   assert.equal(d.workspaceGrantStore.getGrant(grantId)?.revokedReason, "authorization_mode_rollback");
 
@@ -217,7 +226,7 @@ test("BE-W4-C Drill: real-disk SQLite 4-stage migration, rollback revoke, cross-
 
   // === Stage 4: re-switch -> explicit_default_b (zero ghost revival + detached DEF-07 + Forget 0-byte clean) ===
   d = await openDaemon({ authorizationMode: "explicit_default_b", enableDetachedRuns: true });
-  const s4 = reconcileAuthorizationModeTransition({ settingsStore: d.store, workspaceGrantStore: d.workspaceGrantStore, currentMode: "explicit_default_b", nowMs: wallMs });
+  const s4 = d.startupReport.authorizationModeTransition!;
   assert.deepEqual({ t: s4.transitioned, rb: s4.rolledBackFromDefaultB, n: s4.revokedGrantCount }, { t: true, rb: false, n: 0 });
   assert.equal(d.workspaceGrantStore.findActiveGrant({ spaceId: "mig_sp", canonicalMountRoot: mountA }), undefined);
   assert.equal(d.workspaceGrantStore.getGrant(grantId)?.status, "revoked");
@@ -241,4 +250,36 @@ test("BE-W4-C Drill: real-disk SQLite 4-stage migration, rollback revoke, cross-
   await d.close();
   daemon = null;
   assert.equal(countBytesInDir(dataDir, CANARY), 0, "Space Forget must leave 0 canary bytes on disk");
+});
+
+test("DEF-01 E2E: createDaemon auto-applies staged pending-rollback.json offline on restart and restores SQLite + artifacts", async (t) => {
+  const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), "silan-def01-e2e-"));
+  const auth = ({ authorization }: { authorization?: string }): DaemonAuthContext =>
+    authorization === "Bearer owner" ? { ok: true, principal: "owner", isHuman: true } : { ok: false };
+  let d1: DaemonHandle | null = null, d2: DaemonHandle | null = null;
+  t.after(async () => { try { await d2?.close(); } finally { try { await d1?.close(); } finally { fs.rmSync(dataDir, { recursive: true, force: true }); } } });
+  d1 = await createDaemon({ dataDir, port: 0, authenticator: auth, watchS2Assets: false, idleCognition: { enabled: false } });
+  const post = (url: string, route: string, body: unknown) =>
+    fetch(url + route, { method: "POST", headers: { authorization: "Bearer owner", "content-type": "application/json" }, body: JSON.stringify(body) });
+
+  assert.equal((await post(d1.url, "/api/spaces", { id: "sp_keep", name: "Keep" })).status, 201);
+  const artDir = path.join(dataDir, "artifacts", "cmp_sp_keep");
+  fs.mkdirSync(artDir, { recursive: true });
+  const preArt = path.join(artDir, "pre.enc.json"), extraArt = path.join(artDir, "dangling.enc.json");
+  fs.writeFileSync(preArt, '{"v":1}', "utf8");
+  assert.equal((await post(d1.url, "/api/system/upgrade-snapshots", { fromVersion: "0.5.9", toVersion: "0.6.0", snapshotId: "def01_e2e" })).status, 201);
+  assert.equal((await post(d1.url, "/api/spaces", { id: "sp_drop", name: "DropAfter" })).status, 201);
+  fs.writeFileSync(preArt, '{"v":999}', "utf8");
+  fs.writeFileSync(extraArt, '{"dangling":true}', "utf8");
+
+  const rb = await post(d1.url, "/api/system/upgrade-snapshots/def01_e2e/rollback", {});
+  assert.equal(rb.status, 200);
+  assert.equal(((await rb.json()) as { staged: boolean }).staged, true);
+  assert.equal(fs.existsSync(path.join(dataDir, UPGRADE_SNAPSHOTS_DIR_NAME, PENDING_ROLLBACK_FILE_NAME)), true);
+  await d1.close();
+
+  d2 = await createDaemon({ dataDir, port: 0, authenticator: auth, watchS2Assets: false, idleCognition: { enabled: false } });
+  assert.deepEqual({ valid: d2.startupReport.chainValid, snap: d2.startupReport.appliedUpgradeRollback?.snapshotId }, { valid: true, snap: "def01_e2e" });
+  assert.equal(fs.existsSync(path.join(dataDir, UPGRADE_SNAPSHOTS_DIR_NAME, PENDING_ROLLBACK_FILE_NAME)), false);
+  assert.deepEqual({ keep: d2.store.getSpace("sp_keep")?.name, drop: d2.store.getSpace("sp_drop"), art: fs.readFileSync(preArt, "utf8"), extra: fs.existsSync(extraArt) }, { keep: "Keep", drop: undefined, art: '{"v":1}', extra: false });
 });
