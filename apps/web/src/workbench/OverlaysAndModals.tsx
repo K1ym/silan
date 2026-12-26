@@ -3,21 +3,41 @@ import {
   AuthorizedDeviceListPanel,
   Badge,
   Button,
+  Command,
+  CommandDialog,
+  CommandDialogPopup,
+  CommandEmpty,
+  CommandFooter,
+  CommandGroup,
+  CommandGroupLabel,
+  CommandInput,
+  CommandItem,
+  CommandList,
+  CommandPanel,
+  CommandShortcut,
   Dialog,
   Icon,
   Input,
   IrreversibleForgetDialog,
   Kbd,
-  ListRow,
+  SecretField,
   SegmentedControl,
   type AuthorizedDeviceItem,
+  type IconName,
   type RevokedDeviceReceipt,
 } from "@silan/ui";
-import type { MotionMode, ThemeMode } from "@silan/ui/foundation";
+import {
+  SILAN_ACCENT_PRESETS,
+  type AccentPresetId,
+  type MotionMode,
+  type ThemeMode,
+} from "@silan/ui/foundation";
 import type { SilanDaemonClient } from "../transport/daemon-client.ts";
 import type { W3bShredded410Handler } from "../transport/w3b-client.ts";
 import type {
   ConnectionMode,
+  PrimaryNavTabId,
+  WorkbenchNoteItem,
   WorkbenchSpaceItem,
   WorkbenchThreadItem,
 } from "./types.ts";
@@ -34,6 +54,21 @@ const UpgradeRollbackPanel = lazy(() =>
   })),
 );
 
+interface CommandEntry {
+  readonly id: string;
+  readonly title: string;
+  readonly subtitle?: string;
+  readonly icon: IconName;
+  readonly shortcut?: string;
+  readonly keywords: string;
+  readonly onSelect: () => void;
+}
+
+interface CommandGroupBucket {
+  readonly value: string;
+  readonly items: readonly CommandEntry[];
+}
+
 export interface OverlaysAndModalsProps {
   isOfflineDemo: boolean;
   daemonClient?: SilanDaemonClient;
@@ -43,13 +78,16 @@ export interface OverlaysAndModalsProps {
   commandPaletteOpen: boolean;
   settingsOpen: boolean;
   authModalOpen: boolean;
+  createSpaceOpen: boolean;
   forgetDialogSpace: WorkbenchSpaceItem | null;
   connectionMode: ConnectionMode;
   connectionMessage: string | null;
   sessionPrincipal: string | null;
   theme: ThemeMode;
+  accent: AccentPresetId;
   motion: MotionMode;
   threads: readonly WorkbenchThreadItem[];
+  notes: Readonly<Record<string, WorkbenchNoteItem>>;
   spaces: readonly WorkbenchSpaceItem[];
   devices: readonly AuthorizedDeviceItem[];
   revokedDeviceReceipt: RevokedDeviceReceipt | null;
@@ -57,13 +95,18 @@ export interface OverlaysAndModalsProps {
   onCloseCommandPalette: () => void;
   onCloseSettings: () => void;
   onCloseAuthModal: () => void;
+  onCloseCreateSpace: () => void;
+  onSelectPrimaryTab: (tab: PrimaryNavTabId) => void;
   onSelectThread: (threadId: string) => void;
+  onOpenNoteById: (noteId: string) => void;
   onSelectSpace: (spaceId: string) => void;
+  onCreatePersonalSpace: (input: { name: string; description?: string }) => Promise<boolean>;
   onNewSidechat: () => void;
   onToggleRightWorkbench: () => void;
   onTriggerSampleConflict: () => void;
   onOpenSettings: () => void;
   onThemeChange: (theme: ThemeMode) => void;
+  onAccentChange: (accent: AccentPresetId) => void;
   onMotionChange: (motion: MotionMode) => void;
   onRevokeDevice: (deviceId: string) => void;
   onArchiveForgetSpace: (spaceId: string) => void;
@@ -71,15 +114,9 @@ export interface OverlaysAndModalsProps {
   onCancelForgetSpace: () => void;
   onSubmitAuthToken: (token: string) => Promise<boolean>;
   onRetryDaemonConnect: () => Promise<boolean>;
+  onLogoutSession: () => void;
 }
 
-/**
- * Global overlays & dialogs:
- * - Cmd+K command palette (fast thread/space switching & workbench actions)
- * - Settings & Authorized Devices dialog (Theme/Motion toggles, AuthorizedDeviceListPanel, Settings-only spend summary)
- * - IrreversibleForgetDialog (focus locked on Cancel, reversible Archive escape, external copy disclaimer)
- * - Graceful Local Auth / Connection dialog (cold-start login without white-screen crash)
- */
 export function OverlaysAndModals({
   isOfflineDemo,
   daemonClient,
@@ -89,13 +126,16 @@ export function OverlaysAndModals({
   commandPaletteOpen,
   settingsOpen,
   authModalOpen,
+  createSpaceOpen,
   forgetDialogSpace,
   connectionMode,
   connectionMessage,
   sessionPrincipal,
   theme,
+  accent,
   motion,
   threads,
+  notes,
   spaces,
   devices,
   revokedDeviceReceipt,
@@ -103,13 +143,18 @@ export function OverlaysAndModals({
   onCloseCommandPalette,
   onCloseSettings,
   onCloseAuthModal,
+  onCloseCreateSpace,
+  onSelectPrimaryTab,
   onSelectThread,
+  onOpenNoteById,
   onSelectSpace,
+  onCreatePersonalSpace,
   onNewSidechat,
   onToggleRightWorkbench,
   onTriggerSampleConflict,
   onOpenSettings,
   onThemeChange,
+  onAccentChange,
   onMotionChange,
   onRevokeDevice,
   onArchiveForgetSpace,
@@ -117,29 +162,177 @@ export function OverlaysAndModals({
   onCancelForgetSpace,
   onSubmitAuthToken,
   onRetryDaemonConnect,
+  onLogoutSession,
 }: OverlaysAndModalsProps) {
   const [cmdQuery, setCmdQuery] = useState("");
   const [tokenDraft, setTokenDraft] = useState("");
   const [authSubmitting, setAuthSubmitting] = useState(false);
   const [settingsExtraTab, setSettingsExtraTab] = useState<"none" | "relay" | "backup">("none");
+  const [newSpaceName, setNewSpaceName] = useState("");
+  const [newSpaceDesc, setNewSpaceDesc] = useState("");
+  const [creatingSpace, setCreatingSpace] = useState(false);
 
-  const normalizedQuery = cmdQuery.trim().toLowerCase();
+  const runAndCloseCmd = (fn: () => void) => {
+    setCmdQuery("");
+    onCloseCommandPalette();
+    fn();
+  };
 
-  const matchingThreads = useMemo(
-    () =>
-      threads.filter((t) =>
-        normalizedQuery.length === 0 ? true : t.title.toLowerCase().includes(normalizedQuery),
-      ),
-    [threads, normalizedQuery],
-  );
+  const commandGroups = useMemo<readonly CommandGroupBucket[]>(() => {
+    const q = cmdQuery.trim().toLowerCase();
 
-  const matchingSpaces = useMemo(
-    () =>
-      spaces.filter((s) =>
-        normalizedQuery.length === 0 ? true : s.name.toLowerCase().includes(normalizedQuery),
-      ),
-    [spaces, normalizedQuery],
-  );
+    const quickActions: CommandEntry[] = [
+      {
+        id: "act_new_thread",
+        title: "新建独立对话",
+        subtitle: "保持当前上下文清爽",
+        icon: "plus",
+        shortcut: "⌘N",
+        keywords: "新建 对话 chat new",
+        onSelect: () => runAndCloseCmd(onNewSidechat),
+      },
+      {
+        id: "act_toggle_right",
+        title: "展开或收起右侧工作台",
+        subtitle: "Craft 纸面笔记与关联上下文",
+        icon: "panel-right",
+        shortcut: "⌘.",
+        keywords: "右侧 工作台 笔记 note panel",
+        onSelect: () => runAndCloseCmd(onToggleRightWorkbench),
+      },
+      ...(isOfflineDemo
+        ? [
+            {
+              id: "act_demo_conflict",
+              title: "演练共写双版本合并",
+              subtitle: "体验 409 DiffPreview 三方合并",
+              icon: "git-compare" as const,
+              keywords: "冲突 合并 409 diff conflict",
+              onSelect: () => runAndCloseCmd(onTriggerSampleConflict),
+            },
+          ]
+        : []),
+      {
+        id: "act_settings",
+        title: "打开偏好设置与已授权设备",
+        subtitle: "主题色、深浅切换与设备安全",
+        icon: "settings",
+        keywords: "设置 偏好 设备 theme accent settings",
+        onSelect: () => runAndCloseCmd(onOpenSettings),
+      },
+    ];
+
+    const viewEntries: CommandEntry[] = [
+      {
+        id: "nav_feed",
+        title: "今日计划",
+        subtitle: "日程、待办与回执概览",
+        icon: "calendar",
+        shortcut: "⌘2",
+        keywords: "今日 计划 today feed",
+        onSelect: () => runAndCloseCmd(() => onSelectPrimaryTab("feed")),
+      },
+      {
+        id: "nav_chat",
+        title: "对话协同",
+        subtitle: "与 Silan 协同推进与审阅",
+        icon: "message-square",
+        shortcut: "⌘1",
+        keywords: "对话 协同 chat",
+        onSelect: () => runAndCloseCmd(() => onSelectPrimaryTab("chat")),
+      },
+      {
+        id: "nav_memory",
+        title: "文档与知识",
+        subtitle: "个人知识库、双链与记忆",
+        icon: "book-open",
+        shortcut: "⌘3",
+        keywords: "文档 知识 wiki memory",
+        onSelect: () => runAndCloseCmd(() => onSelectPrimaryTab("memory")),
+      },
+      {
+        id: "nav_spaces",
+        title: "空间与画布",
+        subtitle: "个人空间、协作边界与无边画布",
+        icon: "layers",
+        shortcut: "⌘5",
+        keywords: "空间 画布 spaces canvas",
+        onSelect: () => runAndCloseCmd(() => onSelectPrimaryTab("spaces")),
+      },
+      {
+        id: "nav_tasks",
+        title: "设置与安全",
+        subtitle: "权限边界、撤销与预算治理",
+        icon: "shield-check",
+        shortcut: "⌘4",
+        keywords: "安全 治理 权限 governance tasks",
+        onSelect: () => runAndCloseCmd(() => onSelectPrimaryTab("tasks")),
+      },
+    ];
+
+    const noteEntries: CommandEntry[] = Object.values(notes).map((note) => ({
+      id: `note_${note.id}`,
+      title: note.title,
+      subtitle: `动态笔记 · 第 ${note.revision} 版`,
+      icon: "file-text",
+      keywords: `笔记 文档 note ${note.title}`,
+      onSelect: () => runAndCloseCmd(() => onOpenNoteById(note.id)),
+    }));
+
+    const threadEntries: CommandEntry[] = threads.map((thread) => ({
+      id: `thread_${thread.id}`,
+      title: thread.title,
+      subtitle: thread.updatedLabel,
+      icon: "message-square",
+      keywords: `对话 thread ${thread.title}`,
+      onSelect: () => runAndCloseCmd(() => onSelectThread(thread.id)),
+    }));
+
+    const spaceEntries: CommandEntry[] = spaces.map((space) => ({
+      id: `space_${space.id}`,
+      title: space.name,
+      subtitle: space.kind === "shared" ? `共享空间 · ${space.members.length} 人` : "个人私人空间",
+      icon: space.kind === "shared" ? "layers" : "folder",
+      keywords: `空间 space ${space.name} ${space.description}`,
+      onSelect: () => runAndCloseCmd(() => onSelectSpace(space.id)),
+    }));
+
+    const rawGroups: CommandGroupBucket[] = [
+      { value: "快捷操作", items: quickActions },
+      { value: "动态笔记", items: noteEntries },
+      { value: "最近对话", items: threadEntries },
+      { value: "空间切换", items: spaceEntries },
+      { value: "工作区视图", items: viewEntries },
+    ];
+
+    return rawGroups
+      .map((group) => ({
+        value: group.value,
+        items: group.items.filter((item) => {
+          if (!q) return true;
+          return (
+            item.title.toLowerCase().includes(q) ||
+            (item.subtitle?.toLowerCase().includes(q) ?? false) ||
+            item.keywords.toLowerCase().includes(q)
+          );
+        }),
+      }))
+      .filter((g) => g.items.length > 0);
+  }, [
+    cmdQuery,
+    isOfflineDemo,
+    notes,
+    threads,
+    spaces,
+    onNewSidechat,
+    onToggleRightWorkbench,
+    onTriggerSampleConflict,
+    onOpenSettings,
+    onSelectPrimaryTab,
+    onOpenNoteById,
+    onSelectThread,
+    onSelectSpace,
+  ]);
 
   const handleAuthSubmit = async () => {
     if (!tokenDraft.trim()) return;
@@ -154,10 +347,29 @@ export function OverlaysAndModals({
     }
   };
 
+  const handleCreateSpaceSubmit = async () => {
+    const trimmed = newSpaceName.trim();
+    if (!trimmed) return;
+    setCreatingSpace(true);
+    try {
+      const ok = await onCreatePersonalSpace({
+        name: trimmed,
+        description: newSpaceDesc.trim() || undefined,
+      });
+      if (ok) {
+        setNewSpaceName("");
+        setNewSpaceDesc("");
+        onCloseCreateSpace();
+      }
+    } finally {
+      setCreatingSpace(false);
+    }
+  };
+
   return (
     <>
-      {/* 1. Cmd+K Command Palette */}
-      <Dialog.Root
+      {/* 1. Global coss CommandDialog (⌘K) */}
+      <CommandDialog
         open={commandPaletteOpen}
         onOpenChange={(open) => {
           if (!open) {
@@ -166,155 +378,76 @@ export function OverlaysAndModals({
           }
         }}
       >
-        <Dialog.Portal>
-          <Dialog.Content aria-label="快捷指令与跳转" data-command-palette="">
-            <Dialog.Header>
-              <div>
-                <Dialog.Title>快捷指令</Dialog.Title>
-                <Dialog.Description>快速切换对话、空间或展开右侧工作台。</Dialog.Description>
-              </div>
-            </Dialog.Header>
-            <Dialog.Body>
-              <div className="wb-settings-grid">
-                <Input
-                  value={cmdQuery}
-                  onValueChange={setCmdQuery}
-                  placeholder="搜索对话、空间或动作…"
-                  leading={<Icon name="search" size="xs" />}
-                  clearable
-                  aria-label="搜索快捷指令"
-                />
-
-                <div className="wb-cmdk-list" role="list" aria-label="匹配项目">
-                  <div role="listitem">
-                    <ListRow
-                      surface="plain"
-                      density="compact"
-                      onSelect={() => {
-                        onNewSidechat();
-                        onCloseCommandPalette();
-                      }}
-                    >
-                      <ListRow.Leading>
-                        <Icon name="plus" size="xs" />
-                      </ListRow.Leading>
-                      <ListRow.Title>新建独立支线对话</ListRow.Title>
-                      <ListRow.Trail>
-                        <ListRow.Meta>
-                          <Kbd>⌘N</Kbd>
-                        </ListRow.Meta>
-                      </ListRow.Trail>
-                    </ListRow>
-                  </div>
-
-                  <div role="listitem">
-                    <ListRow
-                      surface="plain"
-                      density="compact"
-                      onSelect={() => {
-                        onToggleRightWorkbench();
-                        onCloseCommandPalette();
-                      }}
-                    >
-                      <ListRow.Leading>
-                        <Icon name="panel-right" size="xs" />
-                      </ListRow.Leading>
-                      <ListRow.Title>展开或收起右侧工作台</ListRow.Title>
-                      <ListRow.Trail>
-                        <ListRow.Meta>
-                          <Kbd>⌘.</Kbd>
-                        </ListRow.Meta>
-                      </ListRow.Trail>
-                    </ListRow>
-                  </div>
-
-                  {isOfflineDemo ? (
-                    <div role="listitem">
-                      <ListRow
-                        surface="plain"
-                        density="compact"
-                        onSelect={() => {
-                          onTriggerSampleConflict();
-                          onCloseCommandPalette();
-                        }}
+        <CommandDialogPopup
+          aria-label="快捷指令与全局检索"
+          data-command-palette=""
+          className="overflow-hidden"
+        >
+          <Command items={commandGroups} value={cmdQuery} onValueChange={setCmdQuery}>
+            <CommandInput
+              aria-label="搜索快捷指令"
+              placeholder="搜索对话、动态笔记、空间或快捷指令…"
+              className="relative z-10"
+            />
+            <CommandPanel className="relative z-10 max-h-80 overflow-y-auto">
+              <CommandEmpty>没有找到匹配结果，试试输入笔记名称、空间名或「新建对话」。</CommandEmpty>
+              <CommandList>
+                {(group: CommandGroupBucket) => (
+                  <CommandGroup key={group.value} items={group.items}>
+                    <CommandGroupLabel>{group.value}</CommandGroupLabel>
+                    {group.items.map((item) => (
+                      <CommandItem
+                        key={item.id}
+                        value={`${item.title} ${item.subtitle ?? ""}`}
+                        onClick={item.onSelect}
+                        className="items-center gap-2.5 px-3 py-2"
                       >
-                        <ListRow.Leading>
-                          <Icon name="git-compare" size="xs" />
-                        </ListRow.Leading>
-                        <ListRow.Title>演练共写双版本合并</ListRow.Title>
-                      </ListRow>
-                    </div>
-                  ) : null}
+                        <Icon
+                          name={item.icon}
+                          size="xs"
+                          className="shrink-0 text-muted-foreground"
+                        />
+                        <div className="flex min-w-0 flex-1 flex-col">
+                          <span className="truncate text-[13px] font-medium text-foreground">
+                            {item.title}
+                          </span>
+                          {item.subtitle ? (
+                            <span className="truncate text-[11.5px] text-muted-foreground">
+                              {item.subtitle}
+                            </span>
+                          ) : null}
+                        </div>
+                        {item.shortcut ? (
+                          <CommandShortcut>{item.shortcut}</CommandShortcut>
+                        ) : null}
+                      </CommandItem>
+                    ))}
+                  </CommandGroup>
+                )}
+              </CommandList>
+            </CommandPanel>
+            <CommandFooter className="relative z-10 bg-card/95 text-muted-foreground">
+              <span className="inline-flex items-center gap-3">
+                <span className="inline-flex items-center gap-1">
+                  <Kbd>↑</Kbd>
+                  <Kbd>↓</Kbd>
+                  <span>选择</span>
+                </span>
+                <span className="inline-flex items-center gap-1">
+                  <Kbd>↵</Kbd>
+                  <span>打开</span>
+                </span>
+              </span>
+              <span className="inline-flex items-center gap-1">
+                <Kbd>Esc</Kbd>
+                <span>关闭</span>
+              </span>
+            </CommandFooter>
+          </Command>
+        </CommandDialogPopup>
+      </CommandDialog>
 
-                  <div role="listitem">
-                    <ListRow
-                      surface="plain"
-                      density="compact"
-                      onSelect={() => {
-                        onCloseCommandPalette();
-                        onOpenSettings();
-                      }}
-                    >
-                      <ListRow.Leading>
-                        <Icon name="settings" size="xs" />
-                      </ListRow.Leading>
-                      <ListRow.Title>打开偏好设置与已授权设备</ListRow.Title>
-                    </ListRow>
-                  </div>
-
-                  {matchingThreads.map((thread) => (
-                    <div key={thread.id} role="listitem">
-                      <ListRow
-                        surface="plain"
-                        density="compact"
-                        onSelect={() => {
-                          onSelectThread(thread.id);
-                          onCloseCommandPalette();
-                        }}
-                      >
-                        <ListRow.Leading>
-                          <Icon name="message-square" size="xs" />
-                        </ListRow.Leading>
-                        <ListRow.Title>{thread.title}</ListRow.Title>
-                        <ListRow.Trail>
-                          <ListRow.Meta>
-                            <Badge variant="outline">{thread.updatedLabel}</Badge>
-                          </ListRow.Meta>
-                        </ListRow.Trail>
-                      </ListRow>
-                    </div>
-                  ))}
-
-                  {matchingSpaces.map((space) => (
-                    <div key={space.id} role="listitem">
-                      <ListRow
-                        surface="plain"
-                        density="compact"
-                        onSelect={() => {
-                          onSelectSpace(space.id);
-                          onCloseCommandPalette();
-                        }}
-                      >
-                        <ListRow.Leading>
-                          <Icon name="folder" size="xs" />
-                        </ListRow.Leading>
-                        <ListRow.Title>空间 · {space.name}</ListRow.Title>
-                      </ListRow>
-                    </div>
-                  ))}
-                </div>
-              </div>
-            </Dialog.Body>
-            <Dialog.Footer>
-              <Button variant="secondary" onClick={onCloseCommandPalette}>
-                关闭
-              </Button>
-            </Dialog.Footer>
-          </Dialog.Content>
-        </Dialog.Portal>
-      </Dialog.Root>
-
-      {/* 2. Settings, Devices & Theme/Motion Dialog */}
+      {/* 2. Settings, Theme/Accent & Authorized Devices Dialog */}
       <Dialog.Root
         open={settingsOpen}
         onOpenChange={(open) => {
@@ -327,14 +460,14 @@ export function OverlaysAndModals({
               <div>
                 <Dialog.Title>偏好与设备</Dialog.Title>
                 <Dialog.Description>
-                  界面外观、动效偏好、已授权个人设备与本机连接状态。
+                  外观明暗、6 套微点缀色、动效偏好、已授权个人设备与本机连接状态。
                 </Dialog.Description>
               </div>
             </Dialog.Header>
-            <Dialog.Body>
-              <div className="wb-settings-grid">
-                <div className="wb-settings-row">
-                  <span>外观主题</span>
+            <Dialog.Body className="min-h-0 flex-1 overflow-y-auto pr-1">
+              <div className="flex flex-col gap-4">
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <span className="text-sm font-medium text-foreground">外观主题</span>
                   <SegmentedControl
                     variant="floating"
                     size="sm"
@@ -347,8 +480,38 @@ export function OverlaysAndModals({
                   </SegmentedControl>
                 </div>
 
-                <div className="wb-settings-row">
-                  <span>界面动效</span>
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <span className="text-sm font-medium text-foreground">微点缀色</span>
+                  <div className="flex flex-wrap items-center gap-1.5" role="group" aria-label="切换微点缀色">
+                    {SILAN_ACCENT_PRESETS.map((preset) => {
+                      const active = accent === preset.id;
+                      return (
+                        <button
+                          key={preset.id}
+                          type="button"
+                          aria-label={preset.name}
+                          aria-pressed={active}
+                          data-accent={preset.id}
+                          onClick={() => onAccentChange(preset.id)}
+                          className={`inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-md border px-2 text-xs transition-colors ${
+                            active
+                              ? "border-border-strong bg-fill-active font-medium text-foreground"
+                              : "border-border/70 bg-background text-muted-foreground hover:bg-accent hover:text-foreground"
+                          }`}
+                        >
+                          <span
+                            className="size-2.5 rounded-full bg-brand"
+                            aria-hidden="true"
+                          />
+                          <span>{preset.name}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <span className="text-sm font-medium text-foreground">界面动效</span>
                   <SegmentedControl
                     variant="floating"
                     size="sm"
@@ -361,19 +524,28 @@ export function OverlaysAndModals({
                   </SegmentedControl>
                 </div>
 
-                <div className="wb-subtle-box">
-                  <div className="wb-settings-row">
-                    <div>
-                      <div className="wb-surface-title">本机工作区状态</div>
-                      <div className="wb-ctx-note">
-                        {connectionMode === "live"
-                          ? `已连接本机服务（当前身份：${sessionPrincipal ?? "本机用户"}）`
-                          : connectionMessage ?? "离线体验模式，可随时接回本机服务"}
-                      </div>
+                <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border/75 bg-surface-subtle p-3.5">
+                  <div className="min-w-0 flex-1">
+                    <div className="text-sm font-medium text-foreground">本机工作区状态</div>
+                    <div className="mt-0.5 text-xs text-muted-foreground">
+                      {connectionMode === "live"
+                        ? `已连接本机服务（当前身份：${sessionPrincipal ?? "本机用户"}）`
+                        : connectionMessage ?? "离线体验模式，可随时接回本机服务"}
                     </div>
-                    <Button size="sm" variant="secondary" onClick={() => void onRetryDaemonConnect()}>
+                  </div>
+                  <div className="flex shrink-0 items-center gap-2">
+                    <Button
+                      size="sm"
+                      variant="secondary"
+                      onClick={() => void onRetryDaemonConnect()}
+                    >
                       重新检查连接
                     </Button>
+                    {connectionMode === "live" ? (
+                      <Button size="sm" variant="ghost" onClick={onLogoutSession}>
+                        锁定退出
+                      </Button>
+                    ) : null}
                   </div>
                 </div>
 
@@ -384,33 +556,39 @@ export function OverlaysAndModals({
                 />
 
                 {daemonClient ? (
-                  <div className="wb-subtle-box">
-                    <div className="wb-settings-row">
-                      <span>跨设备中继与升级快照</span>
-                      <div className="w3b-action-group">
-                        <Button
-                          size="sm"
-                          variant={settingsExtraTab === "relay" ? "primary" : "secondary"}
-                          data-settings-open-relay=""
-                          onClick={() => setSettingsExtraTab((prev) => (prev === "relay" ? "none" : "relay"))}
-                        >
-                          跨设备节点
-                        </Button>
-                        <Button
-                          size="sm"
-                          variant={settingsExtraTab === "backup" ? "primary" : "secondary"}
-                          data-settings-open-backup=""
-                          onClick={() => setSettingsExtraTab((prev) => (prev === "backup" ? "none" : "backup"))}
-                        >
-                          数据保护与回退
-                        </Button>
-                      </div>
+                  <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border/75 bg-surface-subtle p-3.5">
+                    <span className="text-xs font-medium text-foreground">跨设备中继与升级快照</span>
+                    <div className="flex items-center gap-2">
+                      <Button
+                        size="sm"
+                        variant={settingsExtraTab === "relay" ? "primary" : "secondary"}
+                        data-settings-open-relay=""
+                        onClick={() =>
+                          setSettingsExtraTab((prev) => (prev === "relay" ? "none" : "relay"))
+                        }
+                      >
+                        跨设备节点
+                      </Button>
+                      <Button
+                        size="sm"
+                        variant={settingsExtraTab === "backup" ? "primary" : "secondary"}
+                        data-settings-open-backup=""
+                        onClick={() =>
+                          setSettingsExtraTab((prev) => (prev === "backup" ? "none" : "backup"))
+                        }
+                      >
+                        数据保护与回退
+                      </Button>
                     </div>
                   </div>
                 ) : null}
 
                 {daemonClient && settingsExtraTab === "relay" ? (
-                  <Suspense fallback={<p className="w3a-muted">正在读取跨设备节点与中继状态…</p>}>
+                  <Suspense
+                    fallback={
+                      <p className="text-xs text-muted-foreground">正在读取跨设备节点与中继状态…</p>
+                    }
+                  >
                     <CrossDeviceControlPanel
                       connectionMode={connectionMode}
                       daemonClient={daemonClient}
@@ -423,7 +601,11 @@ export function OverlaysAndModals({
                 ) : null}
 
                 {daemonClient && settingsExtraTab === "backup" ? (
-                  <Suspense fallback={<p className="w3a-muted">正在读取升级前快照…</p>}>
+                  <Suspense
+                    fallback={
+                      <p className="text-xs text-muted-foreground">正在读取升级前快照…</p>
+                    }
+                  >
                     <UpgradeRollbackPanel
                       connectionMode={connectionMode}
                       daemonClient={daemonClient}
@@ -433,16 +615,15 @@ export function OverlaysAndModals({
                   </Suspense>
                 ) : null}
 
-                {/* Model spend stays exclusively in Settings, never in daily collaboration cards */}
-                <div className="wb-subtle-box">
-                  <div className="wb-settings-row">
-                    <span className="wb-ctx-note">智能体用量概览（仅在设置页展示）</span>
-                    <span className="wb-ctx-tabular">{spendSummaryMonthlyLabel}</span>
-                  </div>
+                <div className="flex items-center justify-between gap-3 rounded-xl border border-border/75 bg-surface-subtle p-3.5 text-xs">
+                  <span className="text-muted-foreground">智能体用量概览（仅在设置页展示）</span>
+                  <Badge variant="outline" tone="neutral">
+                    {spendSummaryMonthlyLabel}
+                  </Badge>
                 </div>
               </div>
             </Dialog.Body>
-            <Dialog.Footer>
+            <Dialog.Footer className="shrink-0">
               <Button variant="secondary" onClick={onCloseSettings}>
                 完成
               </Button>
@@ -451,7 +632,69 @@ export function OverlaysAndModals({
         </Dialog.Portal>
       </Dialog.Root>
 
-      {/* 3. Irreversible Forget AlertDialog (Focus locked on Cancel) */}
+      {/* 3. Quick Create Personal Space Dialog (from Sidebar space switcher) */}
+      <Dialog.Root
+        open={createSpaceOpen}
+        onOpenChange={(open) => {
+          if (!open) onCloseCreateSpace();
+        }}
+      >
+        <Dialog.Portal>
+          <Dialog.Content aria-label="新建个人空间" data-sidebar-create-space-dialog="">
+            <Dialog.Header>
+              <div>
+                <Dialog.Title>新建个人空间</Dialog.Title>
+                <Dialog.Description>
+                  为一段独立的生活、学习或项目主题建立本机隔离空间，资料与记忆默认互不混杂。
+                </Dialog.Description>
+              </div>
+            </Dialog.Header>
+            <Dialog.Body>
+              <div className="flex flex-col gap-3">
+                <div className="flex flex-col gap-1.5">
+                  <label htmlFor="silan-quick-space-name" className="text-xs font-medium text-foreground">
+                    空间名称
+                  </label>
+                  <Input
+                    id="silan-quick-space-name"
+                    size="sm"
+                    value={newSpaceName}
+                    onValueChange={setNewSpaceName}
+                    placeholder="例如：书单与写作笔记"
+                  />
+                </div>
+                <div className="flex flex-col gap-1.5">
+                  <label htmlFor="silan-quick-space-desc" className="text-xs font-medium text-foreground">
+                    空间简介（选填）
+                  </label>
+                  <Input
+                    id="silan-quick-space-desc"
+                    size="sm"
+                    value={newSpaceDesc}
+                    onValueChange={setNewSpaceDesc}
+                    placeholder="简单写下这个空间用来装什么"
+                  />
+                </div>
+              </div>
+            </Dialog.Body>
+            <Dialog.Footer split>
+              <Button variant="secondary" onClick={onCloseCreateSpace}>
+                取消
+              </Button>
+              <Button
+                variant="primary"
+                loading={creatingSpace}
+                disabled={newSpaceName.trim().length === 0}
+                onClick={() => void handleCreateSpaceSubmit()}
+              >
+                创建空间
+              </Button>
+            </Dialog.Footer>
+          </Dialog.Content>
+        </Dialog.Portal>
+      </Dialog.Root>
+
+      {/* 4. Irreversible Forget AlertDialog (Focus locked on Cancel) */}
       <IrreversibleForgetDialog
         open={forgetDialogSpace !== null}
         targetName={forgetDialogSpace?.name ?? ""}
@@ -465,7 +708,7 @@ export function OverlaysAndModals({
         }}
       />
 
-      {/* 4. Graceful Cold-Start Local Auth Dialog */}
+      {/* 5. Optional On-Demand Local Auth Dialog (when connecting from offline preview) */}
       <Dialog.Root
         open={authModalOpen}
         onOpenChange={(open) => {
@@ -483,23 +726,17 @@ export function OverlaysAndModals({
               </div>
             </Dialog.Header>
             <Dialog.Body>
-              <Input
-                type="password"
+              <SecretField
                 value={tokenDraft}
                 onValueChange={setTokenDraft}
-                placeholder="输入本机访问口令"
+                placeholder="输入本机访问口令…"
+                allowCopy={false}
                 aria-label="本机访问口令"
-                onKeyDown={(e) => {
-                  if (e.key === "Enter") {
-                    e.preventDefault();
-                    void handleAuthSubmit();
-                  }
-                }}
               />
             </Dialog.Body>
             <Dialog.Footer split>
               <Button variant="ghost" onClick={onCloseAuthModal}>
-                先用离线预览
+                继续离线预览
               </Button>
               <Button
                 variant="primary"

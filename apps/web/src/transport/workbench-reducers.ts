@@ -4,11 +4,14 @@ import type {
   ThreeWayConflictBlockItem,
 } from "@silan/ui";
 import type {
+  ContextWindowSnapshot,
   RightWorkbenchTabItem,
   RightWorkbenchTabKind,
   WorkbenchNoteBlock,
   WorkbenchState,
+  WorkbenchThreadItem,
 } from "../workbench/types.ts";
+import type { NoteEditOperationInput } from "./types.ts";
 import { buildSample409ConflictBlock } from "./daemon-hydration.ts";
 
 export function reduceOpenRightTab(state: WorkbenchState, tabId: string): Partial<WorkbenchState> | null {
@@ -33,8 +36,9 @@ export function reduceAddRightTab(
   }
   const labels: Record<RightWorkbenchTabKind, string> = {
     note: `新建笔记 ${state.rightTabs.filter((t) => t.kind === "note").length + 1}`,
-    artifact: "比价矩阵",
-    files: "文件",
+    context: "关联上下文",
+    artifact: "成果矩阵",
+    files: "挂载文件",
     browser: "外部网页",
     live_view: "实况",
     canvas: "无边画布",
@@ -62,7 +66,7 @@ export function reduceAddRightTab(
           },
         ],
         conflict409: null,
-        history: [{ revision: 1, summary: "新建动态笔记", atLabel: "刚刚", authorLabel: "店主" }],
+        history: [{ revision: 1, summary: "新建动态笔记", atLabel: "刚刚", authorLabel: "我" }],
       },
     };
   }
@@ -192,7 +196,68 @@ export function reduceSaveNoteLocally(
               revision: nextRevision,
               summary: "你手动编辑了正文段落（相邻模块完好）",
               atLabel: "刚刚",
-              authorLabel: "店主",
+              authorLabel: "我",
+            },
+            ...note.history,
+          ],
+        },
+      },
+    },
+  };
+}
+
+export function reduceSaveNoteOperationsLocally(
+  state: WorkbenchState,
+  noteId: string,
+  operations: readonly NoteEditOperationInput[],
+): { patch: Partial<WorkbenchState>; nextRevision: number } | null {
+  const note = state.notes[noteId];
+  if (!note || operations.length === 0) return null;
+  let nextBlocks: WorkbenchNoteBlock[] = [...note.blocks];
+  for (const op of operations) {
+    if (op.op === "update" && op.blockId && op.content !== undefined) {
+      nextBlocks = nextBlocks.map((b) =>
+        b.id === op.blockId && b.kind !== "surface" ? { ...b, content: op.content! } : b,
+      );
+    } else if (op.op === "insert" && op.content !== undefined) {
+      const kind = op.kind === "heading" || op.kind === "list" ? op.kind : "paragraph";
+      const inserted: WorkbenchNoteBlock = {
+        id: `blk_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+        kind,
+        content: op.content,
+      };
+      if (op.afterBlockId) {
+        const idx = nextBlocks.findIndex((b) => b.id === op.afterBlockId);
+        if (idx >= 0) {
+          nextBlocks = [...nextBlocks.slice(0, idx + 1), inserted, ...nextBlocks.slice(idx + 1)];
+        } else {
+          nextBlocks = [...nextBlocks, inserted];
+        }
+      } else {
+        nextBlocks = [...nextBlocks, inserted];
+      }
+    } else if (op.op === "delete" && op.blockId) {
+      nextBlocks = nextBlocks.filter((b) => !(b.id === op.blockId && b.kind !== "surface"));
+    }
+  }
+  const nextRevision = note.revision + 1;
+  return {
+    nextRevision,
+    patch: {
+      notes: {
+        ...state.notes,
+        [noteId]: {
+          ...note,
+          revision: nextRevision,
+          updatedAtLabel: "刚刚",
+          syncState: { kind: "manual_edit_unread", savedRevision: nextRevision, savedAtLabel: "刚刚" },
+          blocks: nextBlocks,
+          history: [
+            {
+              revision: nextRevision,
+              summary: "你手动编辑了纸面笔记（相邻模块完好）",
+              atLabel: "刚刚",
+              authorLabel: "我",
             },
             ...note.history,
           ],
@@ -293,5 +358,73 @@ export function reduceResolveNoteConflict(
         },
       },
     },
+  };
+}
+
+export function reduceOfflineDemoSubmitPrompt(
+  state: WorkbenchState,
+  thread: WorkbenchThreadItem,
+  text: string,
+): Partial<WorkbenchState> {
+  const isLightThread = thread.kind === "main_inbox" && text.length <= 80;
+  const userMsgId = `msg_u_${Date.now()}`;
+  const replyMsgId = `msg_a_${Date.now() + 1}`;
+  const timeLabel = new Date().toLocaleTimeString("zh-CN", { hour: "2-digit", minute: "2-digit" });
+  const userMsg = isLightThread
+    ? { id: userMsgId, kind: "user_light" as const, text, timestampLabel: timeLabel }
+    : { id: userMsgId, kind: "user_turn" as const, text, timestampLabel: timeLabel };
+  const assistantMsg = isLightThread
+    ? {
+        id: replyMsgId,
+        kind: "assistant_light" as const,
+        text: `收到，已按你的要求处理「${text.slice(0, 28)}」，稍后如有变动会第一时间回报。`,
+        timestampLabel: timeLabel,
+      }
+    : {
+        id: replyMsgId,
+        kind: "assistant_deep" as const,
+        timestampLabel: timeLabel,
+        thinkingStatus: "done" as const,
+        thinkingSummary: "已整理请求并同步最新上下文",
+        thinkingElapsed: "2 秒",
+        text: `已收到你的指令：「${text}」。当前工作区已记录该安排，如需写入本机目录或外发信息，仍会先请你确认。`,
+      };
+  return {
+    promptDraft: "",
+    threads: state.threads.map((t) =>
+      t.id === thread.id
+        ? { ...t, updatedLabel: "刚刚", status: "done", messages: [...t.messages, userMsg, assistantMsg] }
+        : t,
+    ),
+  };
+}
+
+export function reduceOfflineDemoStopRun(state: WorkbenchState): Partial<WorkbenchState> {
+  const { liveActivity, activeThreadId } = state;
+  return {
+    liveActivity: {
+      ...liveActivity,
+      status: "done",
+      paused: true,
+      stepLabel: "已停止本轮整理 · 已保存文件完好保留",
+    },
+    threads: state.threads.map((t) => (t.id === activeThreadId ? { ...t, status: "idle" } : t)),
+  };
+}
+
+export function selectContextWindowSnapshot(state: WorkbenchState): ContextWindowSnapshot {
+  const space = state.spaces.find((s) => s.id === state.activeSpaceId) ?? state.spaces[0] ?? null;
+  const thread = state.threads.find((t) => t.id === state.activeThreadId) ?? state.threads[0] ?? null;
+  const activeGrants = state.grants.filter(
+    (g) => g.spaceId === (space?.id ?? "") && g.status === "active",
+  );
+  return {
+    humans: space?.members ?? [],
+    isolationBoundaryNote: space?.isolationBoundaryNote ?? "你的私人记录与个人记忆默认隔离。",
+    agents: thread?.activeAgents ?? [],
+    usagePercent: thread?.contextUsagePercent ?? 0,
+    memorySummary: thread?.contextMemorySummary ?? "尚未触发压缩",
+    activeGrants,
+    recentSourceTouches: thread?.recentSourceTouches ?? [],
   };
 }

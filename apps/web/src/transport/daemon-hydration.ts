@@ -4,7 +4,7 @@ import type {
   AuthorizedDeviceItem,
   ThreeWayConflictBlockItem,
 } from "@silan/ui";
-import type { MotionMode, ThemeMode } from "@silan/ui/foundation";
+import type { AccentPresetId, MotionMode, ThemeMode } from "@silan/ui/foundation";
 import type {
   ApprovalTimeHorizon as ContractApprovalTimeHorizon,
   ConversationTurnsResponse,
@@ -118,6 +118,7 @@ export function createEmptyLiveWorkbenchState(params: {
   daemonUrl: string;
   principal: string;
   theme: ThemeMode;
+  accent?: AccentPresetId;
   motion: MotionMode;
   detachedRunsEnabled: boolean;
 }): WorkbenchState {
@@ -130,7 +131,10 @@ export function createEmptyLiveWorkbenchState(params: {
     lastBatchId: null,
     sessionPrincipal: params.principal,
     theme: params.theme,
+    accent: params.accent ?? "obsidian-ink",
     motion: params.motion,
+    activeExecutorId: "s2-local",
+    craftInspectorOpen: false,
     activePrimaryTab: "chat",
     leftListOpen: true,
     searchQuery: "",
@@ -138,7 +142,7 @@ export function createEmptyLiveWorkbenchState(params: {
     activeSpaceId: "",
     activeThreadId: "",
     rightWorkbenchOpen: false,
-    rightWorkbenchWidthPx: 400,
+    rightWorkbenchWidthPx: 460,
     rightTabs: [],
     activeRightTabId: null,
     rightTabMruOrder: [],
@@ -154,6 +158,7 @@ export function createEmptyLiveWorkbenchState(params: {
     promptModeLabel: "标准整理",
     promptRouteLabel: "自动路由",
     toastMessage: null,
+    toastSeq: 0,
     spaces: [],
     threads: [],
     channels: [],
@@ -565,13 +570,13 @@ export function buildLiveRightTabs(
  */
 export function buildSample409ConflictBlock(baseRevision: number): ThreeWayConflictBlockItem {
   const humanText =
-    "主单白玫瑰 A 级继续由青禾花艺供货（¥240.00 / 扎，明早 07:15 到店），洋桔梗改为本地冷库现货自提。";
-  const humanPhrase = "洋桔梗改为本地冷库现货自提";
+    "第 1–2 天安排岚山与东山清晨步行（07:15 抵达渡月桥），第 3 天改为宇治抹茶体验加奈良半日散步。";
+  const humanPhrase = "宇治抹茶体验加奈良半日散步";
   const humanStart = humanText.indexOf(humanPhrase);
 
   const agentText =
-    "主单白玫瑰 A 级继续由青禾花艺供货（¥240.00 / 扎，明早 07:30 前送达门店冷库），洋桔梗改配森屿次日冷链（¥135.00 / 扎）。";
-  const agentPhrase = "洋桔梗改配森屿次日冷链（¥135.00 / 扎）";
+    "第 1–2 天安排岚山与东山清晨步行（07:30 抵达渡月桥），第 3 天保留宇治平等院半日慢逛并留出午后茶室休息。";
+  const agentPhrase = "宇治平等院半日慢逛并留出午后茶室休息";
   const agentStart = agentText.indexOf(agentPhrase);
 
   return {

@@ -3,7 +3,7 @@ import type {
   DockableLiveActivityMode,
   NoteCoAuthorTab,
 } from "@silan/ui";
-import type { MotionMode, ThemeMode } from "@silan/ui/foundation";
+import type { AccentPresetId, MotionMode, ThemeMode } from "@silan/ui/foundation";
 import { createThreadStateLedger, makeThreadId, type ThreadStateLedger } from "../state/index.ts";
 import { createInitialWorkbenchState } from "../workbench/demo-seed.ts";
 import type {
@@ -21,6 +21,7 @@ import {
   executeLiveDecideApproval,
   executeLivePromptTurn,
   executeLiveResolveNoteConflict,
+  executeLiveSaveNoteOperations,
   executeLiveSaveNoteParagraph,
   executeLiveStopRun,
   executeLiveUndoLastBatch,
@@ -38,17 +39,21 @@ import {
   refreshThreadTurnsFromDaemon,
   type LiveBootstrapHost,
 } from "./live-bootstrap.ts";
-import { DaemonApiError } from "./types.ts";
+import { DaemonApiError, type NoteEditOperationInput } from "./types.ts";
 import {
   reduceAddRightTab,
   reduceCloseRightTab,
+  reduceOfflineDemoStopRun,
+  reduceOfflineDemoSubmitPrompt,
   reduceOpenRightTab,
   reduceResolveNoteConflict,
   reduceSaveNoteLocally,
+  reduceSaveNoteOperationsLocally,
   reduceSetLiveDockMode,
   reduceTriggerSampleConflict,
   reduceUpdateApprovalPreset,
   reduceUpdateSurfaceQty,
+  selectContextWindowSnapshot,
 } from "./workbench-reducers.ts";
 import { DaemonWsClient, type WsClientSocket } from "./ws-client.ts";
 
@@ -176,7 +181,7 @@ export class WorkspaceController {
 
   showToast(message: string): void {
     if (this.toastTimer !== null) clearTimeout(this.toastTimer);
-    this.patch({ toastMessage: message });
+    this.patch({ toastMessage: message, toastSeq: (this.state.toastSeq ?? 0) + 1 });
     this.toastTimer = setTimeout(() => {
       this.toastTimer = null;
       this.patch({ toastMessage: null });
@@ -328,12 +333,56 @@ export class WorkspaceController {
 
   // --- Shell Navigation & Layout ---
 
+  async logoutSession(): Promise<void> {
+    if (this.state.connectionMode === "live") {
+      try {
+        await this.client.logoutSession();
+      } catch {
+        // Ignore network errors while locking locally
+      }
+      this.wsClient?.disconnect("unmount");
+      this.wsClient = null;
+      this.authToken = null;
+      this.patch({
+        connectionMode: "auth_required",
+        authModalOpen: true,
+        connectionMessage: "已安全锁定工作区，请输入本机访问口令重新解锁。",
+        connectionError: null,
+      });
+      return;
+    }
+    this.patch({
+      connectionMode: "auth_required",
+      authModalOpen: true,
+      connectionMessage: "输入本机访问口令后可与你的真实工作区实时同步。",
+    });
+  }
+
   setTheme(theme: ThemeMode): void {
     this.patch({ theme });
   }
 
+  setAccent(accent: AccentPresetId): void {
+    this.patch({ accent });
+  }
+
   setMotion(motion: MotionMode): void {
     this.patch({ motion });
+  }
+
+  setActiveExecutor(activeExecutorId: string): void {
+    this.patch({ activeExecutorId });
+  }
+
+  setCraftInspectorOpen(craftInspectorOpen: boolean): void {
+    this.patch({ craftInspectorOpen });
+  }
+
+  setDemoLiveActivityVisible(visible: boolean): void {
+    this.patch({
+      liveActivity: { ...this.state.liveActivity, visible },
+      ...(visible ? {} : { liveDockMode: "collapsed" as const }),
+    });
   }
 
   setPrimaryTab(tab: PrimaryNavTabId): void {
@@ -352,11 +401,11 @@ export class WorkspaceController {
     this.patch({ channelsExpanded: !this.state.channelsExpanded });
   }
 
-  selectSpace(spaceId: string): void {
+  selectSpace(spaceId: string, opts?: { readonly keepPrimaryTab?: boolean }): void {
     if (this.ledger.getSnapshot().shreddedSpaceIds.includes(spaceId)) return;
     const matchThread = this.state.threads.find((t) => t.spaceId === spaceId) ?? this.state.threads[0];
     this.patch({
-      activePrimaryTab: "chat",
+      ...(opts?.keepPrimaryTab ? {} : { activePrimaryTab: "chat" as const }),
       activeSpaceId: spaceId,
       activeThreadId: matchThread ? matchThread.id : this.state.activeThreadId,
       contextPopoverOpen: false,
@@ -525,16 +574,7 @@ export class WorkspaceController {
     if (this.state.connectionMode === "live") {
       return executeLiveStopRun(this.liveCtx());
     }
-    const { liveActivity, activeThreadId } = this.state;
-    this.patch({
-      liveActivity: {
-        ...liveActivity,
-        status: "done",
-        paused: true,
-        stepLabel: "已停止本轮整理 · 已保存文件完好保留",
-      },
-      threads: this.state.threads.map((t) => (t.id === activeThreadId ? { ...t, status: "idle" } : t)),
-    });
+    this.patch(reduceOfflineDemoStopRun(this.state));
     this.showToast("已立即停止当前任务，已保存的笔记与文件完好保留。");
     return true;
   }
@@ -574,37 +614,7 @@ export class WorkspaceController {
       return;
     }
 
-    const isLightThread = thread.kind === "main_inbox" && text.length <= 80;
-    const userMsgId = `msg_u_${Date.now()}`;
-    const replyMsgId = `msg_a_${Date.now() + 1}`;
-    const timeLabel = new Date().toLocaleTimeString("zh-CN", { hour: "2-digit", minute: "2-digit" });
-    const userMsg = isLightThread
-      ? { id: userMsgId, kind: "user_light" as const, text, timestampLabel: timeLabel }
-      : { id: userMsgId, kind: "user_turn" as const, text, timestampLabel: timeLabel };
-    const assistantMsg = isLightThread
-      ? {
-          id: replyMsgId,
-          kind: "assistant_light" as const,
-          text: `收到，已按你的要求处理「${text.slice(0, 28)}」，稍后如有变动会第一时间回报。`,
-          timestampLabel: timeLabel,
-        }
-      : {
-          id: replyMsgId,
-          kind: "assistant_deep" as const,
-          timestampLabel: timeLabel,
-          thinkingStatus: "done" as const,
-          thinkingSummary: "已整理请求并同步最新上下文",
-          thinkingElapsed: "2 秒",
-          text: `已收到你的指令：「${text}」。当前工作区已记录该安排，如需写入本机目录或外发信息，仍会先请你确认。`,
-        };
-    this.patch({
-      promptDraft: "",
-      threads: this.state.threads.map((t) =>
-        t.id === thread.id
-          ? { ...t, updatedLabel: "刚刚", status: "done", messages: [...t.messages, userMsg, assistantMsg] }
-          : t,
-      ),
-    });
+    this.patch(reduceOfflineDemoSubmitPrompt(this.state, thread, text));
   }
 
   // --- Approvals, Revocation & Undo ([B-2], [B-4], [M-1]) ---
@@ -724,6 +734,22 @@ export class WorkspaceController {
       return executeLiveSaveNoteParagraph(this.liveCtx(), noteId, blockId, nextContent, baseRevisionOverride);
     }
     const local = reduceSaveNoteLocally(this.state, noteId, blockId, nextContent);
+    if (!local) return false;
+    this.patch(local.patch);
+    this.showToast(`已保存第 ${local.nextRevision} 版 · Silan 尚未重读最新版本。`);
+    return true;
+  }
+
+  async saveNoteOperations(
+    noteId: string,
+    operations: readonly NoteEditOperationInput[],
+    baseRevisionOverride?: number,
+  ): Promise<boolean> {
+    if (operations.length === 0) return true;
+    if (this.state.connectionMode === "live") {
+      return executeLiveSaveNoteOperations(this.liveCtx(), noteId, operations, baseRevisionOverride);
+    }
+    const local = reduceSaveNoteOperationsLocally(this.state, noteId, operations);
     if (!local) return false;
     this.patch(local.patch);
     this.showToast(`已保存第 ${local.nextRevision} 版 · Silan 尚未重读最新版本。`);
@@ -955,20 +981,7 @@ export class WorkspaceController {
   }
 
   getContextWindowSnapshot(): ContextWindowSnapshot {
-    const space = this.getActiveSpace();
-    const thread = this.getActiveThread();
-    const activeGrants = this.state.grants.filter(
-      (g) => g.spaceId === (space?.id ?? "") && g.status === "active",
-    );
-    return {
-      humans: space?.members ?? [],
-      isolationBoundaryNote: space?.isolationBoundaryNote ?? "你的私人记录与个人记忆默认隔离。",
-      agents: thread?.activeAgents ?? [],
-      usagePercent: thread?.contextUsagePercent ?? 0,
-      memorySummary: thread?.contextMemorySummary ?? "尚未触发压缩",
-      activeGrants,
-      recentSourceTouches: thread?.recentSourceTouches ?? [],
-    };
+    return selectContextWindowSnapshot(this.state);
   }
 
   dispose(): void {

@@ -10,7 +10,7 @@ import {
   presetToGrantDecision,
 } from "./daemon-hydration.ts";
 import { findRealEntryIdForFiber } from "./ledger-projection.ts";
-import { DaemonApiError, type SuspendedFiberDetail } from "./types.ts";
+import { DaemonApiError, type NoteEditOperationInput, type SuspendedFiberDetail } from "./types.ts";
 
 export interface LiveActionContext {
   readonly client: SilanDaemonClient;
@@ -558,13 +558,30 @@ export async function executeLiveSaveNoteParagraph(
   nextContent: string,
   baseRevisionOverride?: number,
 ): Promise<boolean> {
+  return executeLiveSaveNoteOperations(
+    ctx,
+    noteId,
+    [{ op: "update", blockId, content: nextContent }],
+    baseRevisionOverride,
+  );
+}
+
+export async function executeLiveSaveNoteOperations(
+  ctx: LiveActionContext,
+  noteId: string,
+  operations: readonly NoteEditOperationInput[],
+  baseRevisionOverride?: number,
+): Promise<boolean> {
   const note = ctx.getState().notes[noteId];
-  if (!note) return false;
+  if (!note || operations.length === 0) return false;
   const baseRevision = baseRevisionOverride ?? note.revision;
+  const firstUpdate = operations.find((o) => o.op === "update" && o.blockId);
+  const blockId = firstUpdate?.blockId ?? note.blocks.find((b) => b.kind !== "surface")?.id ?? "";
+  const nextContent = firstUpdate?.content ?? operations.find((o) => o.content !== undefined)?.content ?? "";
   try {
     const res = await ctx.client.editNote(note.spaceId, note.id, {
       baseRevision,
-      operations: [{ op: "update", blockId, content: nextContent }],
+      operations,
     });
     ctx.patch({
       notes: {
@@ -586,19 +603,21 @@ export async function executeLiveSaveNoteParagraph(
       const conflicts: ThreeWayConflictBlockItem[] =
         serverConflicts.length > 0
           ? serverConflicts.map((c) => {
+              const opMatch = operations.find((o) => o.blockId === c.blockId && o.content !== undefined);
+              const humanText = opMatch?.content ?? nextContent;
               const agentText = c.currentContent ?? c.attemptedContent ?? fallbackBlock?.content ?? "";
               return {
                 blockId: c.blockId,
                 conflictKind: c.kind,
                 humanVersion: {
-                  text: nextContent,
+                  text: humanText,
                   savedAtLabel: "刚刚手改",
-                  highlightRange: computeDiffHighlightRange(nextContent, agentText),
+                  highlightRange: computeDiffHighlightRange(humanText, agentText),
                 },
                 agentProposal: {
                   text: agentText,
                   baseRevision: err.conflict409?.expectedRevision ?? baseRevision,
-                  highlightRange: computeDiffHighlightRange(agentText, nextContent),
+                  highlightRange: computeDiffHighlightRange(agentText, humanText),
                 },
                 resolutionState: "unresolved",
               };

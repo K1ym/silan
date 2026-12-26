@@ -1,27 +1,33 @@
+import { useMemo } from "react";
 import {
-  Button,
-  Icon,
-  IconButton,
+  ContextWindowRing,
   LiveActivityBar,
-  Menu,
+  ModelSelector,
   PromptBar,
-  StatusDot,
-  type DockableLiveActivityMode,
-} from "@silan/ui";
-import { MobilePillNav } from "./NavigationRail.tsx";
-import type { PrimaryNavTabId, RightWorkbenchTabKind, WorkbenchLiveActivityState } from "./types.ts";
+  type PromptBarSlashCommand,
+} from "@silan/ui/ai";
+import { Button, Icon, IconButton, Menu, Popover, StatusDot } from "@silan/ui/components";
+import type { DockableLiveActivityMode } from "@silan/ui/patterns";
+import { ContextWindowPopover } from "./ContextWindowPopover.tsx";
+import type {
+  ContextWindowSnapshot,
+  RightWorkbenchTabKind,
+  WorkbenchLiveActivityState,
+  WorkbenchNoteItem,
+} from "./types.ts";
 
 export interface BottomCommandDockProps {
   promptDraft: string;
-  promptModeLabel: string;
-  promptRouteLabel: string;
+  activeExecutorId: string;
   activeSpaceName: string;
+  notes: Readonly<Record<string, WorkbenchNoteItem>>;
   liveActivity: WorkbenchLiveActivityState;
   liveDockMode: DockableLiveActivityMode;
   canDockRight: boolean;
-  activePrimaryTab: PrimaryNavTabId;
-  hasUnreadFeed: boolean;
+  contextPopoverOpen: boolean;
+  contextSnapshot: ContextWindowSnapshot;
   onPromptDraftChange: (value: string) => void;
+  onSelectExecutor: (executorId: string) => void;
   onSubmitPrompt: (value: string) => void;
   onStopActiveRun: () => void;
   onLiveDockModeChange: (mode: DockableLiveActivityMode) => void;
@@ -29,28 +35,38 @@ export interface BottomCommandDockProps {
   onOpenArtifactTab: (tabId: string) => void;
   onOpenRightTabByKind: (kind: RightWorkbenchTabKind) => void;
   onOpenMultimodalUpload?: () => void;
-  onSelectPromptMode: (modeLabel: string) => void;
-  onSelectPromptRoute: (routeLabel: string) => void;
   onNewSidechat: () => void;
-  onVoiceHint: () => void;
-  onSelectPrimaryTab: (tab: PrimaryNavTabId) => void;
+  onContextPopoverOpenChange: (open: boolean) => void;
+  onInspectGrantScope: () => void;
+  onRevokeGrant: (grantId: string) => void;
 }
 
+const SLASH_COMMANDS: readonly PromptBarSlashCommand[] = [
+  { id: "cmd_checklist", command: "/清单", label: "生成每日清单", description: "拆解为可勾选步骤与待办" },
+  { id: "cmd_summary", command: "/摘要", label: "提炼核心摘要", description: "整合当前空间笔记要点" },
+  { id: "cmd_compare", command: "/对比", label: "生成对比矩阵", description: "将多份参考资料整理成表格" },
+  { id: "cmd_note", command: "/笔记", label: "写入动态笔记", description: "将结论写入可共写的 Craft 纸面" },
+];
+
 /**
- * Bottom Muse ultra-slim single-row PromptBar + Manus 2.0 3-state continuous R20 hull
- * + Mobile 390px floating 5-icon pill bar (zero permanent 3-dropdown toolbar, zero blur).
+ * Chat-only 16px light-shell PromptBar / Composer (1:1 aligned with Studio v2.6 Demo 01 & Claude Code).
+ * Hard boundary: ONLY mounted when `activePrimaryTab === "chat"`.
+ * - Bottom-left: '+' (MultimodalUploadDialog & attachments), '@ 引用', '/ 指令', ModelSelector
+ * - Bottom-right: bare 16px ContextWindowRing (-> ContextWindowPopover) + physical keycap Send/Stop button
+ * - Seamlessly docks under LiveActivityBar when a background run is active.
  */
 export function BottomCommandDock({
   promptDraft,
-  promptModeLabel,
-  promptRouteLabel,
+  activeExecutorId,
   activeSpaceName,
+  notes,
   liveActivity,
   liveDockMode,
   canDockRight,
-  activePrimaryTab,
-  hasUnreadFeed,
+  contextPopoverOpen,
+  contextSnapshot,
   onPromptDraftChange,
+  onSelectExecutor,
   onSubmitPrompt,
   onStopActiveRun,
   onLiveDockModeChange,
@@ -58,11 +74,10 @@ export function BottomCommandDock({
   onOpenArtifactTab,
   onOpenRightTabByKind,
   onOpenMultimodalUpload,
-  onSelectPromptMode,
-  onSelectPromptRoute,
   onNewSidechat,
-  onVoiceHint,
-  onSelectPrimaryTab,
+  onContextPopoverOpenChange,
+  onInspectGrantScope,
+  onRevokeGrant,
 }: BottomCommandDockProps) {
   const isRunning =
     liveActivity.visible &&
@@ -73,6 +88,15 @@ export function BottomCommandDock({
   const isDockedRight = liveActivity.visible && liveDockMode === "docked_right" && canDockRight;
   const isInlineExpanded = liveActivity.visible && liveDockMode === "inline_expanded";
 
+  const clampedPct = Math.max(0, Math.min(100, Math.round(contextSnapshot.usagePercent)));
+  const isContextWarn = clampedPct >= 75;
+  const noteList = useMemo(() => Object.values(notes).slice(0, 6), [notes]);
+
+  const appendToDraft = (token: string) => {
+    const next = promptDraft.length > 0 && !promptDraft.endsWith(" ") ? `${promptDraft} ${token}` : `${promptDraft}${token}`;
+    onPromptDraftChange(next);
+  };
+
   const promptElement = (
     <PromptBar
       dockedTop={showDockedTop}
@@ -81,115 +105,196 @@ export function BottomCommandDock({
       onValueChange={onPromptDraftChange}
       onSubmit={({ value }) => onSubmitPrompt(value)}
       onStop={onStopActiveRun}
+      slashCommands={SLASH_COMMANDS}
+      className="max-w-none"
     >
-      <div className="wb-prompt-single-row">
-        <Menu.Root>
-          <Menu.Trigger
-            render={
-              <IconButton size="sm" shape="circle" aria-label="添加附件与更多选项" tooltip="添加附件与更多选项" data-prompt-plus="">
-                <Icon name="plus" size="sm" />
-              </IconButton>
-            }
-          />
-          <Menu.Portal>
-            <Menu.Content side="top" align="start" sideOffset={8} aria-label="指令与附件选项">
-              <Menu.Group>
-                <Menu.GroupLabel>附件与原件</Menu.GroupLabel>
-                {onOpenMultimodalUpload ? (
-                  <Menu.Item
-                    leading={<Icon name="upload" size="xs" />}
-                    onSelect={onOpenMultimodalUpload}
+      <PromptBar.Input
+        aria-label="给 Silan 发消息"
+        placeholder={isDockedRight ? "继续补充要求或随时插话…" : "继续追问，输入 @ 引用文档或 / 唤起快捷指令…"}
+        maxRows={6}
+        className="text-[14px]"
+      />
+
+      <PromptBar.Toolbar
+        leadingSlot={
+          <div className="flex flex-wrap items-center gap-1">
+            {/* + Menu (MultimodalUploadDialog + attachments + sidechat) */}
+            <Menu.Root>
+              <Menu.Trigger
+                render={
+                  <IconButton
+                    size="sm"
+                    variant="ghost"
+                    aria-label="添加附件与更多选项"
+                    tooltip="添加本地附件"
+                    data-prompt-plus=""
+                    className="size-7"
                   >
-                    上传 PDF / 表格 / 图片
+                    <Icon name="plus" size="xs" />
+                  </IconButton>
+                }
+              />
+              <Menu.Portal>
+                <Menu.Content side="top" align="start" sideOffset={8} aria-label="指令与附件选项">
+                  <Menu.Group>
+                    <Menu.GroupLabel>附件与原件 · {activeSpaceName}</Menu.GroupLabel>
+                    {onOpenMultimodalUpload ? (
+                      <Menu.Item
+                        leading={<Icon name="upload" size="xs" />}
+                        onSelect={onOpenMultimodalUpload}
+                      >
+                        上传 PDF / 表格 / 图片
+                      </Menu.Item>
+                    ) : null}
+                    <Menu.Item
+                      leading={<Icon name="paperclip" size="xs" />}
+                      onSelect={() => onOpenRightTabByKind("files")}
+                    >
+                      查看挂载目录文件
+                    </Menu.Item>
+                    <Menu.Item
+                      leading={<Icon name="file-text" size="xs" />}
+                      onSelect={() => onOpenRightTabByKind("note")}
+                    >
+                      打开动态笔记
+                    </Menu.Item>
+                  </Menu.Group>
+                  <Menu.Separator />
+                  <Menu.Item leading={<Icon name="plus" size="xs" />} onSelect={onNewSidechat}>
+                    分流为独立支线对话
                   </Menu.Item>
-                ) : null}
-                <Menu.Item
-                  leading={<Icon name="paperclip" size="xs" />}
-                  onSelect={() => onOpenRightTabByKind("files")}
-                >
-                  添加文件或照片
-                </Menu.Item>
-                <Menu.Item
-                  leading={<Icon name="file-text" size="xs" />}
-                  onSelect={() => onOpenRightTabByKind("note")}
-                >
-                  引用动态笔记
-                </Menu.Item>
-              </Menu.Group>
-              <Menu.Separator />
-              <Menu.Group>
-                <Menu.GroupLabel>当前空间 · {activeSpaceName}</Menu.GroupLabel>
-                <Menu.Item
-                  leading={<Icon name="sliders" size="xs" />}
-                  onSelect={() =>
-                    onSelectPromptMode(promptModeLabel === "标准整理" ? "深度核对" : "标准整理")
-                  }
-                >
-                  整理方式：{promptModeLabel}
-                </Menu.Item>
-                <Menu.Item
-                  leading={<Icon name="layers" size="xs" />}
-                  onSelect={() =>
-                    onSelectPromptRoute(promptRouteLabel === "自动路由" ? "仅本机处理" : "自动路由")
-                  }
-                >
-                  处理偏好：{promptRouteLabel}
-                </Menu.Item>
-              </Menu.Group>
-              <Menu.Separator />
-              <Menu.Item leading={<Icon name="plus" size="xs" />} onSelect={onNewSidechat}>
-                分流为独立支线对话
-              </Menu.Item>
-            </Menu.Content>
-          </Menu.Portal>
-        </Menu.Root>
+                </Menu.Content>
+              </Menu.Portal>
+            </Menu.Root>
 
-        <div className="wb-prompt-input-wrap">
-          <PromptBar.Input
-            aria-label="给 Silan 发消息"
-            placeholder={isDockedRight ? "继续补充要求或随时插话…" : "继续告诉 Silan…"}
-            maxRows={6}
-          />
-          {promptModeLabel !== "标准整理" ? (
-            <span className="wb-prompt-mode-tag">{promptModeLabel}</span>
-          ) : null}
-        </div>
+            {/* @ Reference Quick Picker */}
+            <Menu.Root>
+              <Menu.Trigger
+                render={
+                  <button
+                    type="button"
+                    aria-label="引用本地文档"
+                    className="inline-flex h-7 cursor-pointer items-center rounded-md px-1.5 text-xs text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+                  >
+                    <span>@</span>
+                    <span className="hidden sm:inline">&nbsp;引用</span>
+                  </button>
+                }
+              />
+              <Menu.Portal>
+                <Menu.Content side="top" align="start" sideOffset={8} className="w-56">
+                  <Menu.Group>
+                    <Menu.GroupLabel>引用本机动态笔记</Menu.GroupLabel>
+                    {noteList.length > 0 ? (
+                      noteList.map((n) => (
+                        <Menu.Item
+                          key={n.id}
+                          leading={<Icon name="file-text" size="xs" />}
+                          onSelect={() => appendToDraft(`@${n.title} `)}
+                        >
+                          {n.title}
+                        </Menu.Item>
+                      ))
+                    ) : (
+                      <Menu.Item leading={<Icon name="file-text" size="xs" />} onSelect={() => appendToDraft("@")}>
+                        输入 @ 引用当前空间资料
+                      </Menu.Item>
+                    )}
+                  </Menu.Group>
+                </Menu.Content>
+              </Menu.Portal>
+            </Menu.Root>
 
-        <div className="wb-prompt-actions">
-          {!isRunning && !hasDraft ? (
-            <IconButton
-              size="sm"
-              shape="circle"
-              aria-label="语音输入"
-              tooltip="语音输入"
-              data-prompt-mic=""
-              onClick={onVoiceHint}
+            {/* / Slash Command Trigger */}
+            <button
+              type="button"
+              aria-label="唤起快捷指令"
+              onClick={() => onPromptDraftChange(promptDraft.startsWith("/") ? promptDraft : "/")}
+              className="inline-flex h-7 cursor-pointer items-center rounded-md px-1.5 text-xs text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
             >
-              <Icon name="mic" size="sm" />
-            </IconButton>
-          ) : (
+              <span>/</span>
+              <span className="hidden sm:inline">&nbsp;指令</span>
+            </button>
+
+            <span className="mx-0.5 hidden h-3.5 w-px bg-border sm:inline-block" aria-hidden="true" />
+
+            <ModelSelector
+              value={activeExecutorId}
+              onValueChange={onSelectExecutor}
+              side="top"
+              className="max-w-[152px]"
+            />
+          </div>
+        }
+        trailingSlot={
+          <div className="flex items-center gap-1.5">
+            <Popover.Root open={contextPopoverOpen} onOpenChange={onContextPopoverOpenChange}>
+              <Popover.Trigger
+                render={
+                  <ContextWindowRing
+                    percent={clampedPct}
+                    usageLabel={contextSnapshot.memorySummary}
+                    aria-label={`当前上下文 ${clampedPct}%，查看协作与权限浮窗`}
+                    aria-expanded={contextPopoverOpen}
+                    data-ctx-trigger=""
+                    data-ctx-warn={isContextWarn ? "true" : "false"}
+                  />
+                }
+              />
+              <Popover.Portal>
+                <Popover.Content
+                  size="md"
+                  side="top"
+                  align="end"
+                  sideOffset={8}
+                  aria-label="协作与上下文浮窗"
+                >
+                  <ContextWindowPopover
+                    snapshot={contextSnapshot}
+                    onStartFreshThread={() => {
+                      onContextPopoverOpenChange(false);
+                      onNewSidechat();
+                    }}
+                    onInspectGrantScope={() => {
+                      onContextPopoverOpenChange(false);
+                      onInspectGrantScope();
+                    }}
+                    onRevokeGrant={onRevokeGrant}
+                  />
+                </Popover.Content>
+              </Popover.Portal>
+            </Popover.Root>
+
             <PromptBar.SubmitOrStopButton
               sendLabel="发送消息"
               stopLabel="立即停止任务"
               stoppingLabel="正在停止"
             />
-          )}
-        </div>
-      </div>
+          </div>
+        }
+      />
     </PromptBar>
   );
 
   return (
-    <div className="wb-dock-wrap" data-bottom-dock="">
-      <div className="wb-dock-anchor">
+    <div
+      data-bottom-dock=""
+      className="shrink-0 bg-background px-4 pt-2 pb-3 sm:px-6 sm:pb-4"
+    >
+      <div className="mx-auto w-full max-w-[680px]">
         {liveActivity.visible ? (
           isDockedRight ? (
             <LiveActivityBar.Dock>
-              <div className="wb-docked-strip" data-live-docked-strip="">
-                <span className="wb-docked-strip-left">
+              <div
+                data-live-docked-strip=""
+                className="flex h-9 items-center justify-between gap-2 px-3.5 text-xs text-muted-foreground"
+              >
+                <span className="inline-flex min-w-0 items-center gap-2">
                   <StatusDot status={liveActivity.status} showLabel={false} />
-                  <span className="wb-docked-strip-title">
-                    {isRunning ? `右侧实况运行中 · ${liveActivity.elapsedLabel}` : `右侧实况已停靠 · ${liveActivity.elapsedLabel}`}
+                  <span className="truncate font-medium text-foreground">
+                    {isRunning
+                      ? `右侧实况运行中 · ${liveActivity.elapsedLabel}`
+                      : `右侧实况已停靠 · ${liveActivity.elapsedLabel}`}
                   </span>
                 </span>
                 <Button
@@ -218,9 +323,7 @@ export function BottomCommandDock({
                 paused={liveActivity.paused}
                 docked
                 dockMode="inline_expanded"
-                onDockModeChange={
-                  canDockRight ? (mode) => onLiveDockModeChange(mode) : undefined
-                }
+                onDockModeChange={canDockRight ? (mode) => onLiveDockModeChange(mode) : undefined}
                 quickAction={
                   liveActivity.status === "done" && liveActivity.artifactTabId
                     ? {
@@ -282,12 +385,6 @@ export function BottomCommandDock({
           promptElement
         )}
       </div>
-
-      <MobilePillNav
-        activeTab={activePrimaryTab}
-        hasUnreadFeed={hasUnreadFeed}
-        onSelectTab={onSelectPrimaryTab}
-      />
     </div>
   );
 }

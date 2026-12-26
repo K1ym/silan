@@ -14,7 +14,11 @@ import {
   WorkspaceController,
   type WsClientSocket,
 } from "../src/transport/index.ts";
-import { createInitialWorkbenchState } from "../src/workbench/demo-seed.ts";
+import {
+  createInitialWorkbenchState,
+  DEMO_FIBER_GRANT,
+  DEMO_SPACE_LIFE,
+} from "../src/workbench/demo-seed.ts";
 
 class FakeSocket implements WsClientSocket {
   readyState = 0;
@@ -129,10 +133,10 @@ test("[M-1] & [m-1] presetToGrantDecision('today') targets local 23:59:59.999 an
   const block = buildSample409ConflictBlock(5);
   assert.ok(block.humanVersion.highlightRange);
   const [hs, he] = block.humanVersion.highlightRange!;
-  assert.equal(block.humanVersion.text.slice(hs, he), "洋桔梗改为本地冷库现货自提");
+  assert.equal(block.humanVersion.text.slice(hs, he), "宇治抹茶体验加奈良半日散步");
   assert.ok(block.agentProposal.highlightRange);
   const [as, ae] = block.agentProposal.highlightRange!;
-  assert.equal(block.agentProposal.text.slice(as, ae), "洋桔梗改配森屿次日冷链（¥135.00 / 扎）");
+  assert.equal(block.agentProposal.text.slice(as, ae), "宇治平等院半日慢逛并留出午后茶室休息");
 });
 
 test("SilanDaemonClient parses 409 revision_conflict and 410 compartment_shredded into structured DaemonApiError", async () => {
@@ -236,7 +240,7 @@ test("[B-2] & [M-1] live decideApproval unlocks via releaseFiberDecision on tran
             headers: { "Content-Type": "application/json" },
           });
         }
-        return new Response(JSON.stringify({ status: "committed", fiberId: "fiber_shop_grant_01" }), {
+        return new Response(JSON.stringify({ status: "committed", fiberId: DEMO_FIBER_GRANT }), {
           status: 200,
           headers: { "Content-Type": "application/json" },
         });
@@ -247,16 +251,16 @@ test("[B-2] & [M-1] live decideApproval unlocks via releaseFiberDecision on tran
 
   try {
     // 1) Transient 500 MUST release lock back to pending (NEVER fall through to settled!)
-    const firstOk = await controller.decideApproval("fiber_shop_grant_01", true, { preset: "7d" });
+    const firstOk = await controller.decideApproval(DEMO_FIBER_GRANT, true, { preset: "7d" });
     assert.equal(firstOk, false);
-    assert.equal(controller.getSnapshot().fiberDecisions["fiber_shop_grant_01"], "pending");
-    assert.equal(controller.ledger.getFiberLock("fiber_shop_grant_01")?.state, "pending");
+    assert.equal(controller.getSnapshot().fiberDecisions[DEMO_FIBER_GRANT], "pending");
+    assert.equal(controller.ledger.getFiberLock(DEMO_FIBER_GRANT)?.state, "pending");
 
     // 2) C3 revoke approval routes through resumeS2Fiber with { mode: "revoke", proposalDigestSha256 }
     shouldFail500 = false;
-    const secondOk = await controller.decideApproval("fiber_shop_grant_01", true, {
+    const secondOk = await controller.decideApproval(DEMO_FIBER_GRANT, true, {
       isRevoke: true,
-      grantId: "grant_flower_dir_01",
+      grantId: "grant_travel_dir_01",
     });
     assert.equal(secondOk, true);
     assert.equal(resumeBodies.length, 2);
@@ -404,13 +408,13 @@ test("WorkspaceController enforces #S1 default collapsed, #S2 MRU tab close fall
   const initial = controller.getSnapshot();
   assert.equal(initial.rightWorkbenchOpen, false, "#S1 = A: right workbench starts collapsed");
 
-  controller.openRightTab("tab_note_pricing");
-  controller.openRightTab("tab_files_shop");
-  controller.openRightTab("tab_browser_qinghe");
-  assert.equal(controller.getSnapshot().activeRightTabId, "tab_browser_qinghe");
+  controller.openRightTab("tab_note_kyoto");
+  controller.openRightTab("tab_files_travel");
+  controller.openRightTab("tab_art_matrix");
+  assert.equal(controller.getSnapshot().activeRightTabId, "tab_art_matrix");
 
-  controller.closeRightTab("tab_browser_qinghe");
-  assert.equal(controller.getSnapshot().activeRightTabId, "tab_files_shop");
+  controller.closeRightTab("tab_art_matrix");
+  assert.equal(controller.getSnapshot().activeRightTabId, "tab_files_travel");
 
   controller.toggleLeftList(true);
   controller.resizeRightWorkbench(500, 1180);
@@ -564,15 +568,15 @@ test("[R2-B1] & [R2-M2] Live SSE real Daemon events (tool_start/tool_update/tool
 test("[R2-M3] offline_demo decideApproval settles through ThreadStateLedger lock and survives later ledger events", async () => {
   const controller = new WorkspaceController({ autoConnect: false });
   try {
-    const ok = await controller.decideApproval("fiber_shop_grant_01", true);
+    const ok = await controller.decideApproval(DEMO_FIBER_GRANT, true);
     assert.equal(ok, true);
-    assert.equal(controller.getSnapshot().fiberDecisions["fiber_shop_grant_01"], "settled");
-    assert.equal(controller.ledger.getFiberLock("fiber_shop_grant_01")?.state, "settled");
+    assert.equal(controller.getSnapshot().fiberDecisions[DEMO_FIBER_GRANT], "settled");
+    assert.equal(controller.ledger.getFiberLock(DEMO_FIBER_GRANT)?.state, "settled");
 
     // Trigger an unrelated ledger mutation (confirmForgetSpace on another space)
-    await controller.confirmForgetSpace("sp_family_album");
+    await controller.confirmForgetSpace(DEMO_SPACE_LIFE);
     assert.equal(
-      controller.getSnapshot().fiberDecisions["fiber_shop_grant_01"],
+      controller.getSnapshot().fiberDecisions[DEMO_FIBER_GRANT],
       "settled",
       "Settled demo approval MUST NOT revert to pending after later ledger notifications",
     );

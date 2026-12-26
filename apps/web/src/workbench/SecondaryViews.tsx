@@ -39,6 +39,7 @@ export interface SecondaryViewsProps {
   onOpenRightTab: (tabId: string) => void;
   onToggleCommitment: (id: string) => void;
   onSelectSpace: (spaceId: string) => void;
+  onSelectSpaceKeepTab?: (spaceId: string) => void;
   onCreatePersonalSpace: (input: { name: string; description?: string }) => Promise<boolean>;
   onRefreshSpaces: () => Promise<void>;
   onRevokeGrant: (grantId: string) => void;
@@ -87,6 +88,7 @@ export function SecondaryViews({
   onOpenRightTab,
   onToggleCommitment,
   onSelectSpace,
+  onSelectSpaceKeepTab,
   onCreatePersonalSpace,
   onRefreshSpaces,
   onRevokeGrant,
@@ -177,6 +179,7 @@ export function SecondaryViews({
       spaces={spaces}
       notes={notes}
       onSelectSpace={onSelectSpace}
+      onSelectSpaceKeepTab={onSelectSpaceKeepTab}
       onOpenRightTab={onOpenRightTab}
       onOpenForgetSpace={onOpenForgetSpace}
       onCreatePersonalSpace={onCreatePersonalSpace}

@@ -1,6 +1,6 @@
 import { useEffect, useRef } from "react";
-import { AiSourceIcon, Button, Icon, StatusDot } from "@silan/ui";
-import { cx } from "@silan/ui/foundation";
+import { AiSourceIcon } from "@silan/ui/ai";
+import { Button, Icon, Separator, StatusDot } from "@silan/ui/components";
 import type { ContextWindowSnapshot } from "./types.ts";
 
 export interface ContextWindowPopoverProps {
@@ -18,10 +18,8 @@ const AGENT_STATUS_LABEL: Readonly<Record<string, string>> = {
 };
 
 /**
- * Level 3 solid 4-block Context Window popover (Codex / T3 Code + Muse source touches).
- * - Zero backdrop-filter blur, zero triangle arrow.
- * - Zero model runtime cost numbers, zero ops/executor jargon.
- * - 95/4/1 single-focus discipline: "收回权限" uses soft amber text, NEVER Cerulean blue.
+ * Clean 4-block Context Window popover anchored to the Composer bottom-right ContextWindowRing.
+ * Pure solid tokens, zero blur, real active WorkspaceGrant list with one-click soft-amber revoke.
  */
 export function ContextWindowPopover({
   snapshot,
@@ -36,69 +34,96 @@ export function ContextWindowPopover({
   }, []);
 
   const clampedPct = Math.max(0, Math.min(100, Math.round(snapshot.usagePercent)));
-  const isWarn = clampedPct >= 80;
+  const isWarn = clampedPct >= 75;
   const activeAgentCount = snapshot.agents.filter((a) => a.status !== "idle").length;
   const idleAgentCount = snapshot.agents.length - activeAgentCount;
 
   return (
-    <div ref={panelRef} tabIndex={-1} className="wb-ctx-panel" data-context-window-popover="">
+    <div
+      ref={panelRef}
+      tabIndex={-1}
+      data-context-window-popover=""
+      className="flex w-full max-w-[340px] flex-col gap-3 p-1 text-foreground outline-none"
+    >
       {/* Block 1: Humans collaborating */}
-      <section className="wb-ctx-sec" aria-label="当前协作的人">
-        <div className="wb-ctx-sec-head">
+      <section className="flex flex-col gap-1.5" aria-label="当前协作的人">
+        <div className="flex items-center justify-between text-[11px] font-medium text-muted-foreground">
           <span>当前协作的人</span>
-          <span className="wb-ctx-tabular">{snapshot.humans.length} 人</span>
+          <span className="font-mono tabular-nums">{snapshot.humans.length} 人</span>
         </div>
         {snapshot.humans.map((human) => (
-          <div key={human.id} className="wb-ctx-row">
-            <span className="wb-ctx-row-left">
-              <span className="wb-avatar-mono" aria-hidden="true">
+          <div key={human.id} className="flex items-center justify-between gap-2 text-[13px]">
+            <span className="inline-flex min-w-0 items-center gap-2">
+              <span
+                aria-hidden="true"
+                className="inline-flex size-5 shrink-0 items-center justify-center rounded-full border border-border bg-surface-subtle text-[11px] font-medium text-foreground"
+              >
                 {human.initial}
               </span>
-              <span>{human.displayName}</span>
-              {human.online ? <span className="wb-online-dot" aria-label="在线" /> : null}
+              <span className="truncate text-foreground">{human.displayName}</span>
+              {human.online ? (
+                <span className="size-1.5 shrink-0 rounded-full bg-success" aria-label="在线" />
+              ) : null}
             </span>
-            <span className="wb-ctx-role">{human.roleLabel}</span>
+            <span className="shrink-0 text-xs text-muted-foreground">{human.roleLabel}</span>
           </div>
         ))}
-        <p className="wb-ctx-note">{snapshot.isolationBoundaryNote}</p>
+        <p className="m-0 text-xs leading-relaxed text-muted-foreground">
+          {snapshot.isolationBoundaryNote}
+        </p>
       </section>
 
+      <Separator />
+
       {/* Block 2: Collaborating agents */}
-      <section className="wb-ctx-sec" aria-label="正在协作的智能体">
-        <div className="wb-ctx-sec-head">
+      <section className="flex flex-col gap-1.5" aria-label="正在协作的智能体">
+        <div className="flex items-center justify-between text-[11px] font-medium text-muted-foreground">
           <span>正在协作的智能体</span>
-          <span className="wb-ctx-tabular">
+          <span className="font-mono tabular-nums">
             {activeAgentCount} 活跃 · {idleAgentCount} 待命
           </span>
         </div>
         {snapshot.agents.map((agent) => (
-          <div key={agent.id} className="wb-ctx-row">
-            <span className="wb-ctx-row-left">
-              <StatusDot
-                status={agent.status === "idle" ? "done" : agent.status}
-                showLabel={false}
-              />
-              <span>
-                <strong>{agent.name}</strong> · {agent.roleSummary}
+          <div key={agent.id} className="flex items-center justify-between gap-2 text-[13px]">
+            <span className="inline-flex min-w-0 items-center gap-2">
+              <StatusDot status={agent.status === "idle" ? "done" : agent.status} showLabel={false} />
+              <span className="truncate">
+                <strong className="font-medium text-foreground">{agent.name}</strong>
+                <span className="text-muted-foreground"> · {agent.roleSummary}</span>
               </span>
             </span>
-            <span className="wb-ctx-role">{AGENT_STATUS_LABEL[agent.status] ?? "待命"}</span>
+            <span className="shrink-0 text-xs text-muted-foreground">
+              {AGENT_STATUS_LABEL[agent.status] ?? "待命"}
+            </span>
           </div>
         ))}
       </section>
 
-      {/* Block 3: Context window usage (single-color bar, shifts amber >=80%) */}
-      <section className="wb-ctx-sec" aria-label="当前对话上下文">
-        <div className="wb-ctx-sec-head">
+      <Separator />
+
+      {/* Block 3: Context window capacity */}
+      <section className="flex flex-col gap-2" aria-label="当前对话上下文">
+        <div className="flex items-center justify-between text-[11px] font-medium text-muted-foreground">
           <span>当前对话上下文</span>
-          <span className={cx("wb-ctx-tabular", isWarn && "wb-ctx-warn-text")}>
+          <span className={`font-mono tabular-nums ${isWarn ? "text-warning-foreground" : "text-foreground"}`}>
             {clampedPct}% 已用
           </span>
         </div>
-        <div className="wb-ctx-track" role="progressbar" aria-valuenow={clampedPct} aria-valuemin={0} aria-valuemax={100}>
-          <div className={cx("wb-ctx-fill", isWarn && "is-warn")} style={{ width: `${clampedPct}%` }} />
+        <div
+          role="progressbar"
+          aria-valuenow={clampedPct}
+          aria-valuemin={0}
+          aria-valuemax={100}
+          className="h-1.5 w-full overflow-hidden rounded-full bg-muted"
+        >
+          <div
+            className={`h-full rounded-full transition-[width] duration-200 ${
+              isWarn ? "bg-warning" : "bg-foreground/75"
+            }`}
+            style={{ width: `${clampedPct}%` }}
+          />
         </div>
-        <p className="wb-ctx-note">{snapshot.memorySummary}</p>
+        <p className="m-0 text-xs leading-relaxed text-muted-foreground">{snapshot.memorySummary}</p>
         {isWarn ? (
           <div>
             <Button size="sm" variant="secondary" onClick={onStartFreshThread}>
@@ -108,36 +133,45 @@ export function ContextWindowPopover({
         ) : null}
       </section>
 
-      {/* Block 4: Active WorkspaceGrants + recent source touches (silent-hide official icons) */}
-      <section className="wb-ctx-sec" aria-label="当前生效权限范围与关联任务">
-        <div className="wb-ctx-sec-head">
+      <Separator />
+
+      {/* Block 4: Active WorkspaceGrants & recent source touches */}
+      <section className="flex flex-col gap-2" aria-label="当前生效权限范围与关联任务">
+        <div className="flex items-center justify-between text-[11px] font-medium text-muted-foreground">
           <span>当前生效权限范围与关联任务</span>
-          <span className="wb-ctx-tabular">
+          <span className="font-mono tabular-nums">
             {snapshot.activeGrants.length > 0 ? `持续托付 · ${snapshot.activeGrants.length} 项` : "仅按次确认"}
           </span>
         </div>
 
         {snapshot.activeGrants.length > 0 ? (
           snapshot.activeGrants.map((grant) => (
-            <div key={grant.grantId} className="wb-ctx-grant-card">
-              <div className="wb-ctx-grant-top">
-                <span className="wb-ctx-grant-name">
-                  <Icon name="folder" size="xs" />
-                  <span>{grant.scopeName}</span>
+            <div
+              key={grant.grantId}
+              className="flex flex-col gap-1.5 rounded-lg border border-border/75 bg-surface-subtle px-2.5 py-2"
+            >
+              <div className="flex items-center justify-between gap-2">
+                <span className="inline-flex min-w-0 items-center gap-1.5 text-[13px] font-medium text-foreground">
+                  <Icon name="folder" size="xs" className="shrink-0 text-muted-foreground" />
+                  <span className="truncate">{grant.scopeName}</span>
                 </span>
-                <span className="wb-ctx-grant-term">{grant.termLabel}</span>
+                <span className="shrink-0 text-[11px] text-muted-foreground">{grant.termLabel}</span>
               </div>
-              <div className="wb-ctx-grant-foot">
-                <span>{grant.exclusionNote}</span>
-                <span className="wb-ctx-grant-actions">
-                  <button type="button" className="wb-link-neutral" onClick={onInspectGrantScope}>
+              <div className="flex items-center justify-between gap-2 text-xs text-muted-foreground">
+                <span className="truncate">{grant.exclusionNote}</span>
+                <span className="inline-flex shrink-0 items-center gap-2.5">
+                  <button
+                    type="button"
+                    onClick={onInspectGrantScope}
+                    className="cursor-pointer text-xs text-muted-foreground transition-colors hover:text-foreground"
+                  >
                     查看
                   </button>
                   <button
                     type="button"
-                    className="wb-link-amber"
                     data-ctx-revoke-grant={grant.grantId}
                     onClick={() => onRevokeGrant(grant.grantId)}
+                    className="cursor-pointer text-xs font-medium text-warning-foreground hover:underline"
                   >
                     收回权限
                   </button>
@@ -146,24 +180,25 @@ export function ContextWindowPopover({
             </div>
           ))
         ) : (
-          <p className="wb-ctx-note">当前仅按次确认，未开启目录持续权限。</p>
+          <p className="m-0 text-xs text-muted-foreground">当前仅按次确认，未开启目录持续权限。</p>
         )}
 
         {snapshot.recentSourceTouches.length > 0 ? (
-          <>
-            <div className="wb-ctx-sec-head">
-              <span>近期触达记录</span>
-            </div>
+          <div className="mt-1 flex flex-col gap-1">
+            <span className="text-[11px] font-medium text-muted-foreground">近期触达记录</span>
             {snapshot.recentSourceTouches.map((touch) => (
-              <div key={touch.id} className="wb-source-touch-row">
-                <span className="wb-source-touch-left">
-                  <AiSourceIcon spec={touch.sourceIcon} size={16} />
-                  <span className="wb-source-touch-label">{touch.label}</span>
+              <div
+                key={touch.id}
+                className="flex items-center justify-between gap-2 text-xs text-muted-foreground"
+              >
+                <span className="inline-flex min-w-0 items-center gap-1.5">
+                  <AiSourceIcon spec={touch.sourceIcon} size={14} />
+                  <span className="truncate text-foreground/85">{touch.label}</span>
                 </span>
-                <span className="wb-ctx-role wb-ctx-tabular">{touch.timeLabel}</span>
+                <span className="shrink-0 font-mono text-[11px] tabular-nums">{touch.timeLabel}</span>
               </div>
             ))}
-          </>
+          </div>
         ) : null}
       </section>
     </div>

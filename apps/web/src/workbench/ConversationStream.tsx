@@ -1,23 +1,40 @@
 import {
-  AgentProse,
-  AiSourceIcon,
   ApprovalCard,
+  ArtifactCard,
   AwayReturnPyramidBridge,
-  Button,
   C3RevokeConfirmationCard,
+  ChatContainerContent,
+  ChatContainerRoot,
+  ChatContainerScrollAnchor,
+  FeedbackBar,
   HonestReceipt,
-  MessageTurn,
+  Markdown,
+  Message,
   ObserverDetachedBanner,
+  PromptSuggestion,
+  Reasoning,
+  ReasoningContent,
+  ReasoningTrigger,
+  ScrollButton,
   SilanLogo,
-  ThinkingChain,
-  ToolProgress,
+  Source,
+  SourceContent,
+  SourceTrigger,
+  Steps,
+  StepsBar,
+  StepsContent,
+  StepsItem,
+  StepsTrigger,
+  Tool,
   type ApprovalDecisionState,
   type ApprovalTermOverridePreset,
 } from "@silan/ui";
-import type { WorkbenchThreadItem } from "./types.ts";
+import type { MessageThinkingStep, WorkbenchMessageItem, WorkbenchThreadItem } from "./types.ts";
 
 export interface ConversationStreamProps {
   thread: WorkbenchThreadItem | null;
+  activeRightTabId?: string | null;
+  rightWorkbenchOpen?: boolean;
   isOfflineDemo: boolean;
   observerDisconnected: boolean;
   fiberDecisions: Readonly<Record<string, ApprovalDecisionState>>;
@@ -34,17 +51,99 @@ export interface ConversationStreamProps {
     opts?: { preset?: ApprovalTermOverridePreset; customExpiresAtMs?: number; isRevoke?: boolean; grantId?: string },
   ) => void;
   onQuickPrompt: (prompt: string) => void;
+  onNotify?: (message: string) => void;
   onScrollStateChange: (scrolled: boolean) => void;
 }
 
 const STARTER_PROMPTS = [
-  "帮我整理今天需要跟进的事项与优先级",
-  "把几份参考资料汇总成一份清晰的对比笔记",
-  "提醒我明天上午的重要日程并列出准备清单",
+  "梳理本周需要跟进的事项与优先级",
+  "把几份本地参考资料汇总成一份结构化笔记",
+  "规划一次步调舒缓的周末短途出行方案",
 ] as const;
+
+function stripMarkdownExt(label: string): string {
+  return label.replace(/\.md$/i, "").trim();
+}
+
+function mapToolState(
+  step: MessageThinkingStep,
+): "input-streaming" | "input-available" | "output-available" | "output-error" {
+  if (step.status === "active") return "input-streaming";
+  if (step.status === "error") return "output-error";
+  if (step.status === "pending") return "input-available";
+  return "output-available";
+}
+
+function renderQuietTrace(msg: WorkbenchMessageItem) {
+  const steps = msg.thinkingSteps ?? [];
+  const summary = msg.thinkingSummary?.trim();
+  const isStreaming = msg.thinkingStatus === "thinking" || Boolean(msg.streaming);
+
+  if (steps.length === 1) {
+    const step = steps[0]!;
+    const title = summary || step.title;
+    const inputRecord: Record<string, unknown> = {};
+    if (step.inputSummary) inputRecord["范围"] = step.inputSummary;
+    else if (step.description) inputRecord["说明"] = step.description;
+    const outputRecord: Record<string, unknown> = {};
+    if (step.outputSummary) outputRecord["结果"] = step.outputSummary;
+    if (step.durationLabel ?? msg.thinkingElapsed) {
+      outputRecord["耗时"] = step.durationLabel ?? msg.thinkingElapsed;
+    }
+
+    return (
+      <Tool
+        defaultOpen={false}
+        toolPart={{
+          type: title,
+          state: mapToolState(step),
+          input: Object.keys(inputRecord).length > 0 ? inputRecord : undefined,
+          output: Object.keys(outputRecord).length > 0 ? outputRecord : undefined,
+        }}
+      />
+    );
+  }
+
+  if (steps.length > 1) {
+    const triggerLabel = [summary || `已完成 ${steps.length} 项步骤`, msg.thinkingElapsed]
+      .filter(Boolean)
+      .join(" · ");
+    return (
+      <Steps defaultOpen={isStreaming}>
+        <StepsTrigger>{triggerLabel}</StepsTrigger>
+        <StepsContent bar={<StepsBar />}>
+          {steps.map((step) => (
+            <StepsItem key={step.id}>
+              <span className="font-medium text-foreground/85">{step.title}</span>
+              {step.description ? <span className="text-muted-foreground"> — {step.description}</span> : null}
+              {step.outputSummary ? (
+                <div className="mt-0.5 text-[12px] text-muted-foreground/80">{step.outputSummary}</div>
+              ) : null}
+            </StepsItem>
+          ))}
+        </StepsContent>
+      </Steps>
+    );
+  }
+
+  if (summary) {
+    return (
+      <Reasoning isStreaming={isStreaming}>
+        <ReasoningTrigger>
+          {msg.thinkingElapsed ? `${summary} · ${msg.thinkingElapsed}` : summary}
+        </ReasoningTrigger>
+        <ReasoningContent>{summary}</ReasoningContent>
+      </Reasoning>
+    );
+  }
+
+  return null;
+}
 
 export function ConversationStream({
   thread,
+  activeRightTabId = null,
+  rightWorkbenchOpen = false,
   isOfflineDemo,
   observerDisconnected,
   fiberDecisions,
@@ -53,189 +152,118 @@ export function ConversationStream({
   onUpdateApprovalPreset,
   onDecideApproval,
   onQuickPrompt,
+  onNotify,
   onScrollStateChange,
 }: ConversationStreamProps) {
   return (
     <main
-      className="wb-stream-scroll"
+      className="relative flex min-h-0 flex-1 flex-col overflow-hidden bg-background"
       aria-label="对话流"
       data-conversation-stream=""
-      onScroll={(e) => onScrollStateChange(e.currentTarget.scrollTop > 4)}
     >
-      <div className="wb-stream-inner">
-        {observerDisconnected ? (
-          <ObserverDetachedBanner
-            connectionState="reconnecting"
-            backgroundStillRunning
-            onRetryConnect={onRetryConnection}
-          />
-        ) : null}
+      <ChatContainerRoot
+        className="relative min-h-0 flex-1 overflow-y-auto px-4 py-4 sm:px-7"
+        onScroll={(e) => onScrollStateChange(e.currentTarget.scrollTop > 4)}
+      >
+        <ChatContainerContent className="mx-auto flex w-full max-w-[680px] flex-col gap-4 pb-3">
+          {observerDisconnected ? (
+            <ObserverDetachedBanner
+              connectionState="reconnecting"
+              backgroundStillRunning
+              onRetryConnect={onRetryConnection}
+            />
+          ) : null}
 
-        {!thread || thread.messages.length === 0 ? (
-          <section className="wb-empty-thread" aria-label="空白对话引导">
-            <SilanLogo variant="cobalt" size={32} decorative />
-            <h1 className="wb-empty-title">告诉 Silan 今天想推进什么</h1>
-            <p className="wb-empty-sub">
-              轻问轻答直接落纸，复杂整理自动衔接步骤进展与原件协同；任何外发与写入都会先请你确认。
-            </p>
-            <div className="wb-empty-prompts">
-              {STARTER_PROMPTS.map((prompt) => (
-                <Button
-                  key={prompt}
-                  size="sm"
-                  variant="secondary"
-                  shape="pill"
-                  onClick={() => onQuickPrompt(prompt)}
-                >
-                  {prompt}
-                </Button>
-              ))}
-            </div>
-          </section>
-        ) : (
-          thread.messages.map((msg) => {
-            if (msg.kind === "separator") {
-              return (
-                <div key={msg.id} className="wb-time-sep" role="separator" aria-label={msg.timestampLabel}>
-                  {msg.timestampLabel}
-                </div>
-              );
-            }
+          {!thread || thread.messages.length === 0 ? (
+            <section
+              className="mx-auto flex max-w-[520px] flex-col items-center justify-center gap-3.5 py-16 text-center"
+              aria-label="空白对话引导"
+            >
+              <SilanLogo variant="cobalt" size={32} decorative />
+              <h1 className="m-0 text-[20px] font-semibold tracking-tight text-foreground">
+                今天想和 Silan 一起推进什么
+              </h1>
+              <p className="m-0 text-[13.5px] leading-relaxed text-muted-foreground">
+                轻问轻答直接落纸，复杂整理自动沉淀为右侧可编辑的动态笔记；所有外部发送与写入前都会先征询你的确认。
+              </p>
+              <div className="mt-2 flex flex-wrap items-center justify-center gap-2">
+                {STARTER_PROMPTS.map((prompt) => (
+                  <PromptSuggestion key={prompt} onClick={() => onQuickPrompt(prompt)}>
+                    {prompt}
+                  </PromptSuggestion>
+                ))}
+              </div>
+            </section>
+          ) : (
+            thread.messages.map((msg) => {
+              if (msg.kind === "separator") {
+                return (
+                  <div
+                    key={msg.id}
+                    role="separator"
+                    aria-label={msg.timestampLabel}
+                    className="flex items-center justify-center py-1 text-[11px] font-medium text-muted-foreground/75 select-none"
+                  >
+                    <span>{msg.timestampLabel}</span>
+                  </div>
+                );
+              }
 
-            if (msg.kind === "user_light") {
-              return (
-                <div key={msg.id} className="wb-muse-user" data-density="light" data-turn-id={msg.id}>
-                  {msg.text}
-                </div>
-              );
-            }
-
-            if (msg.kind === "assistant_light") {
-              return (
-                <div key={msg.id} className="wb-muse-assistant" data-density="light" data-turn-id={msg.id}>
-                  <p className="wb-muse-assistant-text">{msg.text}</p>
-                  {msg.embedCard ? (
-                    <div className="wb-muse-embed">
-                      <div className="wb-muse-embed-body">
-                        <div className="wb-muse-embed-title">
-                          <AiSourceIcon spec={msg.embedCard.sourceIcon} size={16} />
-                          <span>{msg.embedCard.title}</span>
-                        </div>
-                        <div className="wb-muse-embed-summary">{msg.embedCard.summary}</div>
-                      </div>
-                      <div className="wb-muse-embed-foot">
-                        <span>{msg.embedCard.metaLabel}</span>
-                        <Button
-                          size="sm"
-                          variant="secondary"
-                          onClick={() => onOpenRightTab(msg.embedCard!.targetTabId)}
-                        >
-                          打开原件
-                        </Button>
-                      </div>
+              if (msg.kind === "user_light" || msg.kind === "user_turn") {
+                return (
+                  <Message
+                    key={msg.id}
+                    className="justify-end"
+                    data-turn-role="user"
+                    data-turn-id={msg.id}
+                  >
+                    <div className="max-w-[min(460px,84%)] rounded-2xl bg-surface-bubble px-4 py-2.5 text-[14.5px] leading-[1.65] whitespace-pre-wrap break-words text-foreground">
+                      {msg.text}
                     </div>
-                  ) : null}
-                </div>
-              );
-            }
+                  </Message>
+                );
+              }
 
-            if (msg.kind === "user_turn") {
+              const approval = msg.approval;
+              const decisionState: ApprovalDecisionState = approval
+                ? (fiberDecisions[approval.fiberId] ?? "pending")
+                : "settled";
+              const traceNode = renderQuietTrace(msg);
+              const showFooter =
+                !msg.streaming &&
+                (Boolean(msg.text) || Boolean(msg.citations && msg.citations.length > 0));
+
               return (
-                <MessageTurn key={msg.id} role="user" turnId={msg.id} timestampLabel={msg.timestampLabel}>
-                  <MessageTurn.UserBubble>{msg.text}</MessageTurn.UserBubble>
-                </MessageTurn>
-              );
-            }
-
-            // Deep Delegated Assistant Turn
-            const approval = msg.approval;
-            const decisionState: ApprovalDecisionState = approval
-              ? (fiberDecisions[approval.fiberId] ?? "pending")
-              : "settled";
-
-            const thinkingSlot =
-              msg.thinkingSummary && msg.thinkingSteps && msg.thinkingSteps.length > 0 ? (
-                <ThinkingChain
-                  status={msg.thinkingStatus ?? "done"}
-                  summaryLabel={msg.thinkingSummary}
-                  elapsedLabel={msg.thinkingElapsed}
+                <Message
+                  key={msg.id}
+                  className="flex-col gap-2.5"
+                  data-turn-role="assistant"
+                  data-turn-id={msg.id}
+                  data-streaming={msg.streaming ? "true" : undefined}
                 >
-                  <ThinkingChain.Trigger />
-                  <ThinkingChain.Timeline>
-                    <ToolProgress>
-                      {msg.thinkingSteps.map((step, idx) => (
-                        <ToolProgress.Step
-                          key={step.id}
-                          status={step.status}
-                          title={step.title}
-                          description={step.description}
-                          durationLabel={step.durationLabel}
-                          sourceIcon={step.sourceIcon}
-                          sourceChips={step.sourceChips}
-                          detail={
-                            step.inputSummary || step.outputSummary
-                              ? { inputSummary: step.inputSummary, outputSummary: step.outputSummary }
-                              : undefined
-                          }
-                          isLast={idx === msg.thinkingSteps!.length - 1}
-                        />
-                      ))}
-                    </ToolProgress>
-                  </ThinkingChain.Timeline>
-                </ThinkingChain>
-              ) : undefined;
+                  {traceNode}
 
-            const proseSlot = msg.text ? (
-              <AgentProse streaming={msg.streaming}>
-                <p>
-                  {msg.text}
-                  {msg.citations?.map((cit) => (
-                    <AgentProse.Citation
-                      key={cit.id}
-                      label={cit.label}
-                      sourceTitle={cit.sourceTitle}
-                      evidenceQuote={cit.evidenceQuote}
-                      scopeLabel={cit.scopeLabel}
-                      onOpenSource={cit.targetTabId ? () => onOpenRightTab(cit.targetTabId!) : undefined}
+                  {msg.text ? (
+                    <Markdown
+                      isAnimating={Boolean(msg.streaming)}
+                      className="text-[14.5px] leading-[1.7] text-foreground"
+                    >
+                      {msg.text}
+                    </Markdown>
+                  ) : null}
+
+                  {msg.embedCard ? (
+                    <ArtifactCard
+                      title={msg.embedCard.title}
+                      kind={msg.embedCard.kind ?? "document"}
+                      statusLabel={msg.embedCard.statusLabel}
+                      updatedLabel={msg.embedCard.metaLabel}
+                      excerpt={msg.embedCard.summary}
+                      active={rightWorkbenchOpen && activeRightTabId === msg.embedCard.targetTabId}
+                      onOpen={() => onOpenRightTab(msg.embedCard!.targetTabId)}
                     />
-                  ))}
-                </p>
-              </AgentProse>
-            ) : undefined;
+                  ) : null}
 
-            const receiptSlot = msg.receipt ? (
-              <HonestReceipt
-                receiptKind={msg.receipt.receiptKind}
-                committedLine={msg.receipt.committedLine}
-                committedSourceIcon={msg.receipt.committedSourceIcon}
-                remainingLine={msg.receipt.remainingLine}
-                replayForbidden={msg.receipt.replayForbidden}
-                replayForbiddenReason={msg.receipt.replayForbiddenReason}
-                statusTag={msg.receipt.statusTag}
-                artifactAction={
-                  msg.receipt.targetTabId
-                    ? {
-                        label: msg.receipt.artifactLabel ?? "打开原件 ›",
-                        onOpen: () => onOpenRightTab(msg.receipt!.targetTabId!),
-                      }
-                    : undefined
-                }
-              />
-            ) : undefined;
-
-            return (
-              <MessageTurn
-                key={msg.id}
-                role="assistant"
-                turnId={msg.id}
-                timestampLabel={msg.timestampLabel}
-                streaming={msg.streaming}
-              >
-                <MessageTurn.AssistantBody
-                  thinkingSlot={thinkingSlot}
-                  proseSlot={proseSlot}
-                  receiptSlot={receiptSlot}
-                >
                   {msg.awayReport ? (
                     <AwayReturnPyramidBridge
                       eyebrowMeta={{
@@ -287,7 +315,7 @@ export function ConversationStream({
                       boundarySummary={approval.boundarySummary}
                       referenceDateIso={isOfflineDemo ? "2026-12-25" : undefined}
                       detailsSlot={
-                        <div>
+                        <div className="flex flex-col gap-1">
                           {approval.detailsLines.map((line) => (
                             <div key={line}>{line}</div>
                           ))}
@@ -327,32 +355,82 @@ export function ConversationStream({
                     />
                   ) : null}
 
-                  <MessageTurn.Actions compactIcons>
-                    <MessageTurn.ActionButton
-                      icon="copy"
-                      onClick={() => {
-                        if (msg.text && typeof navigator !== "undefined" && navigator.clipboard) {
-                          void navigator.clipboard.writeText(msg.text).catch(() => {});
-                        }
-                      }}
-                    >
-                      复制内容
-                    </MessageTurn.ActionButton>
-                    {msg.receipt?.targetTabId ? (
-                      <MessageTurn.ActionButton
-                        icon="file-text"
-                        onClick={() => onOpenRightTab(msg.receipt!.targetTabId!)}
-                      >
-                        打开关联原件
-                      </MessageTurn.ActionButton>
-                    ) : null}
-                  </MessageTurn.Actions>
-                </MessageTurn.AssistantBody>
-              </MessageTurn>
-            );
-          })
-        )}
-      </div>
+                  {msg.receipt ? (
+                    <HonestReceipt
+                      receiptKind={msg.receipt.receiptKind}
+                      committedLine={msg.receipt.committedLine}
+                      committedSourceIcon={msg.receipt.committedSourceIcon}
+                      remainingLine={msg.receipt.remainingLine}
+                      replayForbidden={msg.receipt.replayForbidden}
+                      replayForbiddenReason={msg.receipt.replayForbiddenReason}
+                      statusTag={msg.receipt.statusTag}
+                      artifactAction={
+                        msg.receipt.targetTabId
+                          ? {
+                              label: msg.receipt.artifactLabel ?? "打开原件 ›",
+                              onOpen: () => onOpenRightTab(msg.receipt!.targetTabId!),
+                            }
+                          : undefined
+                      }
+                    />
+                  ) : null}
+
+                  {showFooter ? (
+                    <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        {msg.citations?.map((cit, idx) => {
+                          const cleanTitle = stripMarkdownExt(cit.sourceTitle);
+                          const cleanLabel = `${idx + 1} · ${cleanTitle}`;
+                          return (
+                            <span
+                              key={cit.id}
+                              onClick={(e) => {
+                                if (cit.targetTabId) {
+                                  e.preventDefault();
+                                  onOpenRightTab(cit.targetTabId);
+                                }
+                              }}
+                            >
+                              <Source href={`#src-${cit.id}`}>
+                                <SourceTrigger label={cleanLabel} showFavicon />
+                                <SourceContent
+                                  sourceLabel={cit.scopeLabel ?? "本地资料"}
+                                  title={cleanTitle}
+                                  description={cit.evidenceQuote}
+                                />
+                              </Source>
+                            </span>
+                          );
+                        })}
+                      </div>
+
+                      <FeedbackBar
+                        variant="inline"
+                        onCopy={() => {
+                          if (msg.text && typeof navigator !== "undefined" && navigator.clipboard) {
+                            void navigator.clipboard.writeText(msg.text).catch(() => {});
+                          }
+                          onNotify?.("已复制回复内容");
+                        }}
+                        onHelpful={() => onNotify?.("已记录正向反馈")}
+                        onNotHelpful={() => onNotify?.("已记录改进建议")}
+                        onRetry={() => onNotify?.("可直接补充要求，Silan 将结合最新上下文重新整理")}
+                      />
+                    </div>
+                  ) : null}
+                </Message>
+              );
+            })
+          )}
+
+          <ChatContainerScrollAnchor />
+        </ChatContainerContent>
+
+        <ScrollButton
+          aria-label="滚动至最新消息"
+          className="absolute right-5 bottom-4 z-10 size-8 border-border/80 bg-card shadow-card"
+        />
+      </ChatContainerRoot>
     </main>
   );
 }

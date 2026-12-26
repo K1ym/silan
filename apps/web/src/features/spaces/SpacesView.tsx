@@ -24,6 +24,7 @@ export interface SpacesViewProps {
   readonly spaces: readonly WorkbenchSpaceItem[];
   readonly notes?: Readonly<Record<string, WorkbenchNoteItem>>;
   readonly onSelectSpace: (spaceId: string) => void;
+  readonly onSelectSpaceKeepTab?: (spaceId: string) => void;
   readonly onOpenRightTab?: (tabId: string) => void;
   readonly onOpenForgetSpace: (spaceId: string) => void;
   readonly onCreatePersonalSpace: (input: { name: string; description?: string }) => Promise<boolean>;
@@ -49,6 +50,7 @@ export function SpacesView({
   spaces,
   notes = {},
   onSelectSpace,
+  onSelectSpaceKeepTab,
   onOpenRightTab,
   onOpenForgetSpace,
   onCreatePersonalSpace,
@@ -126,7 +128,7 @@ export function SpacesView({
               leading={<Icon name="grid" size="xs" />}
               data-space-open-canvas={space.id}
               onClick={() => {
-                onSelectSpace(space.id);
+                (onSelectSpaceKeepTab ?? onSelectSpace)(space.id);
                 setCanvasOpen(true);
               }}
             >

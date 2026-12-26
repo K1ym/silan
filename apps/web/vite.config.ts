@@ -83,13 +83,10 @@ export default defineConfig({
   build: {
     outDir: ".silan/dist-next",
     emptyOutDir: true,
+    chunkSizeWarningLimit: 900,
     rolldownOptions: {
       onwarn(warning, defaultHandler) {
-        if (
-          warning.code === "MODULE_LEVEL_DIRECTIVE" &&
-          typeof warning.id === "string" &&
-          warning.id.includes("node_modules/react-compiler-runtime")
-        ) {
+        if (warning.code === "MODULE_LEVEL_DIRECTIVE") {
           return;
         }
         defaultHandler(warning);
@@ -99,8 +96,21 @@ export default defineConfig({
           groups: [
             { name: "react-vendor", test: /node_modules\/(react|react-dom|scheduler)\// },
             { name: "base-ui-vendor", test: /node_modules\/@base-ui\// },
+            {
+              name: "tiptap-vendor",
+              test: /node_modules\/(@tiptap|prosemirror|orderedmap|rope-sequence|w3c-keyname|linkifyjs|@floating-ui)\//,
+            },
+            { name: "streamdown-core", test: /node_modules\/(streamdown|@streamdown)\// },
+            {
+              name: "markdown-vendor",
+              test: /node_modules\/(unified|remark-|rehype-|mdast-|hast-|unist-|micromark|marked|remend|vfile|property-information|comma-separated-tokens|space-separated-tokens|ccount|decode-named-character-reference)\//,
+            },
             { name: "lucide-vendor", test: /node_modules\/lucide-react\// },
             { name: "motion-vendor", test: /node_modules\/(motion|framer-motion)/ },
+            {
+              name: "workspace-vendor",
+              test: /node_modules\/(@tanstack|@dnd-kit|@diceui|@daypicker|react-day-picker|date-fns|react-resizable-panels|use-stick-to-bottom)\//,
+            },
             { name: "zod-vendor", test: /node_modules\/zod\// },
             { name: "xyflow-canvas-vendor", test: /node_modules\/(@xyflow|d3-|zustand|classcat)\// },
             { name: "silan-ui", test: /packages\/ui\/src\// },

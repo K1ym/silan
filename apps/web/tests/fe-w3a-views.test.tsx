@@ -190,7 +190,7 @@ describe("FE-W3a Production Workbenches (Today · Wiki/Memory 2.0 · Governance 
     await user.click(promoteBtn);
     await waitFor(() => {
       expect(wmRoot.querySelector(`[data-trial-pref-row="${trialId}"]`)).toBeNull();
-      expect(container.querySelector("[data-wb-toast]")?.textContent).toContain("晋升为长期偏好");
+      expect(document.querySelector("[data-wb-toast]")?.textContent).toContain("晋升为长期偏好");
     });
 
     controller.dispose();

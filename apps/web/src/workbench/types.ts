@@ -3,6 +3,7 @@ import type {
   ApprovalDecisionState,
   ApprovalTermOverridePreset,
   ApprovalTimeHorizon,
+  ArtifactCardKind,
   ArtifactRefKind,
   AuthorizedDeviceItem,
   DockableLiveActivityMode,
@@ -18,10 +19,10 @@ import type {
   ToolProgressSourceChipItem,
   ToolProgressStepStatus,
 } from "@silan/ui";
-import type { MotionMode, ThemeMode } from "@silan/ui/foundation";
+import type { AccentPresetId, MotionMode, ThemeMode } from "@silan/ui/foundation";
 
 export type PrimaryNavTabId = "chat" | "feed" | "memory" | "tasks" | "spaces";
-export type RightWorkbenchTabKind = "note" | "artifact" | "files" | "browser" | "live_view" | "canvas";
+export type RightWorkbenchTabKind = "note" | "context" | "artifact" | "files" | "browser" | "live_view" | "canvas";
 export type ThreadDensityKind = "main_inbox" | "sidechat" | "space_thread";
 export type LiveViewLayer = "visual_steps" | "raw_terminal";
 export type ConnectionMode = "checking" | "live" | "auth_required" | "offline_demo";
@@ -192,6 +193,8 @@ export interface WorkbenchMessageItem {
     readonly title: string;
     readonly summary: string;
     readonly metaLabel: string;
+    readonly kind?: ArtifactCardKind;
+    readonly statusLabel?: string;
     readonly targetTabId: string;
     readonly sourceIcon?: AiSourceIconSpec | null;
   };
@@ -355,7 +358,10 @@ export interface WorkbenchState {
   readonly lastBatchId: string | null;
   readonly sessionPrincipal: string | null;
   readonly theme: ThemeMode;
+  readonly accent: AccentPresetId;
   readonly motion: MotionMode;
+  readonly activeExecutorId: string;
+  readonly craftInspectorOpen: boolean;
   readonly activePrimaryTab: PrimaryNavTabId;
   readonly leftListOpen: boolean;
   readonly searchQuery: string;
@@ -379,6 +385,7 @@ export interface WorkbenchState {
   readonly promptModeLabel: string;
   readonly promptRouteLabel: string;
   readonly toastMessage: string | null;
+  readonly toastSeq?: number;
   readonly spaces: readonly WorkbenchSpaceItem[];
   readonly threads: readonly WorkbenchThreadItem[];
   readonly channels: readonly ConnectedChannelItem[];

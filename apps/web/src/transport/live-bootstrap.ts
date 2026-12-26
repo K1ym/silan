@@ -110,6 +110,7 @@ export async function hydrateWorkspaceFromDaemon(
     daemonUrl: current.daemonUrl,
     principal,
     theme: current.theme,
+    accent: current.accent,
     motion: current.motion,
     detachedRunsEnabled: boot.health.detachedRunsEnabled === true,
   });

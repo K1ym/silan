@@ -122,8 +122,6 @@ async function main(): Promise<void> {
     // =========================================================================
     console.log("[G2-1] Cold start & real session authentication...");
     await page.goto(PROXY_ORIGIN, { waitUntil: "networkidle" });
-    await page.locator('[data-connection-banner="auth_required"]').waitFor({ state: "visible" });
-    await page.getByRole("button", { name: "登录本机" }).click();
     await page.locator("[data-auth-dialog]").waitFor({ state: "visible" });
 
     // Submit wrong token -> honest Chinese error
@@ -135,11 +133,11 @@ async function main(): Promise<void> {
     });
     screenshots.push(await captureAndVerifyScreenshot(page, "01-live-auth-error-light-2x.png"));
 
-    // Submit valid token -> live mode hydration with ZERO flower-shop Demo remnants
+    // Submit valid token -> live mode hydration with ZERO Demo remnants
     await tokenInput.fill(DAEMON_TOKEN);
     await page.getByRole("button", { name: "连接工作区" }).click();
     await page.locator(`[data-space-row="${GRANT_SPACE_ID}"]`).waitFor({ state: "visible" });
-    await page.locator("[data-connection-banner]").waitFor({ state: "detached" });
+    await page.locator("[data-auth-gate]").waitFor({ state: "detached" });
 
     await page.locator(`[data-space-row="${GRANT_SPACE_ID}"]`).click();
     await page.waitForTimeout(300);
@@ -182,21 +180,26 @@ async function main(): Promise<void> {
       "Real daemon surface block must render as intact module card",
     );
 
-    // Edit paragraph in browser: v1 -> v2
-    await page.locator("[data-edit-note-btn]").click();
-    const noteEditor = page.getByLabel("编辑动态笔记段落");
+    // Edit paragraph blk_p1 directly inside live Craft Tiptap v3 Editor (preserving heading blk_h1): v1 -> v2
+    const noteEditor = page.locator('[data-note-editor-segment] [role="textbox"]').first();
+    await noteEditor.waitFor({ state: "visible" });
     const v2Text = "白玫瑰人工修订（v2）：青禾花艺 ¥240 / 扎，改约明早 07:15 到店。";
-    await noteEditor.fill(v2Text);
-    await page.getByRole("button", { name: "保存段落" }).click();
-    await page.locator(".wb-note-footer").filter({ hasText: "第 2 版" }).waitFor({ state: "visible" });
+    const firstPara = noteEditor.locator("p").first();
+    await firstPara.click({ clickCount: 3 });
+    await page.keyboard.press("Backspace");
+    await page.keyboard.insertText(v2Text);
+    await page.locator("[data-save-note-btn]").click();
+    await page.locator("[data-note-footer]").filter({ hasText: "第 2 版" }).waitFor({ state: "visible" });
     assert.equal(await page.locator('[data-surface-block="blk_surface_1"]').isVisible(), true);
     const serverV2 = await fetchJson(DAEMON_URL, "GET", `/api/spaces/${GRANT_SPACE_ID}/notes/${COLLAB_NOTE_ID}`);
     assert.equal(serverV2.data.note.revision, 2);
 
-    // Open editor at v2 (captures editingBaseRevision=2), then external API advances v2 -> v3!
-    await page.locator("[data-edit-note-btn]").click();
+    // Edit blk_p1 in Tiptap at v2 (captures baseRevision=2), then external API advances v2 -> v3!
     const humanV4Text = "白玫瑰人工最新确认（本地并发手改）：07:10 优先卸货冷库一号位。";
-    await noteEditor.fill(humanV4Text);
+    await noteEditor.locator("p").first().click({ clickCount: 3 });
+    await page.keyboard.press("Backspace");
+    await page.keyboard.insertText(humanV4Text);
+    await page.locator("[data-save-note-btn]").waitFor({ state: "visible" });
 
     const extV3 = await fetchJson(DAEMON_URL, "POST", `/api/spaces/${GRANT_SPACE_ID}/notes/${COLLAB_NOTE_ID}/edits`, {
       baseRevision: 2,
@@ -211,27 +214,19 @@ async function main(): Promise<void> {
     // Save from browser with stale baseRevision=2 -> triggers REAL HTTP 409 revision_conflict!
     const conflictPanel = page.locator("[data-three-way-conflict-panel]");
     await withExpectedNegativeNetwork(/status of 409/i, async () => {
-      await page.getByRole("button", { name: "保存段落" }).click();
+      await page.locator("[data-save-note-btn]").click();
       await conflictPanel.waitFor({ state: "visible" });
     });
-    assert.equal(await conflictPanel.getAttribute("data-presentation"), "inline", "#P1=A inline panel required");
+    assert.equal(await conflictPanel.getAttribute("data-presentation"), "inline", "inline 409 DiffPreview panel required");
     assert.equal(await conflictPanel.getAttribute("data-current-revision"), "3");
-
-    // Verify 400px Right Workbench automatically stacks conflict columns vertically (single-column)
-    const humanPaneBox = await page.locator('[data-conflict-side="human"]').boundingBox();
-    const agentPaneBox = await page.locator('[data-conflict-side="agent"]').boundingBox();
-    assert.ok(humanPaneBox && agentPaneBox, "Conflict panes must have bounding boxes");
-    assert.ok(
-      agentPaneBox.y >= humanPaneBox.y + humanPaneBox.height - 2,
-      `Expected single-column vertical stacking in 400px right pane (human bottom=${humanPaneBox.y + humanPaneBox.height}, agent top=${agentPaneBox.y})`,
-    );
+    assert.equal(await conflictPanel.locator('[data-slot="diff-preview"]').isVisible(), true, "DiffPreview must render inside 409 conflict panel");
     assert.match(await conflictPanel.innerText(), /补货含损测算模块零降级/);
     screenshots.push(await captureAndVerifyScreenshot(page, "03-a1-409-conflict-before-light-2x.png"));
 
-    // Resolve by clicking "保留我的版本" -> real server writeback v3 -> v4
+    // Resolve by clicking "保留我的手改" -> real server writeback v3 -> v4
     await page.locator('[data-conflict-action="keep-human"]').click();
     await conflictPanel.waitFor({ state: "detached" });
-    await page.locator(".wb-note-footer").filter({ hasText: "第 4 版" }).waitFor({ state: "visible" });
+    await page.locator("[data-note-footer]").filter({ hasText: "第 4 版" }).waitFor({ state: "visible" });
     const serverV4 = await fetchJson(DAEMON_URL, "GET", `/api/spaces/${GRANT_SPACE_ID}/notes/${COLLAB_NOTE_ID}`);
     assert.equal(serverV4.data.note.revision, 4);
     assert.equal(
@@ -250,7 +245,7 @@ async function main(): Promise<void> {
     await page.locator(`[data-space-row="${GRANT_SPACE_ID}"]`).click();
     await page.locator("[data-right-toggle]").click();
     await page.locator(`[data-right-tab="tab_note_${COLLAB_NOTE_ID}"]`).click();
-    await page.locator(".wb-note-footer").filter({ hasText: "第 4 版" }).waitFor({ state: "visible" });
+    await page.locator("[data-note-footer]").filter({ hasText: "第 4 版" }).waitFor({ state: "visible" });
     assert.match(await page.locator("[data-note-body]").innerText(), /07:10 优先卸货冷库一号位/);
     assert.equal(await page.locator('[data-surface-block="blk_surface_1"]').isVisible(), true);
     await page.locator("[data-right-toggle]").click();
@@ -427,7 +422,7 @@ async function main(): Promise<void> {
     await page.locator("[data-right-toggle]").click();
     await page.locator('[data-right-workbench][data-open="true"]').waitFor({ state: "visible" });
     await page.locator("[data-wb-add-tab]").click();
-    await page.getByRole("menuitem", { name: "打开成果矩阵" }).click();
+    await page.getByRole("menuitem", { name: "打开对比视图" }).click();
     await page.locator('[data-right-view="artifact"]').waitFor({ state: "visible" });
 
     // Expand bottom LiveActivityBar & click "停靠右侧"
@@ -438,11 +433,11 @@ async function main(): Promise<void> {
     await page.locator('[data-right-view="live_view"]').waitFor({ state: "visible" });
     await page.locator("[data-live-docked-strip]").waitFor({ state: "visible" });
 
-    // Verify 400px right pane strictly caps inline tabs <= 4, shows `···` overflow menu, and ZERO half-char clipping!
+    // Verify ResizablePanel right pane strictly caps inline tabs <= 4, shows `···` overflow menu, and ZERO horizontal clipping!
     const tabMetrics = await page.evaluate(() => {
       const pane = document.querySelector("[data-right-workbench]")!;
-      const tablist = document.querySelector(".wb-right-tabs")!;
-      const tabs = Array.from(document.querySelectorAll('.wb-right-tabs [role="tab"]'));
+      const tablist = document.querySelector("[data-right-tablist]")!;
+      const tabs = Array.from(document.querySelectorAll('[data-right-tablist] [role="tab"]'));
       const overflowBtn = document.querySelector("[data-wb-overflow-tabs]");
       const tablistRect = tablist.getBoundingClientRect();
       const clipped = tabs.filter((t) => t.getBoundingClientRect().right > tablistRect.right + 1).length;
@@ -453,10 +448,10 @@ async function main(): Promise<void> {
         clippedCount: clipped,
       };
     });
-    assert.equal(tabMetrics.paneWidth, 400, "Default right workbench width must be 400px");
+    assert.ok(tabMetrics.paneWidth >= 340 && tabMetrics.paneWidth <= 760, `Resizable right workbench width out of range: ${tabMetrics.paneWidth}`);
     assert.ok(tabMetrics.inlineTabCount <= 4, `Expected <=4 inline tabs, got ${tabMetrics.inlineTabCount}`);
     assert.equal(tabMetrics.hasOverflowMenu, true, "5th tab must surface clean `···` overflow menu");
-    assert.equal(tabMetrics.clippedCount, 0, "Inline tabs must have zero horizontal clipping at 400px");
+    assert.equal(tabMetrics.clippedCount, 0, "Inline tabs must have zero horizontal clipping");
 
     // Switch to Dark theme + open Context Window popover while 3-column + docked Live View are visible -> Screenshot 5!
     await page.locator('[data-rail-action="settings"]').click();
