@@ -60,6 +60,7 @@ export type AiAtomRouteId =
 
 export type AdvancedAtomRouteId =
   | "atom-editor"
+  | "atom-collection-view"
   | "atom-datatable"
   | "atom-kanban"
   | "atom-fileupload"
@@ -118,7 +119,7 @@ export const STUDIO_NAV_GROUPS: readonly StudioNavGroup[] = [
         group: "overview",
         groupLabel: "概览",
         title: "设计系统总览",
-        summary: "冷润纸面美学、6 套旗舰主题色实时切换、53 枚原子组件与 4 套高保真组合场景",
+        summary: "冷润纸面美学、6 套旗舰主题色实时切换、54 枚原子组件与 4 套高保真组合场景",
         icon: "home",
         keywords: ["overview", "home", "silan", "总览", "首页"],
       },
@@ -629,6 +630,16 @@ export const STUDIO_NAV_GROUPS: readonly StudioNavGroup[] = [
         keywords: ["editor", "tiptap", "markdown", "craft", "编辑器", "笔记"],
       },
       {
+        id: "atom-collection-view",
+        group: "atoms-advanced",
+        groupLabel: "原子组件 · 高阶与文档",
+        title: "CollectionView",
+        subtitle: "Craft 结构化合集",
+        summary: "多视图筛选页签、表格/画廊/看板三态切换、可折叠白卡分组表与行内新增",
+        icon: "layers",
+        keywords: ["collection", "collections", "craft", "table", "gallery", "kanban", "结构化合集", "合集"],
+      },
+      {
         id: "atom-datatable",
         group: "atoms-advanced",
         groupLabel: "原子组件 · 高阶与文档",
@@ -747,7 +758,7 @@ export const STUDIO_NAV_GROUPS: readonly StudioNavGroup[] = [
         group: "demos",
         groupLabel: "组合场景 Demo",
         title: "今日日程与结构化合集",
-        summary: "Craft 风格 Today 标题、无框 Daily Note 待办与柔底 Collections 画廊",
+        summary: "Craft 风格 Today 随笔与多视图可折叠结构化合集（表格 / 画廊 / 看板）",
         icon: "calendar",
         keywords: ["demo", "today", "daily", "collections", "今日日程", "合集"],
       },

@@ -192,6 +192,20 @@
     --color-cover-sage: linear-gradient(145deg, #DFEAE3 0%, #ECF3EE 52%, #D4E3DA 100%);
     --color-cover-stone: linear-gradient(145deg, #E9E7E2 0%, #F2F1ED 52%, #E0DDD7 100%);
 
+    /* ── Craft Collection Ultra-Soft Rectangular Property Tags (Light) ── */
+    --color-tag-sage-bg: #EEF7EF;
+    --color-tag-sage-fg: #2D6A3E;
+    --color-tag-sage-border: #CCE6D0;
+    --color-tag-amber-bg: #FDF7E7;
+    --color-tag-amber-fg: #876014;
+    --color-tag-amber-border: #EFE0B4;
+    --color-tag-mist-bg: #EDF4FB;
+    --color-tag-mist-fg: #245A8B;
+    --color-tag-mist-border: #C7DEF2;
+    --color-tag-stone-bg: #F2F1EE;
+    --color-tag-stone-fg: #57534E;
+    --color-tag-stone-border: #DFDDD6;
+
     /* ── Optical Color Picker Surface Primitives (theme-invariant) ── */
     --color-cp-white: #FFFFFF;
     --color-cp-black: #000000;
@@ -520,6 +534,20 @@
     --color-cover-warm: linear-gradient(145deg, #29221B 0%, #211C16 52%, #1B1712 100%);
     --color-cover-sage: linear-gradient(145deg, #192720 0%, #15201A 52%, #121A15 100%);
     --color-cover-stone: linear-gradient(145deg, #252422 0%, #1F1E1C 52%, #191817 100%);
+
+    /* ── Craft Collection Ultra-Soft Rectangular Property Tags (Dark) ── */
+    --color-tag-sage-bg: #172A1E;
+    --color-tag-sage-fg: #8CD69F;
+    --color-tag-sage-border: #264631;
+    --color-tag-amber-bg: #2B2314;
+    --color-tag-amber-fg: #E6C372;
+    --color-tag-amber-border: #46381F;
+    --color-tag-mist-bg: #162534;
+    --color-tag-mist-fg: #8CC2EF;
+    --color-tag-mist-border: #243D56;
+    --color-tag-stone-bg: #232220;
+    --color-tag-stone-fg: #C8C5BF;
+    --color-tag-stone-border: #393734;
 
     --shadow-xs-drop: 0 1px 2px rgba(0, 0, 0, 0.24);
     --shadow-card:

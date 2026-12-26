@@ -446,6 +446,31 @@
     background: var(--color-cover-stone);
   }
 
+  /* ── Craft Collection Ultra-Soft Rectangular Property Tags (100% Token-Backed) ── */
+  .silan-tag-sage {
+    background-color: var(--color-tag-sage-bg);
+    color: var(--color-tag-sage-fg);
+    border-color: var(--color-tag-sage-border);
+  }
+
+  .silan-tag-amber {
+    background-color: var(--color-tag-amber-bg);
+    color: var(--color-tag-amber-fg);
+    border-color: var(--color-tag-amber-border);
+  }
+
+  .silan-tag-mist {
+    background-color: var(--color-tag-mist-bg);
+    color: var(--color-tag-mist-fg);
+    border-color: var(--color-tag-mist-border);
+  }
+
+  .silan-tag-stone {
+    background-color: var(--color-tag-stone-bg);
+    color: var(--color-tag-stone-fg);
+    border-color: var(--color-tag-stone-border);
+  }
+
   /* ── Optical Color Picker Canvases (100% Token-Backed) ── */
   .silan-cp-sat {
     background: linear-gradient(to right, var(--color-cp-white), transparent);

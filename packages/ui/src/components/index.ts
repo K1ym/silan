@@ -323,6 +323,20 @@ export {
   ToolbarSeparator,
 } from "./coss/toolbar.tsx";
 
+// ── Plan A: Craft-Grade CollectionView (pure Base UI + Tailwind v4) ──
+export { CollectionTag, CollectionView } from "./CollectionView/CollectionView.tsx";
+export type {
+  CollectionColumnLabels,
+  CollectionFilterTab,
+  CollectionGroupDef,
+  CollectionItem,
+  CollectionItemStatus,
+  CollectionLayoutMode,
+  CollectionTagProps,
+  CollectionTagTone,
+  CollectionViewProps,
+} from "./CollectionView/CollectionView.tsx";
+
 // ── Plan A: Craft-Grade RightInspector (pure Base UI + Tailwind v4) ──
 export {
   RightInspector,

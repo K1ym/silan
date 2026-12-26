@@ -99,6 +99,7 @@ const AI_ROUTES = new Set<string>([
 
 const ADVANCED_ROUTES = new Set<string>([
   "atom-editor",
+  "atom-collection-view",
   "atom-datatable",
   "atom-kanban",
   "atom-fileupload",

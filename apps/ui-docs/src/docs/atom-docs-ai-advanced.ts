@@ -500,6 +500,52 @@ export function EditorExample() {
       { name: "labels", type: "Partial<EditorLabels>", description: "传入中文本地化标签，覆盖气泡条与斜杠命令面板" },
     ],
   },
+  "atom-collection-view": {
+    importPath: 'import { CollectionTag, CollectionView } from "@silan/ui/components";',
+    sourceTag: "Silan Craft Collection",
+    code: `import { CollectionView } from "@silan/ui/components";
+import { useState } from "react";
+
+export function CollectionViewExample() {
+  const [items, setItems] = useState([
+    {
+      id: "1",
+      title: "慢思考与长期主义写作指南",
+      topic: "个人表达",
+      groupId: "article",
+      creator: "林清玄",
+      status: "done" as const,
+    },
+    {
+      id: "2",
+      title: "掌控习惯（Atomic Habits）",
+      topic: "效率与复盘",
+      groupId: "book",
+      creator: "James Clear",
+      status: "todo" as const,
+    },
+  ]);
+
+  return (
+    <CollectionView
+      title="个人知识与资料合集"
+      groups={[
+        { id: "article", label: "文章", tone: "sage" },
+        { id: "book", label: "书籍", tone: "amber" },
+        { id: "course", label: "课程", tone: "mist" },
+      ]}
+      items={items}
+      onItemsChange={setItems}
+    />
+  );
+}`,
+    props: [
+      { name: "groups", type: "readonly CollectionGroupDef[]", description: "定义分组名称与极柔属性标签色系（sage / amber / mist / stone）" },
+      { name: "items / onItemsChange", type: "CollectionItem[]", description: "结构化条目数据源，支持按组行内 + 快速新增条目" },
+      { name: "defaultLayout / layout", type: '"table" | "gallery" | "kanban"', defaultValue: '"table"', description: "默认 Craft 分组折叠白卡表格，支持一键切换画廊与看板视图" },
+      { name: "filterTabs / defaultTabId", type: "readonly CollectionFilterTab[]", defaultValue: '"by-type"', description: "轻量视图与筛选页签（全部条目 / 待开始 / 按类型分组）" },
+    ],
+  },
   "atom-datatable": {
     importPath: 'import { DataTable } from "@silan/ui/components";',
     sourceTag: "TanStack Table",

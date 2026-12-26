@@ -51,8 +51,8 @@ const ARCHITECTURE_INDEX = [
   },
   {
     title: "高阶与文档原语",
-    count: "10",
-    desc: "无框纸面 Editor, DataTable, Kanban, ColorPicker, Timeline",
+    count: "11",
+    desc: "无框纸面 Editor, CollectionView, DataTable, Kanban, Timeline",
     route: "atom-editor" as StudioRouteId,
   },
   {
@@ -91,7 +91,7 @@ export function OverviewView({
       {/* Editorial Minimalist Header (coss.com/ui & Craft discipline) */}
       <header className="flex flex-col gap-4">
         <div className="text-xs font-normal text-muted-foreground">
-          Silan Design System · 53 枚独立原子 · 4 套整页组合
+          Silan Design System · 54 枚独立原子 · 4 套整页组合
         </div>
 
         <h1 className="m-0 max-w-xl text-[28px] font-semibold leading-[1.2] tracking-[-0.02em] text-foreground">
@@ -112,7 +112,7 @@ export function OverviewView({
             shortcut="⌘K"
             onClick={onOpenCommand}
           >
-            检索 53 枚原子
+            检索 54 枚原子
           </Button>
         </div>
       </header>

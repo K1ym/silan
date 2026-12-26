@@ -37,6 +37,7 @@ import {
   CardHeader,
   CardPanel,
   CardTitle,
+  CollectionView,
   ColorPicker,
   ColorPickerSwatch,
   ContentCard,
@@ -433,5 +434,64 @@ describe("Plan A upstream MIT kits (coss ui + Dice UI + prompt-kit + Streamdown 
     expect(contentCard.getAttribute("data-tone")).toBe("mist");
     fireEvent.click(contentCard);
     expect(onOpenDoc).toHaveBeenCalledTimes(1);
+  });
+
+  it("supports Craft CollectionView grouped table collapse, inline add, filter tabs, and gallery/kanban layouts", () => {
+    const onItemsChange = vi.fn();
+    render(
+      <CollectionView
+        title="个人知识与资料合集"
+        groups={[
+          { id: "article", label: "文章", tone: "sage" },
+          { id: "book", label: "书籍", tone: "amber" },
+          { id: "course", label: "课程", tone: "mist" },
+        ]}
+        items={[
+          {
+            id: "1",
+            title: "慢思考与长期主义写作指南",
+            topic: "个人表达",
+            groupId: "article",
+            creator: "林清玄",
+            status: "done",
+          },
+          {
+            id: "2",
+            title: "掌控习惯",
+            topic: "效率与复盘",
+            groupId: "book",
+            creator: "James Clear",
+            status: "todo",
+          },
+        ]}
+        onItemsChange={onItemsChange}
+      />,
+    );
+
+    expect(screen.getByText("慢思考与长期主义写作指南")).toBeTruthy();
+    expect(screen.getByText("掌控习惯")).toBeTruthy();
+
+    // Filter to "待开始" hides "done" items
+    fireEvent.click(screen.getByRole("tab", { name: "待开始" }));
+    expect(screen.queryByText("慢思考与长期主义写作指南")).toBeNull();
+    expect(screen.getByText("掌控习惯")).toBeTruthy();
+
+    // Switch back to grouped view and inline-add into "文章" group
+    fireEvent.click(screen.getByRole("tab", { name: "按类型分组" }));
+    const addBtn = document.querySelector('[data-collection-add="article"]') as HTMLButtonElement;
+    expect(addBtn).toBeTruthy();
+    fireEvent.click(addBtn);
+    const input = screen.getByLabelText("新增文章条目名称");
+    fireEvent.change(input, { target: { value: "设计秩序备忘录" } });
+    fireEvent.click(screen.getByRole("button", { name: "添加" }));
+    expect(onItemsChange).toHaveBeenCalledTimes(1);
+    const added = onItemsChange.mock.calls[0]?.[0] as { title: string; groupId: string }[];
+    expect(added.some((r) => r.title === "设计秩序备忘录" && r.groupId === "article")).toBe(true);
+
+    // Switch to Gallery and Kanban layouts
+    fireEvent.click(screen.getByRole("radio", { name: "画廊" }));
+    expect(document.querySelector('[data-collection-surface="gallery"]')).toBeTruthy();
+    fireEvent.click(screen.getByRole("radio", { name: "看板" }));
+    expect(document.querySelector('[data-collection-surface="kanban"]')).toBeTruthy();
   });
 });

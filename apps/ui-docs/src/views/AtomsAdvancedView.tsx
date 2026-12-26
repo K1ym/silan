@@ -1,6 +1,7 @@
 import {
   Badge,
   Button,
+  CollectionView,
   ColorPicker,
   ColorPickerAlphaSlider,
   ColorPickerArea,
@@ -52,6 +53,9 @@ import {
   TimelineTime,
   TimelineTitle,
   VirtualList,
+  toastManager,
+  type CollectionGroupDef,
+  type CollectionItem,
 } from "@silan/ui/components";
 import { useMemo, useState } from "react";
 import { AtomicDocStage } from "../components/AtomicDocStage.tsx";
@@ -78,11 +82,63 @@ const TABLE_ROWS = [
   { name: "阅读摘录 · 建筑与秩序", space: "个人阅读", updated: "3 天前", status: "已同步" },
 ];
 
+const ATOM_COLLECTION_GROUPS: readonly CollectionGroupDef[] = [
+  { id: "article", label: "文章", tone: "sage" },
+  { id: "book", label: "书籍", tone: "amber" },
+  { id: "course", label: "课程", tone: "mist" },
+];
+
+const ATOM_COLLECTION_INITIAL: readonly CollectionItem[] = [
+  {
+    id: "ac1",
+    title: "慢思考与长期主义写作指南",
+    topic: "个人表达",
+    groupId: "article",
+    creator: "林清玄",
+    status: "done",
+    summary: "如何通过每天 20 分钟无干扰纸面书写，沉淀可长期复用的个人思考与随笔。",
+    updatedLabel: "刚刚",
+  },
+  {
+    id: "ac2",
+    title: "掌控习惯（Atomic Habits）",
+    topic: "效率与复盘",
+    groupId: "book",
+    creator: "James Clear",
+    status: "done",
+    summary: "用环境提示与微习惯回路代替意志力消耗，建立可持续的每日复盘节奏。",
+    updatedLabel: "3 天前",
+  },
+  {
+    id: "ac3",
+    title: "模式语言：城镇·建筑·构造",
+    topic: "空间设计",
+    groupId: "book",
+    creator: "Christopher Alexander",
+    status: "todo",
+    summary: "探讨日常空间里的采光、尺度、留白与呼吸感，对工作台界面秩序很有启发。",
+    updatedLabel: "上周",
+  },
+  {
+    id: "ac4",
+    title: "认知科学公开课：心智模型与反馈",
+    topic: "思维方法",
+    groupId: "course",
+    creator: "MIT OpenCourseWare",
+    status: "in_progress",
+    summary: "第 4 讲系统梳理示能性、心智模型与即时反馈闭环，已提炼 5 张复习卡片。",
+    updatedLabel: "2 天前",
+  },
+];
+
 export function AtomsAdvancedView({ route, theme }: Props) {
   const meta = findNavItem(route);
   const doc = getAtomDoc(route);
 
   const [editorMd, setEditorMd] = useState(INITIAL_EDITOR_MD);
+  const [collectionItems, setCollectionItems] = useState<CollectionItem[]>(() => [
+    ...ATOM_COLLECTION_INITIAL,
+  ]);
   const [kanbanCols, setKanbanCols] = useState<
     Record<string, { id: string; title: string; tag: string }[]>
   >({
@@ -141,6 +197,39 @@ export function AtomsAdvancedView({ route, theme }: Props) {
             </EditorBubbleMenu>
             <EditorSlashMenu />
           </Editor>
+        </div>
+      </AtomicDocStage>
+    );
+  }
+
+  if (route === "atom-collection-view") {
+    return (
+      <AtomicDocStage
+        category={meta.groupLabel}
+        title={meta.title}
+        subtitle={meta.subtitle}
+        summary={meta.summary}
+        doc={doc}
+        theme={theme}
+      >
+        <div className="w-full max-w-4xl">
+          <CollectionView
+            title="个人知识与资料合集"
+            subtitle="支持视图筛选、分组折叠、行内新增与三态布局切换"
+            groups={ATOM_COLLECTION_GROUPS}
+            items={collectionItems}
+            onItemsChange={setCollectionItems}
+            onItemSelect={(item) =>
+              toastManager.add({
+                title: item.title,
+                description: `${item.topic} · ${item.creator}`,
+                type: "info",
+              })
+            }
+            onCreateView={() =>
+              toastManager.add({ title: "已打开新建视图面板", type: "info" })
+            }
+          />
         </div>
       </AtomicDocStage>
     );

@@ -189,6 +189,18 @@
     "--color-switch-thumb-on",
     "--color-switch-track",
     "--color-table-header-bg",
+    "--color-tag-amber-bg",
+    "--color-tag-amber-border",
+    "--color-tag-amber-fg",
+    "--color-tag-mist-bg",
+    "--color-tag-mist-border",
+    "--color-tag-mist-fg",
+    "--color-tag-sage-bg",
+    "--color-tag-sage-border",
+    "--color-tag-sage-fg",
+    "--color-tag-stone-bg",
+    "--color-tag-stone-border",
+    "--color-tag-stone-fg",
     "--color-text-disabled",
     "--color-text-placeholder",
     "--color-text-primary",
@@ -4150,6 +4162,139 @@
       ]
     },
     {
+      "id": "components/CollectionTag",
+      "name": "CollectionTag",
+      "layer": "components",
+      "entry": "packages/ui/src/components/CollectionView/CollectionView.tsx",
+      "barrel": "packages/ui/src/components/index.ts",
+      "exportName": "CollectionTag",
+      "props": [
+        {
+          "name": "children",
+          "type": "ReactNode",
+          "required": true
+        },
+        {
+          "name": "tone",
+          "type": "CollectionTagTone",
+          "required": false
+        }
+      ],
+      "slots": [
+        "children"
+      ],
+      "examples": [
+        {
+          "name": "DefaultCollectionTag",
+          "file": "packages/ui/src/components/CollectionView/CollectionView.examples.tsx",
+          "exportName": "DefaultCollectionTag"
+        },
+        {
+          "name": "DefaultCollectionView",
+          "file": "packages/ui/src/components/CollectionView/CollectionView.examples.tsx",
+          "exportName": "DefaultCollectionView"
+        }
+      ]
+    },
+    {
+      "id": "components/CollectionView",
+      "name": "CollectionView",
+      "layer": "components",
+      "entry": "packages/ui/src/components/CollectionView/CollectionView.tsx",
+      "barrel": "packages/ui/src/components/index.ts",
+      "exportName": "CollectionView",
+      "props": [
+        {
+          "name": "addPlaceholder",
+          "type": "string",
+          "required": false
+        },
+        {
+          "name": "columnLabels",
+          "type": "CollectionColumnLabels",
+          "required": false
+        },
+        {
+          "name": "defaultLayout",
+          "type": "CollectionLayoutMode",
+          "required": false
+        },
+        {
+          "name": "defaultTabId",
+          "type": "string",
+          "required": false
+        },
+        {
+          "name": "filterTabs",
+          "type": "readonly CollectionFilterTab[]",
+          "required": false
+        },
+        {
+          "name": "groups",
+          "type": "readonly CollectionGroupDef[]",
+          "required": true
+        },
+        {
+          "name": "items",
+          "type": "readonly CollectionItem[]",
+          "required": true
+        },
+        {
+          "name": "layout",
+          "type": "CollectionLayoutMode",
+          "required": false
+        },
+        {
+          "name": "onAddItem",
+          "type": "(draft: Omit<CollectionItem, \"id\">) => void",
+          "required": false
+        },
+        {
+          "name": "onCreateView",
+          "type": "() => void",
+          "required": false
+        },
+        {
+          "name": "onItemsChange",
+          "type": "(next: CollectionItem[]) => void",
+          "required": false
+        },
+        {
+          "name": "onItemSelect",
+          "type": "(item: CollectionItem) => void",
+          "required": false
+        },
+        {
+          "name": "onLayoutChange",
+          "type": "(next: CollectionLayoutMode) => void",
+          "required": false
+        },
+        {
+          "name": "subtitle",
+          "type": "string",
+          "required": false
+        },
+        {
+          "name": "title",
+          "type": "string",
+          "required": true
+        }
+      ],
+      "slots": [],
+      "examples": [
+        {
+          "name": "DefaultCollectionTag",
+          "file": "packages/ui/src/components/CollectionView/CollectionView.examples.tsx",
+          "exportName": "DefaultCollectionTag"
+        },
+        {
+          "name": "DefaultCollectionView",
+          "file": "packages/ui/src/components/CollectionView/CollectionView.examples.tsx",
+          "exportName": "DefaultCollectionView"
+        }
+      ]
+    },
+    {
       "id": "components/ColorPicker",
       "name": "ColorPicker",
       "layer": "components",
@@ -5001,6 +5146,11 @@
         {
           "name": "badge",
           "type": "React.ReactNode",
+          "required": false
+        },
+        {
+          "name": "fadePreview",
+          "type": "boolean",
           "required": false
         },
         {

@@ -291,21 +291,24 @@ export interface ContentCardProps
   title: React.ReactNode;
   meta?: React.ReactNode;
   preview?: React.ReactNode;
+  /** Subtle bottom fade mask over miniature preview copy (Craft All Docs paper discipline). */
+  fadePreview?: boolean;
   footer?: React.ReactNode;
   badge?: React.ReactNode;
 }
 
 const CONTENT_CARD_TONE_CLASS: Readonly<Record<ContentCardTone, string>> = {
-  mist: "silan-cover-mist",
-  warm: "silan-cover-warm",
-  sage: "silan-cover-sage",
-  stone: "silan-cover-stone",
-  none: "bg-card-tray",
+  mist: "silan-cover-mist p-[3px]",
+  warm: "silan-cover-warm p-[3px]",
+  sage: "silan-cover-sage p-[3px]",
+  stone: "silan-cover-stone p-[3px]",
+  none: "bg-card p-0",
 };
 
 /**
  * Craft-grade physical paper / document preview card.
- * Subtle atmospheric outer rim cradles an elevated inner paper sheet with miniature content hierarchy.
+ * Ultra-delicate 3px atmospheric outer rim (or pure borderless paper when tone="none")
+ * cradles an elevated inner paper sheet with miniature content hierarchy and gentle bottom fade.
  */
 export function ContentCard({
   tone = "mist",
@@ -313,26 +316,35 @@ export function ContentCard({
   title,
   meta,
   preview,
+  fadePreview = true,
   footer,
   badge,
   className,
   type = "button",
   ...props
 }: ContentCardProps): React.ReactElement {
+  const hasRim = tone !== "none";
   return (
     <button
       type={type}
       data-slot="content-card"
       data-tone={tone}
       className={cn(
-        "group relative flex w-full cursor-pointer flex-col overflow-hidden rounded-[16px] border border-border/65 p-[6px] text-left shadow-card transition-[transform,box-shadow,border-color] duration-200 hover:-translate-y-0.5 hover:border-border-strong hover:shadow-card-lifted active:translate-y-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+        "group relative flex w-full cursor-pointer flex-col overflow-hidden rounded-[14px] border border-border/75 text-left shadow-card transition-[transform,box-shadow,border-color] duration-200 hover:-translate-y-0.5 hover:border-border-strong hover:shadow-card-lifted active:translate-y-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
         CONTENT_CARD_TONE_CLASS[tone],
         className,
       )}
       {...props}
     >
-      <div className="flex flex-1 flex-col overflow-hidden rounded-[11px] border border-border/55 bg-card dark:border-white/8">
-        <div className="flex flex-col gap-1 px-3.5 pt-3.5 pb-2.5">
+      <div
+        className={cn(
+          "flex flex-1 flex-col overflow-hidden bg-card",
+          hasRim
+            ? "rounded-[11px] border border-border/45 dark:border-white/8"
+            : "rounded-[inherit]",
+        )}
+      >
+        <div className="flex flex-col gap-0.5 px-3.5 pt-3.5 pb-2.5">
           <div className="flex items-start justify-between gap-2">
             <span className="truncate text-[14px] font-semibold leading-snug tracking-[-0.01em] text-foreground">
               {title}
@@ -340,7 +352,7 @@ export function ContentCard({
             {badge ? (
               <span className="shrink-0">{badge}</span>
             ) : icon ? (
-              <span className="mt-0.5 inline-flex shrink-0 text-muted-foreground/80 transition-colors group-hover:text-foreground">
+              <span className="mt-0.5 inline-flex shrink-0 text-muted-foreground/75 transition-colors group-hover:text-foreground">
                 {icon}
               </span>
             ) : null}
@@ -353,13 +365,19 @@ export function ContentCard({
         </div>
 
         {preview ? (
-          <div className="flex-1 border-t border-border/50 px-3.5 py-2.5 text-[12px] leading-[1.6] text-muted-foreground">
+          <div className="relative flex-1 overflow-hidden border-t border-border/45 px-3.5 pt-2.5 pb-3.5 text-[12px] leading-[1.6] text-muted-foreground">
             {preview}
+            {fadePreview ? (
+              <span
+                aria-hidden="true"
+                className="pointer-events-none absolute inset-x-0 bottom-0 h-5 bg-gradient-to-t from-card to-transparent"
+              />
+            ) : null}
           </div>
         ) : null}
 
         {footer ? (
-          <div className="mt-auto flex items-center justify-between gap-2 border-t border-border/55 bg-card-footer/90 px-3.5 py-2 text-[11px] text-muted-foreground">
+          <div className="mt-auto flex items-center justify-between gap-2 border-t border-border/50 bg-card-footer/85 px-3.5 py-2 text-[11px] text-muted-foreground">
             {footer}
           </div>
         ) : null}

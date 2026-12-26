@@ -13,13 +13,13 @@ import {
   Button,
   Calendar,
   Checkbox,
-  ContentCard,
-  Icon,
+  CollectionView,
   SegmentedControl,
   Textarea,
   formatCalendarDate,
   toastManager,
-  type ContentCardTone,
+  type CollectionGroupDef,
+  type CollectionItem,
 } from "@silan/ui/components";
 import {
   IrreversibleForgetDialog,
@@ -38,60 +38,72 @@ const WEEKDAYS_ZH = [
   "星期六",
 ] as const;
 
-const COLLECTIONS: readonly {
-  readonly id: string;
-  readonly tone: ContentCardTone;
-  readonly title: string;
-  readonly meta: string;
-  readonly preview: string;
-  readonly bullets: readonly string[];
-  readonly count: string;
-  readonly updated: string;
-  readonly icon: "calendar" | "book-open" | "layers" | "bookmark";
-}[] = [
+const COLLECTION_GROUPS: readonly CollectionGroupDef[] = [
+  { id: "article", label: "文章", tone: "sage" },
+  { id: "book", label: "书籍", tone: "amber" },
+  { id: "course", label: "课程", tone: "mist" },
+];
+
+const INITIAL_COLLECTION_ITEMS: readonly CollectionItem[] = [
   {
     id: "c1",
-    tone: "warm",
-    title: "每周复盘与计划",
-    meta: "周期笔记 · 本周更新",
-    preview: "本周重点推进纸面手感与分舱精修，下周聚焦空间权限联动。",
-    bullets: ["完成设计系统卡片实测", "整理下周三项优先级"],
-    count: "12 篇文档",
-    updated: "刚刚",
-    icon: "calendar",
+    title: "慢思考与长期主义写作指南",
+    topic: "个人表达",
+    groupId: "article",
+    creator: "林清玄",
+    status: "done",
+    summary: "如何通过每天 20 分钟无干扰纸面书写，沉淀可长期复用的个人思考与随笔。",
+    updatedLabel: "刚刚",
   },
   {
     id: "c2",
-    tone: "mist",
-    title: "京都秋季旅行",
-    meta: "行程规划 · 5 日慢逛",
-    preview: "岚山清晨步行、东山寺社动线与餐宿交通预算一页汇总。",
-    bullets: ["07:30 岚山竹林与渡月桥", "预算控制 ¥8,600 以内"],
-    count: "6 篇文档",
-    updated: "昨天",
-    icon: "book-open",
+    title: "京都秋季清晨步行路线备忘",
+    topic: "旅行规划",
+    groupId: "article",
+    creator: "本机笔记",
+    status: "in_progress",
+    summary: "清晨 07:30 走岚山竹林与渡月桥，避开高峰客流并顺路串联东山寺社。",
+    updatedLabel: "昨天",
   },
   {
     id: "c3",
-    tone: "sage",
-    title: "公开课学习资料",
-    meta: "课程摘录 · 认知科学",
-    preview: "第 4 讲：示能性、心智模型与即时反馈闭环核心复习卡片。",
-    bullets: ["3 组核心概念对照", "5 条易错辨析提醒"],
-    count: "9 篇文档",
-    updated: "3 天前",
-    icon: "layers",
+    title: "掌控习惯（Atomic Habits）",
+    topic: "效率与复盘",
+    groupId: "book",
+    creator: "James Clear",
+    status: "done",
+    summary: "用环境提示与微习惯回路代替意志力消耗，建立可持续的每日复盘节奏。",
+    updatedLabel: "3 天前",
   },
   {
     id: "c4",
-    tone: "stone",
-    title: "家庭月度预算",
-    meta: "生活账本 · 12 月",
-    preview: "固定开支、年度储蓄进度与冬季旅行专项预留明细记录。",
-    bullets: ["固定支出核对完毕", "旅行专项余量 ¥600"],
-    count: "14 篇文档",
-    updated: "上周",
-    icon: "bookmark",
+    title: "模式语言：城镇·建筑·构造",
+    topic: "空间设计",
+    groupId: "book",
+    creator: "Christopher Alexander",
+    status: "todo",
+    summary: "探讨日常空间里的采光、尺度、留白与呼吸感，对工作台界面秩序很有启发。",
+    updatedLabel: "上周",
+  },
+  {
+    id: "c5",
+    title: "认知科学公开课：心智模型与反馈",
+    topic: "思维方法",
+    groupId: "course",
+    creator: "MIT OpenCourseWare",
+    status: "in_progress",
+    summary: "第 4 讲系统梳理示能性、心智模型与即时反馈闭环，已提炼 5 张复习卡片。",
+    updatedLabel: "2 天前",
+  },
+  {
+    id: "c6",
+    title: "家庭长期预算与冬季出行梳理",
+    topic: "生活账本",
+    groupId: "course",
+    creator: "本机专题",
+    status: "todo",
+    summary: "固定开支核对、年度储蓄目标与 12 月京都 5 日行程预算（¥8,600）一页汇总。",
+    updatedLabel: "上周",
   },
 ];
 
@@ -107,6 +119,9 @@ export function DemoTodayAndGovView({
   const [todayNote, setTodayNote] = useState(
     "上午集中完成设计系统评审，下午整理阅读笔记与下周行程安排。\n\n- 保持专注时间段零打扰\n- 晚间散步 30 分钟",
   );
+  const [collectionItems, setCollectionItems] = useState<CollectionItem[]>(() => [
+    ...INITIAL_COLLECTION_ITEMS,
+  ]);
 
   const [approvalState, setApprovalState] = useState<ApprovalDecisionState>("pending");
   const [selectedPreset, setSelectedPreset] = useState<ApprovalTermOverridePreset>("7d");
@@ -175,48 +190,29 @@ export function DemoTodayAndGovView({
               <Calendar mode="single" selected={todayDate} onSelect={setTodayDate} />
             </div>
           </div>
-
-          <div className="flex flex-col gap-3">
-            <div className="flex items-center justify-between px-0.5">
-              <h2 className="m-0 text-sm font-medium text-foreground">
-                结构化合集 Collections
-              </h2>
-              <span className="text-xs text-muted-foreground">4 个活跃空间 · 本机实时索引</span>
-            </div>
-            <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
-              {COLLECTIONS.map((item) => (
-                <ContentCard
-                  key={item.id}
-                  tone={item.tone}
-                  icon={<Icon name={item.icon} size="xs" />}
-                  title={item.title}
-                  meta={item.meta}
-                  onClick={() => toastManager.add({ title: `打开合集：${item.title}`, type: "info" })}
-                  preview={
-                    <div className="flex flex-col gap-2">
-                      <p className="m-0 line-clamp-2 text-[12px] leading-relaxed text-muted-foreground">
-                        {item.preview}
-                      </p>
-                      <div className="flex flex-col gap-1 rounded-[7px] bg-surface-subtle/85 px-2 py-1.5 text-[11px] text-foreground/80">
-                        {item.bullets.map((line) => (
-                          <span key={line} className="truncate">
-                            · {line}
-                          </span>
-                        ))}
-                      </div>
-                    </div>
-                  }
-                  footer={
-                    <>
-                      <span>{item.count}</span>
-                      <span>{item.updated}</span>
-                    </>
-                  }
-                />
-              ))}
-            </div>
-          </div>
         </section>
+
+        <CollectionView
+          title="个人知识与资料合集"
+          subtitle="本机实时索引 · 支持分组折叠、多视图切换与行内新增"
+          groups={COLLECTION_GROUPS}
+          items={collectionItems}
+          onItemsChange={setCollectionItems}
+          onItemSelect={(item) =>
+            toastManager.add({
+              title: item.title,
+              description: `${item.topic} · ${item.creator}`,
+              type: "info",
+            })
+          }
+          onCreateView={() =>
+            toastManager.add({
+              title: "新建自定义视图",
+              description: "支持按标签、日期或状态保存专属筛选视图。",
+              type: "info",
+            })
+          }
+        />
       </div>
     );
   }
