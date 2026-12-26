@@ -224,15 +224,6 @@ export function OverlaysAndModals({
 
     const viewEntries: CommandEntry[] = [
       {
-        id: "nav_feed",
-        title: "今日计划",
-        subtitle: "日程、待办与回执概览",
-        icon: "calendar",
-        shortcut: "⌘2",
-        keywords: "今日 计划 today feed",
-        onSelect: () => runAndCloseCmd(() => onSelectPrimaryTab("feed")),
-      },
-      {
         id: "nav_chat",
         title: "对话协同",
         subtitle: "与 Silan 协同推进与审阅",
@@ -240,6 +231,15 @@ export function OverlaysAndModals({
         shortcut: "⌘1",
         keywords: "对话 协同 chat",
         onSelect: () => runAndCloseCmd(() => onSelectPrimaryTab("chat")),
+      },
+      {
+        id: "nav_feed",
+        title: "今日计划",
+        subtitle: "日程、待办与回执概览",
+        icon: "calendar",
+        shortcut: "⌘2",
+        keywords: "今日 计划 today feed",
+        onSelect: () => runAndCloseCmd(() => onSelectPrimaryTab("feed")),
       },
       {
         id: "nav_memory",
@@ -255,7 +255,7 @@ export function OverlaysAndModals({
         title: "空间与画布",
         subtitle: "个人空间、协作边界与无边画布",
         icon: "layers",
-        shortcut: "⌘5",
+        shortcut: "⌘4",
         keywords: "空间 画布 spaces canvas",
         onSelect: () => runAndCloseCmd(() => onSelectPrimaryTab("spaces")),
       },
@@ -264,7 +264,7 @@ export function OverlaysAndModals({
         title: "设置与安全",
         subtitle: "权限边界、撤销与预算治理",
         icon: "shield-check",
-        shortcut: "⌘4",
+        shortcut: "⌘5",
         keywords: "安全 治理 权限 governance tasks",
         onSelect: () => runAndCloseCmd(() => onSelectPrimaryTab("tasks")),
       },

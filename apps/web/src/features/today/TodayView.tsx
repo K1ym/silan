@@ -308,7 +308,7 @@ export function TodayView({
     if (!isLive) {
       const newItem: TaskCommitmentItem = {
         id: `cmt_demo_${Date.now()}`,
-        spaceId: activeSpace?.id ?? "sp_flower_shop",
+        spaceId: activeSpace?.id ?? "sp_travel_kyoto",
         title: draft,
         owner,
         dueLabel: "今日新增",
@@ -322,7 +322,7 @@ export function TodayView({
     }
 
     if (!activeSpace) {
-      const msg = "请先在「空间与协作者」创建至少一个个人空间后再添加跟进事项。";
+      const msg = "请先在「空间与画布」创建至少一个个人空间后再添加跟进事项。";
       setErrorMsg(msg);
       onNotify(msg);
       return;
@@ -374,7 +374,7 @@ export function TodayView({
       <div className="w3a-page-wide">
         <div className="wb-page-head">
           <div>
-            <h1 className="wb-page-title">今日与动态</h1>
+            <h1 className="wb-page-title">今日计划</h1>
             <p className="wb-page-sub">
               {formatDateHeading(selectedDate)} · 随手记、承诺跟进与离页推进一目了然。
             </p>

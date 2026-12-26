@@ -20,6 +20,9 @@ import { useState } from "react";
 export type CraftInspectorTabId = "insert" | "format" | "style" | "info";
 export type CraftPaperFont = "sans" | "serif" | "mono";
 export type CraftPaperBackdrop = "mist" | "warm" | "slate";
+export type CraftHeadingValue = "body" | "h1" | "h2" | "h3";
+export type CraftInlineMark = "bold" | "italic" | "underline" | "code";
+export type CraftFormatBlock = "bulletList" | "taskList" | "blockquote";
 
 export const CRAFT_PAPER_BACKDROPS: readonly {
   readonly id: CraftPaperBackdrop;
@@ -34,6 +37,7 @@ export const CRAFT_PAPER_BACKDROPS: readonly {
 
 export interface CraftNoteInspectorProps {
   open: boolean;
+  overlay?: boolean;
   onClose: () => void;
   paperWidth: "comfortable" | "wide";
   onPaperWidthChange: (width: "comfortable" | "wide") => void;
@@ -43,6 +47,13 @@ export interface CraftNoteInspectorProps {
   onPaperBackdropChange: (backdrop: CraftPaperBackdrop) => void;
   showPathHeader: boolean;
   onShowPathHeaderChange: (show: boolean) => void;
+  tabularNums: boolean;
+  onTabularNumsChange: (enabled: boolean) => void;
+  activeHeading: CraftHeadingValue;
+  activeMarks: readonly CraftInlineMark[];
+  onSetHeadingLevel: (level: CraftHeadingValue) => void;
+  onToggleMark: (mark: CraftInlineMark) => void;
+  onToggleBlock: (block: CraftFormatBlock) => void;
   revision: number;
   updatedAtLabel: string;
   locationLabel: string;
@@ -50,7 +61,6 @@ export interface CraftNoteInspectorProps {
   onInsertBlock: (snippet: string, label: string) => void;
   onCopyMarkdown: () => void;
   onOpenHistory: () => void;
-  onNotify?: (message: string) => void;
 }
 
 const INSPECTOR_TABS = [
@@ -99,8 +109,11 @@ const INSERT_BLOCKS = [
   },
 ] as const;
 
+const ALL_INLINE_MARKS: readonly CraftInlineMark[] = ["bold", "italic", "underline", "code"];
+
 export function CraftNoteInspector({
   open,
+  overlay = false,
   onClose,
   paperWidth,
   onPaperWidthChange,
@@ -110,6 +123,13 @@ export function CraftNoteInspector({
   onPaperBackdropChange,
   showPathHeader,
   onShowPathHeaderChange,
+  tabularNums,
+  onTabularNumsChange,
+  activeHeading,
+  activeMarks,
+  onSetHeadingLevel,
+  onToggleMark,
+  onToggleBlock,
   revision,
   updatedAtLabel,
   locationLabel,
@@ -117,24 +137,37 @@ export function CraftNoteInspector({
   onInsertBlock,
   onCopyMarkdown,
   onOpenHistory,
-  onNotify,
 }: CraftNoteInspectorProps) {
   const [tab, setTab] = useState<CraftInspectorTabId>("insert");
-  const [headingLevel, setHeadingLevel] = useState("body");
-  const [inlineMarks, setInlineMarks] = useState<string[]>(["bold"]);
-  const [tabularNums, setTabularNums] = useState(true);
 
   if (!open) return null;
 
   const activeBg =
     CRAFT_PAPER_BACKDROPS.find((b) => b.id === paperBackdrop) ?? CRAFT_PAPER_BACKDROPS[0]!;
 
+  const handleMarksChange = (next: string[]) => {
+    const prevSet = new Set<string>(activeMarks);
+    const nextSet = new Set<string>(next);
+    for (const mark of ALL_INLINE_MARKS) {
+      if (prevSet.has(mark) !== nextSet.has(mark)) {
+        onToggleMark(mark);
+        break;
+      }
+    }
+  };
+
   return (
     <RightInspector
       open={open}
       aria-label="纸面文档检查器"
-      widthClassName="w-[248px] xl:w-[264px]"
+      widthClassName={overlay ? "w-[256px] max-w-[88%]" : "w-[248px] xl:w-[260px]"}
+      className={
+        overlay
+          ? "absolute inset-y-0 right-0 z-20 border-l border-border/80 bg-surface-app shadow-lg"
+          : undefined
+      }
       data-craft-inspector=""
+      data-inspector-mode={overlay ? "overlay" : "docked"}
     >
       <RightInspectorHeader onClose={onClose} closeLabel="收起纸面检查器">
         <RightInspectorTabs
@@ -174,70 +207,87 @@ export function CraftNoteInspector({
 
         {tab === "format" ? (
           <>
-            <RightInspectorSection title="快速插入层级">
-              <SegmentedControl
-                aria-label="段落标题层级"
-                size="sm"
-                value={headingLevel}
-                onValueChange={(v) => {
-                  setHeadingLevel(v);
-                  if (v === "h1") onInsertBlock("# 一级标题", "一级标题");
-                  else if (v === "h2") onInsertBlock("## 二级标题", "二级标题");
-                  else if (v === "h3") onInsertBlock("### 三级标题", "三级标题");
-                  else onNotify?.("划选纸面文字可直接唤起轻气泡格式条");
-                }}
-              >
-                <SegmentedControl.Item value="body">正文</SegmentedControl.Item>
-                <SegmentedControl.Item value="h1">H1</SegmentedControl.Item>
-                <SegmentedControl.Item value="h2">H2</SegmentedControl.Item>
-                <SegmentedControl.Item value="h3">H3</SegmentedControl.Item>
-              </SegmentedControl>
+            <RightInspectorSection title="段落层级">
+              <div onMouseDown={(e) => e.preventDefault()}>
+                <SegmentedControl
+                  aria-label="段落标题层级"
+                  size="sm"
+                  value={activeHeading}
+                  onValueChange={(v) => onSetHeadingLevel(v as CraftHeadingValue)}
+                >
+                  <SegmentedControl.Item value="body">正文</SegmentedControl.Item>
+                  <SegmentedControl.Item value="h1">H1</SegmentedControl.Item>
+                  <SegmentedControl.Item value="h2">H2</SegmentedControl.Item>
+                  <SegmentedControl.Item value="h3">H3</SegmentedControl.Item>
+                </SegmentedControl>
+              </div>
             </RightInspectorSection>
 
-            <RightInspectorSection title="行内强调提示">
-              <ToggleGroup
-                multiple
-                value={inlineMarks}
-                onValueChange={(next) => {
-                  setInlineMarks(next);
-                  onNotify?.("在纸面划选文字后即可直接加粗、斜体或标代码");
-                }}
-                className="w-full"
-              >
-                <ToggleGroupItem value="bold" className="flex-1" aria-label="加粗">
-                  <Icon name="bold" size="xs" />
-                </ToggleGroupItem>
-                <ToggleGroupItem value="italic" className="flex-1" aria-label="斜体">
-                  <Icon name="italic" size="xs" />
-                </ToggleGroupItem>
-                <ToggleGroupItem value="underline" className="flex-1" aria-label="下划线">
-                  <Icon name="underline" size="xs" />
-                </ToggleGroupItem>
-                <ToggleGroupItem value="code" className="flex-1" aria-label="行内代码">
-                  <Icon name="code" size="xs" />
-                </ToggleGroupItem>
-              </ToggleGroup>
+            <RightInspectorSection title="行内格式">
+              <div onMouseDown={(e) => e.preventDefault()}>
+                <ToggleGroup
+                  multiple
+                  value={[...activeMarks]}
+                  onValueChange={handleMarksChange}
+                  className="w-full"
+                >
+                  <ToggleGroupItem
+                    value="bold"
+                    className="flex-1"
+                    aria-label="加粗"
+                    data-format-mark="bold"
+                  >
+                    <Icon name="bold" size="xs" />
+                  </ToggleGroupItem>
+                  <ToggleGroupItem
+                    value="italic"
+                    className="flex-1"
+                    aria-label="斜体"
+                    data-format-mark="italic"
+                  >
+                    <Icon name="italic" size="xs" />
+                  </ToggleGroupItem>
+                  <ToggleGroupItem
+                    value="underline"
+                    className="flex-1"
+                    aria-label="下划线"
+                    data-format-mark="underline"
+                  >
+                    <Icon name="underline" size="xs" />
+                  </ToggleGroupItem>
+                  <ToggleGroupItem
+                    value="code"
+                    className="flex-1"
+                    aria-label="行内代码"
+                    data-format-mark="code"
+                  >
+                    <Icon name="code" size="xs" />
+                  </ToggleGroupItem>
+                </ToggleGroup>
+              </div>
             </RightInspectorSection>
 
-            <RightInspectorSection title="常用排版块">
-              <RightInspectorAction
-                icon={<Icon name="list" size="xs" />}
-                label="插入无序清单"
-                trailing="-"
-                onClick={() => onInsertBlock("- 要点一\n- 要点二", "无序清单")}
-              />
-              <RightInspectorAction
-                icon={<Icon name="check-circle" size="xs" />}
-                label="插入待办清单"
-                trailing="[ ]"
-                onClick={() => onInsertBlock("- [ ] 待办事项", "待办清单")}
-              />
-              <RightInspectorAction
-                icon={<Icon name="book-open" size="xs" />}
-                label="插入静默引用块"
-                trailing=">"
-                onClick={() => onInsertBlock("> 补充备忘或摘录要点。", "引用块")}
-              />
+            <RightInspectorSection title="列表与引用">
+              <div className="flex flex-col gap-0.5" onMouseDown={(e) => e.preventDefault()}>
+                <RightInspectorAction
+                  icon={<Icon name="list" size="xs" />}
+                  label="切换无序清单"
+                  trailing="-"
+                  onClick={() => onToggleBlock("bulletList")}
+                />
+                <RightInspectorAction
+                  icon={<Icon name="check-circle" size="xs" />}
+                  label="切换待办清单"
+                  trailing="[ ]"
+                  onClick={() => onToggleBlock("taskList")}
+                />
+                <RightInspectorAction
+                  icon={<Icon name="book-open" size="xs" />}
+                  label="切换静默引用块"
+                  trailing=">"
+                  onClick={() => onToggleBlock("blockquote")}
+                />
+              </div>
             </RightInspectorSection>
           </>
         ) : null}
@@ -321,7 +371,8 @@ export function CraftNoteInspector({
                   size="sm"
                   labelPlacement="leading"
                   checked={tabularNums}
-                  onCheckedChange={setTabularNums}
+                  onCheckedChange={onTabularNumsChange}
+                  data-craft-tabular-switch=""
                   label="等宽数字对齐"
                 />
               </div>

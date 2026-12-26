@@ -44,7 +44,7 @@ export function EmailDraftPreviewPanel({
     [daemonClient, injectedW3bClient],
   );
   const [previews, setPreviews] = useState<readonly StagedEmailDraftPreviewView[]>(() =>
-    isLive ? [] : createDemoEmailDraftPreviews(activeSpaceId || "sp_flower_shop"),
+    isLive ? [] : createDemoEmailDraftPreviews(activeSpaceId || "sp_travel_kyoto"),
   );
   const [loading, setLoading] = useState(isLive);
   const [cancellingId, setCancellingId] = useState<string | null>(null);
@@ -53,7 +53,7 @@ export function EmailDraftPreviewPanel({
 
   const loadDraftPreviews = useCallback(async () => {
     if (!isLive) {
-      setPreviews(createDemoEmailDraftPreviews(activeSpaceId || "sp_flower_shop"));
+      setPreviews(createDemoEmailDraftPreviews(activeSpaceId || "sp_travel_kyoto"));
       setErrorMsg(null);
       setLoading(false);
       return;

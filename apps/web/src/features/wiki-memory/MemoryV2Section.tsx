@@ -179,7 +179,7 @@ export function MemoryV2Section({
     try {
       const res = await w3a.runIdleConsolidation(activeSpaceId ? { spaceId: activeSpaceId } : {});
       if (res.skipped) {
-        onNotify(res.reason ?? "后台整理当前处于暂停或待确认状态，请前往「待办与治理」确认启用。");
+        onNotify(res.reason ?? "后台整理当前处于暂停或待确认状态，请前往「设置与安全」确认启用。");
       } else if (res.batch) {
         setLastConsolidateBatchId(res.batch.batchId);
         await loadMemories();

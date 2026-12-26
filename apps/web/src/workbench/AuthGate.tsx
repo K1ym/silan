@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from "react";
+import { useLayoutEffect, useRef, useState, type FormEvent } from "react";
 import { SilanLogo } from "@silan/ui/brand";
 import { Button, Card, CardFooter, CardHeader, CardPanel, Icon, SecretField } from "@silan/ui/components";
 
@@ -22,6 +22,15 @@ export function AuthGate({
 }: AuthGateProps) {
   const [tokenDraft, setTokenDraft] = useState("");
   const [submitting, setSubmitting] = useState(false);
+  const secretWrapRef = useRef<HTMLDivElement | null>(null);
+
+  // [m3] Bind `<label htmlFor="silan-auth-token-field">` directly to SecretField's underlying `<input>`
+  useLayoutEffect(() => {
+    const input = secretWrapRef.current?.querySelector<HTMLInputElement>("input");
+    if (input) {
+      input.id = "silan-auth-token-field";
+    }
+  }, []);
 
   const errorText =
     connectionError ??
@@ -84,14 +93,16 @@ export function AuthGate({
               >
                 本机访问口令
               </label>
-              <SecretField
-                value={tokenDraft}
-                onValueChange={setTokenDraft}
-                placeholder="输入本机访问口令…"
-                allowCopy={false}
-                aria-label="本机访问口令"
-                className="h-9.5"
-              />
+              <div ref={secretWrapRef}>
+                <SecretField
+                  value={tokenDraft}
+                  onValueChange={setTokenDraft}
+                  placeholder="输入本机访问口令…"
+                  allowCopy={false}
+                  aria-label="本机访问口令"
+                  className="h-9.5"
+                />
+              </div>
             </div>
 
             {errorText ? (

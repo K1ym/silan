@@ -1,7 +1,7 @@
-import { useEffect, useMemo, useRef, type KeyboardEvent } from "react";
-import { Icon, IconButton, Menu, StatusDot, type IconName } from "@silan/ui";
+import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
+import { Button, Icon, IconButton, Menu, StatusDot, type IconName } from "@silan/ui";
 import { RightAuxiliaryViews } from "./RightAuxiliaryViews.tsx";
-import { RightNoteView } from "./RightNoteView.tsx";
+import { RightNoteView, type RightNoteHeaderState } from "./RightNoteView.tsx";
 import type { SilanDaemonClient } from "../transport/daemon-client.ts";
 import type { NoteEditOperationInput } from "../transport/types.ts";
 import type { W3bShredded410Handler } from "../transport/w3b-client.ts";
@@ -85,7 +85,11 @@ const TAB_ICON: Readonly<Record<RightWorkbenchTabKind, IconName>> = {
   canvas: "grid",
 };
 
-const MAX_INLINE_TABS = 4;
+const EMPTY_NOTE_HEADER: RightNoteHeaderState = {
+  isDirty: false,
+  onSave: () => {},
+  onDiscard: () => {},
+};
 
 export function RightWorkbench({
   open,
@@ -134,16 +138,61 @@ export function RightWorkbench({
   onStopActiveRun,
 }: RightWorkbenchProps) {
   const activeTab = tabs.find((t) => t.id === activeTabId) ?? tabs[0] ?? null;
+  const headerRef = useRef<HTMLElement | null>(null);
   const tabsListRef = useRef<HTMLDivElement | null>(null);
+  const [headerWidthPx, setHeaderWidthPx] = useState<number>(0);
+  const [noteHeaderState, setNoteHeaderState] = useState<RightNoteHeaderState>(EMPTY_NOTE_HEADER);
+
+  const handleNoteHeaderStateChange = useCallback((next: RightNoteHeaderState) => {
+    setNoteHeaderState((prev) =>
+      prev.isDirty === next.isDirty && prev.onSave === next.onSave && prev.onDiscard === next.onDiscard
+        ? prev
+        : next,
+    );
+  }, []);
+
+  // [M2] Observe header width so inline tab cap shrinks gracefully (no 1440px truncation or 390px 0-char squeeze)
+  useEffect(() => {
+    const el = headerRef.current;
+    if (!el || typeof ResizeObserver === "undefined") return;
+    const measure = () => {
+      const w = Math.round(el.getBoundingClientRect().width);
+      if (w > 0) setHeaderWidthPx(w);
+    };
+    measure();
+    const ro = new ResizeObserver(measure);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [open]);
+
+  const activeNote =
+    activeTab?.kind === "note"
+      ? (notes[activeTab.entityId ?? ""] ?? Object.values(notes)[0] ?? null)
+      : null;
+
+  const isNoteView = activeTab?.kind === "note" && activeNote !== null;
+
+  const maxInlineTabs = useMemo(() => {
+    if (headerWidthPx === 0) {
+      return typeof window !== "undefined" && window.innerWidth < 640 ? 2 : 4;
+    }
+    const actionReserve = isNoteView
+      ? noteHeaderState.isDirty
+        ? 292
+        : 178
+      : 118;
+    const tabBudget = Math.max(108, headerWidthPx - actionReserve);
+    return Math.max(1, Math.min(4, Math.floor(tabBudget / 108)));
+  }, [headerWidthPx, isNoteView, noteHeaderState.isDirty]);
 
   const { visibleTabs, overflowTabs } = useMemo(() => {
-    if (tabs.length <= MAX_INLINE_TABS) {
+    if (tabs.length <= maxInlineTabs) {
       return { visibleTabs: tabs, overflowTabs: [] as RightWorkbenchTabItem[] };
     }
     const activeIdx = activeTab ? tabs.findIndex((t) => t.id === activeTab.id) : 0;
     const safeActiveIdx = activeIdx >= 0 ? activeIdx : 0;
     const pickedIndices = new Set<number>([safeActiveIdx]);
-    for (let i = tabs.length - 1; i >= 0 && pickedIndices.size < MAX_INLINE_TABS; i -= 1) {
+    for (let i = 0; i < tabs.length && pickedIndices.size < maxInlineTabs; i += 1) {
       pickedIndices.add(i);
     }
     const visible: RightWorkbenchTabItem[] = [];
@@ -153,7 +202,7 @@ export function RightWorkbench({
       else overflow.push(tab);
     });
     return { visibleTabs: visible, overflowTabs: overflow };
-  }, [tabs, activeTab]);
+  }, [tabs, activeTab, maxInlineTabs]);
 
   useEffect(() => {
     if (!open || !activeTab) return;
@@ -196,11 +245,6 @@ export function RightWorkbench({
     }
   };
 
-  const activeNote =
-    activeTab?.kind === "note"
-      ? (notes[activeTab.entityId ?? ""] ?? Object.values(notes)[0] ?? null)
-      : null;
-
   return (
     <aside
       aria-label="右侧多内容工作台"
@@ -209,7 +253,11 @@ export function RightWorkbench({
       data-open={open ? "true" : "false"}
       className="flex h-full min-h-0 w-full flex-col overflow-hidden bg-surface-subtle"
     >
-      <header className="flex h-11 shrink-0 items-center justify-between gap-2 border-b border-border/70 bg-background px-2.5">
+      {/* [M6] Single 48px (h-12) topbar pixel-aligned with CenterTopbar (eliminates 132px 3-tier header stack) */}
+      <header
+        ref={headerRef}
+        className="flex h-12 shrink-0 items-center justify-between gap-2 border-b border-border/70 bg-background px-2.5"
+      >
         <div
           ref={tabsListRef}
           role="tablist"
@@ -223,10 +271,10 @@ export function RightWorkbench({
             return (
               <div
                 key={tab.id}
-                className={`group/tab inline-flex h-7 min-w-0 items-center rounded-md border transition-colors ${
+                className={`group/tab inline-flex h-7 min-w-[84px] shrink-0 items-center rounded-md border transition-colors ${
                   selected
-                    ? "max-w-[180px] shrink-0 border-border/80 bg-fill-active text-foreground"
-                    : "max-w-[136px] shrink border-transparent bg-transparent text-muted-foreground hover:bg-accent hover:text-foreground"
+                    ? "max-w-[168px] border-border/80 bg-fill-active text-foreground"
+                    : "max-w-[136px] border-transparent bg-transparent text-muted-foreground hover:bg-accent hover:text-foreground"
                 }`}
               >
                 <button
@@ -242,7 +290,7 @@ export function RightWorkbench({
                   {tab.kind === "live_view" && tab.liveActive ? (
                     <StatusDot status={liveActivity.status} showLabel={false} />
                   ) : (
-                    <Icon name={TAB_ICON[tab.kind]} size="xs" />
+                    <Icon name={TAB_ICON[tab.kind]} size="xs" className="shrink-0" />
                   )}
                   <span className="truncate">{tab.title}</span>
                 </button>
@@ -252,8 +300,10 @@ export function RightWorkbench({
                     aria-label={`关闭 ${tab.title}`}
                     data-close-tab={tab.id}
                     onClick={() => handleCloseTabWithFocus(tab.id)}
-                    className={`mr-0.5 inline-flex size-4.5 shrink-0 cursor-pointer items-center justify-center rounded-sm border-0 bg-transparent text-muted-foreground transition-opacity hover:bg-background/80 hover:text-foreground ${
-                      selected ? "opacity-70 hover:opacity-100" : "opacity-45 group-hover/tab:opacity-85 hover:opacity-100"
+                    className={`mr-0.5 size-4.5 shrink-0 cursor-pointer items-center justify-center rounded-sm border-0 bg-transparent text-muted-foreground transition-opacity hover:bg-background/80 hover:text-foreground ${
+                      selected
+                        ? "inline-flex opacity-70 hover:opacity-100"
+                        : "hidden opacity-75 hover:opacity-100 group-hover/tab:inline-flex group-focus-within/tab:inline-flex"
                     }`}
                   >
                     <Icon name="x" size="xs" />
@@ -264,7 +314,56 @@ export function RightWorkbench({
           })}
         </div>
 
-        <div className="flex shrink-0 items-center gap-0.5">
+        <div className="flex shrink-0 items-center gap-1">
+          {isNoteView && noteHeaderState.isDirty ? (
+            <>
+              <Button size="sm" variant="ghost" onClick={noteHeaderState.onDiscard}>
+                放弃
+              </Button>
+              <Button
+                size="sm"
+                variant="primary"
+                data-save-note-btn=""
+                onClick={noteHeaderState.onSave}
+              >
+                保存更改
+              </Button>
+            </>
+          ) : null}
+
+          {isNoteView && activeNote ? (
+            <>
+              <IconButton
+                size="sm"
+                variant={activeNote.activeTab === "history" ? "secondary" : "ghost"}
+                aria-label={activeNote.activeTab === "history" ? "返回纸面正文" : "查看版本历史"}
+                aria-pressed={activeNote.activeTab === "history"}
+                tooltip={activeNote.activeTab === "history" ? "返回纸面正文" : `版本历史 (v${activeNote.revision})`}
+                data-note-history-toggle=""
+                onClick={() =>
+                  onNoteSubTabChange(
+                    activeNote.id,
+                    activeNote.activeTab === "history" ? "body" : "history",
+                  )
+                }
+              >
+                <Icon name="clock" size="xs" />
+              </IconButton>
+
+              <IconButton
+                size="sm"
+                variant={craftInspectorOpen ? "secondary" : "ghost"}
+                aria-label={craftInspectorOpen ? "收起纸面检查器" : "展开纸面检查器"}
+                aria-pressed={craftInspectorOpen}
+                tooltip={craftInspectorOpen ? "收起检查器" : "纸面检查器"}
+                data-craft-inspector-toggle=""
+                onClick={() => onToggleCraftInspector()}
+              >
+                <Icon name="sliders" size="xs" />
+              </IconButton>
+            </>
+          ) : null}
+
           {overflowTabs.length > 0 ? (
             <Menu.Root>
               <Menu.Trigger
@@ -382,7 +481,7 @@ export function RightWorkbench({
       </header>
 
       <div className="min-h-0 flex-1 overflow-hidden">
-        {activeTab?.kind === "note" && activeNote ? (
+        {isNoteView && activeNote ? (
           <RightNoteView
             key={activeNote.id}
             note={activeNote}
@@ -390,6 +489,7 @@ export function RightWorkbench({
             isOfflineDemo={isOfflineDemo}
             inspectorOpen={craftInspectorOpen}
             onToggleInspector={onToggleCraftInspector}
+            onHeaderStateChange={handleNoteHeaderStateChange}
             onTabChange={(t) => onNoteSubTabChange(activeNote.id, t)}
             onSaveOperations={(ops, baseRevision) =>
               onSaveNoteOperations(activeNote.id, ops, baseRevision)

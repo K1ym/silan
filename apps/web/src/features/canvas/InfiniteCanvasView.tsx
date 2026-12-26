@@ -209,7 +209,7 @@ export function InfiniteCanvasView({
 
   const loadSpaceCanvases = useCallback(async () => {
     if (!isLive) {
-      const demo = createDemoCanvasDocument(spaceId || "sp_flower_shop");
+      const demo = createDemoCanvasDocument(spaceId || "sp_travel_kyoto");
       setCanvases([
         {
           id: demo.canvas.id,
@@ -276,8 +276,8 @@ export function InfiniteCanvasView({
         const now = Date.now();
         const doc: CanvasDocument = {
           id: `cnv_demo_${now}`,
-          spaceId: spaceId || "sp_flower_shop",
-          compartmentId: activeSpace?.compartmentId ?? "cmp_flower_shop",
+          spaceId: spaceId || "sp_travel_kyoto",
+          compartmentId: activeSpace?.compartmentId ?? "cmp_travel_kyoto",
           title,
           kind: "freeform",
           revision: 1,
@@ -565,8 +565,8 @@ export function InfiniteCanvasView({
         const now = Date.now();
         const imported: CanvasDocument = {
           id: `cnv_imp_${now}`,
-          spaceId: spaceId || "sp_flower_shop",
-          compartmentId: activeSpace?.compartmentId ?? "cmp_flower_shop",
+          spaceId: spaceId || "sp_travel_kyoto",
+          compartmentId: activeSpace?.compartmentId ?? "cmp_travel_kyoto",
           title: resolvedTitle,
           kind: validated.data.silan?.kind ?? "freeform",
           revision: 1,

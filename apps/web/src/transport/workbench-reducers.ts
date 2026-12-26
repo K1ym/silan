@@ -216,17 +216,42 @@ export function reduceSaveNoteOperationsLocally(
   let nextBlocks: WorkbenchNoteBlock[] = [...note.blocks];
   for (const op of operations) {
     if (op.op === "update" && op.blockId && op.content !== undefined) {
-      nextBlocks = nextBlocks.map((b) =>
-        b.id === op.blockId && b.kind !== "surface" ? { ...b, content: op.content! } : b,
-      );
+      nextBlocks = nextBlocks.map((b) => {
+        if (b.id !== op.blockId || b.kind === "surface") return b;
+        const nextKind: WorkbenchNoteBlock["kind"] =
+          op.kind === "heading" || op.kind === "list" || op.kind === "paragraph"
+            ? op.kind
+            : b.kind;
+        const nextHeadingLevel: 1 | 2 | 3 | null =
+          nextKind === "heading"
+            ? op.headingLevel === 1 || op.headingLevel === 2 || op.headingLevel === 3
+              ? op.headingLevel
+              : (b.headingLevel ?? 2)
+            : null;
+        return {
+          ...b,
+          kind: nextKind,
+          headingLevel: nextHeadingLevel,
+          content: op.content!,
+        };
+      });
     } else if (op.op === "insert" && op.content !== undefined) {
       const kind = op.kind === "heading" || op.kind === "list" ? op.kind : "paragraph";
+      const headingLevel: 1 | 2 | 3 | null =
+        kind === "heading"
+          ? op.headingLevel === 1 || op.headingLevel === 2 || op.headingLevel === 3
+            ? op.headingLevel
+            : 2
+          : null;
       const inserted: WorkbenchNoteBlock = {
         id: `blk_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
         kind,
+        ...(kind === "heading" ? { headingLevel } : {}),
         content: op.content,
       };
-      if (op.afterBlockId) {
+      if (op.afterBlockId === null) {
+        nextBlocks = [inserted, ...nextBlocks];
+      } else if (typeof op.afterBlockId === "string" && op.afterBlockId.length > 0) {
         const idx = nextBlocks.findIndex((b) => b.id === op.afterBlockId);
         if (idx >= 0) {
           nextBlocks = [...nextBlocks.slice(0, idx + 1), inserted, ...nextBlocks.slice(idx + 1)];
@@ -278,7 +303,11 @@ export function reduceUpdateSurfaceQty(
   const nextBlocks = note.blocks.map((b) => {
     if (b.id !== blockId || !b.surfaceMeta) return b;
     const qty = Math.max(1, Math.min(99, b.surfaceMeta.quantity + delta));
-    const total = qty * b.surfaceMeta.unitPrice * 1.03;
+    const lossRate =
+      typeof b.surfaceMeta.lossRate === "number" && Number.isFinite(b.surfaceMeta.lossRate)
+        ? b.surfaceMeta.lossRate
+        : 0;
+    const total = qty * b.surfaceMeta.unitPrice * (1 + lossRate);
     return {
       ...b,
       surfaceMeta: {

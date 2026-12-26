@@ -12,19 +12,38 @@ import {
   IconButton,
   TakeoverBanner,
   Textarea,
+  useEditorInstance,
   type DiffHunk,
   type EditorLabels,
   type NoteCoAuthorTab,
 } from "@silan/ui";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { NoteEditOperationInput } from "../transport/types.ts";
 import {
   CRAFT_PAPER_BACKDROPS,
   CraftNoteInspector,
+  type CraftFormatBlock,
+  type CraftHeadingValue,
+  type CraftInlineMark,
   type CraftPaperBackdrop,
   type CraftPaperFont,
 } from "./CraftNoteInspector.tsx";
-import type { WorkbenchNoteBlock, WorkbenchNoteItem } from "./types.ts";
+import {
+  buildInitialDraftMap,
+  buildNoteEditOperations,
+  normalizeMd,
+  partitionNoteBlocks,
+  type ProseSegment,
+} from "./note-markdown-codec.ts";
+import type { WorkbenchNoteItem } from "./types.ts";
+
+type TiptapEditorHandle = NonNullable<ReturnType<typeof useEditorInstance>>;
+
+export interface RightNoteHeaderState {
+  readonly isDirty: boolean;
+  readonly onSave: () => void;
+  readonly onDiscard: () => void;
+}
 
 export interface RightNoteViewProps {
   note: WorkbenchNoteItem;
@@ -32,6 +51,7 @@ export interface RightNoteViewProps {
   isOfflineDemo: boolean;
   inspectorOpen: boolean;
   onToggleInspector: (open?: boolean) => void;
+  onHeaderStateChange?: (state: RightNoteHeaderState) => void;
   onTabChange: (tab: NoteCoAuthorTab) => void;
   onSaveOperations: (
     operations: readonly NoteEditOperationInput[],
@@ -79,159 +99,6 @@ const SILAN_EDITOR_LABELS: Partial<EditorLabels> = {
   noResults: "没有匹配的块类型",
 };
 
-interface ProseSegment {
-  readonly type: "prose";
-  readonly key: string;
-  readonly blocks: readonly WorkbenchNoteBlock[];
-  readonly afterBlockId?: string;
-  readonly initialMarkdown: string;
-}
-
-interface SurfaceSegment {
-  readonly type: "surface";
-  readonly key: string;
-  readonly block: WorkbenchNoteBlock;
-}
-
-type NoteSegment = ProseSegment | SurfaceSegment;
-
-function normalizeMd(md: string): string {
-  return md.replace(/\r\n/g, "\n").trim();
-}
-
-function serializeProseBlocks(blocks: readonly WorkbenchNoteBlock[]): string {
-  return blocks
-    .map((block) => {
-      if (block.kind === "heading") {
-        const clean = block.content.replace(/^#{1,6}\s+/, "").trim();
-        return `## ${clean}`;
-      }
-      if (block.kind === "list") {
-        return block.content
-          .split("\n")
-          .map((line) => {
-            const trimmed = line.trim();
-            if (!trimmed) return "";
-            if (/^([-*+]|\d+\.)\s/.test(trimmed)) return trimmed;
-            return `- ${trimmed}`;
-          })
-          .filter(Boolean)
-          .join("\n");
-      }
-      return block.content;
-    })
-    .filter((chunk) => chunk.trim().length > 0)
-    .join("\n\n");
-}
-
-function parseMarkdownBlocks(
-  markdown: string,
-): Array<{ kind: "heading" | "paragraph" | "list"; content: string }> {
-  const lines = markdown.replace(/\r\n/g, "\n").split("\n");
-  const chunks: string[] = [];
-  let buf: string[] = [];
-  let inFence = false;
-
-  const flush = () => {
-    const joined = buf.join("\n").trim();
-    if (joined) chunks.push(joined);
-    buf = [];
-  };
-
-  for (const line of lines) {
-    const trimmed = line.trim();
-    if (trimmed.startsWith("```")) {
-      inFence = !inFence;
-      buf.push(line);
-      continue;
-    }
-    if (!inFence && trimmed === "") {
-      flush();
-      continue;
-    }
-    buf.push(line);
-  }
-  flush();
-
-  return chunks.map((chunk) => {
-    const chunkLines = chunk.split("\n");
-    if (chunkLines.length === 1 && /^#{1,6}\s+/.test(chunkLines[0]!)) {
-      return {
-        kind: "heading",
-        content: chunkLines[0]!.replace(/^#{1,6}\s+/, "").trim(),
-      };
-    }
-    const isList = chunkLines.every((l) => /^\s*([-*+]|\d+\.)\s+/.test(l));
-    if (isList) {
-      return { kind: "list", content: chunk };
-    }
-    return { kind: "paragraph", content: chunk };
-  });
-}
-
-function partitionNoteBlocks(blocks: readonly WorkbenchNoteBlock[]): NoteSegment[] {
-  const segments: NoteSegment[] = [];
-  let proseBuf: WorkbenchNoteBlock[] = [];
-  let segIndex = 0;
-  let lastBlockId: string | undefined;
-
-  const flushProse = (afterId: string | undefined) => {
-    if (proseBuf.length === 0) return;
-    segments.push({
-      type: "prose",
-      key: `prose_${segIndex}`,
-      blocks: proseBuf,
-      afterBlockId: afterId,
-      initialMarkdown: serializeProseBlocks(proseBuf),
-    });
-    segIndex += 1;
-    proseBuf = [];
-  };
-
-  let segmentStartAfterId: string | undefined;
-  for (const block of blocks) {
-    if (block.kind === "surface") {
-      flushProse(segmentStartAfterId);
-      segments.push({
-        type: "surface",
-        key: `surface_${block.id}`,
-        block,
-      });
-      lastBlockId = block.id;
-      segmentStartAfterId = block.id;
-    } else {
-      if (proseBuf.length === 0) {
-        segmentStartAfterId = lastBlockId;
-      }
-      proseBuf.push(block);
-      lastBlockId = block.id;
-    }
-  }
-  flushProse(segmentStartAfterId);
-
-  if (!segments.some((s) => s.type === "prose")) {
-    segments.unshift({
-      type: "prose",
-      key: "prose_empty",
-      blocks: [],
-      afterBlockId: undefined,
-      initialMarkdown: "",
-    });
-  }
-
-  return segments;
-}
-
-function buildInitialDraftMap(segments: readonly NoteSegment[]): Record<string, string> {
-  const map: Record<string, string> = {};
-  for (const seg of segments) {
-    if (seg.type === "prose") {
-      map[seg.key] = seg.initialMarkdown;
-    }
-  }
-  return map;
-}
-
 function readStoredString<T extends string>(key: string, allowed: readonly T[], fallback: T): T {
   try {
     const raw = window.localStorage.getItem(key);
@@ -244,12 +111,86 @@ function readStoredString<T extends string>(key: string, allowed: readonly T[], 
   return fallback;
 }
 
+function readStoredBool(key: string, fallback: boolean): boolean {
+  try {
+    const raw = window.localStorage.getItem(key);
+    if (raw === "true") return true;
+    if (raw === "false") return false;
+  } catch {
+    // Ignore storage read errors.
+  }
+  return fallback;
+}
+
+function readEditorFormatState(editor: TiptapEditorHandle): {
+  heading: CraftHeadingValue;
+  marks: CraftInlineMark[];
+} {
+  const heading: CraftHeadingValue = editor.isActive("heading", { level: 1 })
+    ? "h1"
+    : editor.isActive("heading", { level: 2 })
+      ? "h2"
+      : editor.isActive("heading", { level: 3 })
+        ? "h3"
+        : "body";
+  const marks: CraftInlineMark[] = [];
+  if (editor.isActive("bold")) marks.push("bold");
+  if (editor.isActive("italic")) marks.push("italic");
+  if (editor.isActive("underline")) marks.push("underline");
+  if (editor.isActive("code")) marks.push("code");
+  return { heading, marks };
+}
+
+/**
+ * Renderless bridge mounted inside each `@silan/ui` `<Editor>` to expose its live
+ * Tiptap v3 instance to `CraftNoteInspector` without touching `packages/ui/*`.
+ */
+function EditorInstanceBridge({
+  segKey,
+  onRegister,
+  onFocusEditor,
+  onStateSync,
+}: {
+  segKey: string;
+  onRegister: (segKey: string, editor: TiptapEditorHandle | null) => void;
+  onFocusEditor: (editor: TiptapEditorHandle) => void;
+  onStateSync: (editor: TiptapEditorHandle) => void;
+}) {
+  const editor = useEditorInstance();
+
+  useEffect(() => {
+    onRegister(segKey, editor);
+    if (!editor) return;
+
+    const handleFocus = () => {
+      onFocusEditor(editor);
+      onStateSync(editor);
+    };
+    const handleSync = () => {
+      onStateSync(editor);
+    };
+
+    editor.on("focus", handleFocus);
+    editor.on("selectionUpdate", handleSync);
+    editor.on("transaction", handleSync);
+    return () => {
+      editor.off("focus", handleFocus);
+      editor.off("selectionUpdate", handleSync);
+      editor.off("transaction", handleSync);
+      onRegister(segKey, null);
+    };
+  }, [editor, segKey, onRegister, onFocusEditor, onStateSync]);
+
+  return null;
+}
+
 export function RightNoteView({
   note,
   spaceName,
   isOfflineDemo,
   inspectorOpen,
   onToggleInspector,
+  onHeaderStateChange,
   onTabChange,
   onSaveOperations,
   onAcknowledgeReread,
@@ -282,6 +223,34 @@ export function RightNoteView({
     readStoredString("silan.craft.width", ["comfortable", "wide"] as const, "comfortable"),
   );
   const [showPathHeader, setShowPathHeader] = useState(true);
+  const [tabularNums, setTabularNums] = useState<boolean>(() =>
+    readStoredBool("silan.craft.tabularNums", true),
+  );
+
+  // Live Tiptap editor registry & formatting state for CraftNoteInspector
+  const editorsBySegRef = useRef<Map<string, TiptapEditorHandle>>(new Map());
+  const activeEditorRef = useRef<TiptapEditorHandle | null>(null);
+  const [activeHeading, setActiveHeading] = useState<CraftHeadingValue>("body");
+  const [activeMarks, setActiveMarks] = useState<CraftInlineMark[]>([]);
+
+  // [M1] Measure note pane width so CraftNoteInspector overlays cleanly when < 720px
+  const splitContainerRef = useRef<HTMLDivElement | null>(null);
+  const [paneWidthPx, setPaneWidthPx] = useState<number>(0);
+
+  useEffect(() => {
+    const el = splitContainerRef.current;
+    if (!el || typeof ResizeObserver === "undefined") return;
+    const measure = () => {
+      const w = Math.round(el.getBoundingClientRect().width);
+      if (w > 0) setPaneWidthPx(w);
+    };
+    measure();
+    const ro = new ResizeObserver(measure);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
+
+  const useOverlayInspector = paneWidthPx > 0 && paneWidthPx < 720;
 
   const prevNoteIdRef = useRef(note.id);
   const prevRevisionRef = useRef(note.revision);
@@ -334,53 +303,9 @@ export function RightNoteView({
     }
   };
 
-  const handleSave = () => {
+  const handleSave = useCallback(() => {
     if (!isDirty) return;
-    const ops: NoteEditOperationInput[] = [];
-
-    for (const seg of segments) {
-      if (seg.type !== "prose") continue;
-      const currentMd = drafts[seg.key] ?? "";
-      const baseMd = baselineDrafts[seg.key] ?? "";
-      if (normalizeMd(currentMd) === normalizeMd(baseMd)) continue;
-
-      const parsed = parseMarkdownBlocks(currentMd);
-      const orig = seg.blocks;
-      const sharedLen = Math.min(orig.length, parsed.length);
-
-      for (let i = 0; i < sharedLen; i += 1) {
-        const prevBlock = orig[i]!;
-        const nextBlock = parsed[i]!;
-        if (prevBlock.content !== nextBlock.content || prevBlock.kind !== nextBlock.kind) {
-          ops.push({
-            op: "update",
-            blockId: prevBlock.id,
-            kind: nextBlock.kind,
-            content: nextBlock.content,
-          });
-        }
-      }
-
-      if (parsed.length > orig.length) {
-        const afterBlockId = orig.length > 0 ? orig[orig.length - 1]!.id : seg.afterBlockId;
-        for (let i = orig.length; i < parsed.length; i += 1) {
-          const nextBlock = parsed[i]!;
-          ops.push({
-            op: "insert",
-            afterBlockId,
-            kind: nextBlock.kind,
-            content: nextBlock.content,
-          });
-        }
-      } else if (parsed.length < orig.length) {
-        for (let i = parsed.length; i < orig.length; i += 1) {
-          ops.push({
-            op: "delete",
-            blockId: orig[i]!.id,
-          });
-        }
-      }
-    }
+    const ops = buildNoteEditOperations(segments, drafts, baselineDrafts);
 
     if (ops.length === 0) {
       const fresh = buildInitialDraftMap(segments);
@@ -392,14 +317,79 @@ export function RightNoteView({
 
     saveSubmittedRef.current = true;
     onSaveOperations(ops, capturedBaseRevision ?? note.revision);
-  };
+  }, [isDirty, segments, drafts, baselineDrafts, onSaveOperations, capturedBaseRevision, note.revision]);
 
-  const handleDiscard = () => {
+  const handleDiscard = useCallback(() => {
     const fresh = buildInitialDraftMap(segments);
     setBaselineDrafts(fresh);
     setDrafts(fresh);
     setCapturedBaseRevision(null);
     onNotify?.("已放弃未保存的纸面修改");
+  }, [segments, onNotify]);
+
+  // Expose live Save/Discard controls to RightWorkbench's unified 48px single-row header ([M6])
+  const saveRef = useRef(handleSave);
+  const discardRef = useRef(handleDiscard);
+  saveRef.current = handleSave;
+  discardRef.current = handleDiscard;
+
+  useEffect(() => {
+    onHeaderStateChange?.({
+      isDirty,
+      onSave: () => saveRef.current(),
+      onDiscard: () => discardRef.current(),
+    });
+  }, [isDirty, onHeaderStateChange]);
+
+  useEffect(() => {
+    return () => {
+      onHeaderStateChange?.({
+        isDirty: false,
+        onSave: () => {},
+        onDiscard: () => {},
+      });
+    };
+  }, [onHeaderStateChange]);
+
+  const registerEditor = useCallback((segKey: string, editor: TiptapEditorHandle | null) => {
+    if (editor) {
+      editorsBySegRef.current.set(segKey, editor);
+      if (!activeEditorRef.current) {
+        activeEditorRef.current = editor;
+      }
+    } else {
+      const existing = editorsBySegRef.current.get(segKey);
+      editorsBySegRef.current.delete(segKey);
+      if (existing && activeEditorRef.current === existing) {
+        activeEditorRef.current = editorsBySegRef.current.values().next().value ?? null;
+      }
+    }
+  }, []);
+
+  const handleFocusEditor = useCallback((editor: TiptapEditorHandle) => {
+    activeEditorRef.current = editor;
+  }, []);
+
+  const syncFormatFromEditor = useCallback((editor: TiptapEditorHandle) => {
+    if (activeEditorRef.current && activeEditorRef.current !== editor) return;
+    const { heading, marks } = readEditorFormatState(editor);
+    setActiveHeading((prev) => (prev === heading ? prev : heading));
+    setActiveMarks((prev) =>
+      prev.length === marks.length && prev.every((m, idx) => m === marks[idx]) ? prev : marks,
+    );
+  }, []);
+
+  const getActiveEditor = (): TiptapEditorHandle | null => {
+    if (activeEditorRef.current && !activeEditorRef.current.isDestroyed) {
+      return activeEditorRef.current;
+    }
+    for (const ed of editorsBySegRef.current.values()) {
+      if (!ed.isDestroyed) {
+        activeEditorRef.current = ed;
+        return ed;
+      }
+    }
+    return null;
   };
 
   const handleInsertBlock = (snippet: string, label: string) => {
@@ -415,6 +405,49 @@ export function RightNoteView({
       return { ...prev, [target.key]: next };
     });
     onNotify?.(`已向纸面插入「${label}」，点击保存后写入本机版本`);
+  };
+
+  const handleSetHeadingLevel = (level: CraftHeadingValue) => {
+    const editor = getActiveEditor();
+    if (!editor) {
+      if (level === "h1") handleInsertBlock("# 一级标题", "一级标题");
+      else if (level === "h2") handleInsertBlock("## 二级标题", "二级标题");
+      else if (level === "h3") handleInsertBlock("### 三级标题", "三级标题");
+      return;
+    }
+    if (level === "body") {
+      editor.chain().focus().setParagraph().run();
+    } else {
+      const num = level === "h1" ? 1 : level === "h2" ? 2 : 3;
+      editor.chain().focus().setHeading({ level: num }).run();
+    }
+    syncFormatFromEditor(editor);
+  };
+
+  const handleToggleMark = (mark: CraftInlineMark) => {
+    const editor = getActiveEditor();
+    if (!editor) return;
+    const chain = editor.chain().focus();
+    if (mark === "bold") chain.toggleBold().run();
+    else if (mark === "italic") chain.toggleItalic().run();
+    else if (mark === "underline") chain.toggleUnderline().run();
+    else chain.toggleCode().run();
+    syncFormatFromEditor(editor);
+  };
+
+  const handleToggleBlock = (block: CraftFormatBlock) => {
+    const editor = getActiveEditor();
+    if (!editor) {
+      if (block === "bulletList") handleInsertBlock("- 要点一\n- 要点二", "无序清单");
+      else if (block === "taskList") handleInsertBlock("- [ ] 待办事项", "待办清单");
+      else handleInsertBlock("> 补充备忘或摘录要点。", "引用块");
+      return;
+    }
+    const chain = editor.chain().focus();
+    if (block === "bulletList") chain.toggleBulletList().run();
+    else if (block === "taskList") chain.toggleTaskList().run();
+    else chain.toggleBlockquote().run();
+    syncFormatFromEditor(editor);
   };
 
   const fullMarkdown = useMemo(() => {
@@ -485,6 +518,15 @@ export function RightNoteView({
     }
   };
 
+  const updateTabularNums = (next: boolean) => {
+    setTabularNums(next);
+    try {
+      window.localStorage.setItem("silan.craft.tabularNums", String(next));
+    } catch {
+      // Ignore storage errors.
+    }
+  };
+
   return (
     <div
       className="flex h-full min-h-0 flex-col bg-background"
@@ -497,85 +539,25 @@ export function RightNoteView({
         }
       }}
     >
-      {/* Clean Craft-style quiet note subheader (no cluttered toolbar) */}
-      <div className="flex h-10 shrink-0 items-center justify-between gap-2 border-b border-border/65 bg-background px-3.5">
-        <div className="flex min-w-0 items-center gap-3">
-          <div className="flex items-center gap-1" role="tablist" aria-label="笔记视图切换">
-            {(
-              [
-                { id: "body", label: "纸面正文" },
-                { id: "history", label: "版本历史" },
-              ] as const
-            ).map((sub) => {
-              const selected = note.activeTab === sub.id;
-              return (
-                <button
-                  key={sub.id}
-                  type="button"
-                  role="tab"
-                  aria-selected={selected}
-                  onClick={() => onTabChange(sub.id)}
-                  className={`cursor-pointer rounded-md px-2 py-1 text-xs transition-colors ${
-                    selected
-                      ? "bg-fill-active font-medium text-foreground"
-                      : "text-muted-foreground hover:bg-accent hover:text-foreground"
-                  }`}
-                >
-                  {sub.label}
-                </button>
-              );
-            })}
-          </div>
-          <span className="hidden truncate font-mono text-[11px] tabular-nums text-muted-foreground sm:inline">
-            v{note.revision}
-          </span>
-        </div>
-
-        <div className="flex shrink-0 items-center gap-1.5">
-          {isDirty ? (
-            <>
-              <Button size="sm" variant="ghost" onClick={handleDiscard}>
-                放弃
-              </Button>
-              <Button
-                size="sm"
-                variant="primary"
-                data-save-note-btn=""
-                onClick={handleSave}
-              >
-                保存更改
-              </Button>
-            </>
-          ) : null}
-
-          <IconButton
-            size="sm"
-            variant={inspectorOpen ? "secondary" : "ghost"}
-            aria-label={inspectorOpen ? "收起纸面检查器" : "展开纸面检查器"}
-            aria-pressed={inspectorOpen}
-            tooltip={inspectorOpen ? "收起检查器" : "纸面检查器"}
-            data-craft-inspector-toggle=""
-            onClick={() => onToggleInspector()}
-          >
-            <Icon name="sliders" size="xs" />
-          </IconButton>
-        </div>
-      </div>
-
       {/* Main split: Atmospheric Craft paper sheet + collapsible Craft RightInspector */}
-      <div className="flex min-h-0 flex-1 overflow-hidden">
+      <div ref={splitContainerRef} className="relative flex min-h-0 flex-1 overflow-hidden">
         {note.activeTab === "history" ? (
           <div
             className="flex min-w-0 flex-1 flex-col gap-3 overflow-y-auto bg-background p-5"
             data-note-history=""
           >
-            <div className="flex items-center justify-between gap-2">
-              <h2 className="m-0 text-sm font-semibold text-foreground">
-                修订快照 · {note.title}
-              </h2>
-              <span className="font-mono text-xs text-muted-foreground">
-                当前第 {note.revision} 版
-              </span>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <h2 className="m-0 text-sm font-semibold text-foreground">
+                  修订快照 · {note.title}
+                </h2>
+                <span className="font-mono text-xs tabular-nums text-muted-foreground">
+                  当前第 {note.revision} 版
+                </span>
+              </div>
+              <Button size="sm" variant="secondary" onClick={() => onTabChange("body")}>
+                返回纸面正文
+              </Button>
             </div>
             <div className="flex flex-col divide-y divide-border/70 rounded-xl border border-border/80 bg-card shadow-card">
               {note.history.map((h) => (
@@ -595,7 +577,7 @@ export function RightNoteView({
           <div
             data-craft-backdrop=""
             data-note-body=""
-            className={`flex min-w-0 flex-1 flex-col gap-4 overflow-y-auto p-4 transition-colors sm:p-6 ${activeBackdrop.className}`}
+            className={`flex min-w-0 flex-1 flex-col gap-4 overflow-y-auto p-4 pb-8 transition-colors sm:p-6 sm:pb-8 ${activeBackdrop.className}`}
           >
             {/* Honest TakeoverBanner when human edited and agent has not re-read yet */}
             {note.syncState.kind === "manual_edit_unread" && !hasConflict ? (
@@ -612,7 +594,7 @@ export function RightNoteView({
               </div>
             ) : null}
 
-            {/* Real 409 revision_conflict three-way merge using low-chroma DiffPreview */}
+            {/* Real 409 revision_conflict three-way merge: pure DiffPreview + single unified decision bar ([M4]) */}
             {hasConflict && note.conflict409 ? (
               <section
                 data-three-way-conflict=""
@@ -640,20 +622,19 @@ export function RightNoteView({
                   </div>
                 </div>
 
-                <DiffPreview
-                  title="本机手改 vs 服务端新版"
-                  metaLabel={`v${note.conflict409.baseRevision} → v${note.conflict409.currentRevision}`}
-                  hunks={conflictHunks}
-                  defaultView="inline"
-                  onDecision={(hunkId, decision) => {
-                    onResolveConflict(
-                      hunkId,
-                      decision === "kept" ? "kept_human" : "accepted_agent",
-                    );
-                  }}
-                />
+                <div
+                  data-conflict-diff-view=""
+                  className="[&_[data-hunk-state]>div:first-child>div:last-child]:hidden [&_[data-slot=diff-preview]>div:first-child>div:last-child>button]:hidden"
+                >
+                  <DiffPreview
+                    title="本机手改 vs 服务端新版"
+                    metaLabel={`v${note.conflict409.baseRevision} → v${note.conflict409.currentRevision}`}
+                    hunks={conflictHunks}
+                    defaultView="inline"
+                  />
+                </div>
 
-                {/* Clean unified per-block resolution bar directly beneath DiffPreview (zero raw block IDs) */}
+                {/* Single unified per-block decision bar beneath DiffPreview (zero duplicate buttons) */}
                 <div className="flex flex-col gap-2">
                   {note.conflict409.blocks.map((blk, idx) => (
                     <div
@@ -735,25 +716,26 @@ export function RightNoteView({
               </section>
             ) : null}
 
-            {/* Floating Craft rounded white/dark paper page */}
+            {/* Floating Craft rounded white/dark paper page ([M1] min-h-full flex-none prevents footer clip) */}
             <article
               data-craft-paper=""
-              className={`mx-auto flex w-full flex-1 flex-col rounded-2xl bg-background px-6 py-6 shadow-md transition-all sm:px-8 sm:py-7 dark:border dark:border-white/8 dark:bg-card ${
+              data-tabular-nums={tabularNums ? "true" : "false"}
+              className={`mx-auto flex min-h-full w-full flex-none flex-col rounded-2xl bg-background px-6 py-6 shadow-md transition-all sm:px-8 sm:py-7 dark:border dark:border-white/8 dark:bg-card ${
                 paperWidth === "wide" ? "max-w-3xl" : "max-w-xl"
               } ${
                 paperFont === "mono" ? "font-mono" : paperFont === "serif" ? "font-serif" : ""
-              }`}
+              } ${tabularNums ? "tabular-nums" : "normal-nums"}`}
             >
               {showPathHeader ? (
-                <div className="mb-4 flex items-center justify-between gap-2 text-xs text-muted-foreground">
+                <div className="mb-4 flex flex-wrap items-center justify-between gap-x-2 gap-y-1 text-xs text-muted-foreground">
                   <span className="inline-flex min-w-0 items-center gap-1.5">
-                    <Icon name="folder" size="xs" />
+                    <Icon name="folder" size="xs" className="shrink-0" />
                     <span className="truncate">{spaceName}</span>
                     <span aria-hidden="true">/</span>
                     <span className="shrink-0 text-foreground">动态笔记</span>
                   </span>
-                  <span className="inline-flex shrink-0 items-center gap-1.5">
-                    <Icon name="lock" size="xs" />
+                  <span className="ml-auto inline-flex shrink-0 items-center gap-1.5">
+                    <Icon name="lock" size="xs" className="shrink-0" />
                     <span>{isDirty ? "有未保存更改" : "本机加密保存"}</span>
                   </span>
                 </div>
@@ -773,6 +755,7 @@ export function RightNoteView({
                       formulaSummary: block.content,
                       unitPrice: 0,
                       quantity: 0,
+                      lossRate: 0,
                       totalLabel: "",
                       offlineReady: true,
                     };
@@ -789,7 +772,7 @@ export function RightNoteView({
                           <span className="text-[13.5px] font-semibold text-foreground">
                             {meta.title}
                           </span>
-                          <div className="flex items-center gap-1.5">
+                          <div className="flex flex-wrap items-center gap-1.5">
                             <Badge variant="outline" tone="success">
                               ✓ 模块完好 · 离线可用
                             </Badge>
@@ -822,7 +805,7 @@ export function RightNoteView({
                               >
                                 <Icon name="minus" size="xs" />
                               </IconButton>
-                              <span className="min-w-10 text-center font-mono text-xs tabular-nums text-foreground">
+                              <span className="min-w-10 text-center font-mono text-xs text-foreground">
                                 {meta.quantity}
                               </span>
                               <IconButton
@@ -833,7 +816,7 @@ export function RightNoteView({
                                 <Icon name="plus" size="xs" />
                               </IconButton>
                             </div>
-                            <span className="font-mono text-sm font-semibold tabular-nums text-foreground">
+                            <span className="font-mono text-sm font-semibold text-foreground">
                               {meta.totalLabel}
                             </span>
                           </div>
@@ -852,6 +835,12 @@ export function RightNoteView({
                         placeholder="直接书写，划选文字可调格式，或输入 / 插入内容块…"
                         className="border-0 bg-transparent shadow-none focus-within:ring-0 dark:bg-transparent"
                       >
+                        <EditorInstanceBridge
+                          segKey={seg.key}
+                          onRegister={registerEditor}
+                          onFocusEditor={handleFocusEditor}
+                          onStateSync={syncFormatFromEditor}
+                        />
                         <EditorContent className="silan-editor-prose min-h-24 *:px-0 *:py-0" />
                         <EditorBubbleMenu>
                           <EditorMark mark="bold" />
@@ -872,7 +861,7 @@ export function RightNoteView({
                 data-note-footer=""
                 className="mt-auto flex flex-wrap items-center justify-between gap-2 border-t border-border/60 pt-4 text-xs text-muted-foreground"
               >
-                <span className="tabular-nums">
+                <span>
                   第 {note.revision} 版 · {note.updatedAtLabel}
                 </span>
                 <div className="flex items-center gap-3">
@@ -899,8 +888,19 @@ export function RightNoteView({
           </div>
         )}
 
+        {/* Click-outside scrim when inspector opens in narrow-pane overlay mode ([M1]) */}
+        {inspectorOpen && useOverlayInspector ? (
+          <button
+            type="button"
+            aria-label="点击遮罩收起检查器"
+            onClick={() => onToggleInspector(false)}
+            className="absolute inset-0 z-10 cursor-default border-0 bg-foreground/8 p-0"
+          />
+        ) : null}
+
         <CraftNoteInspector
           open={inspectorOpen}
+          overlay={useOverlayInspector}
           onClose={() => onToggleInspector(false)}
           paperWidth={paperWidth}
           onPaperWidthChange={updatePaperWidth}
@@ -910,6 +910,13 @@ export function RightNoteView({
           onPaperBackdropChange={updatePaperBackdrop}
           showPathHeader={showPathHeader}
           onShowPathHeaderChange={setShowPathHeader}
+          tabularNums={tabularNums}
+          onTabularNumsChange={updateTabularNums}
+          activeHeading={activeHeading}
+          activeMarks={activeMarks}
+          onSetHeadingLevel={handleSetHeadingLevel}
+          onToggleMark={handleToggleMark}
+          onToggleBlock={handleToggleBlock}
           revision={note.revision}
           updatedAtLabel={note.updatedAtLabel}
           locationLabel={spaceName}
@@ -922,7 +929,6 @@ export function RightNoteView({
             onNotify?.("已复制 Markdown 正文");
           }}
           onOpenHistory={() => onTabChange("history")}
-          onNotify={onNotify}
         />
       </div>
     </div>

@@ -51,7 +51,7 @@ export interface SilanWorkbenchAppProps {
 
 const DESKTOP_DOCK_MIN_PX = 1024;
 const MOBILE_NAV_MAX_PX = 767;
-const PRIMARY_TAB_KEYS: readonly PrimaryNavTabId[] = ["chat", "feed", "memory", "tasks", "spaces"];
+const PRIMARY_TAB_KEYS: readonly PrimaryNavTabId[] = ["chat", "feed", "memory", "spaces", "tasks"];
 
 export function SilanWorkbenchApp({ controller }: SilanWorkbenchAppProps) {
   const state = useSyncExternalStore(
@@ -336,6 +336,29 @@ export function SilanWorkbenchApp({ controller }: SilanWorkbenchAppProps) {
 
   const centerColumnNode = (
     <div className="flex h-full min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-background">
+      <CenterTopbar
+        activePrimaryTab={state.activePrimaryTab}
+        spaceName={activeSpace?.name ?? "Silan"}
+        threadTitle={activeThread?.title ?? "对话协同"}
+        isMainInbox={activeThread?.kind === "main_inbox"}
+        isMobile={viewportWidth < 640}
+        connectionMode={state.connectionMode}
+        observerDisconnected={state.observerDisconnected}
+        rightWorkbenchOpen={state.rightWorkbenchOpen}
+        onSelectSpaceHome={() => controller.setPrimaryTab("spaces")}
+        onOpenCommandPalette={() => controller.setCommandPaletteOpen(true)}
+        onToggleRightWorkbench={() => controller.toggleRightWorkbench()}
+        onOpenAuthOrReconnect={() => {
+          if (state.connectionMode === "live") {
+            controller.retryObserverConnection();
+          } else if (state.connectionMode === "auth_required") {
+            setAuthBypassedForPreview(false);
+          } else {
+            controller.setAuthModalOpen(true);
+          }
+        }}
+      />
+
       {state.activePrimaryTab === "chat" ? (
         <>
           <ConversationStream
@@ -426,7 +449,7 @@ export function SilanWorkbenchApp({ controller }: SilanWorkbenchAppProps) {
 
   return (
     <Tooltip.Provider delay={180} timeout={250}>
-      <ToastProvider position="bottom-right">
+      <ToastProvider position="top-center">
         {showFullPageAuthGate ? (
           <AuthGate
             connectionMessage={state.connectionMessage}
@@ -479,28 +502,6 @@ export function SilanWorkbenchApp({ controller }: SilanWorkbenchAppProps) {
               />
 
               <SidebarInset className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-background">
-                <CenterTopbar
-                  activePrimaryTab={state.activePrimaryTab}
-                  spaceName={activeSpace?.name ?? "Silan"}
-                  threadTitle={activeThread?.title ?? "对话协同"}
-                  isMainInbox={activeThread?.kind === "main_inbox"}
-                  connectionMode={state.connectionMode}
-                  observerDisconnected={state.observerDisconnected}
-                  rightWorkbenchOpen={state.rightWorkbenchOpen}
-                  onSelectSpaceHome={() => controller.setPrimaryTab("spaces")}
-                  onOpenCommandPalette={() => controller.setCommandPaletteOpen(true)}
-                  onToggleRightWorkbench={() => controller.toggleRightWorkbench()}
-                  onOpenAuthOrReconnect={() => {
-                    if (state.connectionMode === "live") {
-                      controller.retryObserverConnection();
-                    } else if (state.connectionMode === "auth_required") {
-                      setAuthBypassedForPreview(false);
-                    } else {
-                      controller.setAuthModalOpen(true);
-                    }
-                  }}
-                />
-
                 <div className="flex min-h-0 min-w-0 flex-1 overflow-hidden">
                   {canDockRight && state.rightWorkbenchOpen ? (
                     <ResizablePanelGroup

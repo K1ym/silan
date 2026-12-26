@@ -39,21 +39,16 @@ export interface PrimaryNavDescriptor {
   readonly shortcut: string;
 }
 
-export const SIDEBAR_NAV_ITEMS: readonly PrimaryNavDescriptor[] = [
-  { id: "feed", label: "今日计划", icon: "calendar", shortcut: "⌘2" },
+export const PRIMARY_NAV_ITEMS: readonly PrimaryNavDescriptor[] = [
   { id: "chat", label: "对话协同", icon: "message-square", shortcut: "⌘1" },
+  { id: "feed", label: "今日计划", icon: "calendar", shortcut: "⌘2" },
   { id: "memory", label: "文档与知识", icon: "book-open", shortcut: "⌘3" },
-  { id: "spaces", label: "空间与画布", icon: "layers", shortcut: "⌘5" },
-  { id: "tasks", label: "设置与安全", icon: "shield-check", shortcut: "⌘4" },
+  { id: "spaces", label: "空间与画布", icon: "layers", shortcut: "⌘4" },
+  { id: "tasks", label: "设置与安全", icon: "shield-check", shortcut: "⌘5" },
 ];
 
-export const MOBILE_NAV_ITEMS: readonly PrimaryNavDescriptor[] = [
-  { id: "chat", label: "对话协同", icon: "message-square", shortcut: "⌘1" },
-  { id: "feed", label: "今日计划", icon: "calendar", shortcut: "⌘2" },
-  { id: "memory", label: "文档与知识", icon: "book-open", shortcut: "⌘3" },
-  { id: "tasks", label: "设置与安全", icon: "shield-check", shortcut: "⌘4" },
-  { id: "spaces", label: "空间与画布", icon: "layers", shortcut: "⌘5" },
-];
+export const SIDEBAR_NAV_ITEMS: readonly PrimaryNavDescriptor[] = PRIMARY_NAV_ITEMS;
+export const MOBILE_NAV_ITEMS: readonly PrimaryNavDescriptor[] = PRIMARY_NAV_ITEMS;
 
 export interface WorkbenchSidebarProps {
   activePrimaryTab: PrimaryNavTabId;

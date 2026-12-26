@@ -74,7 +74,7 @@ export interface GovernanceViewProps {
 }
 
 /**
- * Tab 4 · 待办与治理工作面:
+ * Tab 5 · 设置与安全工作面:
  * - Outer shell renders synchronously so FourControlsBoundaryBar, commitments, and grants mount immediately.
  * - Heavy BE-W2 panels (D3③ Budget Governance + Playbook/Policy Rollback) are code-split via React.lazy.
  */
@@ -238,7 +238,7 @@ export function GovernanceView({
       <div className="w3a-page-wide">
         <div className="wb-page-head">
           <div>
-            <h1 className="wb-page-title">待办与治理</h1>
+            <h1 className="wb-page-title">设置与安全</h1>
             <p className="wb-page-sub">
               统一管理跟进事项、目录权限托付、后台整理自主预算与策略版本回滚。
             </p>

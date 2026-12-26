@@ -111,8 +111,8 @@ export function PersonalSoftwareEvolutionPanel({
     setLastDecisionNote(null);
 
     if (!isLive) {
-      const demo = createDemoPersonalSoftwareLayers(spaceId || "sp_flower_shop");
-      setCanvasId(demo.layers.canvasId ?? "cnv_demo_shop");
+      const demo = createDemoPersonalSoftwareLayers(spaceId || "sp_travel_kyoto");
+      setCanvasId(demo.layers.canvasId ?? "cnv_demo_kyoto");
       setNodeId(demo.layers.nodeId ?? "node_surface_calc");
       setSpec(demo.spec);
       setLayers(demo.layers);

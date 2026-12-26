@@ -38,7 +38,7 @@ export function CognitionGrowthSection({
   const [selectedDim, setSelectedDim] = useState<PreferenceDimension>("density");
   const [sampleTopic, setSampleTopic] = useState("日常协作总结与汇报");
   const [sampleSet, setSampleSet] = useState<PreferenceSampleSet | null>(() =>
-    isLive ? null : createDemoPreferenceSampleSet(activeSpaceId ?? "sp_flower_shop"),
+    isLive ? null : createDemoPreferenceSampleSet(activeSpaceId ?? "sp_travel_kyoto"),
   );
   const [trialMemories, setTrialMemories] = useState<readonly MemoryListEntryView[]>(() =>
     isLive ? [] : createDemoMemories().filter((m) => extractTrialPreferenceFromMemory(m) !== null),
@@ -48,7 +48,7 @@ export function CognitionGrowthSection({
 
   const [tensionQuery, setTensionQuery] = useState("");
   const [spaceTensions, setSpaceTensions] = useState<readonly TensionCard[]>(() =>
-    isLive ? [] : createDemoTensions(activeSpaceId ?? "sp_flower_shop"),
+    isLive ? [] : createDemoTensions(activeSpaceId ?? "sp_travel_kyoto"),
   );
   const [analogyHits, setAnalogyHits] = useState<readonly TensionHitView[] | null>(null);
   const [searchingTensions, setSearchingTensions] = useState(false);
@@ -64,7 +64,7 @@ export function CognitionGrowthSection({
   const loadGrowthData = useCallback(async () => {
     if (!isLive) {
       setTrialMemories(createDemoMemories().filter((m) => extractTrialPreferenceFromMemory(m) !== null));
-      setSpaceTensions(createDemoTensions(activeSpaceId ?? "sp_flower_shop"));
+      setSpaceTensions(createDemoTensions(activeSpaceId ?? "sp_travel_kyoto"));
       setReflection(createDemoReflection(activeSpaceId));
       setTensionsError(null);
       setErrorMsg(null);
@@ -105,7 +105,7 @@ export function CognitionGrowthSection({
 
   const handleGenerateSamples = async () => {
     if (!isLive) {
-      setSampleSet(createDemoPreferenceSampleSet(activeSpaceId ?? "sp_flower_shop"));
+      setSampleSet(createDemoPreferenceSampleSet(activeSpaceId ?? "sp_travel_kyoto"));
       onNotify("已生成单维偏好对比小样，选定后可试跑或一键晋升为长期偏好。");
       return;
     }
@@ -237,7 +237,7 @@ export function CognitionGrowthSection({
     }
     if (!isLive) {
       setAnalogyHits(
-        createDemoTensions(activeSpaceId ?? "sp_flower_shop").map((card) => ({
+        createDemoTensions(activeSpaceId ?? "sp_travel_kyoto").map((card) => ({
           card,
           score: 0.86,
           sharedKeywords: ["成本", "隐性损耗"],

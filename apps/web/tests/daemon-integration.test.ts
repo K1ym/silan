@@ -8,6 +8,11 @@ import {
   WorkspaceController,
   type WsClientSocket,
 } from "../src/transport/index.ts";
+import {
+  buildInitialDraftMap,
+  buildNoteEditOperations,
+  partitionNoteBlocks,
+} from "../src/workbench/note-markdown-codec.ts";
 
 const env = (globalThis as { process?: { env?: Record<string, string | undefined> } }).process?.env ?? {};
 const DAEMON_URL = env.SILAN_TEST_DAEMON_URL;
@@ -183,6 +188,85 @@ test("[B-1/B-2/B-3/B-4] WorkspaceController live hydration with real non-empty W
     const restoredNote = await controller.client.getNote(SEEDED_GRANT_SPACE_ID, batchNoteId);
     assert.equal(restoredNote.note.blocks.length, 1);
     assert.equal(restoredNote.note.blocks[0]?.content, "批处理前的原始段落");
+
+    // [B1 / M3] Multi-block insert preserves exact forward order & H1/H2/H3 headingLevel on real Daemon!
+    const multiInsertNote = await controller.client.createNote(SEEDED_GRANT_SPACE_ID, {
+      title: "多块正序插入回归笔记",
+      blocks: [{ id: "blk_ord_1", kind: "paragraph", content: "初始段落" }],
+    });
+    const multiId = multiInsertNote.note.id;
+    const multiHydrated = {
+      id: multiId,
+      spaceId: SEEDED_GRANT_SPACE_ID,
+      title: multiInsertNote.note.title,
+      revision: multiInsertNote.note.revision,
+      updatedAtLabel: "刚刚",
+      activeTab: "body" as const,
+      syncState: { kind: "synced" as const, updatedLabel: "刚刚" },
+      blocks: [{ id: "blk_ord_1", kind: "paragraph" as const, content: "初始段落" }],
+      conflict409: null,
+      history: [],
+    };
+    const multiSegs = partitionNoteBlocks(multiHydrated.blocks);
+    const multiBase = buildInitialDraftMap(multiSegs);
+    const multiDraft = {
+      ...multiBase,
+      [multiSegs[0]!.key]: "初始段落\n\n# 一级标题\n\n## 二级标题\n\n### 三级标题\n\n最后一段正文",
+    };
+    const multiOps = buildNoteEditOperations(multiSegs, multiDraft, multiBase);
+    await controller.client.editNote(SEEDED_GRANT_SPACE_ID, multiId, {
+      baseRevision: 1,
+      operations: multiOps,
+    });
+    const multiReloaded = await controller.client.getNote(SEEDED_GRANT_SPACE_ID, multiId);
+    assert.deepEqual(
+      multiReloaded.note.blocks.map((b) => ({ kind: b.kind, headingLevel: b.headingLevel, content: b.content })),
+      [
+        { kind: "paragraph", headingLevel: null, content: "初始段落" },
+        { kind: "heading", headingLevel: 1, content: "一级标题" },
+        { kind: "heading", headingLevel: 2, content: "二级标题" },
+        { kind: "heading", headingLevel: 3, content: "三级标题" },
+        { kind: "paragraph", headingLevel: null, content: "最后一段正文" },
+      ],
+      "[B1/M3] Real Daemon GET after multi-block insert must preserve exact forward order & H1/H2/H3 headingLevel",
+    );
+
+    // [B1] Leading prose inserted before a leading surface block lands at head in exact forward order!
+    const leadSurfaceNote = await controller.client.createNote(SEEDED_GRANT_SPACE_ID, {
+      title: "前导模块前插回归笔记",
+      blocks: [
+        {
+          id: "blk_lead_surf",
+          kind: "surface",
+          content: JSON.stringify({ title: "测算器", unitPrice: 200, quantity: 5, lossRate: 0.05 }),
+        },
+      ],
+    });
+    const leadId = leadSurfaceNote.note.id;
+    const leadSegs = partitionNoteBlocks([
+      {
+        id: "blk_lead_surf",
+        kind: "surface",
+        content: JSON.stringify({ title: "测算器", unitPrice: 200, quantity: 5, lossRate: 0.05 }),
+      },
+    ]);
+    const leadBase = buildInitialDraftMap(leadSegs);
+    const leadDraft = { ...leadBase, prose_empty: "## 前导标题\n\n前导正文" };
+    const leadOps = buildNoteEditOperations(leadSegs, leadDraft, leadBase);
+    await controller.client.editNote(SEEDED_GRANT_SPACE_ID, leadId, {
+      baseRevision: 1,
+      operations: leadOps,
+    });
+    const leadReloaded = await controller.client.getNote(SEEDED_GRANT_SPACE_ID, leadId);
+    assert.deepEqual(
+      leadReloaded.note.blocks.map((b) => ({ kind: b.kind, content: b.kind === "surface" ? "SURFACE" : b.content })),
+      [
+        { kind: "heading", content: "前导标题" },
+        { kind: "paragraph", content: "前导正文" },
+        { kind: "surface", content: "SURFACE" },
+      ],
+      "[B1] Leading prose inserted before leading surface block must unshift at head in forward order",
+    );
 
     // [B-2] Real 409 SpaceHasActiveLegalHold refusal MUST preserve space & never fake shred!
     const heldForgot = await controller.confirmForgetSpace(SEEDED_HELD_SPACE_ID);

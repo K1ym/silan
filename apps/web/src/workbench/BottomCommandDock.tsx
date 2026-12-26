@@ -1,4 +1,4 @@
-import { useMemo } from "react";
+import { useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
   ContextWindowRing,
   LiveActivityBar,
@@ -91,6 +91,22 @@ export function BottomCommandDock({
   const clampedPct = Math.max(0, Math.min(100, Math.round(contextSnapshot.usagePercent)));
   const isContextWarn = clampedPct >= 75;
   const noteList = useMemo(() => Object.values(notes).slice(0, 6), [notes]);
+
+  // [M5] Keep ContextWindowPopover cleanly floating 8px above the full PromptBar + LiveActivityBar dock
+  const dockShellRef = useRef<HTMLDivElement | null>(null);
+  const ctxTriggerWrapRef = useRef<HTMLSpanElement | null>(null);
+  const [popoverSideOffset, setPopoverSideOffset] = useState<number>(12);
+
+  useLayoutEffect(() => {
+    const dockEl = dockShellRef.current;
+    const triggerEl = ctxTriggerWrapRef.current;
+    if (!dockEl || !triggerEl) return;
+    const dockRect = dockEl.getBoundingClientRect();
+    const triggerRect = triggerEl.getBoundingClientRect();
+    if (dockRect.height > 0 && triggerRect.top >= dockRect.top) {
+      setPopoverSideOffset(Math.max(12, Math.round(triggerRect.top - dockRect.top) + 8));
+    }
+  }, [contextPopoverOpen, liveActivity.visible, liveDockMode, promptDraft]);
 
   const appendToDraft = (token: string) => {
     const next = promptDraft.length > 0 && !promptDraft.endsWith(" ") ? `${promptDraft} ${token}` : `${promptDraft}${token}`;
@@ -228,42 +244,44 @@ export function BottomCommandDock({
         }
         trailingSlot={
           <div className="flex items-center gap-1.5">
-            <Popover.Root open={contextPopoverOpen} onOpenChange={onContextPopoverOpenChange}>
-              <Popover.Trigger
-                render={
-                  <ContextWindowRing
-                    percent={clampedPct}
-                    usageLabel={contextSnapshot.memorySummary}
-                    aria-label={`当前上下文 ${clampedPct}%，查看协作与权限浮窗`}
-                    aria-expanded={contextPopoverOpen}
-                    data-ctx-trigger=""
-                    data-ctx-warn={isContextWarn ? "true" : "false"}
-                  />
-                }
-              />
-              <Popover.Portal>
-                <Popover.Content
-                  size="md"
-                  side="top"
-                  align="end"
-                  sideOffset={8}
-                  aria-label="协作与上下文浮窗"
-                >
-                  <ContextWindowPopover
-                    snapshot={contextSnapshot}
-                    onStartFreshThread={() => {
-                      onContextPopoverOpenChange(false);
-                      onNewSidechat();
-                    }}
-                    onInspectGrantScope={() => {
-                      onContextPopoverOpenChange(false);
-                      onInspectGrantScope();
-                    }}
-                    onRevokeGrant={onRevokeGrant}
-                  />
-                </Popover.Content>
-              </Popover.Portal>
-            </Popover.Root>
+            <span ref={ctxTriggerWrapRef} className="inline-flex">
+              <Popover.Root open={contextPopoverOpen} onOpenChange={onContextPopoverOpenChange}>
+                <Popover.Trigger
+                  render={
+                    <ContextWindowRing
+                      percent={clampedPct}
+                      usageLabel={contextSnapshot.memorySummary}
+                      aria-label={`当前上下文 ${clampedPct}%，查看协作与权限浮窗`}
+                      aria-expanded={contextPopoverOpen}
+                      data-ctx-trigger=""
+                      data-ctx-warn={isContextWarn ? "true" : "false"}
+                    />
+                  }
+                />
+                <Popover.Portal>
+                  <Popover.Content
+                    size="md"
+                    side="top"
+                    align="end"
+                    sideOffset={popoverSideOffset}
+                    aria-label="协作与上下文浮窗"
+                  >
+                    <ContextWindowPopover
+                      snapshot={contextSnapshot}
+                      onStartFreshThread={() => {
+                        onContextPopoverOpenChange(false);
+                        onNewSidechat();
+                      }}
+                      onInspectGrantScope={() => {
+                        onContextPopoverOpenChange(false);
+                        onInspectGrantScope();
+                      }}
+                      onRevokeGrant={onRevokeGrant}
+                    />
+                  </Popover.Content>
+                </Popover.Portal>
+              </Popover.Root>
+            </span>
 
             <PromptBar.SubmitOrStopButton
               sendLabel="发送消息"
@@ -281,7 +299,7 @@ export function BottomCommandDock({
       data-bottom-dock=""
       className="shrink-0 bg-background px-4 pt-2 pb-3 sm:px-6 sm:pb-4"
     >
-      <div className="mx-auto w-full max-w-[680px]">
+      <div ref={dockShellRef} className="mx-auto w-full max-w-[680px]">
         {liveActivity.visible ? (
           isDockedRight ? (
             <LiveActivityBar.Dock>

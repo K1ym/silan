@@ -14,9 +14,21 @@ import {
   WorkspaceController,
   type WsClientSocket,
 } from "../src/transport/index.ts";
+import { mapDaemonNote } from "../src/transport/daemon-hydration.ts";
+import {
+  reduceSaveNoteOperationsLocally,
+  reduceUpdateSurfaceQty,
+} from "../src/transport/workbench-reducers.ts";
+import {
+  buildInitialDraftMap,
+  buildNoteEditOperations,
+  partitionNoteBlocks,
+  serializeProseBlocks,
+} from "../src/workbench/note-markdown-codec.ts";
 import {
   createInitialWorkbenchState,
   DEMO_FIBER_GRANT,
+  DEMO_NOTE_KYOTO,
   DEMO_SPACE_LIFE,
 } from "../src/workbench/demo-seed.ts";
 
@@ -1256,4 +1268,131 @@ test("[Minor-4] s2.fiber_suspended prefers payload.conversationId and never cros
   } finally {
     controller.dispose();
   }
+});
+
+test("[B2] surface stepper preserves exact lossRate (demo 7.5%, daemon 5%, default 0%) with lossless +1/-1 round-trip", () => {
+  // 1. Demo surface block (unitPrice=1600, qty=5, lossRate=0.075 -> ¥8,600.00)
+  const demoState = createInitialWorkbenchState();
+  const initialTotal = demoState.notes[DEMO_NOTE_KYOTO]!.blocks.find((b) => b.id === "blk_surface_01")!.surfaceMeta!
+    .totalLabel;
+  assert.equal(initialTotal, "¥8,600.00");
+
+  const plusOne = reduceUpdateSurfaceQty(demoState, DEMO_NOTE_KYOTO, "blk_surface_01", 1)!;
+  const statePlus = { ...demoState, ...plusOne };
+  assert.equal(
+    statePlus.notes[DEMO_NOTE_KYOTO]!.blocks.find((b) => b.id === "blk_surface_01")!.surfaceMeta!.totalLabel,
+    "¥10,320.00",
+  );
+  const backMinus = reduceUpdateSurfaceQty(statePlus, DEMO_NOTE_KYOTO, "blk_surface_01", -1)!;
+  assert.equal(
+    backMinus.notes![DEMO_NOTE_KYOTO]!.blocks.find((b) => b.id === "blk_surface_01")!.surfaceMeta!.totalLabel,
+    initialTotal,
+    "Pressing + then - must return to exact initial amount without hardcoded * 1.03 drift",
+  );
+
+  // 2. Real daemon-hydrated surface with 5% lossRate and 0% (omitted) lossRate
+  const now = Date.now();
+  const daemonMapped = mapDaemonNote({
+    id: "note_live_surf",
+    spaceId: "sp_1",
+    compartmentId: "cmp_1",
+    title: "实时测算",
+    revision: 1,
+    tags: [],
+    createdAtMs: now,
+    updatedAtMs: now,
+    sections: [],
+    blocks: [
+      {
+        id: "blk_5pct",
+        noteId: "note_live_surf",
+        sectionId: null,
+        position: 0,
+        kind: "surface",
+        headingLevel: null,
+        content: JSON.stringify({ title: "5% 余量测算", unitPrice: 200, quantity: 10, lossRate: 0.05 }),
+        contentHash: "h1",
+        author: "user",
+        attribution: { author: "user", actorId: "human:local", createdAtMs: now, updatedAtMs: now, revision: 1 },
+      },
+      {
+        id: "blk_0pct",
+        noteId: "note_live_surf",
+        sectionId: null,
+        position: 1,
+        kind: "surface",
+        headingLevel: null,
+        content: JSON.stringify({ title: "零损耗测算", unitPrice: 100, quantity: 4 }),
+        contentHash: "h2",
+        author: "user",
+        attribution: { author: "user", actorId: "human:local", createdAtMs: now, updatedAtMs: now, revision: 1 },
+      },
+    ],
+  });
+  assert.equal(daemonMapped.blocks[0]!.surfaceMeta?.lossRate, 0.05);
+  assert.equal(daemonMapped.blocks[0]!.surfaceMeta?.totalLabel, "¥2,100.00");
+  assert.equal(daemonMapped.blocks[1]!.surfaceMeta?.lossRate, 0);
+  assert.equal(daemonMapped.blocks[1]!.surfaceMeta?.totalLabel, "¥400.00");
+
+  const withDaemonNote = { ...demoState, notes: { ...demoState.notes, note_live_surf: daemonMapped } };
+  const inc5 = reduceUpdateSurfaceQty(withDaemonNote, "note_live_surf", "blk_5pct", 1)!;
+  assert.equal(inc5.notes!.note_live_surf!.blocks[0]!.surfaceMeta!.totalLabel, "¥2,310.00");
+  const back5 = reduceUpdateSurfaceQty({ ...withDaemonNote, ...inc5 }, "note_live_surf", "blk_5pct", -1)!;
+  assert.equal(back5.notes!.note_live_surf!.blocks[0]!.surfaceMeta!.totalLabel, "¥2,100.00");
+
+  const inc0 = reduceUpdateSurfaceQty(withDaemonNote, "note_live_surf", "blk_0pct", 1)!;
+  assert.equal(inc0.notes!.note_live_surf!.blocks[1]!.surfaceMeta!.totalLabel, "¥500.00");
+});
+
+test("[B1 / M3] note-markdown-codec & local reducer preserve forward multi-block insert order, leading surface unshift, kind updates, and H1/H2/H3 round-trip", () => {
+  const baseState = createInitialWorkbenchState();
+  const seeded = {
+    ...baseState,
+    notes: {
+      ...baseState.notes,
+      note_order: {
+        id: "note_order",
+        spaceId: "sp_1",
+        title: "顺序与层级测试",
+        revision: 1,
+        updatedAtLabel: "刚刚",
+        activeTab: "body" as const,
+        syncState: { kind: "synced" as const, updatedLabel: "刚刚" },
+        blocks: [
+          { id: "blk_1", kind: "paragraph" as const, content: "第一段" },
+          { id: "blk_s", kind: "surface" as const, content: "模块" },
+        ],
+        conflict409: null,
+        history: [],
+      },
+    },
+  };
+
+  const segs = partitionNoteBlocks(seeded.notes.note_order.blocks);
+  const baseDrafts = buildInitialDraftMap(segs);
+  const editedDrafts = {
+    ...baseDrafts,
+    prose_0: "# 一级主标题\n\n## 二级小节\n\n### 三级细目\n\n补充段落",
+  };
+  const ops = buildNoteEditOperations(segs, editedDrafts, baseDrafts);
+  const reduced = reduceSaveNoteOperationsLocally(seeded, "note_order", ops)!;
+  const resultBlocks = reduced.patch.notes!.note_order!.blocks;
+
+  assert.deepEqual(
+    resultBlocks.map((b) => ({ kind: b.kind, headingLevel: b.headingLevel ?? null, content: b.content })),
+    [
+      { kind: "heading", headingLevel: 1, content: "一级主标题" },
+      { kind: "heading", headingLevel: 2, content: "二级小节" },
+      { kind: "heading", headingLevel: 3, content: "三级细目" },
+      { kind: "paragraph", headingLevel: null, content: "补充段落" },
+      { kind: "surface", headingLevel: null, content: "模块" },
+    ],
+  );
+
+  // Round-trip serialization preserves exact #, ##, ### prefixes
+  const proseOnly = resultBlocks.filter((b) => b.kind !== "surface");
+  assert.equal(
+    serializeProseBlocks(proseOnly),
+    "# 一级主标题\n\n## 二级小节\n\n### 三级细目\n\n补充段落",
+  );
 });

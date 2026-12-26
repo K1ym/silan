@@ -203,7 +203,7 @@ export function createDemoTodaySnapshot(dateKey: DailyDateKey, todayKey: DailyDa
             position: 0,
             kind: "paragraph",
             headingLevel: null,
-            content: "已回溯当日进货核对与门店日常备忘，所有记录均保存在本机。",
+            content: "已回溯当日行程整理与阅读复盘备忘，所有记录均保存在本机。",
             contentHash: "a1b2c3d4",
             author: "user",
             attribution: {
@@ -243,7 +243,7 @@ export function createDemoTodaySnapshot(dateKey: DailyDateKey, todayKey: DailyDa
           position: 0,
           kind: "paragraph",
           headingLevel: null,
-          content: "07:15 青禾冷链一号车入库核验：白玫瑰 A 级 12 扎，预留冷库二号位醒花。",
+          content: "09:10 核对京都 5 日慢逛手册：确定 11 月 14 日早班直飞，岚山与东山安排在清晨 07:30 错峰步行。",
           contentHash: "c1d2e3f4",
           author: "user",
           attribution: {
@@ -261,7 +261,7 @@ export function createDemoTodaySnapshot(dateKey: DailyDateKey, todayKey: DailyDa
           position: 1,
           kind: "paragraph",
           headingLevel: null,
-          content: "下午与森屿确认次日洋桔梗冷链档期，若损耗稳定低于 2.5% 可固定为常规补货。",
+          content: "下午梳理认知科学第 4 讲阅读卡片，并同林溪确认四条河原町酒店的含早房型与取消政策。",
           contentHash: "d4e5f6a7",
           author: "user",
           attribution: {
@@ -277,8 +277,8 @@ export function createDemoTodaySnapshot(dateKey: DailyDateKey, todayKey: DailyDa
     distilledMemories: [
       {
         id: "mem_today_1",
-        title: "冬季白玫瑰优先保障 07:30 前冷链入库",
-        content: "门店早高峰在 08:30 开始，醒花需预留 45 分钟，准点率权重高于 5% 以内价差。",
+        title: "旅行偏好舒缓步行节奏，早晨 07:30 错峰避开人流",
+        content: "热门景点优先安排在清晨时段，午后保留至少 1.5 小时自由休憩与茶室阅读时间。",
         provenance: "stated",
         recordedAtMs: now - 1_800_000,
       },
@@ -287,8 +287,8 @@ export function createDemoTodaySnapshot(dateKey: DailyDateKey, todayKey: DailyDa
       {
         batchId: "wbatch_demo_01",
         createdNoteIds: [],
-        updatedNoteIds: ["wiki_cold_chain"],
-        receiptSummary: "已更新个人知识页《冬季冷链花材核验习惯》1 处最新损耗记录",
+        updatedNoteIds: ["wiki_travel_pace"],
+        receiptSummary: "已更新个人知识页《京都慢逛路线与错峰习惯》1 处最新行程记录",
         createdAtMs: now - 900_000,
       },
     ],
@@ -296,8 +296,8 @@ export function createDemoTodaySnapshot(dateKey: DailyDateKey, todayKey: DailyDa
       owedByMe: [
         {
           id: "cmt_1",
-          spaceId: "sp_flower_shop",
-          title: "明早 07:00 清理冷库二号位迎接青禾冷链",
+          spaceId: "sp_travel_kyoto",
+          title: "核对同行朋友的饮食偏好与酒店入住时间",
           direction: "owed_by_me",
           directionLabel: "我来跟进",
           status: "accepted",
@@ -306,8 +306,8 @@ export function createDemoTodaySnapshot(dateKey: DailyDateKey, todayKey: DailyDa
       owedToMe: [
         {
           id: "cmt_3",
-          spaceId: "sp_flower_shop",
-          title: "林溪明早 07:45 核对白玫瑰到货数量并勾选验收",
+          spaceId: "sp_travel_kyoto",
+          title: "林溪周末前确认四条河原町酒店房型偏好",
           direction: "owed_to_me",
           directionLabel: "对方跟进",
           status: "accepted",
@@ -322,25 +322,25 @@ export function createDemoPinnedWidgets(): TodayPinnedWidget[] {
   return [
     {
       id: "pin_calc_01",
-      title: "离线含损核价计算器",
-      valueLabel: "¥1,236.00",
-      summary: "单价 ¥240 × 5 扎 × (1 + 3% 损耗) · 离线可用",
-      sourceLabel: "花材进货核价单",
-      targetTabId: "tab_note_pricing",
+      title: "5 日行程预算测算器",
+      valueLabel: "¥8,600.00",
+      summary: "日均 ¥1,600 × 5 天 × (1 + 7.5% 机动余量) · 离线可用",
+      sourceLabel: "京都秋季 5 日慢逛手册",
+      targetTabId: "tab_note_kyoto",
     },
     {
       id: "pin_arrival_02",
-      title: "明早冷链到货窗口",
-      valueLabel: "07:15 – 07:30",
-      summary: "青禾一号车白玫瑰 A 级 · 需预留冷库二号位",
-      sourceLabel: "门店日历",
+      title: "本周阅读与学习窗口",
+      valueLabel: "08:00 – 09:30",
+      summary: "认知科学第 4 讲精读与 3 条自测卡片复盘",
+      sourceLabel: "个人日历",
     },
     {
       id: "pin_loss_03",
-      title: "本周花材实测损耗",
-      valueLabel: "2.1% – 3.0%",
-      summary: "森屿洋桔梗 2.1% 最低，青禾白玫瑰稳定 3.0%",
-      sourceLabel: "三家花材比价矩阵",
+      title: "本月家庭弹性预算余量",
+      valueLabel: "¥600 / ¥9,200",
+      summary: "京都交通直接刷 IC 卡比周游券节省 ¥320",
+      sourceLabel: "京都 5 日行程与费用对照表",
       targetTabId: "tab_art_matrix",
     },
   ];

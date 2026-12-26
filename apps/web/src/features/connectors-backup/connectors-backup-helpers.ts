@@ -31,25 +31,25 @@ export function arrayBufferToBase64(buffer: ArrayBuffer): string {
   return btoa(binary);
 }
 
-export function createDemoEmailDraftPreviews(spaceId = "sp_flower_shop"): StagedEmailDraftPreviewView[] {
+export function createDemoEmailDraftPreviews(spaceId = "sp_travel_kyoto"): StagedEmailDraftPreviewView[] {
   return [
     {
-      draftId: "cdraft_demo_qinghe",
+      draftId: "cdraft_demo_hotel",
       accountId: "conn_demo_mail",
       spaceId,
       draftKind: "email_send",
       status: "prepared",
-      from: "shop@linxi-flowers.example",
-      to: ["dispatch@qinghe-flora.example"],
-      cc: ["linxi@linxi-flowers.example"],
+      from: "me@personal-workspace.example",
+      to: ["frontdesk@kyoto-inn.example"],
+      cc: ["linxi@personal-workspace.example"],
       bcc: [],
-      recipients: ["dispatch@qinghe-flora.example", "linxi@linxi-flowers.example"],
-      subject: "确认明早 07:15 白玫瑰冷链补货 12 扎",
+      recipients: ["frontdesk@kyoto-inn.example", "linxi@personal-workspace.example"],
+      subject: "确认 11 月 14 日四条河原町酒店入住与含早安排",
       bodyPreview:
-        "您好，确认明日早班冷链一号车配送白玫瑰 A 级 12 扎（单价 ¥240/扎），请于 07:15–07:30 抵达门店冷库二号位，感谢配合。",
+        "您好，确认预订 11 月 14 日至 18 日安静高楼层含早双床房，预计晚间 18:30 办理入住，烦请保留无烟楼层，感谢协助。",
       attachments: [
         {
-          filename: "补货核对单-本周.pdf",
+          filename: "行程入住确认单.pdf",
           contentType: "application/pdf",
           byteLength: 48_200,
         },
@@ -70,30 +70,30 @@ export function createDemoEmailDraftPreviews(spaceId = "sp_flower_shop"): Staged
         kind: "irreversible_immediate",
         actionKind: "external_send",
         revocable: false,
-        recipientOrTarget: "dispatch@qinghe-flora.example",
+        recipientOrTarget: "frontdesk@kyoto-inn.example",
       },
       canDispatch: false,
     },
   ];
 }
 
-export function createDemoPaymentBundle(spaceId = "sp_flower_shop"): {
+export function createDemoPaymentBundle(spaceId = "sp_travel_kyoto"): {
   readonly payments: PaymentApprovalRequestView[];
   readonly budget: PaymentBudgetSnapshotView;
 } {
   const now = Date.now();
   const payments: PaymentApprovalRequestView[] = [
     {
-      id: "pay_demo_coldchain",
+      id: "pay_demo_travel",
       spaceId,
-      compartmentId: "cmp_flower_shop",
+      compartmentId: "cmp_travel_kyoto",
       actionKind: "payment",
-      recipientOrTarget: "青禾冷链物流 · 鲜花专配",
+      recipientOrTarget: "关西机场快线 · 交通卡预充",
       amountUsd: 18.5,
       currency: "USD",
       amountDisplay: "$18.50（约 ¥134）",
       recurrence: "one_time",
-      memo: "本周冷链一号车保鲜加冰及早班配送费",
+      memo: "京都 5 日行程 IC 卡交通预充值",
       budgetScope: "space",
       targetDailyLimitUsd: null,
       targetMonthlyLimitUsd: null,
@@ -101,7 +101,7 @@ export function createDemoPaymentBundle(spaceId = "sp_flower_shop"): {
         kind: "irreversible_immediate",
         actionKind: "payment",
         revocable: false,
-        recipientOrTarget: "青禾冷链物流 · 鲜花专配",
+        recipientOrTarget: "关西机场快线 · 交通卡预充",
         amountDisplay: "$18.50（约 ¥134）",
         recurrence: "one_time",
       },

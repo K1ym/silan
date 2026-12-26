@@ -68,10 +68,10 @@ function SecondaryLoadingShell({ tab, title }: { tab: string; title: string }) {
 
 /**
  * Primary navigation secondary views (100% isomorphic across desktop 48px rail & mobile 5-icon pill bar):
- * - feed: 今日与动态 (Today: calendar strip, conditional attention zone, quick capture, dual-column followups, <=4 pinned widgets)
- * - memory: 灵感与记忆 (Personal Wiki + [[wikilinks]] backlinks + quiet margin notes + Memory 2.0 + Cognitive Growth)
- * - tasks: 待办与治理 (FourControlsBoundaryBar + followups + standing grants + D3③ budget governance + Playbook/Policy rollback)
- * - spaces: 空间与协作者 (Personal private spaces + 3–5 person shared spaces & isolation governance + IrreversibleForgetDialog)
+ * - feed: 今日计划 (Today: calendar strip, conditional attention zone, quick capture, dual-column followups, <=4 pinned widgets)
+ * - memory: 文档与知识 (Personal Wiki + [[wikilinks]] backlinks + quiet margin notes + Memory 2.0 + Cognitive Growth)
+ * - tasks: 设置与安全 (FourControlsBoundaryBar + followups + standing grants + D3③ budget governance + Playbook/Policy rollback)
+ * - spaces: 空间与画布 (Personal private spaces + 3–5 person shared spaces & isolation governance + IrreversibleForgetDialog)
  */
 export function SecondaryViews({
   tab,
@@ -111,7 +111,7 @@ export function SecondaryViews({
 
   if (tab === "feed") {
     return (
-      <Suspense fallback={<SecondaryLoadingShell tab="feed" title="今日与动态" />}>
+      <Suspense fallback={<SecondaryLoadingShell tab="feed" title="今日计划" />}>
         <TodayView
           connectionMode={connectionMode}
           daemonClient={daemonClient}
@@ -134,7 +134,7 @@ export function SecondaryViews({
 
   if (tab === "memory") {
     return (
-      <Suspense fallback={<SecondaryLoadingShell tab="memory" title="灵感与记忆" />}>
+      <Suspense fallback={<SecondaryLoadingShell tab="memory" title="文档与知识" />}>
         <WikiMemoryView
           connectionMode={connectionMode}
           daemonClient={daemonClient}

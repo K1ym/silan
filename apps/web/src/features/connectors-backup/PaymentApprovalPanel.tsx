@@ -51,10 +51,10 @@ export function PaymentApprovalPanel({
     [daemonClient, injectedW3bClient],
   );
   const [payments, setPayments] = useState<readonly PaymentApprovalRequestView[]>(() =>
-    isLive ? [] : createDemoPaymentBundle(activeSpaceId || "sp_flower_shop").payments,
+    isLive ? [] : createDemoPaymentBundle(activeSpaceId || "sp_travel_kyoto").payments,
   );
   const [budget, setBudget] = useState<PaymentBudgetSnapshotView | null>(() =>
-    isLive ? null : createDemoPaymentBundle(activeSpaceId || "sp_flower_shop").budget,
+    isLive ? null : createDemoPaymentBundle(activeSpaceId || "sp_travel_kyoto").budget,
   );
   const [loading, setLoading] = useState(isLive);
   const [busyId, setBusyId] = useState<string | null>(null);
@@ -88,7 +88,7 @@ export function PaymentApprovalPanel({
 
   const loadPayments = useCallback(async () => {
     if (!isLive) {
-      const demo = createDemoPaymentBundle(activeSpaceId || "sp_flower_shop");
+      const demo = createDemoPaymentBundle(activeSpaceId || "sp_travel_kyoto");
       setPayments(demo.payments);
       setBudget(demo.budget);
       setErrorMsg(null);
@@ -193,7 +193,7 @@ export function PaymentApprovalPanel({
       setErrorMsg("请先选择一个有效空间后再发起付款或限额提案。");
       return;
     }
-    const targetSpaceId = activeSpaceId || "sp_flower_shop";
+    const targetSpaceId = activeSpaceId || "sp_travel_kyoto";
     if (proposeKind === "payment" && !recipientDraft.trim()) {
       setErrorMsg("请填写收款方名称。");
       return;

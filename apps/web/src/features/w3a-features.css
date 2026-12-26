@@ -3,6 +3,7 @@
    100% @silan/ui tokens.css · Zero raw colors/radii · Zero blur · Zero vh
    ============================================================================ */
 
+@layer components {
 .w3a-page-wide {
   width: 100%;
   max-width: 920px;
@@ -559,4 +560,5 @@
   .wb-page-scroll {
     padding: var(--space-4) var(--space-3);
   }
+}
 }

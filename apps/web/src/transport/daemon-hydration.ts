@@ -274,8 +274,11 @@ function parseDaemonSurfaceMeta(
                 : (existingMeta?.formulaSummary ?? trimmed);
       const unitPrice = typeof parsed.unitPrice === "number" && Number.isFinite(parsed.unitPrice) ? parsed.unitPrice : 0;
       const quantity = typeof parsed.quantity === "number" && Number.isFinite(parsed.quantity) ? parsed.quantity : 0;
-      const multiplier =
-        typeof parsed.lossRate === "number" && Number.isFinite(parsed.lossRate) ? 1 + parsed.lossRate : 1;
+      const lossRate =
+        typeof parsed.lossRate === "number" && Number.isFinite(parsed.lossRate)
+          ? parsed.lossRate
+          : (existingMeta?.lossRate ?? 0);
+      const multiplier = 1 + lossRate;
       const totalLabel =
         typeof parsed.totalLabel === "string"
           ? parsed.totalLabel
@@ -287,6 +290,7 @@ function parseDaemonSurfaceMeta(
         formulaSummary,
         unitPrice,
         quantity,
+        lossRate,
         totalLabel,
         offlineReady: parsed.offlineReady !== false,
       };
@@ -300,6 +304,7 @@ function parseDaemonSurfaceMeta(
       formulaSummary: trimmed || "交互式扩展模块（离线可用）",
       unitPrice: 0,
       quantity: 0,
+      lossRate: 0,
       totalLabel: "",
       offlineReady: true,
     }
@@ -357,9 +362,16 @@ export function mapDaemonNote(
     blocks: note.blocks.map((b) => {
       const kind = b.kind === "heading" || b.kind === "list" || b.kind === "surface" ? b.kind : "paragraph";
       const prevBlock = existingBlocksById.get(b.id);
+      const headingLevel: 1 | 2 | 3 | null =
+        kind === "heading"
+          ? b.headingLevel === 1 || b.headingLevel === 2 || b.headingLevel === 3
+            ? b.headingLevel
+            : 2
+          : null;
       return {
         id: b.id,
         kind,
+        ...(kind === "heading" ? { headingLevel } : {}),
         content: b.content,
         ...(kind === "surface" ? { surfaceMeta: parseDaemonSurfaceMeta(b.content, prevBlock?.surfaceMeta) } : {}),
       };

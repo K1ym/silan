@@ -218,12 +218,14 @@ export interface WorkbenchThreadItem {
 export interface WorkbenchNoteBlock {
   readonly id: string;
   readonly kind: "heading" | "paragraph" | "list" | "surface";
+  readonly headingLevel?: 1 | 2 | 3 | null;
   readonly content: string;
   readonly surfaceMeta?: {
     readonly title: string;
     readonly formulaSummary: string;
     readonly unitPrice: number;
     readonly quantity: number;
+    readonly lossRate?: number;
     readonly totalLabel: string;
     readonly offlineReady: boolean;
   };

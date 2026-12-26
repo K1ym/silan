@@ -18,6 +18,8 @@ import { mapDaemonNote, toContractApprovalHorizon } from "./daemon-hydration.ts"
 import { findRealEntryIdForFiber, projectLedgerIntoWorkbenchState } from "./ledger-projection.ts";
 import {
   describeDaemonError,
+  executeArchiveSpace,
+  executeConfirmForgetSpace,
   executeLiveDecideApproval,
   executeLivePromptTurn,
   executeLiveResolveNoteConflict,
@@ -25,6 +27,8 @@ import {
   executeLiveSaveNoteParagraph,
   executeLiveStopRun,
   executeLiveUndoLastBatch,
+  executeRevokeAuthorizedDevice,
+  executeSelectMountedFile,
   hydrateSuspendedFiberDetail,
   reconcileLiveRunStatus,
   type LiveActionContext,
@@ -825,23 +829,7 @@ export class WorkspaceController {
   }
 
   async selectFile(fileId: string): Promise<void> {
-    this.patch({ selectedFileId: fileId });
-    if (this.state.connectionMode !== "live") return;
-    const file = this.state.files.find((f) => f.id === fileId);
-    if (!file || file.kind !== "file" || !this.state.activeSpaceId) return;
-    try {
-      const read = await this.client.readFile(this.state.activeSpaceId, file.path);
-      this.patch({
-        files: this.state.files.map((f) =>
-          f.id === fileId ? { ...f, previewText: read.content, updatedLabel: "已读取" } : f,
-        ),
-      });
-    } catch (err) {
-      if (err instanceof DaemonApiError && err.shredded410) {
-        this.ledger.reconcileShredded410(err.shredded410, { spaceId: this.state.activeSpaceId });
-      }
-      this.showToast(describeDaemonError(err, "读取文件内容失败"));
-    }
+    return executeSelectMountedFile(this.liveCtx(), fileId);
   }
 
   toggleBrowserTakeover(): void {
@@ -897,77 +885,15 @@ export class WorkspaceController {
   }
 
   async archiveSpaceById(spaceId: string): Promise<boolean> {
-    if (this.state.connectionMode === "live") {
-      try {
-        await this.client.archiveSpace(spaceId);
-      } catch (err) {
-        if (err instanceof DaemonApiError && err.shredded410) {
-          this.ledger.reconcileShredded410(err.shredded410, { spaceId });
-        }
-        this.showToast(describeDaemonError(err, "归档空间失败"));
-        return false;
-      }
-    }
-    this.patch({
-      spaces: this.state.spaces.map((s) => (s.id === spaceId ? { ...s, archived: true } : s)),
-      forgetDialogSpaceId: null,
-    });
-    this.showToast("已将该空间归档（可随时唤醒恢复）。");
-    return true;
+    return executeArchiveSpace(this.liveCtx(), spaceId);
   }
 
   async confirmForgetSpace(spaceId: string): Promise<boolean> {
-    const targetSpace = this.state.spaces.find((s) => s.id === spaceId);
-    if (this.state.connectionMode === "live") {
-      try {
-        await this.client.deleteSpaceAndShred(spaceId);
-      } catch (err) {
-        // [B-2]: On 409 SpaceHasActiveLegalHold or any error, NEVER purge space or fake success!
-        if (err instanceof DaemonApiError && err.shredded410) {
-          this.ledger.reconcileShredded410(err.shredded410, { spaceId });
-          this.patch({ forgetDialogSpaceId: null });
-          return true;
-        }
-        this.patch({ forgetDialogSpaceId: null });
-        this.showToast(describeDaemonError(err, "彻底遗忘空间失败"));
-        return false;
-      }
-    }
-    this.ledger.reconcileShredded410(
-      {
-        code: "compartment_shredded",
-        error: "Space shredded",
-        compartmentId: targetSpace?.compartmentId,
-        shreddedSpaceId: spaceId,
-      },
-      { spaceId, compartmentId: targetSpace?.compartmentId },
-    );
-    this.patch({ forgetDialogSpaceId: null });
-    this.showToast("已物理清理该空间的本地缓存与记录。");
-    return true;
+    return executeConfirmForgetSpace(this.liveCtx(), spaceId);
   }
 
   async revokeAuthorizedDevice(deviceId: string): Promise<boolean> {
-    const target = this.state.devices.find((d) => d.deviceId === deviceId);
-    if (!target || target.isCurrentDevice) return false;
-    if (this.state.connectionMode === "live") {
-      try {
-        await this.client.revokeDevice(deviceId);
-      } catch (err) {
-        this.showToast(describeDaemonError(err, `移除「${target.name}」授权失败`));
-        return false;
-      }
-    }
-    this.patch({
-      devices: this.state.devices.filter((d) => d.deviceId !== deviceId),
-      revokedDeviceReceipt: {
-        deviceName: target.name,
-        stoppedRunningWork: target.presence === "busy",
-        localCopyDisclaimer: `「${target.name}」将无法再连接或同步新内容；该设备上先前已下载的本地副本需在设备端自行清理。`,
-      },
-    });
-    this.showToast(`已立即移除「${target.name}」的访问授权。`);
-    return true;
+    return executeRevokeAuthorizedDevice(this.liveCtx(), deviceId);
   }
 
   // --- Derived Selectors ---

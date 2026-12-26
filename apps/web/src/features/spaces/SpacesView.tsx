@@ -34,7 +34,7 @@ export interface SpacesViewProps {
 }
 
 /**
- * Tab 5 · 空间与协作者工作面:
+ * Tab 4 · 空间与画布工作面:
  * - Outer directory renders synchronously, preserving `[data-space-card]` and `[data-space-forget-trigger]`
  *   for IrreversibleForgetDialog and existing Gate G2 / UI tests.
  * - Clearly separates Personal Private Spaces vs 3–5 Person Shared Spaces.
@@ -184,7 +184,7 @@ export function SpacesView({
       <div className="w3a-page-wide">
         <div className="wb-page-head">
           <div>
-            <h1 className="wb-page-title">空间与协作者</h1>
+            <h1 className="wb-page-title">空间与画布</h1>
             <p className="wb-page-sub">
               个人私人空间与 3–5 人共享空间天然隔离：只共享你明确约定的交付物，个人记忆与私密信息默认留在本机。
             </p>

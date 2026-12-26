@@ -6,6 +6,7 @@ export interface CenterTopbarProps {
   spaceName: string;
   threadTitle: string;
   isMainInbox: boolean;
+  isMobile?: boolean;
   connectionMode: ConnectionMode;
   observerDisconnected: boolean;
   rightWorkbenchOpen: boolean;
@@ -34,6 +35,7 @@ export function CenterTopbar({
   spaceName,
   threadTitle,
   isMainInbox,
+  isMobile = false,
   connectionMode,
   observerDisconnected,
   rightWorkbenchOpen,
@@ -44,8 +46,9 @@ export function CenterTopbar({
 }: CenterTopbarProps) {
   const displayTitle = activePrimaryTab === "chat" ? threadTitle : PRIMARY_TAB_TITLES[activePrimaryTab];
 
-  const breadcrumbs: TopBarBreadcrumb[] =
-    activePrimaryTab === "chat" && !isMainInbox
+  const breadcrumbs: TopBarBreadcrumb[] = isMobile
+    ? [{ id: "current", label: displayTitle }]
+    : activePrimaryTab === "chat" && !isMainInbox
       ? [
           { id: "space", label: spaceName, onClick: onSelectSpaceHome },
           { id: "thread", label: displayTitle },
@@ -82,7 +85,7 @@ export function CenterTopbar({
           onClick={onOpenCommandPalette}
           aria-label="打开快捷检索命令面板"
           data-topbar-cmdk-trigger=""
-          className="hidden h-8 w-52 cursor-pointer items-center justify-between gap-2 rounded-lg border border-border/80 bg-surface-subtle/65 px-2.5 text-xs text-muted-foreground transition-colors hover:border-border-strong hover:bg-surface-subtle hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring sm:inline-flex md:w-64"
+          className="hidden h-8 w-44 cursor-pointer items-center justify-between gap-2 rounded-lg border border-border/80 bg-surface-subtle/65 px-2.5 text-xs text-muted-foreground transition-colors hover:border-border-strong hover:bg-surface-subtle hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring sm:inline-flex xl:w-52"
         >
           <span className="inline-flex min-w-0 items-center gap-1.5">
             <Icon name="search" size="xs" className="shrink-0" />

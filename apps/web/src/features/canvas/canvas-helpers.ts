@@ -137,20 +137,20 @@ export function canvasDocToJsonCanvas10(doc: CanvasDocument): JsonCanvas10File {
   };
 }
 
-export function createDemoCanvasDocument(spaceId = "sp_flower_shop"): {
+export function createDemoCanvasDocument(spaceId = "sp_travel_kyoto"): {
   readonly canvas: CanvasDocument;
   readonly refNotes: Readonly<Record<string, ResolvedRefNoteSummaryView>>;
 } {
   const now = Date.now();
   const calcSpec = createDemoPricingSurfaceSpec("surf_canvas_demo_calc");
   const canvas: CanvasDocument = {
-    id: "cnv_demo_shop",
+    id: "cnv_demo_kyoto",
     spaceId,
-    compartmentId: "cmp_flower_shop",
-    title: "春季花材进货与冷链排期画布",
+    compartmentId: "cmp_travel_kyoto",
+    title: "京都 5 日路线与预算规划画布",
     kind: "evidence_board",
     revision: 3,
-    tags: ["进货", "冷链", "比价"],
+    tags: ["旅行", "路线", "预算"],
     createdAtMs: now - 86_400_000,
     updatedAtMs: now - 600_000,
     nodes: [
@@ -161,9 +161,9 @@ export function createDemoCanvasDocument(spaceId = "sp_flower_shop"): {
         y: 50,
         width: 280,
         height: 160,
-        text: "花材进货核价单\n青禾花艺白玫瑰 ¥240/扎，07:15 准点到货，冷链损耗稳定 3%。",
+        text: "京都秋季 5 日慢逛手册\n清晨 07:30 走岚山与东山，午后留出自由茶室与散步时段，总预算控制在 ¥8,600。",
         silan: {
-          refNoteId: "note_pricing_01",
+          refNoteId: "note_kyoto_01",
           author: "user",
           actorId: "human:local",
           nodeRevision: 2,
@@ -185,13 +185,13 @@ export function createDemoCanvasDocument(spaceId = "sp_flower_shop"): {
         },
       },
       {
-        id: "node_cold_chain",
+        id: "node_morning_pace",
         type: "text",
         x: 40,
         y: 300,
         width: 280,
         height: 135,
-        text: "冷库醒花排期\n预留二号冷库位 4℃，早高峰 08:30 前完成 45 分钟醒花。",
+        text: "清晨错峰步行排期\n第 1–2 天 07:30 前到达渡月桥与竹林小径，避开 90% 团队客流。",
         silan: {
           author: "user",
           actorId: "human:local",
@@ -199,13 +199,13 @@ export function createDemoCanvasDocument(spaceId = "sp_flower_shop"): {
         },
       },
       {
-        id: "node_supplier_cmp",
+        id: "node_transit_cmp",
         type: "text",
         x: 380,
         y: 305,
         width: 300,
         height: 130,
-        text: "备选供应商核对\n森屿园艺洋桔梗损耗 2.1%，若次日冷链档期稳定可纳入常规单。",
+        text: "交通与住宿核对\n5 天内跨城仅 2 次，直接刷 ICOCA 比买周游券节省 ¥320；优先四条河原町含早房型。",
         silan: {
           author: "silan",
           actorId: "silan:brain",
@@ -218,31 +218,31 @@ export function createDemoCanvasDocument(spaceId = "sp_flower_shop"): {
         id: "edge_note_to_calc",
         fromNode: "node_note_pricing",
         toNode: "node_surface_calc",
-        label: "带入单价",
+        label: "带入预算",
       },
       {
-        id: "edge_note_to_cold",
+        id: "edge_note_to_morning",
         fromNode: "node_note_pricing",
-        toNode: "node_cold_chain",
-        label: "到货排期",
+        toNode: "node_morning_pace",
+        label: "错峰时段",
       },
       {
-        id: "edge_calc_to_supplier",
+        id: "edge_calc_to_transit",
         fromNode: "node_surface_calc",
-        toNode: "node_supplier_cmp",
-        label: "比价参照",
+        toNode: "node_transit_cmp",
+        label: "方案对照",
       },
     ],
   };
 
   const refNotes: Record<string, ResolvedRefNoteSummaryView> = {
-    note_pricing_01: {
-      id: "note_pricing_01",
+    note_kyoto_01: {
+      id: "note_kyoto_01",
       spaceId,
-      title: "花材进货核价单",
-      revision: 3,
-      blockCount: 4,
-      tags: ["进货", "比价"],
+      title: "京都秋季 5 日慢逛手册",
+      revision: 5,
+      blockCount: 5,
+      tags: ["旅行", "预算"],
       updatedAtMs: now - 1_200_000,
     },
   };

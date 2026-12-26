@@ -62,8 +62,8 @@ describe("FE-W3b Capabilities UI (C1 Evolution · Lazy Canvas · B3 Cross-Device
         open={true}
         connectionMode="offline_demo"
         w3bClient={w3b}
-        spaceId="sp_flower_shop"
-        spaceName="花店经营空间"
+        spaceId="sp_travel_kyoto"
+        spaceName="京都秋季旅行"
         onClose={() => {}}
         onNotify={(msg) => notices.push(msg)}
       />,
@@ -105,10 +105,10 @@ describe("FE-W3b Capabilities UI (C1 Evolution · Lazy Canvas · B3 Cross-Device
         connectionMode="offline_demo"
         w3bClient={w3b}
         activeSpace={{
-          id: "sp_flower_shop",
-          name: "花店经营空间",
+          id: "sp_travel_kyoto",
+          name: "京都秋季旅行",
           description: "",
-          compartmentId: "cmp_flower_shop",
+          compartmentId: "cmp_travel_kyoto",
           kind: "personal",
           mountedFolders: [],
           members: [],
@@ -116,10 +116,10 @@ describe("FE-W3b Capabilities UI (C1 Evolution · Lazy Canvas · B3 Cross-Device
         }}
         spaces={[
           {
-            id: "sp_flower_shop",
-            name: "花店经营空间",
+            id: "sp_travel_kyoto",
+            name: "京都秋季旅行",
             description: "",
-            compartmentId: "cmp_flower_shop",
+            compartmentId: "cmp_travel_kyoto",
             kind: "personal",
             mountedFolders: [],
             members: [],
@@ -203,7 +203,7 @@ describe("FE-W3b Capabilities UI (C1 Evolution · Lazy Canvas · B3 Cross-Device
       <CrossDeviceControlPanel
         connectionMode="offline_demo"
         w3bClient={w3b}
-        activeSpaceId="sp_flower_shop"
+        activeSpaceId="sp_travel_kyoto"
         onNotify={(m) => notices.push(m)}
       />,
     );
@@ -244,14 +244,14 @@ describe("FE-W3b Capabilities UI (C1 Evolution · Lazy Canvas · B3 Cross-Device
         <PaymentApprovalPanel
           connectionMode="offline_demo"
           w3bClient={w3b}
-          activeSpaceId="sp_flower_shop"
-          activeSpaceName="花店经营空间"
+          activeSpaceId="sp_travel_kyoto"
+          activeSpaceName="京都秋季旅行"
           onNotify={() => {}}
         />
         <EmailDraftPreviewPanel
           connectionMode="offline_demo"
           w3bClient={w3b}
-          activeSpaceId="sp_flower_shop"
+          activeSpaceId="sp_travel_kyoto"
           onNotify={() => {}}
         />
         <UpgradeRollbackPanel
@@ -264,12 +264,12 @@ describe("FE-W3b Capabilities UI (C1 Evolution · Lazy Canvas · B3 Cross-Device
 
     // 1. Payment 2PC reject -> 0 debit & history shows rejected
     expect(container.querySelector("[data-payment-boundary-note]")?.textContent).toContain("绝不预授权");
-    await user.click(container.querySelector<HTMLElement>('[data-payment-reject-btn="pay_demo_coldchain"]')!);
+    await user.click(container.querySelector<HTMLElement>('[data-payment-reject-btn="pay_demo_travel"]')!);
     expect(container.querySelector("[data-payment-receipt]")?.textContent).toContain("零扣款");
 
     // 2. Email draft pre-send cancel -> 0 external send
-    expect(container.querySelector('[data-email-draft-card="cdraft_demo_qinghe"]')).toBeTruthy();
-    await user.click(container.querySelector<HTMLElement>('[data-cancel-email-draft="cdraft_demo_qinghe"]')!);
+    expect(container.querySelector('[data-email-draft-card="cdraft_demo_hotel"]')).toBeTruthy();
+    await user.click(container.querySelector<HTMLElement>('[data-cancel-email-draft="cdraft_demo_hotel"]')!);
     expect(container.querySelector("[data-email-draft-cancelled]")?.textContent).toContain("零外发");
 
     // 3. Upgrade snapshot create + safe-focus AlertDialog rollback -> restartRequired banner
@@ -757,10 +757,10 @@ describe("FE-W3b Capabilities UI (C1 Evolution · Lazy Canvas · B3 Cross-Device
         connectionMode="offline_demo"
         w3bClient={demoW3b}
         activeSpace={{
-          id: "sp_flower_shop",
+          id: "sp_travel_kyoto",
           name: "示例空间",
           description: "",
-          compartmentId: "cmp_flower_shop",
+          compartmentId: "cmp_travel_kyoto",
           kind: "personal",
           mountedFolders: [],
           members: [],
@@ -771,7 +771,7 @@ describe("FE-W3b Capabilities UI (C1 Evolution · Lazy Canvas · B3 Cross-Device
     );
     await waitFor(
       () => {
-        expect(cnvContainer.querySelector('[data-canvas-stage="cnv_demo_shop"]')).toBeTruthy();
+        expect(cnvContainer.querySelector('[data-canvas-stage="cnv_demo_kyoto"]')).toBeTruthy();
       },
       { timeout: 5000 },
     );
@@ -786,10 +786,10 @@ describe("FE-W3b Capabilities UI (C1 Evolution · Lazy Canvas · B3 Cross-Device
     await waitFor(() => {
       expect(cnvContainer.querySelectorAll("[data-canvas-tab]").length).toBe(2);
     });
-    expect(cnvContainer.querySelector('[data-canvas-stage="cnv_demo_shop"]')).toBeNull();
-    await user.click(cnvContainer.querySelector<HTMLElement>('[data-canvas-tab="cnv_demo_shop"]')!);
+    expect(cnvContainer.querySelector('[data-canvas-stage="cnv_demo_kyoto"]')).toBeNull();
+    await user.click(cnvContainer.querySelector<HTMLElement>('[data-canvas-tab="cnv_demo_kyoto"]')!);
     await waitFor(() => {
-      expect(cnvContainer.querySelector('[data-canvas-stage="cnv_demo_shop"]')).toBeTruthy();
+      expect(cnvContainer.querySelector('[data-canvas-stage="cnv_demo_kyoto"]')).toBeTruthy();
     });
     cleanup();
 

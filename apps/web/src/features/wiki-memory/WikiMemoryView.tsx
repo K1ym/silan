@@ -94,7 +94,7 @@ export function WikiMemoryView({
       <div className="w3a-page-wide">
         <div className="wb-page-head">
           <div>
-            <h1 className="wb-page-title">灵感与记忆</h1>
+            <h1 className="wb-page-title">文档与知识</h1>
             <p className="wb-page-sub">个人知识页双向关联、跨对话长期记忆管理与偏好成长复盘。</p>
           </div>
           <div className="w3a-page-actions">
@@ -124,7 +124,7 @@ export function WikiMemoryView({
             if (v === "wiki" || v === "memory" || v === "growth") setSubTab(v);
           }}
         >
-          <Tabs.List aria-label="灵感与记忆视图切换">
+          <Tabs.List aria-label="文档与知识视图切换">
             <Tabs.Tab value="wiki" data-memory-subtab="wiki">
               个人知识页与边注
             </Tabs.Tab>

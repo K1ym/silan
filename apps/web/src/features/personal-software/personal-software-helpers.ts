@@ -52,33 +52,33 @@ export function buildDefaultPricingSurfaceSpec(id = "surf_cost_calc"): SurfaceSp
   };
 }
 
-/** Demo-only offline experience fixture for the flower-shop sample space. */
+/** Demo-only offline experience fixture for a domain-neutral personal budget tuner. */
 export function createDemoPricingSurfaceSpec(id = "surf_demo_pricing"): SurfaceSpecV1 {
   return {
     version: 1,
     id,
-    title: "鲜花冷链补货核价器",
-    summary: "单价 × 扎数 × (1 + 冷链损耗率)，全部规则在本地声明式计算。",
+    title: "个人行程预算测算器",
+    summary: "单日餐交预算 × 人天数 × (1 + 机动余量比例)，全部规则在本地声明式计算。",
     primitive: {
       kind: "parameter_tuner",
       inputs: [
-        { id: "unit_price", label: "单价", value: 240, min: 10, max: 2000, step: 5, unit: "元/扎" },
-        { id: "qty", label: "扎数", value: 12, min: 1, max: 200, step: 1, unit: "扎" },
-        { id: "loss_rate", label: "冷链损耗率", value: 0.03, min: 0, max: 0.25, step: 0.005 },
+        { id: "unit_price", label: "单价", value: 240, min: 10, max: 2000, step: 5, unit: "元/份" },
+        { id: "qty", label: "份数", value: 12, min: 1, max: 200, step: 1, unit: "份" },
+        { id: "loss_rate", label: "机动余量", value: 0.03, min: 0, max: 0.25, step: 0.005 },
       ],
       derived: [
         {
           id: "subtotal",
-          label: "含损货款",
+          label: "含余量总预算",
           formula: "round(unit_price * qty * (1 + loss_rate), 2)",
           unit: "元",
           precision: 2,
         },
         {
           id: "effective_unit",
-          label: "折合单扎成本",
+          label: "折合单份成本",
           formula: "round(unit_price * (1 + loss_rate), 2)",
-          unit: "元/扎",
+          unit: "元/份",
           precision: 2,
         },
       ],
@@ -254,7 +254,7 @@ export function summarizeSurfaceSpecForWidget(spec: SurfaceSpecV1): {
   };
 }
 
-export function createDemoPersonalSoftwareLayers(spaceId = "sp_flower_shop"): {
+export function createDemoPersonalSoftwareLayers(spaceId = "sp_travel_kyoto"): {
   readonly spec: SurfaceSpecV1;
   readonly layers: PersonalSoftwareArtifactLayers;
 } {
@@ -264,7 +264,7 @@ export function createDemoPersonalSoftwareLayers(spaceId = "sp_flower_shop"): {
   const records: PersonalSoftwareHistoricalRecord[] = [
     {
       recordId: "rec_demo_w1",
-      label: "上周五 · 青禾白玫瑰入库核价",
+      label: "上周五 · 秋季旅行餐食预算初算",
       ruleVersionUsed: 1,
       inputsSnapshot: { unit_price: 240, qty: 10, loss_rate: 0.03 },
       derivedOutputs: { subtotal: 2472, effective_unit: 247.2 },
@@ -276,13 +276,13 @@ export function createDemoPersonalSoftwareLayers(spaceId = "sp_flower_shop"): {
     },
     {
       recordId: "rec_demo_w2",
-      label: "本周二 · 老客团购手改单价",
+      label: "本周二 · 同行拼单手改日均单价",
       ruleVersionUsed: 1,
       inputsSnapshot: { unit_price: 235, qty: 12, loss_rate: 0.03 },
       derivedOutputs: { subtotal: 2904.6, effective_unit: 242.05 },
       manualOverridesSnapshot: manualOverrides,
       immutable: true,
-      note: "店主手动把白玫瑰单价锁定为 ¥235/扎。",
+      note: "手动把人均日餐食交通基准锁定为 ¥235/份。",
       savedByActorId: "human:local",
       savedAtMs: now - 86_400_000,
     },
@@ -291,7 +291,7 @@ export function createDemoPersonalSoftwareLayers(spaceId = "sp_flower_shop"): {
     version: 1,
     artifactId: baseSpec.id,
     spaceId,
-    canvasId: "cnv_demo_shop",
+    canvasId: "cnv_demo_kyoto",
     nodeId: "node_surface_calc",
     ruleLayer: {
       ruleVersion: 1,
@@ -356,7 +356,7 @@ export function simulateDemoEvolutionPreview(
   };
   return {
     proposalId: proposal.proposalId ?? "prop_demo_1",
-    canvasId: layers.canvasId ?? "cnv_demo_shop",
+    canvasId: layers.canvasId ?? "cnv_demo_kyoto",
     nodeId: layers.nodeId ?? "node_surface_calc",
     currentRuleVersion: layers.ruleLayer.ruleVersion,
     proposedRuleVersion: layers.ruleLayer.ruleVersion + 1,
@@ -372,18 +372,18 @@ export function simulateDemoEvolutionPreview(
   };
 }
 
-export function createDemoPersistedTodayWidgets(spaceId = "sp_flower_shop"): TodayPinnedWidget[] {
+export function createDemoPersistedTodayWidgets(spaceId = "sp_travel_kyoto"): TodayPinnedWidget[] {
   const now = Date.now();
   return [
     {
       id: "twdg_demo_calc",
-      title: "鲜花冷链补货核价器",
+      title: "个人行程预算测算器",
       position: 0,
       spaceId,
       compartmentId: "cmp_daily",
-      sourceCompartmentId: "cmp_flower_shop",
-      canvasId: "cnv_demo_shop",
-      noteId: "note_pricing_01",
+      sourceCompartmentId: "cmp_travel_kyoto",
+      canvasId: "cnv_demo_kyoto",
+      noteId: "note_kyoto_01",
       nodeId: "node_surface_calc",
       surfaceSpec: createDemoPricingSurfaceSpec("surf_demo_pricing"),
       binding: null,
@@ -393,22 +393,22 @@ export function createDemoPersistedTodayWidgets(spaceId = "sp_flower_shop"): Tod
     },
     {
       id: "twdg_demo_arrival",
-      title: "明早冷链到货窗口",
+      title: "本周清晨错峰阅读时段",
       position: 1,
       spaceId,
       compartmentId: "cmp_daily",
-      sourceCompartmentId: "cmp_flower_shop",
+      sourceCompartmentId: "cmp_study_notes",
       canvasId: null,
       noteId: null,
       nodeId: null,
       surfaceSpec: {
         version: 1,
         id: "surf_demo_arrival",
-        title: "明早冷链到货窗口",
-        summary: "青禾一号车白玫瑰 A 级 · 需预留冷库二号位",
+        title: "本周清晨错峰阅读时段",
+        summary: "认知科学第 4 讲精读与 3 条核心自测卡片复盘",
         primitive: {
           kind: "metric_strip",
-          metrics: [{ id: "m_win", label: "预计到达", value: "07:15–07:30", trend: "flat" }],
+          metrics: [{ id: "m_win", label: "专注时段", value: "08:00–09:30", trend: "flat" }],
         },
       },
       binding: null,
@@ -418,22 +418,22 @@ export function createDemoPersistedTodayWidgets(spaceId = "sp_flower_shop"): Tod
     },
     {
       id: "twdg_demo_loss",
-      title: "本周花材实测损耗",
+      title: "本月家庭旅行预算余量",
       position: 2,
       spaceId,
       compartmentId: "cmp_daily",
-      sourceCompartmentId: "cmp_flower_shop",
+      sourceCompartmentId: "cmp_travel_kyoto",
       canvasId: null,
       noteId: null,
       nodeId: null,
       surfaceSpec: {
         version: 1,
         id: "surf_demo_loss",
-        title: "本周花材实测损耗",
-        summary: "森屿洋桔梗 2.1% 最低，青禾白玫瑰稳定 3.0%",
+        title: "本月家庭旅行预算余量",
+        summary: "关西跨城直接刷 IC 卡节省 ¥320，机动余量充足",
         primitive: {
           kind: "metric_strip",
-          metrics: [{ id: "m_loss", label: "损耗区间", value: "2.1% – 3.0%", trend: "down" }],
+          metrics: [{ id: "m_loss", label: "机动余量", value: "¥600 / ¥9,200", trend: "down" }],
         },
       },
       binding: null,

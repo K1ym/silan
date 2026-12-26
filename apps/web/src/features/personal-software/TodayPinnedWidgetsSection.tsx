@@ -42,7 +42,7 @@ export function TodayPinnedWidgetsSection({
 }: TodayPinnedWidgetsSectionProps) {
   const isLive = connectionMode === "live";
   const [widgets, setWidgets] = useState<readonly TodayPinnedWidget[]>(() =>
-    isLive ? [] : createDemoPersistedTodayWidgets(activeSpace?.id ?? "sp_flower_shop"),
+    isLive ? [] : createDemoPersistedTodayWidgets(activeSpace?.id ?? "sp_travel_kyoto"),
   );
   const [softCapHint, setSoftCapHint] = useState<string | null>(null);
   const [loading, setLoading] = useState(isLive);
@@ -101,7 +101,7 @@ export function TodayPinnedWidgetsSection({
 
   useEffect(() => {
     if (isLive) return;
-    setWidgets(createDemoPersistedTodayWidgets(activeSpace?.id ?? "sp_flower_shop"));
+    setWidgets(createDemoPersistedTodayWidgets(activeSpace?.id ?? "sp_travel_kyoto"));
     setSoftCapHint(null);
     setErrorMsg(null);
     setLoading(false);
@@ -136,7 +136,7 @@ export function TodayPinnedWidgetsSection({
       return;
     }
 
-    const targetSpaceId = targetPersonalSpace?.id ?? "sp_flower_shop";
+    const targetSpaceId = targetPersonalSpace?.id ?? "sp_travel_kyoto";
     const spec = {
       ...buildDefaultPricingSurfaceSpec(`surf_pin_${Date.now().toString(36)}`),
       title,
@@ -155,7 +155,7 @@ export function TodayPinnedWidgetsSection({
           spaceId: targetSpaceId,
           compartmentId: "cmp_daily",
           sourceCompartmentId: targetPersonalSpace?.compartmentId ?? "cmp_personal",
-          canvasId: "cnv_demo_shop",
+          canvasId: "cnv_demo_kyoto",
           noteId: null,
           nodeId: "node_surface_calc",
           surfaceSpec: spec,

@@ -2,9 +2,40 @@ import { afterEach, beforeAll, describe, expect, it } from "vitest";
 import { act, cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { makeThreadId } from "../src/state/index.ts";
+import { createDemoCanvasDocument } from "../src/features/canvas/canvas-helpers.ts";
+import {
+  createDemoEmailDraftPreviews,
+  createDemoPaymentBundle,
+  createDemoUpgradeSnapshots,
+} from "../src/features/connectors-backup/connectors-backup-helpers.ts";
+import { createDemoCrossDeviceState } from "../src/features/cross-device/cross-device-helpers.ts";
+import { createDemoGovernanceBundle } from "../src/features/governance/governance-helpers.ts";
+import {
+  createDemoPersistedTodayWidgets,
+  createDemoPersonalSoftwareLayers,
+  createDemoPricingSurfaceSpec,
+} from "../src/features/personal-software/personal-software-helpers.ts";
+import { createDemoSharedSpacesBundle } from "../src/features/spaces/spaces-helpers.ts";
+import {
+  createDemoPinnedWidgets,
+  createDemoTodayCalendar,
+  createDemoTodaySnapshot,
+} from "../src/features/today/today-helpers.ts";
+import {
+  createDemoBacklinks,
+  createDemoMarginNotes,
+  createDemoMemories,
+  createDemoPreferenceSampleSet,
+  createDemoReflection,
+  createDemoTensions,
+  createDemoWikiLint,
+  createDemoWikiPages,
+} from "../src/features/wiki-memory/wiki-memory-helpers.ts";
 import { WorkspaceController } from "../src/transport/workspace-controller.ts";
 import { SilanWorkbenchApp } from "../src/workbench/App.tsx";
+import { MOBILE_NAV_ITEMS, SIDEBAR_NAV_ITEMS } from "../src/workbench/WorkbenchSidebar.tsx";
 import {
+  createInitialWorkbenchState,
   DEMO_CONV_BUDGET,
   DEMO_CONV_KYOTO,
   DEMO_FIBER_GRANT,
@@ -20,6 +51,9 @@ beforeAll(() => {
       unobserve() {}
       disconnect() {}
     };
+  }
+  if (typeof window !== "undefined" && typeof window.PointerEvent === "undefined") {
+    window.PointerEvent = window.MouseEvent as unknown as typeof PointerEvent;
   }
   if (typeof window !== "undefined" && typeof window.matchMedia !== "function") {
     Object.defineProperty(window, "matchMedia", {
@@ -282,11 +316,91 @@ describe("Silan Main Workbench React 19 UI (Plan A Step 2 — Craft + Claude/Cod
 
     const { container } = render(<SilanWorkbenchApp controller={controller} />);
     expect(container.querySelector("[data-auth-gate]")).toBeTruthy();
-    expect(screen.getByLabelText("本机访问口令")).toBeTruthy();
+    // [m3] `<label htmlFor="silan-auth-token-field">` must bind cleanly to an `<input id="silan-auth-token-field">`
+    const boundInput = container.querySelector<HTMLInputElement>("input#silan-auth-token-field");
+    expect(boundInput).toBeTruthy();
+    expect(container.querySelector('label[for="silan-auth-token-field"]')).toBeTruthy();
 
     // Clicking "离线体验" enters the workbench cleanly
     await user.click(screen.getByRole("button", { name: "离线体验" }));
     expect(container.querySelector("[data-wb-shell]")).toBeTruthy();
+
+    controller.dispose();
+  });
+
+  it("[B2 / M3 / m1 / m2] enforces 0 flower-shop/cold-chain copy across all preview fixtures, unified 5-tab order & H1 titles, and live tabularNums switch", async () => {
+    // 1. [B2] Anti-regression sweep over ALL offline demo factories across the entire app
+    const allDemoPayload = JSON.stringify({
+      workbench: createInitialWorkbenchState(),
+      todayCal: createDemoTodayCalendar("2026-05-18"),
+      todaySnap: createDemoTodaySnapshot("2026-05-18", "2026-05-18"),
+      todayHist: createDemoTodaySnapshot("2026-05-17", "2026-05-18"),
+      todayWidgets: createDemoPinnedWidgets(),
+      wikiPages: createDemoWikiPages(),
+      wikiBacklinks: createDemoBacklinks("wiki_travel_pace"),
+      wikiMargins: createDemoMarginNotes("wiki_travel_pace"),
+      wikiLint: createDemoWikiLint(),
+      memories: createDemoMemories(),
+      prefSamples: createDemoPreferenceSampleSet(DEMO_SPACE_TRAVEL),
+      tensions: createDemoTensions(DEMO_SPACE_TRAVEL),
+      reflection: createDemoReflection(DEMO_SPACE_TRAVEL),
+      sharedSpaces: createDemoSharedSpacesBundle(),
+      canvas: createDemoCanvasDocument(DEMO_SPACE_TRAVEL),
+      governance: createDemoGovernanceBundle(),
+      pricingSpec: createDemoPricingSurfaceSpec(),
+      psLayers: createDemoPersonalSoftwareLayers(DEMO_SPACE_TRAVEL),
+      persistedWidgets: createDemoPersistedTodayWidgets(DEMO_SPACE_TRAVEL),
+      crossDevice: createDemoCrossDeviceState(),
+      emailDrafts: createDemoEmailDraftPreviews(DEMO_SPACE_TRAVEL),
+      payments: createDemoPaymentBundle(DEMO_SPACE_TRAVEL),
+      upgrades: createDemoUpgradeSnapshots(),
+    });
+    expect(allDemoPayload).not.toMatch(/花店|冷链|白玫瑰|青禾|云栖|洋桔梗|花材|花艺|醒花|sp_flower_shop/);
+
+    // 2. [m1] Desktop sidebar & Mobile pill nav share 100% identical 5-tab order & ⌘1–⌘5 shortcuts
+    expect(SIDEBAR_NAV_ITEMS.map((i) => `${i.id}:${i.shortcut}`)).toEqual([
+      "chat:⌘1",
+      "feed:⌘2",
+      "memory:⌘3",
+      "spaces:⌘4",
+      "tasks:⌘5",
+    ]);
+    expect(MOBILE_NAV_ITEMS.map((i) => i.id)).toEqual(SIDEBAR_NAV_ITEMS.map((i) => i.id));
+
+    // 3. [m2] All 4 secondary views render exact H1 titles matching sidebar/topbar copy
+    const user = userEvent.setup();
+    const { controller, container } = mountApp(1280);
+    const expectedH1: ReadonlyArray<readonly [string, string]> = [
+      ["feed", "今日计划"],
+      ["memory", "文档与知识"],
+      ["spaces", "空间与画布"],
+      ["tasks", "设置与安全"],
+    ];
+    for (const [tabId, expectedTitle] of expectedH1) {
+      await user.click(container.querySelector<HTMLElement>(`[data-rail-tab="${tabId}"]`)!);
+      await waitFor(
+        () => {
+          const h1 = container.querySelector<HTMLElement>("h1.wb-page-title");
+          expect(h1?.textContent?.trim()).toBe(expectedTitle);
+        },
+        { timeout: 5000 },
+      );
+    }
+
+    // 4. [M3] CraftNoteInspector `tabularNums` switch genuinely binds to `[data-craft-paper]`
+    await user.click(container.querySelector<HTMLElement>('[data-rail-tab="chat"]')!);
+    await user.click(screen.getByRole("button", { name: "展开右侧工作台" }));
+    await user.click(container.querySelector<HTMLElement>("[data-craft-inspector-toggle]")!);
+    await user.click(
+      within(container.querySelector<HTMLElement>("[data-craft-inspector]")!).getByRole("tab", { name: "样式" }),
+    );
+    const paper = container.querySelector<HTMLElement>("[data-craft-paper]")!;
+    expect(paper.dataset.tabularNums).toBe("true");
+    expect(paper.className).toContain("tabular-nums");
+
+    await user.click(container.querySelector<HTMLElement>("[data-craft-tabular-switch]")!);
+    expect(paper.dataset.tabularNums).toBe("false");
+    expect(paper.className).toContain("normal-nums");
 
     controller.dispose();
   });

@@ -564,6 +564,14 @@ async function main(): Promise<void> {
     console.log("[G2-Mobile] Capturing 390×844 @2x live light & dark Muse 5-tab pill screenshots...");
     await page.locator('[data-rail-tab="chat"]').click();
     await page.locator(`[data-space-row="${GRANT_SPACE_ID}"]`).click();
+
+    // [m4] Explicitly restore Light theme before capturing 06-mobile-390-light-live-2x.png!
+    await page.locator('[data-rail-action="settings"]').click();
+    await page.locator("[data-settings-dialog]").waitFor({ state: "visible" });
+    await page.getByRole("radio", { name: "浅色纸面" }).click();
+    await page.getByRole("button", { name: "完成" }).click();
+    await page.locator("[data-settings-dialog]").waitFor({ state: "detached" });
+
     await page.setViewportSize({ width: 390, height: 844 });
     await page.waitForTimeout(250);
 
@@ -574,11 +582,13 @@ async function main(): Promise<void> {
       return {
         count: btns.length,
         tabs: btns.map((b) => b.getAttribute("data-mobile-tab")),
+        theme: document.documentElement.dataset.theme ?? "",
         minWidth: Math.min(...btns.map((b) => Math.round(b.getBoundingClientRect().width))),
         minHeight: Math.min(...btns.map((b) => Math.round(b.getBoundingClientRect().height))),
       };
     });
-    assert.deepEqual(mobileTabMetrics.tabs, ["chat", "feed", "memory", "tasks", "spaces"]);
+    assert.deepEqual(mobileTabMetrics.tabs, ["chat", "feed", "memory", "spaces", "tasks"]);
+    assert.equal(mobileTabMetrics.theme, "light", "Stage 6 shot 06 must be captured in light theme");
     assert.ok(mobileTabMetrics.minWidth >= 44 && mobileTabMetrics.minHeight >= 44, "Mobile pill targets must be >=44x44px");
 
     screenshots.push(await captureAndVerifyScreenshot(page, "06-mobile-390-light-live-2x.png"));
@@ -590,6 +600,11 @@ async function main(): Promise<void> {
     await page.getByRole("button", { name: "完成" }).click();
     await page.locator("[data-settings-dialog]").waitFor({ state: "detached" });
     await page.waitForTimeout(200);
+    assert.equal(
+      await page.evaluate(() => document.documentElement.dataset.theme ?? ""),
+      "dark",
+      "Stage 6 shot 07 must be captured in dark theme",
+    );
     screenshots.push(await captureAndVerifyScreenshot(page, "07-mobile-390-dark-live-2x.png"));
 
     assert.deepEqual(consoleErrors, [], `Unexpected console errors: ${JSON.stringify(consoleErrors)}`);

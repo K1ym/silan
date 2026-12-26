@@ -146,13 +146,13 @@ export function createDemoCrossDeviceState(): CrossDeviceDemoState {
   const nodes: ExecutionNode[] = [
     {
       id: "node_demo_studio",
-      name: "店里台式 Mac Studio",
+      name: "书房台式 Mac Studio",
       ed25519PubB64: "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
       x25519PubB64: "BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB=",
       transportMode: "standby_relay",
       endpointUrl: null,
       relayUrl: "https://relay.local.invalid",
-      allowedSpaceIds: ["sp_flower_shop"],
+      allowedSpaceIds: ["sp_travel_kyoto"],
       allowPrivateLan: false,
       localAllowlist: [],
       capCeiling: { maxEffectClass: "reversible", maxCostUsdPerTask: 2, maxRuntimeMs: 60_000 },
@@ -170,7 +170,7 @@ export function createDemoCrossDeviceState(): CrossDeviceDemoState {
       transportMode: "standby_relay",
       endpointUrl: null,
       relayUrl: "https://relay.local.invalid",
-      allowedSpaceIds: ["sp_flower_shop"],
+      allowedSpaceIds: ["sp_travel_kyoto"],
       allowPrivateLan: false,
       localAllowlist: [],
       capCeiling: { maxEffectClass: "pure_read", maxCostUsdPerTask: 1, maxRuntimeMs: 30_000 },
@@ -190,7 +190,7 @@ export function createDemoCrossDeviceState(): CrossDeviceDemoState {
     fencingToken: 4,
     authorityEpoch: 1,
     replacedByFencingToken: 5,
-    replacedByDeviceLabel: "店里台式 Mac Studio",
+    replacedByDeviceLabel: "书房台式 Mac Studio",
     sessionId: "sess_demo_01",
     autoReconnectStopped: true,
     lastCursorSeq: 12,
@@ -211,19 +211,19 @@ export function createDemoCrossDeviceState(): CrossDeviceDemoState {
     standbyItems: [
       {
         id: "stby_demo_1",
-        summary: "整理明早冷链到货清单并核对白玫瑰扎数",
+        summary: "整理京都 5 日行程清单并核对出发窗口",
         queuedAtLabel: "07:12 暂存",
         canCancel: true,
       },
       {
         id: "stby_demo_2",
-        summary: "把青禾新报价记入今日随手记",
+        summary: "把认知科学第 4 讲要点记入今日随手记",
         queuedAtLabel: "07:18 暂存",
         canCancel: true,
       },
     ],
-    activeExecutorName: "店里台式 Mac Studio",
-    activeTaskSummary: "正在帮你整理春季花材核价表，仅限可撤销整理，所有记录仍保存在你的个人设备内。",
+    activeExecutorName: "书房台式 Mac Studio",
+    activeTaskSummary: "正在帮你整理京都 5 日预算与行程对照表，仅限可撤销整理，所有记录仍保存在你的个人设备内。",
     activeRunStatus: "working",
   };
 }

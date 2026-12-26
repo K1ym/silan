@@ -61,13 +61,13 @@ describe("FE-W3a Production Workbenches (Today · Wiki/Memory 2.0 · Governance 
 
     // Zero-friction quick note capture with Enter key
     const quickInput = within(todayRoot).getByLabelText("今日随手记输入");
-    await user.type(quickInput, "下午三点前核对花房湿度计校准{Enter}");
-    expect(todayRoot.textContent).toContain("下午三点前核对花房湿度计校准");
+    await user.type(quickInput, "下午三点前整理阅读笔记提纲{Enter}");
+    expect(todayRoot.textContent).toContain("下午三点前整理阅读笔记提纲");
 
     // Dual-column followups quick-add
     const mineInput = within(todayRoot).getByLabelText("新增我来跟进事项");
-    await user.type(mineInput, "整理本周老顾客鲜花偏好{Enter}");
-    expect(todayRoot.textContent).toContain("整理本周老顾客鲜花偏好");
+    await user.type(mineInput, "整理本周京都行程备选路线{Enter}");
+    expect(todayRoot.textContent).toContain("整理本周京都行程备选路线");
 
     // [m-3] Controlled pinned widgets strictly > 0 (demo) and <= 4
     const pinnedCards = todayRoot.querySelectorAll("[data-pinned-widget]");

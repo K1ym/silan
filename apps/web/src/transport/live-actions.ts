@@ -789,3 +789,96 @@ export async function executeLiveStopRun(ctx: LiveActionContext): Promise<boolea
     return false;
   }
 }
+
+export async function executeSelectMountedFile(ctx: LiveActionContext, fileId: string): Promise<void> {
+  ctx.patch({ selectedFileId: fileId });
+  const state = ctx.getState();
+  if (state.connectionMode !== "live") return;
+  const file = state.files.find((f) => f.id === fileId);
+  if (!file || file.kind !== "file" || !state.activeSpaceId) return;
+  try {
+    const read = await ctx.client.readFile(state.activeSpaceId, file.path);
+    ctx.patch({
+      files: ctx.getState().files.map((f) =>
+        f.id === fileId ? { ...f, previewText: read.content, updatedLabel: "已读取" } : f,
+      ),
+    });
+  } catch (err) {
+    if (handleShred410IfPresent(ctx, err, state.activeSpaceId)) return;
+    ctx.showToast(describeDaemonError(err, "读取文件内容失败"));
+  }
+}
+
+export async function executeArchiveSpace(ctx: LiveActionContext, spaceId: string): Promise<boolean> {
+  if (ctx.getState().connectionMode === "live") {
+    try {
+      await ctx.client.archiveSpace(spaceId);
+    } catch (err) {
+      handleShred410IfPresent(ctx, err, spaceId);
+      ctx.showToast(describeDaemonError(err, "归档空间失败"));
+      return false;
+    }
+  }
+  ctx.patch({
+    spaces: ctx.getState().spaces.map((s) => (s.id === spaceId ? { ...s, archived: true } : s)),
+    forgetDialogSpaceId: null,
+  });
+  ctx.showToast("已将该空间归档（可随时唤醒恢复）。");
+  return true;
+}
+
+export async function executeConfirmForgetSpace(ctx: LiveActionContext, spaceId: string): Promise<boolean> {
+  const targetSpace = ctx.getState().spaces.find((s) => s.id === spaceId);
+  if (ctx.getState().connectionMode === "live") {
+    try {
+      await ctx.client.deleteSpaceAndShred(spaceId);
+    } catch (err) {
+      // [B-2]: On 409 SpaceHasActiveLegalHold or any error, NEVER purge space or fake success!
+      if (handleShred410IfPresent(ctx, err, spaceId)) {
+        ctx.patch({ forgetDialogSpaceId: null });
+        return true;
+      }
+      ctx.patch({ forgetDialogSpaceId: null });
+      ctx.showToast(describeDaemonError(err, "彻底遗忘空间失败"));
+      return false;
+    }
+  }
+  ctx.ledger.reconcileShredded410(
+    {
+      code: "compartment_shredded",
+      error: "Space shredded",
+      compartmentId: targetSpace?.compartmentId,
+      shreddedSpaceId: spaceId,
+    },
+    { spaceId, compartmentId: targetSpace?.compartmentId },
+  );
+  ctx.patch({ forgetDialogSpaceId: null });
+  ctx.showToast("已物理清理该空间的本地缓存与记录。");
+  return true;
+}
+
+export async function executeRevokeAuthorizedDevice(
+  ctx: LiveActionContext,
+  deviceId: string,
+): Promise<boolean> {
+  const target = ctx.getState().devices.find((d) => d.deviceId === deviceId);
+  if (!target || target.isCurrentDevice) return false;
+  if (ctx.getState().connectionMode === "live") {
+    try {
+      await ctx.client.revokeDevice(deviceId);
+    } catch (err) {
+      ctx.showToast(describeDaemonError(err, `移除「${target.name}」授权失败`));
+      return false;
+    }
+  }
+  ctx.patch({
+    devices: ctx.getState().devices.filter((d) => d.deviceId !== deviceId),
+    revokedDeviceReceipt: {
+      deviceName: target.name,
+      stoppedRunningWork: target.presence === "busy",
+      localCopyDisclaimer: `「${target.name}」将无法再连接或同步新内容；该设备上先前已下载的本地副本需在设备端自行清理。`,
+    },
+  });
+  ctx.showToast(`已立即移除「${target.name}」的访问授权。`);
+  return true;
+}

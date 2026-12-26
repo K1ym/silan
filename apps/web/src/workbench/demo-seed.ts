@@ -341,7 +341,7 @@ export function createInitialWorkbenchState(daemonUrl = ""): WorkbenchState {
             content:
               "这是一份专注书写本身的 Craft 风格无框纸面动态笔记。顶部没有固定工具栏干扰：划选文字即可浮现轻气泡格式条，输入 / 直接插入标题、待办或引用块。",
           },
-          { id: "blk_h1", kind: "heading", content: "出发前核对清单" },
+          { id: "blk_h1", kind: "heading", headingLevel: 2, content: "出发前核对清单" },
           {
             id: "blk_l1",
             kind: "list",
@@ -357,6 +357,7 @@ export function createInitialWorkbenchState(daemonUrl = ""): WorkbenchState {
               formulaSummary: "预算总额 = 日均开销 ¥1,600 × 天数 × (1 + 7.5% 机动余量)",
               unitPrice: 1600,
               quantity: 5,
+              lossRate: 0.075,
               totalLabel: "¥8,600.00",
               offlineReady: true,
             },
