@@ -61,6 +61,21 @@ export interface BackgroundCognitionBudgetCheckVerdict {
   readonly reason?: string;
 }
 
+export interface ResolvedDirectModelConfig {
+  readonly provider: string;
+  readonly modelId: string;
+  readonly apiKey?: string;
+  readonly baseUrl?: string;
+  readonly apiFormat?: string;
+}
+
+export type DirectModelResolver = (input: {
+  readonly spaceId: string | null;
+  readonly purpose?: string;
+  readonly provider?: string;
+  readonly modelId?: string;
+}) => Promise<ResolvedDirectModelConfig | null> | ResolvedDirectModelConfig | null;
+
 export interface ControlledBackgroundCognitionPortOptions {
   readonly mode?: BackgroundCognitionRouteMode;
   readonly silanDataDir?: string;
@@ -86,6 +101,7 @@ export interface ControlledBackgroundCognitionPortOptions {
     readonly compartmentId?: string;
     readonly nowMs: number;
   }) => void;
+  readonly resolveDirectModel?: DirectModelResolver;
   readonly directModelFallback?: { readonly provider: string; readonly modelId: string; readonly apiKey?: string };
   readonly deterministicFallback?: (
     req: BackgroundCognitionInferenceRequest,
@@ -367,17 +383,44 @@ export class ControlledBackgroundCognitionPort implements BackgroundCognitionInf
     scrubbedInput: string,
     firewall: OutboundLeakFirewall,
     signal: AbortSignal,
-    overrideModel?: { provider: string; modelId: string; apiKey?: string },
+    opts?: { readonly preferFallback?: boolean; readonly overrideModel?: ResolvedDirectModelConfig },
   ): Promise<BackgroundCognitionInferenceResult> {
-    const provider = overrideModel?.provider ?? req.provider;
-    const modelId = overrideModel?.modelId ?? req.modelId;
-    if (!this.opts.modelPort || !provider || !modelId) {
+    if (!this.opts.modelPort) {
+      return this.runDeterministicFallback(req, "DirectModelUnavailable: falling back to deterministic_only");
+    }
+    const resolved = this.opts.resolveDirectModel
+      ? await this.opts.resolveDirectModel({
+          spaceId: req.spaceId,
+          purpose: req.taskKind,
+          ...(req.provider ? { provider: req.provider } : {}),
+          ...(req.modelId ? { modelId: req.modelId } : {}),
+        })
+      : null;
+    if (signal.aborted) return this.halted(req.requestId, "direct_model", "aborted", "Aborted during direct_model resolution");
+
+    let chosen: ResolvedDirectModelConfig | null = null;
+    if (opts?.preferFallback) {
+      chosen = resolved ?? opts.overrideModel ?? (req.provider && req.modelId ? { provider: req.provider, modelId: req.modelId } : null);
+    } else if (req.provider && req.modelId) {
+      const apiKey =
+        resolved && resolved.provider === req.provider
+          ? resolved.apiKey
+          : !this.opts.resolveDirectModel && this.opts.directModelFallback?.provider === req.provider
+            ? this.opts.directModelFallback.apiKey
+            : undefined;
+      chosen = { provider: req.provider, modelId: req.modelId, ...(apiKey ? { apiKey } : {}) };
+    } else {
+      chosen = this.opts.resolveDirectModel ? resolved : (this.opts.directModelFallback ?? null);
+    }
+
+    if (!chosen?.provider || !chosen?.modelId) {
       return this.runDeterministicFallback(req, "DirectModelUnavailable: falling back to deterministic_only");
     }
     const handle = this.opts.modelPort.streamTurn({
-      provider, modelId, spaceId: req.spaceId, staticSystemPrefix: scrubbedSystem, userText: scrubbedInput,
+      provider: chosen.provider, modelId: chosen.modelId, spaceId: req.spaceId,
+      staticSystemPrefix: scrubbedSystem, userText: scrubbedInput,
       tools: [], maxTokens: req.maxOutputTokens,
-      ...(overrideModel?.apiKey ? { apiKey: overrideModel.apiKey } : {}),
+      ...(chosen.apiKey ? { apiKey: chosen.apiKey } : {}),
       signal,
     });
     const turnRes = await handle.result();
@@ -520,8 +563,11 @@ export class ControlledBackgroundCognitionPort implements BackgroundCognitionInf
           validatedAuthMountTarget = assertManagedAuthProfileMountTarget(harnessSpec.authProfileMountTarget);
         }
       } else if (req.budgetPolicy.billingSource === "subscription_harness") {
-        if (this.opts.modelPort && (this.opts.directModelFallback || (req.provider && req.modelId))) {
-          return await this.runDirectModel(req, scrubbedSystem, scrubbedInput, activeFirewall, runController.signal, this.opts.directModelFallback);
+        if (this.opts.modelPort && (this.opts.resolveDirectModel || this.opts.directModelFallback || (req.provider && req.modelId))) {
+          return await this.runDirectModel(req, scrubbedSystem, scrubbedInput, activeFirewall, runController.signal, {
+            preferFallback: true,
+            overrideModel: this.opts.directModelFallback,
+          });
         }
         return this.runDeterministicFallback(
           req,

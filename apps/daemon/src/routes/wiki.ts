@@ -278,107 +278,86 @@ export function registerWikiRoutes(
     const exclusions = collectWikiExclusions(deps, { allowSharedSpaceId: effectiveSpaceId ?? null });
 
     try {
+      // DEF-06: Always route through the single authoritative BackgroundCognitionBudgetStore ledger
+      // (even when hasCustomPolicy() === false) for unified daily spend checks, recording, and foreground abort.
       const budgetStore = resolveBackgroundCognitionBudgetStore(deps);
       const useUserBudgetPolicy =
         budgetStore.hasCustomPolicy() ||
         requestedUserBudget === true ||
         c.req.query("useUserBudgetPolicy") === "true";
-
-      if (useUserBudgetPolicy) {
-        const policy = budgetStore.getPolicy();
-        const spend = budgetStore.getSpendSnapshot(deps.nowMs());
-        const lease = budgetStore.beginBackgroundTask("wiki_compile", undefined, {
+      const policy = useUserBudgetPolicy ? budgetStore.getPolicy() : undefined;
+      const spend = budgetStore.getSpendSnapshot(deps.nowMs());
+      const lease = budgetStore.beginBackgroundTask("wiki_compile", undefined, {
+        spaceId: effectiveSpaceId ?? null,
+        compartmentId: shredCheckCmp,
+      });
+      const signal = AbortSignal.any([lease.signal, c.req.raw.signal]);
+      const requestedHarnessSecurity = parsed.data.harnessSecurity;
+      let compiled;
+      try {
+        compiled = await resolveCognitionQueries(deps).compilePersonalWikiWithBudget(
+          {
+            noteStore: deps.noteStore,
+            marginNoteStore: deps.marginNoteStore,
+            wikiStorage: ports.wikiStorage,
+            defaultDailyBudgetUsd: deps.store.getSpendBudget().dailyLimitUsd,
+            excludedCompartmentIds: exclusions.excludedCompartmentIds,
+            excludedBotIds: exclusions.excludedBotIds,
+            strictCompartmentIds: listSharedSpaceCompartmentIds(deps),
+            dailySpendUsd: spend.dailySpentUsd,
+            monthlySpendUsd: spend.monthlySpentUsd,
+            isManualOnDemand: true,
+            ...(policy
+              ? {
+                  budgetPolicy: policy,
+                  evaluateBudgetGate: (gateReq) => budgetStore.evaluateBudgetGate(gateReq),
+                  inferencePort: deps.backgroundCognitionPort,
+                  ...(requestedHarnessSecurity ? { harnessSecurity: requestedHarnessSecurity } : {}),
+                }
+              : {}),
+            signal,
+            nowMs: deps.nowMs,
+          },
+          { ...body, spaceId: effectiveSpaceId, compartmentId: effectiveCompartmentId },
+        );
+      } finally {
+        lease.finish();
+      }
+      const { result } = compiled;
+      // R1-M4: Avoid double-counting inference spend already recorded by ControlledBackgroundCognitionPort.
+      const inferenceSpend =
+        compiled.inferenceResult?.status === "completed"
+          ? (compiled.inferenceResult.usage?.estimatedCostUsd ?? 0)
+          : 0;
+      const incrementalSpend = Number(Math.max(0, result.batch.estimatedCostUsd - inferenceSpend).toFixed(6));
+      if (incrementalSpend > 0) {
+        budgetStore.recordSpend({
+          taskKind: "wiki_compile",
+          billingSource: policy ? policy.billingSource : "metered_api",
+          costUsd: incrementalSpend,
+          requestId: result.batch.batchId,
           spaceId: effectiveSpaceId ?? null,
           compartmentId: shredCheckCmp,
-        });
-        const signal = AbortSignal.any([lease.signal, c.req.raw.signal]);
-        const requestedHarnessSecurity = parsed.data.harnessSecurity;
-        let compiled;
-        try {
-          compiled = await resolveCognitionQueries(deps).compilePersonalWikiWithBudget(
-            {
-              noteStore: deps.noteStore,
-              marginNoteStore: deps.marginNoteStore,
-              wikiStorage: ports.wikiStorage,
-              defaultDailyBudgetUsd: deps.store.getSpendBudget().dailyLimitUsd,
-              excludedCompartmentIds: exclusions.excludedCompartmentIds,
-              excludedBotIds: exclusions.excludedBotIds,
-              strictCompartmentIds: listSharedSpaceCompartmentIds(deps),
-              budgetPolicy: policy,
-              dailySpendUsd: spend.dailySpentUsd,
-              monthlySpendUsd: spend.monthlySpentUsd,
-              isManualOnDemand: true,
-              evaluateBudgetGate: (gateReq) => budgetStore.evaluateBudgetGate(gateReq),
-              inferencePort: deps.backgroundCognitionPort,
-              ...(requestedHarnessSecurity ? { harnessSecurity: requestedHarnessSecurity } : {}),
-              signal,
-              nowMs: deps.nowMs,
-            },
-            { ...body, spaceId: effectiveSpaceId, compartmentId: effectiveCompartmentId },
-          );
-        } finally {
-          lease.finish();
-        }
-        const { result } = compiled;
-        // R1-M4: Avoid double-counting inference spend already recorded by ControlledBackgroundCognitionPort.
-        const inferenceSpend =
-          compiled.inferenceResult?.status === "completed"
-            ? (compiled.inferenceResult.usage?.estimatedCostUsd ?? 0)
-            : 0;
-        const incrementalSpend = Number(Math.max(0, result.batch.estimatedCostUsd - inferenceSpend).toFixed(6));
-        if (incrementalSpend > 0) {
-          budgetStore.recordSpend({
-            taskKind: "wiki_compile",
-            billingSource: policy.billingSource,
-            costUsd: incrementalSpend,
-            requestId: result.batch.batchId,
-            spaceId: effectiveSpaceId ?? null,
-            compartmentId: shredCheckCmp,
-            nowMs: deps.nowMs(),
-          });
-        }
-        deps.store.emitEvent({
-          type: "memory.consolidated", spaceId: effectiveSpaceId ?? null, entityId: result.batch.batchId,
-          authorityEpoch: deps.kernel.getAuthorityEpoch(),
-          payload: {
-            kind: "personal_wiki_compile", createdNoteCount: result.batch.createdNoteIds.length,
-            updatedNoteCount: result.batch.updatedNoteIds.length, marginNoteCount: result.batch.createdMarginNoteIds.length,
-            stoppedReason: result.batch.stoppedReason, budgetStatus: compiled.budgetStatus,
-          },
-        });
-        return c.json({
-          batch: result.batch,
-          lint: result.lint,
-          budgetStatus: compiled.budgetStatus,
-          exemptFromMeteredRatioCap: compiled.exemptFromMeteredRatioCap,
-          reason: compiled.reason,
-          ...(compiled.inferenceResult ? { inferenceResult: compiled.inferenceResult } : {}),
+          nowMs: deps.nowMs(),
         });
       }
-
-      const result = await resolveCognitionQueries(deps).compilePersonalWiki(
-        {
-          noteStore: deps.noteStore,
-          marginNoteStore: deps.marginNoteStore,
-          wikiStorage: ports.wikiStorage,
-          defaultDailyBudgetUsd: deps.store.getSpendBudget().dailyLimitUsd,
-          excludedCompartmentIds: exclusions.excludedCompartmentIds,
-          excludedBotIds: exclusions.excludedBotIds,
-          strictCompartmentIds: listSharedSpaceCompartmentIds(deps),
-          nowMs: deps.nowMs,
-        },
-        { ...body, spaceId: effectiveSpaceId, compartmentId: effectiveCompartmentId },
-      );
       deps.store.emitEvent({
         type: "memory.consolidated", spaceId: effectiveSpaceId ?? null, entityId: result.batch.batchId,
         authorityEpoch: deps.kernel.getAuthorityEpoch(),
         payload: {
           kind: "personal_wiki_compile", createdNoteCount: result.batch.createdNoteIds.length,
           updatedNoteCount: result.batch.updatedNoteIds.length, marginNoteCount: result.batch.createdMarginNoteIds.length,
-          stoppedReason: result.batch.stoppedReason,
+          stoppedReason: result.batch.stoppedReason, budgetStatus: compiled.budgetStatus,
         },
       });
-      return c.json({ batch: result.batch, lint: result.lint });
+      return c.json({
+        batch: result.batch,
+        lint: result.lint,
+        budgetStatus: compiled.budgetStatus,
+        exemptFromMeteredRatioCap: compiled.exemptFromMeteredRatioCap,
+        reason: compiled.reason,
+        ...(compiled.inferenceResult ? { inferenceResult: compiled.inferenceResult } : {}),
+      });
     } catch (err) {
       return c.json({ error: err instanceof Error ? err.message : "WikiCompileFailed" }, 400);
     }

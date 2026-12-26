@@ -209,13 +209,19 @@ export function registerMemoryConsolidationRoutes(
 
     let dailyCapDefault = resolveDailyCapDefault(activeUserPolicy, exemptFromMeteredRatioCap);
     const requestedMaxItems = body.budget?.maxItemsPerRun ?? 50;
-    const requestedCostPerItem = body.budget?.costPerItemUsd ?? 0.0005;
+    const hasExplicitBudgetCost =
+      body.budget?.maxCostUsd !== undefined || body.budget?.costPerItemUsd !== undefined;
+    const requestedCostPerItem = body.budget?.costPerItemUsd ?? 0;
     const requestedMaxCost =
       body.budget?.maxCostUsd ??
       (exemptFromMeteredRatioCap ? dailyCapDefault : Math.min(0.05, dailyCapDefault));
 
     if (activeUserPolicy) {
-      const estimatedRunUsd = Number(Math.min(requestedMaxItems * requestedCostPerItem, requestedMaxCost).toFixed(6));
+      // Local idle consolidation is strictly 0-LLM deterministic clustering; only evaluate non-zero
+      // cost estimates when a caller explicitly specifies a budget cost override.
+      const estimatedRunUsd = hasExplicitBudgetCost
+        ? Number(Math.min(requestedMaxItems * (body.budget?.costPerItemUsd ?? 0.0005), requestedMaxCost).toFixed(6))
+        : 0;
       const gate = budgetStore.evaluateBudgetGate({
         taskKind: "idle_consolidation",
         estimatedCostUsd: estimatedRunUsd,
@@ -251,7 +257,7 @@ export function registerMemoryConsolidationRoutes(
       maxCostUsd: effectiveMaxCost,
       dailyCostCapUsd: clampedDailyCap,
       maxItemsPerRun: requestedMaxItems,
-      ...(body.budget?.costPerItemUsd !== undefined ? { costPerItemUsd: body.budget.costPerItemUsd } : {}),
+      costPerItemUsd: requestedCostPerItem,
       ...(body.budget?.summaryMinLength !== undefined ? { summaryMinLength: body.budget.summaryMinLength } : {}),
       ...(body.budget?.nearDuplicateThreshold !== undefined
         ? { nearDuplicateThreshold: body.budget.nearDuplicateThreshold }
@@ -279,17 +285,17 @@ export function registerMemoryConsolidationRoutes(
         excludedBotIds: excl.excludedBotIds,
         budget,
       });
-      if (activeUserPolicy) {
-        budgetStore.recordSpend({
-          taskKind: "idle_consolidation",
-          billingSource: activeUserPolicy.billingSource,
-          costUsd: result.batch.estimatedCostUsd,
-          requestId: result.batch.batchId,
-          spaceId: effectiveSpaceId ?? null,
-          compartmentId: effectiveCompartmentId ?? null,
-          nowMs: deps.nowMs(),
-        });
-      }
+      // DEF-06: Local deterministic consolidation is 0-LLM; ALWAYS record costUsd = 0 so synthetic
+      // item weights never consume the user's paid budget or trigger false threshold pauses.
+      budgetStore.recordSpend({
+        taskKind: "idle_consolidation",
+        billingSource: activeUserPolicy ? activeUserPolicy.billingSource : "none",
+        costUsd: 0,
+        requestId: result.batch.batchId,
+        spaceId: effectiveSpaceId ?? null,
+        compartmentId: effectiveCompartmentId ?? null,
+        nowMs: deps.nowMs(),
+      });
       deps.store.emitEvent({
         type: "memory.consolidated",
         spaceId: effectiveSpaceId ?? null,

@@ -28,6 +28,7 @@ import {
   EMAIL_SMTP_PORT_ID,
   SHARED_SPACE_SYNC_PORT_ID,
   type CompartmentEnvelopeStore,
+  type DirectModelResolver,
   type ExecutorRegistry,
   type ModelPort,
   type NetDnsLookupFn,
@@ -632,6 +633,7 @@ export function initializeBackgroundCognitionServices(params: {
   globalRedactor: OutputRedactor;
   scanner: PreSendSecretScanner;
   defaultModel?: { provider: string; modelId: string };
+  resolveDirectModel?: DirectModelResolver;
   nowMs: () => number;
 }): DaemonBackgroundCognitionServices {
   const { store, memoryStore, nowMs } = params;
@@ -661,6 +663,7 @@ export function initializeBackgroundCognitionServices(params: {
     redactor: params.globalRedactor,
     outboundRedactor: params.redactor,
     scanner: params.scanner,
+    ...(params.resolveDirectModel ? { resolveDirectModel: params.resolveDirectModel } : {}),
     ...(params.defaultModel ? { directModelFallback: params.defaultModel } : {}),
     authorizeCompartments: ({ spaceId, compartmentId, sourceCompartmentIds }) => {
       if (isCompartmentBlocked(compartmentId)) {
