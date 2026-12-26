@@ -904,3 +904,91 @@ export function scanForbiddenRuntimeIo(
 
   visitExpr(parsed.program, new Set<string>());
 }
+
+const FORBIDDEN_TW_RAW_COLOR_RX =
+  /(?:^|[\s:'"`(])(?:(?:[a-z0-9-[\]]+:)*)(?:bg|text|border|ring|from|via|to|fill|stroke|outline|decoration|accent|caret|divide|shadow)-(?:slate|gray|zinc|neutral|stone|red|orange|amber|yellow|lime|green|emerald|teal|cyan|sky|blue|indigo|violet|purple|fuchsia|pink|rose)-[0-9]{2,3}(?:\/[0-9]+)?(?=$|[\s'"`])/g;
+const FORBIDDEN_TW_BLUR_RX =
+  /(?:^|[\s:'"`(])(?:(?:[a-z0-9-[\]]+:)*)backdrop-blur(?:-[a-z0-9[\].]+)?(?=$|[\s'"`])/g;
+const FORBIDDEN_TW_VIEWPORT_HEIGHT_RX =
+  /(?:^|[\s:'"`(])(?:(?:[a-z0-9-[\]]+:)*)(?:min-|max-)?h-(?:screen|dvh|svh|lvh)(?=$|[\s'"`])/g;
+
+function checkTailwindClassString(
+  rawValue: string,
+  relPath: string,
+  line: number,
+  errors: string[],
+): void {
+  const rawColorMatches = [...rawValue.matchAll(FORBIDDEN_TW_RAW_COLOR_RX)].map((m) =>
+    m[0].trim().replace(/^['"`(]+/, ""),
+  );
+  if (rawColorMatches.length > 0) {
+    errors.push(
+      `${relPath}:${line} JSX className uses raw Tailwind color utility [${[...new Set(rawColorMatches)].join(", ")}] (use Silan semantic tokens instead)`,
+    );
+  }
+  const blurMatches = [...rawValue.matchAll(FORBIDDEN_TW_BLUR_RX)].map((m) =>
+    m[0].trim().replace(/^['"`(]+/, ""),
+  );
+  if (blurMatches.length > 0) {
+    errors.push(
+      `${relPath}:${line} JSX className forbids backdrop blur utility [${[...new Set(blurMatches)].join(", ")}]`,
+    );
+  }
+  const vhMatches = [...rawValue.matchAll(FORBIDDEN_TW_VIEWPORT_HEIGHT_RX)].map((m) =>
+    m[0].trim().replace(/^['"`(]+/, ""),
+  );
+  if (vhMatches.length > 0) {
+    errors.push(
+      `${relPath}:${line} JSX className forbids viewport height utility [${[...new Set(vhMatches)].join(", ")}] (use h-full / flex layout instead)`,
+    );
+  }
+}
+
+function collectClassStringsInExpr(
+  node: unknown,
+  src: string,
+  relPath: string,
+  errors: string[],
+): void {
+  walkAst(node, null, null, (cur) => {
+    const line = typeof cur.start === "number" ? getLineNumber(src, cur.start) : 1;
+    if (cur.type === "Literal" && typeof cur.value === "string") {
+      checkTailwindClassString(cur.value, relPath, line, errors);
+    } else if (cur.type === "TemplateElement" && isPlainObject(cur.value) && typeof cur.value.raw === "string") {
+      checkTailwindClassString(cur.value.raw, relPath, line, errors);
+    }
+  });
+}
+
+export function scanForbiddenJsxClassNames(
+  entry: ParsedFileCacheEntry,
+  relPath: string,
+  errors: string[],
+): void {
+  const { src, parsed } = entry;
+  walkAst(parsed.program, null, null, (node) => {
+    if (
+      node.type === "JSXAttribute" &&
+      isPlainObject(node.name) &&
+      node.name.type === "JSXIdentifier" &&
+      node.name.name === "className" &&
+      node.value
+    ) {
+      collectClassStringsInExpr(node.value, src, relPath, errors);
+      return false;
+    }
+    if (node.type === "CallExpression" && Array.isArray(node.arguments)) {
+      const callee = unwrapTsExpr(node.callee);
+      if (
+        callee &&
+        callee.type === "Identifier" &&
+        (callee.name === "cva" || callee.name === "cn")
+      ) {
+        for (const arg of node.arguments) {
+          collectClassStringsInExpr(arg, src, relPath, errors);
+        }
+        return false;
+      }
+    }
+  });
+}

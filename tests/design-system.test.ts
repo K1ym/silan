@@ -2146,4 +2146,52 @@ export function Button({ label, icon, children, onPress }: ButtonProps) {
     },
     /cannot import internal packages\/ui helper/,
   );
+
+  assert7LayerFails(
+    t,
+    "JSX className raw Tailwind palette color rejected",
+    (d) =>
+      writeFixtureFile(
+        d,
+        "packages/ui/src/components/Button.tsx",
+        `export function Button({ label }: { label: string }) { return <button className="bg-blue-100 text-blue-700">{label}</button>; }\n`,
+      ),
+    /JSX className uses raw Tailwind color utility/,
+  );
+
+  assert7LayerFails(
+    t,
+    "JSX className backdrop-blur rejected",
+    (d) =>
+      writeFixtureFile(
+        d,
+        "packages/ui/src/components/Button.tsx",
+        `export function Button({ label }: { label: string }) { return <button className="backdrop-blur-md">{label}</button>; }\n`,
+      ),
+    /JSX className forbids backdrop blur utility/,
+  );
+
+  assert7LayerFails(
+    t,
+    "JSX className h-screen rejected",
+    (d) =>
+      writeFixtureFile(
+        d,
+        "packages/ui/src/components/Button.tsx",
+        `export function Button({ label }: { label: string }) { return <button className="min-h-screen">{label}</button>; }\n`,
+      ),
+    /JSX className forbids viewport height utility/,
+  );
+
+  assert7LayerFails(
+    t,
+    "unapproved external npm package in packages/ui rejected",
+    (d) =>
+      writeFixtureFile(
+        d,
+        "packages/ui/src/components/Button.tsx",
+        `import something from "random-unlisted-ui-kit";\nexport function Button({ label }: { label: string }) { return <button>{label}{String(something)}</button>; }\n`,
+      ),
+    /imported unapproved external package/,
+  );
 });

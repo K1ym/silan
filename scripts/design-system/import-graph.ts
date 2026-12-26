@@ -7,6 +7,7 @@ import {
   MANIFEST_REL_PATH,
   type LayerName,
   type UiPackageLayer,
+  isAllowedUiLibraryPackage,
   isForbiddenWorkspacePackage,
   isPlainObject,
   isUiPackageLayer,
@@ -553,6 +554,16 @@ function validateResolvedTarget(
   }
 
   if (scope.kind === "ui" || scope.kind === "ui-lib" || scope.kind === "ui-root" || scope.kind === "ui-test") {
+    if (
+      target.kind === "external" &&
+      !scope.isTest &&
+      !isAllowedUiLibraryPackage(target.specifier)
+    ) {
+      errors.push(
+        `${fromRel}:${line} (packages/ui) imported unapproved external package '${spec}' (register MIT/Apache-2.0 UI packages in CANONICAL_UI_LIBRARY_PACKAGES first)`,
+      );
+      return;
+    }
     // R3-B1: Internal packages/ui layers & root barrel cannot import root barrel `@silan/ui` / `../index.ts`
     if ((scope.kind === "ui" || scope.kind === "ui-lib" || scope.kind === "ui-root") && target.kind === "ui-root") {
       errors.push(

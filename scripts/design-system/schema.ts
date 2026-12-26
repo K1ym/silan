@@ -70,28 +70,39 @@ export const CANONICAL_PRIMITIVES_ADAPTER_PACKAGES = [
 export const CANONICAL_UI_LIBRARY_PACKAGES = [
   "@base-ui/react",
   "@base-ui/utils",
-  "lucide-react",
-  "motion",
-  "class-variance-authority",
-  "clsx",
-  "tailwind-merge",
-  "streamdown",
+  "@daypicker/react",
+  "@diceui/",
+  "@dnd-kit/",
+  "@floating-ui/dom",
+  "@floating-ui/react-dom",
   "@streamdown/cjk",
   "@streamdown/code",
-  "shiki",
-  "use-stick-to-bottom",
-  "@tiptap/",
-  "@floating-ui/react-dom",
-  "@floating-ui/dom",
-  "@daypicker/react",
-  "react-day-picker",
-  "date-fns",
-  "react-resizable-panels",
   "@tanstack/react-table",
   "@tanstack/react-virtual",
+  "@tiptap/",
+  "class-variance-authority",
+  "clsx",
+  "date-fns",
+  "lucide-react",
+  "motion",
+  "react-day-picker",
+  "react-resizable-panels",
+  "shiki",
+  "streamdown",
+  "tailwind-merge",
   "tailwindcss",
   "tw-animate-css",
+  "use-stick-to-bottom",
 ] as const;
+
+export function isAllowedUiLibraryPackage(spec: string): boolean {
+  if (spec === "react" || spec.startsWith("react/") || spec === "react-dom" || spec.startsWith("react-dom/")) {
+    return true;
+  }
+  return CANONICAL_UI_LIBRARY_PACKAGES.some((pkg) =>
+    pkg.endsWith("/") ? spec.startsWith(pkg) : spec === pkg || spec.startsWith(`${pkg}/`),
+  );
+}
 
 // Canonical excluded/forbidden workspace packages per TECH_STACK.md §3.2 & Frontend Plan A (shared single source of truth).
 export const FORBIDDEN_WORKSPACE_PACKAGE_EXACT: ReadonlySet<string> = new Set([
