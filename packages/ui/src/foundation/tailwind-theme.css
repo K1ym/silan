@@ -1,7 +1,8 @@
-@layer theme, tokens, base, components, utilities;
+@layer reset, theme, tokens, base, components, utilities;
 @import "tailwindcss";
 @import "./tokens.css";
 @import "tw-animate-css";
+@source "..";
 
 @custom-variant dark (&:where([data-theme="dark"], [data-theme="dark"] *));
 
@@ -165,6 +166,22 @@
   --shadow-xs: var(--shadow-sm);
 }
 
+@utility shadow-none {
+  box-shadow: none;
+}
+
+@utility shadow-sm {
+  box-shadow: var(--shadow-sm);
+}
+
+@utility shadow-md {
+  box-shadow: var(--shadow-md);
+}
+
+@utility shadow-lg {
+  box-shadow: var(--shadow-lg);
+}
+
 @layer base {
   * {
     border-color: var(--border);
@@ -240,8 +257,17 @@
   }
 
   .silan-editor-prose .ProseMirror ul[data-type="taskList"] li > label {
-    margin-top: 3px;
+    display: inline-flex;
+    align-items: center;
+    margin-top: 4px;
     user-select: none;
+  }
+
+  .silan-editor-prose .ProseMirror ul[data-type="taskList"] li > label input[type="checkbox"] {
+    width: 15px;
+    height: 15px;
+    accent-color: var(--color-accent-solid);
+    cursor: pointer;
   }
 
   .silan-editor-prose .ProseMirror blockquote {
@@ -297,10 +323,6 @@
   }
 
   .silan-streamdown pre {
-    background-color: var(--color-bg-subtle);
-    border: 1px solid var(--color-border-hairline);
-    border-radius: var(--radius-lg);
-    padding: var(--space-3) var(--space-4);
     overflow-x: auto;
   }
 

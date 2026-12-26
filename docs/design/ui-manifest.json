@@ -2298,13 +2298,18 @@
       "props": [
         {
           "name": "children",
-          "type": "React.ReactNode",
+          "type": "ReactNode",
           "required": true
         },
         {
           "name": "href",
           "type": "string",
           "required": true
+        },
+        {
+          "name": "sourceIcon",
+          "type": "AiSourceIconSpec | null",
+          "required": false
         }
       ],
       "slots": [
@@ -2337,12 +2342,24 @@
           "required": true
         },
         {
+          "name": "icon",
+          "type": "ReactNode",
+          "required": false
+        },
+        {
+          "name": "sourceLabel",
+          "type": "string",
+          "required": false
+        },
+        {
           "name": "title",
           "type": "string",
           "required": true
         }
       ],
-      "slots": [],
+      "slots": [
+        "icon"
+      ],
       "examples": [
         {
           "name": "DefaultSource",
@@ -2365,6 +2382,11 @@
           "required": false
         },
         {
+          "name": "icon",
+          "type": "ReactNode",
+          "required": false
+        },
+        {
           "name": "label",
           "type": "string | number",
           "required": false
@@ -2375,7 +2397,9 @@
           "required": false
         }
       ],
-      "slots": [],
+      "slots": [
+        "icon"
+      ],
       "examples": [
         {
           "name": "DefaultSource",

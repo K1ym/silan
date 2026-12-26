@@ -140,8 +140,8 @@ function SelectTrigger({
               tone === "neutral" && "text-muted-foreground",
             )
           : cn(
-              "w-full min-w-32 rounded-lg border border-input bg-background not-dark:bg-clip-padding text-sm text-foreground shadow-xs/5",
-              "before:pointer-events-none before:absolute before:inset-0 before:rounded-[calc(var(--radius-lg)-1px)] before:shadow-[0_1px_--theme(--color-black/4%)] dark:bg-input/32 dark:before:shadow-[0_-1px_--theme(--color-white/6%)]",
+              "w-full min-w-32 rounded-md border border-input bg-background not-dark:bg-clip-padding text-sm text-foreground shadow-xs/5",
+              "before:pointer-events-none before:absolute before:inset-0 before:rounded-[calc(var(--radius-md)-1px)] before:shadow-[0_1px_--theme(--color-black/4%)] dark:bg-input/32 dark:before:shadow-[0_-1px_--theme(--color-white/6%)]",
               "focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/20",
               size === "sm" && "h-7 px-2.5 text-xs",
               size === "md" && "h-8 px-3 text-sm",
@@ -181,29 +181,26 @@ function SelectContent({
   ...rest
 }: SelectContentProps) {
   return (
-    <>
-      <SelectPrimitive.Backdrop className="fixed inset-0 z-40" />
-      <SelectPrimitive.Positioner
-        side={side}
-        align={align}
-        sideOffset={sideOffset}
-        alignItemWithTrigger={false}
-        collisionPadding={12}
-        className="z-50 select-none"
+    <SelectPrimitive.Positioner
+      side={side}
+      align={align}
+      sideOffset={sideOffset}
+      alignItemWithTrigger={false}
+      collisionPadding={12}
+      className="z-50 select-none"
+    >
+      <SelectPrimitive.Popup
+        ref={ref}
+        className={cn(
+          "relative min-w-[var(--anchor-width)] rounded-xl border bg-popover not-dark:bg-clip-padding p-1 text-popover-foreground shadow-lg/5",
+          "before:pointer-events-none before:absolute before:inset-0 before:rounded-[calc(var(--radius-lg)-1px)] before:shadow-[0_1px_--theme(--color-black/4%)] dark:before:shadow-[0_-1px_--theme(--color-white/6%)]",
+          className,
+        )}
+        {...rest}
       >
-        <SelectPrimitive.Popup
-          ref={ref}
-          className={cn(
-            "relative min-w-[var(--anchor-width)] rounded-xl border bg-popover not-dark:bg-clip-padding p-1 text-popover-foreground shadow-lg/5",
-            "before:pointer-events-none before:absolute before:inset-0 before:rounded-[calc(var(--radius-lg)-1px)] before:shadow-[0_1px_--theme(--color-black/4%)] dark:before:shadow-[0_-1px_--theme(--color-white/6%)]",
-            className,
-          )}
-          {...rest}
-        >
-          <SelectPrimitive.List className="max-h-72 overflow-y-auto">{children}</SelectPrimitive.List>
-        </SelectPrimitive.Popup>
-      </SelectPrimitive.Positioner>
-    </>
+        <SelectPrimitive.List className="max-h-72 overflow-y-auto">{children}</SelectPrimitive.List>
+      </SelectPrimitive.Popup>
+    </SelectPrimitive.Positioner>
   );
 }
 

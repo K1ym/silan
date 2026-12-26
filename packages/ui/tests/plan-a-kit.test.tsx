@@ -12,6 +12,9 @@ import {
   ComposerSubmit,
   FeedbackBar,
   Markdown,
+  Source,
+  SourceContent,
+  SourceTrigger,
   Steps,
   StepsContent,
   StepsItem,
@@ -44,6 +47,7 @@ import {
   TagsInputItem,
   TagsInputList,
   TextShimmer,
+  formatCalendarDate,
 } from "../src/components/index.ts";
 
 afterEach(cleanup);
@@ -168,5 +172,36 @@ describe("Plan A upstream MIT kits (coss ui + Dice UI + prompt-kit + Streamdown 
     fireEvent.change(box, { target: { value: "明早 8 点确认冷链到货" } });
     fireEvent.click(screen.getByRole("button", { name: "记录" }));
     expect(onSubmit).toHaveBeenCalledWith("明早 8 点确认冷链到货");
+  });
+
+  it("renders local-first Source with zero external favicon fetches, localized Tool, and timezone-safe formatCalendarDate", () => {
+    const { container } = render(
+      <div>
+        <Source href="#local-note">
+          <SourceTrigger label="1 · 京都红叶季行程.md" showFavicon />
+          <SourceContent
+            sourceLabel="本地文档"
+            title="京都红叶季行程.md"
+            description="岚山与东山 5 日慢逛路线"
+          />
+        </Source>
+        <Tool
+          defaultOpen
+          toolPart={{
+            type: "检索本地行程文档",
+            state: "output-available",
+            input: { 空间: "旅行规划" },
+            output: { 行程天数: 5 },
+          }}
+        />
+      </div>,
+    );
+
+    expect(container.innerHTML).not.toContain("google.com/s2/favicons");
+    expect(container.querySelector("img")).toBeNull();
+    expect(screen.getByText("已完成")).toBeTruthy();
+    expect(screen.getByText("输入")).toBeTruthy();
+    expect(screen.getByText("输出")).toBeTruthy();
+    expect(formatCalendarDate(new Date(2026, 11, 26))).toBe("2026-12-26");
   });
 });

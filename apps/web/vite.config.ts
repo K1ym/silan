@@ -1,5 +1,6 @@
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import tailwindcss from "@tailwindcss/vite";
 import react from "@vitejs/plugin-react";
 import { defineConfig, type Plugin } from "vite";
 
@@ -60,10 +61,14 @@ function silanPwaManifestPlugin(): Plugin {
 }
 
 export default defineConfig({
-  plugins: [react(), silanPwaManifestPlugin()],
+  plugins: [tailwindcss(), react(), silanPwaManifestPlugin()],
   resolve: {
     dedupe: ["react", "react-dom"],
     alias: {
+      "@silan/ui/foundation/tailwind-theme.css": path.resolve(
+        repoRoot,
+        "packages/ui/src/foundation/tailwind-theme.css",
+      ),
       "@silan/ui/foundation/tokens.css": path.resolve(repoRoot, "packages/ui/src/foundation/tokens.css"),
       "@silan/ui/foundation": path.resolve(repoRoot, "packages/ui/src/foundation/index.ts"),
       "@silan/ui/brand": path.resolve(repoRoot, "packages/ui/src/brand/index.ts"),

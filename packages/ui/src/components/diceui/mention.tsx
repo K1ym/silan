@@ -10,7 +10,7 @@ function Mention({
   return (
     <MentionPrimitive.Root
       data-slot="mention"
-      className={cn("**:data-tag:rounded **:data-tag:bg-blue-200 **:data-tag:py-px **:data-tag:text-blue-950 dark:**:data-tag:bg-blue-800 dark:**:data-tag:text-blue-50", className)}
+      className={cn("**:data-tag:rounded **:data-tag:bg-brand-soft **:data-tag:px-1 **:data-tag:py-px **:data-tag:text-brand-text", className)}
       {...props}
     />
   );

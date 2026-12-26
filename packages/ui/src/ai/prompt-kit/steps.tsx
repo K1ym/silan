@@ -34,7 +34,7 @@ export const StepsTrigger = ({
 }: StepsTriggerProps) => (
   <CollapsibleTrigger
     className={cn(
-      "group text-muted-foreground hover:text-foreground flex w-full cursor-pointer items-center justify-start gap-1 text-sm transition-colors",
+      "group/trigger text-muted-foreground hover:text-foreground flex w-full cursor-pointer items-center justify-start gap-1 text-sm transition-colors",
       className
     )}
     {...props}
@@ -45,20 +45,20 @@ export const StepsTrigger = ({
           <span
             className={cn(
               "transition-opacity",
-              swapIconOnHover && "group-hover:opacity-0"
+              swapIconOnHover && "group-hover/trigger:opacity-0"
             )}
           >
             {leftIcon}
           </span>
           {swapIconOnHover && (
-            <ChevronDown className="absolute size-4 opacity-0 transition-opacity group-hover:opacity-100 group-data-[state=open]:rotate-180" />
+            <ChevronDown className="absolute size-4 opacity-0 transition-[opacity,rotate] duration-150 group-hover/trigger:opacity-100 group-data-[panel-open]/trigger:rotate-180 group-aria-expanded/trigger:rotate-180" />
           )}
         </span>
       ) : null}
       <span>{children}</span>
     </div>
     {!leftIcon && (
-      <ChevronDown className="size-4 transition-transform group-data-[state=open]:rotate-180" />
+      <ChevronDown className="size-4 transition-[rotate] duration-150 group-data-[panel-open]/trigger:rotate-180 group-aria-expanded/trigger:rotate-180" />
     )}
   </CollapsibleTrigger>
 )
@@ -78,7 +78,7 @@ export const StepsContent = ({
   return (
     <CollapsibleContent
       className={cn(
-        "text-popover-foreground data-[state=closed]:animate-collapsible-up data-[state=open]:animate-collapsible-down overflow-hidden",
+        "text-popover-foreground overflow-hidden",
         className
       )}
       {...props}

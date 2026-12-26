@@ -106,20 +106,17 @@ function MenuContent({
   ...rest
 }: MenuContentProps) {
   return (
-    <>
-      <MenuPrimitive.Backdrop className="fixed inset-0 z-40" />
-      <MenuPrimitive.Positioner
-        side={side}
-        align={align}
-        sideOffset={sideOffset}
-        collisionPadding={12}
-        className="z-50"
-      >
-        <MenuPrimitive.Popup ref={ref} className={cn(POPUP_CLS, className)} {...rest}>
-          {children}
-        </MenuPrimitive.Popup>
-      </MenuPrimitive.Positioner>
-    </>
+    <MenuPrimitive.Positioner
+      side={side}
+      align={align}
+      sideOffset={sideOffset}
+      collisionPadding={12}
+      className="z-50"
+    >
+      <MenuPrimitive.Popup ref={ref} className={cn(POPUP_CLS, className)} {...rest}>
+        {children}
+      </MenuPrimitive.Popup>
+    </MenuPrimitive.Positioner>
   );
 }
 

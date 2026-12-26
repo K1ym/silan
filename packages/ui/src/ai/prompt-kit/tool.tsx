@@ -1,10 +1,3 @@
-import { Button } from "../../components/coss/button.tsx"
-import {
-  Collapsible,
-  CollapsibleContent,
-  CollapsibleTrigger,
-} from "../../components/coss/collapsible.tsx"
-import { cn } from "../../lib/utils.ts"
 import {
   CheckCircle,
   ChevronDown,
@@ -13,6 +6,13 @@ import {
   XCircle,
 } from "lucide-react"
 import { useState } from "react"
+import { Button } from "../../components/coss/button.tsx"
+import {
+  Collapsible,
+  CollapsibleContent,
+  CollapsibleTrigger,
+} from "../../components/coss/collapsible.tsx"
+import { cn } from "../../lib/utils.ts"
 
 export type ToolPart = {
   type: string
@@ -41,52 +41,37 @@ const Tool = ({ toolPart, defaultOpen = false, className }: ToolProps) => {
   const getStateIcon = () => {
     switch (state) {
       case "input-streaming":
-        return <Loader2 className="h-4 w-4 animate-spin text-blue-500" />
+        return <Loader2 className="size-4 animate-spin text-brand-text" />
       case "input-available":
-        return <Settings className="h-4 w-4 text-orange-500" />
+        return <Settings className="size-4 text-warning-foreground" />
       case "output-available":
-        return <CheckCircle className="h-4 w-4 text-green-500" />
+        return <CheckCircle className="size-4 text-success-foreground" />
       case "output-error":
-        return <XCircle className="h-4 w-4 text-red-500" />
+        return <XCircle className="size-4 text-destructive-foreground" />
       default:
-        return <Settings className="text-muted-foreground h-4 w-4" />
+        return <Settings className="size-4 text-muted-foreground" />
     }
   }
 
   const getStateBadge = () => {
-    const baseClasses = "px-2 py-1 rounded-full text-xs font-medium"
+    const baseClasses = "rounded-full px-2 py-0.5 text-xs font-medium"
     switch (state) {
       case "input-streaming":
         return (
-          <span
-            className={cn(
-              baseClasses,
-              "bg-blue-100 text-blue-700 dark:bg-blue-900/30 dark:text-blue-400"
-            )}
-          >
-            Processing
+          <span className={cn(baseClasses, "bg-brand-soft text-brand-text")}>
+            执行中
           </span>
         )
       case "input-available":
         return (
-          <span
-            className={cn(
-              baseClasses,
-              "bg-orange-100 text-orange-700 dark:bg-orange-900/30 dark:text-orange-400"
-            )}
-          >
-            Ready
+          <span className={cn(baseClasses, "bg-muted text-warning-foreground")}>
+            已就绪
           </span>
         )
       case "output-available":
         return (
-          <span
-            className={cn(
-              baseClasses,
-              "bg-green-100 text-green-700 dark:bg-green-900/30 dark:text-green-400"
-            )}
-          >
-            Completed
+          <span className={cn(baseClasses, "bg-muted text-success-foreground")}>
+            已完成
           </span>
         )
       case "output-error":
@@ -94,21 +79,16 @@ const Tool = ({ toolPart, defaultOpen = false, className }: ToolProps) => {
           <span
             className={cn(
               baseClasses,
-              "bg-red-100 text-red-700 dark:bg-red-900/30 dark:text-red-400"
+              "bg-destructive/12 text-destructive-foreground"
             )}
           >
-            Error
+            执行异常
           </span>
         )
       default:
         return (
-          <span
-            className={cn(
-              baseClasses,
-              "bg-gray-100 text-gray-700 dark:bg-gray-900/30 dark:text-gray-400"
-            )}
-          >
-            Pending
+          <span className={cn(baseClasses, "bg-muted text-muted-foreground")}>
+            待处理
           </span>
         )
     }
@@ -132,36 +112,40 @@ const Tool = ({ toolPart, defaultOpen = false, className }: ToolProps) => {
       )}
     >
       <Collapsible open={isOpen} onOpenChange={setIsOpen}>
-        <CollapsibleTrigger render={<Button
-            variant="ghost"
-            className="bg-background h-auto w-full justify-between rounded-b-none px-3 py-2 font-normal"
-          >
-            <div className="flex items-center gap-2">
-              {getStateIcon()}
-              <span className="font-mono text-sm font-medium">
-                {toolPart.type}
-              </span>
-              {getStateBadge()}
-            </div>
-            <ChevronDown className={cn("h-4 w-4", isOpen && "rotate-180")} />
-          </Button>} />
-        <CollapsibleContent
-          className={cn(
-            "border-border border-t",
-            "data-[state=closed]:animate-collapsible-up data-[state=open]:animate-collapsible-down overflow-hidden"
-          )}
-        >
+        <CollapsibleTrigger
+          render={
+            <Button
+              variant="ghost"
+              className="bg-background h-auto w-full justify-between rounded-b-none px-3 py-2 font-normal"
+            >
+              <div className="flex items-center gap-2">
+                {getStateIcon()}
+                <span className="text-sm font-medium text-foreground">
+                  {toolPart.type}
+                </span>
+                {getStateBadge()}
+              </div>
+              <ChevronDown
+                className={cn(
+                  "size-4 text-muted-foreground transition-transform duration-150",
+                  isOpen && "rotate-180"
+                )}
+              />
+            </Button>
+          }
+        />
+        <CollapsibleContent className="border-border border-t overflow-hidden">
           <div className="bg-background space-y-3 p-3">
             {input && Object.keys(input).length > 0 && (
               <div>
-                <h4 className="text-muted-foreground mb-2 text-sm font-medium">
-                  Input
+                <h4 className="text-muted-foreground mb-1.5 text-xs font-medium">
+                  输入
                 </h4>
-                <div className="bg-background rounded border p-2 font-mono text-sm">
+                <div className="bg-muted/40 border-border rounded-md border p-2.5 font-mono text-xs">
                   {Object.entries(input).map(([key, value]) => (
-                    <div key={key} className="mb-1">
+                    <div key={key} className="mb-1 last:mb-0">
                       <span className="text-muted-foreground">{key}:</span>{" "}
-                      <span>{formatValue(value)}</span>
+                      <span className="text-foreground">{formatValue(value)}</span>
                     </div>
                   ))}
                 </div>
@@ -170,11 +154,11 @@ const Tool = ({ toolPart, defaultOpen = false, className }: ToolProps) => {
 
             {output && (
               <div>
-                <h4 className="text-muted-foreground mb-2 text-sm font-medium">
-                  Output
+                <h4 className="text-muted-foreground mb-1.5 text-xs font-medium">
+                  输出
                 </h4>
-                <div className="bg-background max-h-60 overflow-auto rounded border p-2 font-mono text-sm">
-                  <pre className="whitespace-pre-wrap">
+                <div className="bg-muted/40 border-border max-h-60 overflow-auto rounded-md border p-2.5 font-mono text-xs">
+                  <pre className="m-0 whitespace-pre-wrap text-foreground">
                     {formatValue(output)}
                   </pre>
                 </div>
@@ -183,22 +167,24 @@ const Tool = ({ toolPart, defaultOpen = false, className }: ToolProps) => {
 
             {state === "output-error" && toolPart.errorText && (
               <div>
-                <h4 className="mb-2 text-sm font-medium text-red-500">Error</h4>
-                <div className="bg-background rounded border border-red-200 p-2 text-sm dark:border-red-950 dark:bg-red-900/20">
+                <h4 className="mb-1.5 text-xs font-medium text-destructive-foreground">
+                  错误说明
+                </h4>
+                <div className="border-destructive/30 bg-destructive/8 rounded-md border p-2.5 text-xs text-destructive-foreground">
                   {toolPart.errorText}
                 </div>
               </div>
             )}
 
             {state === "input-streaming" && (
-              <div className="text-muted-foreground text-sm">
-                Processing tool call...
+              <div className="text-muted-foreground text-xs">
+                正在执行工具调用…
               </div>
             )}
 
             {toolCallId && (
-              <div className="text-muted-foreground border-t border-blue-200 pt-2 text-xs">
-                <span className="font-mono">Call ID: {toolCallId}</span>
+              <div className="text-muted-foreground border-border border-t pt-2 text-xs">
+                <span className="font-mono">调用编号：{toolCallId}</span>
               </div>
             )}
           </div>

@@ -102,7 +102,7 @@ export type { TooltipProps, TooltipProviderProps } from "./Tooltip/Tooltip.tsx";
 export { Accordion, AccordionItem, AccordionPanel, AccordionTrigger } from "./coss/accordion.tsx";
 export { Alert, AlertAction, AlertDescription, AlertTitle } from "./coss/alert.tsx";
 export { Avatar, AvatarFallback, AvatarImage } from "./coss/avatar.tsx";
-export { Calendar } from "./coss/calendar.tsx";
+export { Calendar, formatCalendarDate } from "./coss/calendar.tsx";
 export {
   Card,
   CardAction,

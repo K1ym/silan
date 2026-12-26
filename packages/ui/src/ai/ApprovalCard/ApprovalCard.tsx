@@ -671,12 +671,12 @@ export function ApprovalCard({
               }
               return segments.map((seg, idx) => (
                 <span key={idx} className="inline-flex items-center gap-1.5">
-                  {idx > 0 ? (
+                  {seg}
+                  {idx < segments.length - 1 ? (
                     <span className="opacity-45" aria-hidden="true">
                       ·
                     </span>
                   ) : null}
-                  {seg}
                 </span>
               ));
             })()}

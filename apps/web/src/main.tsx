@@ -1,6 +1,6 @@
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
-import "@silan/ui/foundation/tokens.css";
+import "@silan/ui/foundation/tailwind-theme.css";
 import "./workbench/workbench.css";
 import "./workbench/workbench-panels.css";
 import "./features/w3a-features.css";

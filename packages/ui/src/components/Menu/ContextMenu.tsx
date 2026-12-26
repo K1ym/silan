@@ -61,14 +61,11 @@ function ContextMenuPortal({ children }: { children: ReactNode }) {
 
 function ContextMenuContent({ ref, className, children, ...rest }: ContextMenuContentProps) {
   return (
-    <>
-      <ContextMenuPrimitive.Backdrop className="fixed inset-0 z-40" />
-      <ContextMenuPrimitive.Positioner collisionPadding={12} className="z-50">
-        <ContextMenuPrimitive.Popup ref={ref} className={cn(POPUP_CLS, className)} {...rest}>
-          {children}
-        </ContextMenuPrimitive.Popup>
-      </ContextMenuPrimitive.Positioner>
-    </>
+    <ContextMenuPrimitive.Positioner collisionPadding={12} className="z-50">
+      <ContextMenuPrimitive.Popup ref={ref} className={cn(POPUP_CLS, className)} {...rest}>
+        {children}
+      </ContextMenuPrimitive.Popup>
+    </ContextMenuPrimitive.Positioner>
   );
 }
 
