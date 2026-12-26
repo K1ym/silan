@@ -37,7 +37,7 @@ const sidebarMenuButtonVariants = cva(
     },
     variants: {
       size: {
-        default: "h-[32px] text-[13px]",
+        default: "h-8 text-[13px]",
         lg: "h-11 text-[13px] group-data-[collapsible=icon]:p-0!",
         sm: "h-7 text-xs",
       },
@@ -222,8 +222,8 @@ export function Sidebar({
           }
         >
           <SheetHeader className="sr-only">
-            <SheetTitle>Sidebar</SheetTitle>
-            <SheetDescription>Displays the mobile sidebar.</SheetDescription>
+            <SheetTitle>侧边栏</SheetTitle>
+            <SheetDescription>移动端侧边栏导航</SheetDescription>
           </SheetHeader>
           <div className="flex h-full w-full flex-col">{children}</div>
         </SheetPopup>
@@ -301,7 +301,7 @@ export function SidebarTrigger({
       {...props}
     >
       <PanelLeftIcon />
-      <span className="sr-only">Toggle Sidebar</span>
+      <span className="sr-only">切换侧边栏</span>
     </Button>
   );
 }
@@ -314,7 +314,7 @@ export function SidebarRail({
 
   return (
     <button
-      aria-label="Toggle Sidebar"
+      aria-label="切换侧边栏"
       className={cn(
         "absolute inset-y-0 z-20 hidden w-4 -translate-x-1/2 transition-all ease-linear after:absolute after:inset-y-0 after:left-1/2 after:w-[2px] hover:after:bg-sidebar-border group-data-[side=left]:-right-4 group-data-[side=right]:left-0 sm:flex",
         "in-data-[side=left]:cursor-w-resize in-data-[side=right]:cursor-e-resize",
@@ -328,7 +328,7 @@ export function SidebarRail({
       data-slot="sidebar-rail"
       onClick={toggleSidebar}
       tabIndex={-1}
-      title="Toggle Sidebar"
+      title="切换侧边栏"
       type="button"
       {...props}
     />
@@ -400,7 +400,10 @@ export function SidebarSeparator({
 }: React.ComponentProps<typeof Separator>): React.ReactElement {
   return (
     <Separator
-      className={cn("mx-2 w-auto bg-sidebar-border", className)}
+      className={cn(
+        "mx-2 w-auto bg-sidebar-border group-data-[collapsible=icon]:mx-auto group-data-[collapsible=icon]:w-5",
+        className,
+      )}
       data-sidebar="separator"
       data-slot="sidebar-separator"
       {...props}
@@ -433,7 +436,7 @@ export function SidebarGroup({
 }: React.ComponentProps<"div">): React.ReactElement {
   return (
     <div
-      className={cn("relative flex w-full min-w-0 flex-col p-2", className)}
+      className={cn("relative flex w-full min-w-0 flex-col p-2 group-data-[collapsible=icon]:py-1.5", className)}
       data-sidebar="group"
       data-slot="sidebar-group"
       {...props}
@@ -449,7 +452,7 @@ export function SidebarGroupLabel({
   const defaultProps = {
     className: cn(
       "flex h-7 shrink-0 items-center rounded-md px-2 text-[11px] font-medium text-muted-foreground/75 outline-hidden ring-sidebar-ring transition-[margin,opacity] duration-200 ease-linear focus-visible:ring-2 [&>svg]:size-3.5 [&>svg]:shrink-0",
-      "group-data-[collapsible=icon]:-mt-7 group-data-[collapsible=icon]:opacity-0",
+      "group-data-[collapsible=icon]:hidden",
       className,
     ),
     "data-sidebar": "group-label",

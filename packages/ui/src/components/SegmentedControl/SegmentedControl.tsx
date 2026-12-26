@@ -30,7 +30,7 @@ export interface SegmentedControlItemProps extends Omit<HTMLAttributes<HTMLEleme
 
 function SegmentedControlRoot({
   ref,
-  variant = "floating",
+  variant = "recessed",
   size = "md",
   value: controlledValue,
   defaultValue = "",
@@ -142,7 +142,7 @@ function SegmentedControlRoot({
         "relative inline-flex items-center p-0.5 text-xs font-medium",
         variant === "floating"
           ? "rounded-full border border-border bg-card shadow-xs"
-          : "rounded-lg bg-muted",
+          : "rounded-[8px] bg-[var(--color-seg-track)]",
         size === "sm" ? "h-7" : "h-8",
         fullWidth && "flex w-full",
         className,
@@ -154,8 +154,8 @@ function SegmentedControlRoot({
           className={cn(
             "pointer-events-none absolute top-0.5 bottom-0.5 left-0.5 transition-transform duration-150",
             variant === "floating"
-              ? "rounded-full bg-muted"
-              : "rounded-md bg-background shadow-xs",
+              ? "rounded-full bg-[var(--color-seg-floating-thumb)]"
+              : "rounded-[6px] bg-background shadow-xs",
           )}
           style={thumbStyle}
           aria-hidden="true"
@@ -180,7 +180,7 @@ function SegmentedControlItem({
       value={value}
       disabled={disabled}
       className={cn(
-        "relative z-1 inline-flex h-full flex-1 cursor-pointer items-center justify-center rounded-full px-3 text-xs font-medium whitespace-nowrap text-muted-foreground outline-none transition-colors",
+        "relative z-1 inline-flex h-full flex-1 cursor-pointer items-center justify-center rounded-[6px] px-2.5 text-xs font-medium whitespace-nowrap text-muted-foreground outline-none transition-colors",
         "hover:text-foreground data-checked:text-foreground data-disabled:pointer-events-none data-disabled:opacity-45",
         "focus-visible:ring-2 focus-visible:ring-ring",
         className,

@@ -82,7 +82,7 @@ export function SourceTrigger({
           target={isExternalHttp ? "_blank" : undefined}
           rel={isExternalHttp ? "noopener noreferrer" : undefined}
           className={cn(
-            "bg-muted text-muted-foreground hover:bg-accent hover:text-foreground inline-flex h-6 max-w-56 items-center gap-1.5 overflow-hidden rounded-full px-2.5 text-xs no-underline transition-colors duration-150",
+            "inline-flex h-6 max-w-56 items-center gap-1.5 overflow-hidden rounded-[6px] border border-border/60 bg-transparent px-2 text-xs text-muted-foreground no-underline transition-colors duration-150 hover:bg-accent hover:text-foreground",
             className
           )}
         >
@@ -118,16 +118,16 @@ export function SourceContent({
     ) : isExternalHttp ? (
       <Globe className="size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
     ) : (
-      <FileText className="size-3.5 shrink-0 text-brand-text" aria-hidden="true" />
+      <FileText className="size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
     ))
 
   return (
-    <HoverCardContent className={cn("w-80 p-0 shadow-md", className)}>
+    <HoverCardContent className={cn("w-72 p-0 shadow-md", className)}>
       <a
         href={href}
         target={isExternalHttp ? "_blank" : undefined}
         rel={isExternalHttp ? "noopener noreferrer" : undefined}
-        className="flex flex-col gap-2 p-3.5 no-underline"
+        className="flex w-full flex-col gap-1.5 p-3.5 no-underline"
       >
         {headerLabel ? (
           <div className="flex items-center gap-1.5">

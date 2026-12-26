@@ -1,17 +1,11 @@
-import {
-  CheckCircle,
-  ChevronDown,
-  Loader2,
-  Settings,
-  XCircle,
-} from "lucide-react"
-import { useState } from "react"
-import { Button } from "../../components/coss/button.tsx"
+import { AlertCircle, ChevronRight, FileSearch, Loader2 } from "lucide-react"
+import { useState, type ReactNode } from "react"
 import {
   Collapsible,
   CollapsibleContent,
   CollapsibleTrigger,
 } from "../../components/coss/collapsible.tsx"
+import { TextShimmer } from "../../components/motion/text-shimmer.tsx"
 import { cn } from "../../lib/utils.ts"
 
 export type ToolPart = {
@@ -30,165 +24,129 @@ export type ToolPart = {
 export type ToolProps = {
   toolPart: ToolPart
   defaultOpen?: boolean
+  /** Optional custom leading linear icon (defaults to understated muted icon). */
+  icon?: ReactNode
   className?: string
 }
 
-const Tool = ({ toolPart, defaultOpen = false, className }: ToolProps) => {
+function formatScalar(value: unknown): string {
+  if (value === null) return "无"
+  if (value === undefined) return "—"
+  if (typeof value === "string") return value
+  if (typeof value === "number" || typeof value === "boolean") return String(value)
+  if (Array.isArray(value)) return value.map(formatScalar).join("、")
+  return JSON.stringify(value)
+}
+
+function summarizeRecord(record?: Record<string, unknown>): string | null {
+  if (!record) return null
+  const entries = Object.entries(record)
+  if (entries.length === 0) return null
+  return entries.map(([key, val]) => `${key}：${formatScalar(val)}`).join(" · ")
+}
+
+const Tool = ({ toolPart, defaultOpen = false, icon, className }: ToolProps) => {
   const [isOpen, setIsOpen] = useState(defaultOpen)
+  const [showRaw, setShowRaw] = useState(false)
 
-  const { state, input, output, toolCallId } = toolPart
+  const { state, input, output, toolCallId, errorText } = toolPart
+  const isStreaming = state === "input-streaming"
+  const isError = state === "output-error"
+  const inputSummary = summarizeRecord(input)
+  const outputSummary = summarizeRecord(output)
+  const hasRawData = Boolean(
+    (input && Object.keys(input).length > 0) ||
+      (output && Object.keys(output).length > 0) ||
+      toolCallId
+  )
+  const hasDetails = Boolean(inputSummary || outputSummary || errorText || isStreaming || toolCallId)
 
-  const getStateIcon = () => {
-    switch (state) {
-      case "input-streaming":
-        return <Loader2 className="size-4 animate-spin text-brand-text" />
-      case "input-available":
-        return <Settings className="size-4 text-warning-foreground" />
-      case "output-available":
-        return <CheckCircle className="size-4 text-success-foreground" />
-      case "output-error":
-        return <XCircle className="size-4 text-destructive-foreground" />
-      default:
-        return <Settings className="size-4 text-muted-foreground" />
+  const renderLeadingIcon = () => {
+    if (isStreaming) {
+      return <Loader2 className="size-3.5 shrink-0 animate-spin text-muted-foreground" aria-hidden="true" />
     }
-  }
-
-  const getStateBadge = () => {
-    const baseClasses = "rounded-full px-2 py-0.5 text-xs font-medium"
-    switch (state) {
-      case "input-streaming":
-        return (
-          <span className={cn(baseClasses, "bg-brand-soft text-brand-text")}>
-            执行中
-          </span>
-        )
-      case "input-available":
-        return (
-          <span className={cn(baseClasses, "bg-muted text-warning-foreground")}>
-            已就绪
-          </span>
-        )
-      case "output-available":
-        return (
-          <span className={cn(baseClasses, "bg-muted text-success-foreground")}>
-            已完成
-          </span>
-        )
-      case "output-error":
-        return (
-          <span
-            className={cn(
-              baseClasses,
-              "bg-destructive/12 text-destructive-foreground"
-            )}
-          >
-            执行异常
-          </span>
-        )
-      default:
-        return (
-          <span className={cn(baseClasses, "bg-muted text-muted-foreground")}>
-            待处理
-          </span>
-        )
+    if (isError) {
+      return <AlertCircle className="size-3.5 shrink-0 text-destructive-foreground" aria-hidden="true" />
     }
-  }
-
-  const formatValue = (value: unknown): string => {
-    if (value === null) return "null"
-    if (value === undefined) return "undefined"
-    if (typeof value === "string") return value
-    if (typeof value === "object") {
-      return JSON.stringify(value, null, 2)
+    if (icon) {
+      return <span className="inline-flex size-3.5 shrink-0 items-center justify-center text-muted-foreground/70">{icon}</span>
     }
-    return String(value)
+    return <FileSearch className="size-3.5 shrink-0 text-muted-foreground/70" aria-hidden="true" />
   }
 
   return (
-    <div
-      className={cn(
-        "border-border mt-3 overflow-hidden rounded-lg border",
-        className
-      )}
-    >
+    <div data-slot="tool" data-state={state} className={cn("min-w-0", className)}>
       <Collapsible open={isOpen} onOpenChange={setIsOpen}>
         <CollapsibleTrigger
-          render={
-            <Button
-              variant="ghost"
-              className="bg-background h-auto w-full justify-between rounded-b-none px-3 py-2 font-normal"
-            >
-              <div className="flex items-center gap-2">
-                {getStateIcon()}
-                <span className="text-sm font-medium text-foreground">
-                  {toolPart.type}
-                </span>
-                {getStateBadge()}
-              </div>
-              <ChevronDown
-                className={cn(
-                  "size-4 text-muted-foreground transition-transform duration-150",
-                  isOpen && "rotate-180"
-                )}
-              />
-            </Button>
-          }
-        />
-        <CollapsibleContent className="border-border border-t overflow-hidden">
-          <div className="bg-background space-y-3 p-3">
-            {input && Object.keys(input).length > 0 && (
-              <div>
-                <h4 className="text-muted-foreground mb-1.5 text-xs font-medium">
-                  输入
-                </h4>
-                <div className="bg-muted/40 border-border rounded-md border p-2.5 font-mono text-xs">
-                  {Object.entries(input).map(([key, value]) => (
-                    <div key={key} className="mb-1 last:mb-0">
-                      <span className="text-muted-foreground">{key}:</span>{" "}
-                      <span className="text-foreground">{formatValue(value)}</span>
-                    </div>
-                  ))}
+          className={cn(
+            "group/tool inline-flex h-6 max-w-full cursor-pointer items-center gap-1.5 text-left text-[13px] font-normal transition-colors outline-none focus-visible:text-foreground",
+            isError
+              ? "text-destructive-foreground"
+              : "text-muted-foreground hover:text-foreground"
+          )}
+        >
+          {renderLeadingIcon()}
+          {isStreaming ? (
+            <TextShimmer as="span" className="truncate text-[13px] font-normal">
+              {toolPart.type}
+            </TextShimmer>
+          ) : (
+            <span className="truncate">{toolPart.type}</span>
+          )}
+          {hasDetails ? (
+            <ChevronRight
+              aria-hidden="true"
+              className={cn(
+                "size-3 shrink-0 opacity-55 transition-[transform,opacity] duration-150 group-hover/tool:opacity-100",
+                isOpen && "rotate-90"
+              )}
+            />
+          ) : null}
+        </CollapsibleTrigger>
+
+        {hasDetails ? (
+          <CollapsibleContent className="overflow-hidden">
+            <div className="mt-1.5 ml-[6px] space-y-1 border-l border-border py-0.5 pl-3.5 text-[12.5px] leading-relaxed text-muted-foreground">
+              {inputSummary ? <div data-tool-summary="input">{inputSummary}</div> : null}
+              {outputSummary ? (
+                <div data-tool-summary="output" className="text-foreground/85">
+                  {outputSummary}
                 </div>
-              </div>
-            )}
+              ) : null}
+              {isError && errorText ? (
+                <div className="text-destructive-foreground">{errorText}</div>
+              ) : null}
+              {isStreaming && !outputSummary ? (
+                <div className="text-muted-foreground/80">正在处理中…</div>
+              ) : null}
 
-            {output && (
-              <div>
-                <h4 className="text-muted-foreground mb-1.5 text-xs font-medium">
-                  输出
-                </h4>
-                <div className="bg-muted/40 border-border max-h-60 overflow-auto rounded-md border p-2.5 font-mono text-xs">
-                  <pre className="m-0 whitespace-pre-wrap text-foreground">
-                    {formatValue(output)}
-                  </pre>
+              {hasRawData ? (
+                <div className="pt-0.5">
+                  <button
+                    type="button"
+                    onClick={() => setShowRaw((v) => !v)}
+                    className="cursor-pointer text-[11px] font-normal text-muted-foreground/75 transition-colors hover:text-foreground"
+                  >
+                    {showRaw ? "收起原始参数" : "查看原始参数"}
+                  </button>
+                  {showRaw ? (
+                    <pre className="mt-1.5 max-h-48 overflow-auto rounded-md bg-muted/70 p-2.5 font-mono text-[11px] leading-relaxed text-muted-foreground">
+                      {JSON.stringify(
+                        {
+                          ...(input ? { input } : {}),
+                          ...(output ? { output } : {}),
+                          ...(toolCallId ? { toolCallId } : {}),
+                        },
+                        null,
+                        2
+                      )}
+                    </pre>
+                  ) : null}
                 </div>
-              </div>
-            )}
-
-            {state === "output-error" && toolPart.errorText && (
-              <div>
-                <h4 className="mb-1.5 text-xs font-medium text-destructive-foreground">
-                  错误说明
-                </h4>
-                <div className="border-destructive/30 bg-destructive/8 rounded-md border p-2.5 text-xs text-destructive-foreground">
-                  {toolPart.errorText}
-                </div>
-              </div>
-            )}
-
-            {state === "input-streaming" && (
-              <div className="text-muted-foreground text-xs">
-                正在执行工具调用…
-              </div>
-            )}
-
-            {toolCallId && (
-              <div className="text-muted-foreground border-border border-t pt-2 text-xs">
-                <span className="font-mono">调用编号：{toolCallId}</span>
-              </div>
-            )}
-          </div>
-        </CollapsibleContent>
+              ) : null}
+            </div>
+          </CollapsibleContent>
+        ) : null}
       </Collapsible>
     </div>
   )

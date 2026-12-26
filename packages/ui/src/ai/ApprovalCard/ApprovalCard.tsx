@@ -495,8 +495,8 @@ export function ApprovalCard({
       data-decision-state={isInFlight ? "in_flight" : decisionState}
       data-term-edited={isEdited ? "true" : undefined}
       className={cn(
-        "relative flex flex-col gap-3 rounded-2xl border border-border bg-card p-5 text-card-foreground shadow-xs/5",
-        "before:pointer-events-none before:absolute before:inset-0 before:rounded-[calc(var(--radius-xl)-1px)] before:shadow-[0_1px_--theme(--color-black/4%)] dark:before:shadow-[0_-1px_--theme(--color-white/6%)]",
+        "relative flex flex-col gap-3 rounded-[14px] border border-border bg-card p-5 text-card-foreground shadow-xs",
+        "before:pointer-events-none before:absolute before:inset-0 before:rounded-[13px] before:shadow-[0_1px_--theme(--color-black/4%)] dark:before:shadow-[0_-1px_--theme(--color-white/6%)]",
         className,
       )}
       onKeyDown={handleCardKeyDown}
@@ -735,7 +735,6 @@ export function ApprovalCard({
               {showOnceFallback ? (
                 <Button
                   variant="secondary"
-                  shape="pill"
                   size="md"
                   loading={onceLoading}
                   aria-disabled={isInFlight && !onceLoading ? "true" : undefined}
@@ -751,7 +750,6 @@ export function ApprovalCard({
               <div className="flex items-center gap-2">
                 <Button
                   variant="secondary"
-                  shape="pill"
                   size="md"
                   shortcut={showCancelShortcut ? "Esc" : undefined}
                   loading={rejectLoading}
@@ -764,7 +762,6 @@ export function ApprovalCard({
 
                 <Button
                   variant="accent"
-                  shape="pill"
                   size="md"
                   shortcut={showConfirmShortcut ? <Kbd aria-hidden="true">↵</Kbd> : undefined}
                   loading={approveLoading}

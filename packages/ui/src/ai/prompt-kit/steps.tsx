@@ -4,7 +4,7 @@ import {
   CollapsibleTrigger,
 } from "../../components/coss/collapsible.tsx"
 import { cn } from "../../lib/utils.ts"
-import { ChevronDown } from "lucide-react"
+import { ChevronRight } from "lucide-react"
 
 export type StepsItemProps = React.ComponentProps<"div">
 
@@ -13,7 +13,10 @@ export const StepsItem = ({
   className,
   ...props
 }: StepsItemProps) => (
-  <div className={cn("text-muted-foreground text-sm", className)} {...props}>
+  <div
+    className={cn("text-[12.5px] leading-[1.6] text-muted-foreground/90", className)}
+    {...props}
+  >
     {children}
   </div>
 )
@@ -29,37 +32,26 @@ export const StepsTrigger = ({
   children,
   className,
   leftIcon,
-  swapIconOnHover = true,
+  swapIconOnHover: _swapIconOnHover,
   ...props
 }: StepsTriggerProps) => (
   <CollapsibleTrigger
     className={cn(
-      "group/trigger text-muted-foreground hover:text-foreground flex w-full cursor-pointer items-center justify-start gap-1 text-sm transition-colors",
+      "group/trigger inline-flex w-full cursor-pointer items-center justify-start gap-1.5 text-left text-[13px] font-normal text-muted-foreground transition-colors hover:text-foreground outline-none focus-visible:text-foreground",
       className
     )}
     {...props}
   >
-    <div className="flex items-center gap-2">
-      {leftIcon ? (
-        <span className="relative inline-flex size-4 items-center justify-center">
-          <span
-            className={cn(
-              "transition-opacity",
-              swapIconOnHover && "group-hover/trigger:opacity-0"
-            )}
-          >
-            {leftIcon}
-          </span>
-          {swapIconOnHover && (
-            <ChevronDown className="absolute size-4 opacity-0 transition-[opacity,rotate] duration-150 group-hover/trigger:opacity-100 group-data-[panel-open]/trigger:rotate-180 group-aria-expanded/trigger:rotate-180" />
-          )}
-        </span>
-      ) : null}
-      <span>{children}</span>
-    </div>
-    {!leftIcon && (
-      <ChevronDown className="size-4 transition-[rotate] duration-150 group-data-[panel-open]/trigger:rotate-180 group-aria-expanded/trigger:rotate-180" />
-    )}
+    {leftIcon ? (
+      <span className="inline-flex size-3.5 shrink-0 items-center justify-center text-muted-foreground/70">
+        {leftIcon}
+      </span>
+    ) : null}
+    <span className="truncate">{children}</span>
+    <ChevronRight
+      aria-hidden="true"
+      className="size-3 shrink-0 opacity-55 transition-[transform,opacity] duration-150 group-hover/trigger:opacity-100 group-data-[panel-open]/trigger:rotate-90 group-aria-expanded/trigger:rotate-90"
+    />
   </CollapsibleTrigger>
 )
 
@@ -77,15 +69,12 @@ export const StepsContent = ({
 }: StepsContentProps) => {
   return (
     <CollapsibleContent
-      className={cn(
-        "text-popover-foreground overflow-hidden",
-        className
-      )}
+      className={cn("overflow-hidden text-muted-foreground", className)}
       {...props}
     >
-      <div className="mt-3 grid max-w-full min-w-0 grid-cols-[min-content_minmax(0,1fr)] items-start gap-x-3">
+      <div className="mt-2 grid max-w-full min-w-0 grid-cols-[min-content_minmax(0,1fr)] items-start gap-x-3">
         <div className="min-w-0 self-stretch">{bar ?? <StepsBar />}</div>
-        <div className="min-w-0 space-y-2">{children}</div>
+        <div className="min-w-0 space-y-1.5 py-0.5">{children}</div>
       </div>
     </CollapsibleContent>
   )
@@ -95,8 +84,8 @@ export type StepsBarProps = React.HTMLAttributes<HTMLDivElement>
 
 export const StepsBar = ({ className, ...props }: StepsBarProps) => (
   <div
-    className={cn("bg-muted h-full w-[2px]", className)}
-    aria-hidden
+    className={cn("ml-[6.5px] h-full w-px bg-border", className)}
+    aria-hidden="true"
     {...props}
   />
 )

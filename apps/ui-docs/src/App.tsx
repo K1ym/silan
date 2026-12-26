@@ -249,7 +249,7 @@ export function App() {
                         onClick={() => setAccent(preset.id)}
                         className={`size-3.5 cursor-pointer rounded-full bg-brand transition-transform hover:scale-110 ${
                           selected
-                            ? "ring-2 ring-foreground/65 ring-offset-2 ring-offset-background"
+                            ? "ring-[1.5px] ring-foreground/65 ring-offset-[1.5px] ring-offset-background"
                             : "opacity-75 hover:opacity-100"
                         }`}
                       />
@@ -285,7 +285,7 @@ export function App() {
           <div className="flex min-h-0 flex-1 overflow-hidden">
             <aside
               aria-label="设计系统导航"
-              className="hidden w-[236px] shrink-0 flex-col border-r border-border bg-surface-subtle/50 px-2.5 pt-3 pb-3 md:flex"
+              className="hidden w-[236px] shrink-0 flex-col border-r border-border/70 bg-surface-subtle/35 px-2.5 pt-3 pb-3 md:flex"
             >
               {/* Compact Left-Rail Filter */}
               <div className="relative mb-3 px-0.5">

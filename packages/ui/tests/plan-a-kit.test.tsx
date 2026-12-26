@@ -257,9 +257,10 @@ describe("Plan A upstream MIT kits (coss ui + Dice UI + prompt-kit + Streamdown 
 
     expect(container.innerHTML).not.toContain("google.com/s2/favicons");
     expect(container.querySelector("img")).toBeNull();
-    expect(screen.getByText("已完成")).toBeTruthy();
-    expect(screen.getByText("输入")).toBeTruthy();
-    expect(screen.getByText("输出")).toBeTruthy();
+    expect(container.querySelector('[data-slot="tool"] .rounded-full')).toBeNull();
+    expect(screen.getByText(/空间：旅行规划/)).toBeTruthy();
+    expect(screen.getByText(/行程天数：5/)).toBeTruthy();
+    expect(screen.getByRole("button", { name: "查看原始参数" })).toBeTruthy();
     expect(formatCalendarDate(new Date(2026, 11, 26))).toBe("2026-12-26");
   });
 
@@ -313,6 +314,7 @@ describe("Plan A upstream MIT kits (coss ui + Dice UI + prompt-kit + Streamdown 
               </RightInspectorBody>
             </RightInspector>
             <ContextWindowRing percent={30} usageLabel="38k / 128k" />
+            <ContextWindowRing percent={82} usageLabel="105k / 128k" />
             <SystemMessage variant="action">模型上下文已自动整理。</SystemMessage>
             <Breadcrumb>
               <BreadcrumbList>
@@ -386,7 +388,8 @@ describe("Plan A upstream MIT kits (coss ui + Dice UI + prompt-kit + Streamdown 
     expect(screen.getByText("今日概览")).toBeTruthy();
     expect(screen.getByText("子页面")).toBeTruthy();
     expect(screen.getByText("模型上下文已自动整理。")).toBeTruthy();
-    expect(screen.getByText("30%")).toBeTruthy();
+    expect(screen.getByLabelText(/上下文占用 30%/)).toBeTruthy();
+    expect(screen.getByText("82%")).toBeTruthy();
     expect(screen.getByText("年度旅行计划")).toBeTruthy();
     expect(screen.getByText("提交行程草案")).toBeTruthy();
     expect(screen.getByText("核对清单")).toBeTruthy();

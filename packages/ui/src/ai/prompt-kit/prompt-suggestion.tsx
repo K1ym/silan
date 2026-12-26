@@ -6,6 +6,9 @@ export type PromptSuggestionProps = {
   children: React.ReactNode
   variant?: VariantProps<typeof buttonVariants>["variant"]
   size?: VariantProps<typeof buttonVariants>["size"]
+  /** "chip" renders a borderless soft-neutral chip; "list" renders a Craft Assistant frameless action row. */
+  layout?: "chip" | "list"
+  icon?: React.ReactNode
   className?: string
   highlight?: string
 } & React.ButtonHTMLAttributes<HTMLButtonElement>
@@ -14,6 +17,8 @@ function PromptSuggestion({
   children,
   variant,
   size,
+  layout = "chip",
+  icon,
   className,
   highlight,
   ...props
@@ -21,14 +26,34 @@ function PromptSuggestion({
   const isHighlightMode = highlight !== undefined && highlight.trim() !== ""
   const content = typeof children === "string" ? children : ""
 
+  if (layout === "list" && !isHighlightMode) {
+    return (
+      <button
+        type="button"
+        className={cn(
+          "flex h-8 w-full cursor-pointer items-center gap-2 rounded-md px-2 text-left text-[13px] font-normal text-muted-foreground transition-colors hover:bg-accent hover:text-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring",
+          className
+        )}
+        {...props}
+      >
+        {icon ? <span className="inline-flex size-4 shrink-0 items-center justify-center opacity-75">{icon}</span> : null}
+        <span className="truncate">{children}</span>
+      </button>
+    )
+  }
+
   if (!isHighlightMode) {
     return (
       <Button
-        variant={variant || "outline"}
-        size={size || "lg"}
-        className={cn("rounded-full", className)}
+        variant={variant || "ghost"}
+        size={size || "sm"}
+        className={cn(
+          "h-auto rounded-[10px] border-0 bg-muted/80 px-3 py-1.5 text-[13px] font-normal text-foreground/85 shadow-none hover:bg-fill-active hover:text-foreground",
+          className
+        )}
         {...props}
       >
+        {icon}
         {children}
       </Button>
     )
@@ -40,8 +65,7 @@ function PromptSuggestion({
         variant={variant || "ghost"}
         size={size || "sm"}
         className={cn(
-          "w-full cursor-pointer justify-start rounded-xl py-2",
-          "hover:bg-accent",
+          "w-full cursor-pointer justify-start rounded-lg py-1.5 text-[13px] font-normal hover:bg-accent",
           className
         )}
         {...props}
@@ -61,8 +85,7 @@ function PromptSuggestion({
       variant={variant || "ghost"}
       size={size || "sm"}
       className={cn(
-        "w-full cursor-pointer justify-start gap-0 rounded-xl py-2",
-        "hover:bg-accent",
+        "w-full cursor-pointer justify-start gap-0 rounded-lg py-1.5 text-[13px] font-normal hover:bg-accent",
         className
       )}
       {...props}
@@ -92,7 +115,7 @@ function PromptSuggestion({
                   {before}
                 </span>
               )}
-              <span className="text-primary font-medium whitespace-pre-wrap">
+              <span className="font-medium text-foreground whitespace-pre-wrap">
                 {actualHighlightedText}
               </span>
               {after && (

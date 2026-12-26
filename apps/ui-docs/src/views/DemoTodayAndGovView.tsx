@@ -40,33 +40,33 @@ const COLLECTIONS = [
   {
     id: "c1",
     title: "每周复盘与计划",
+    preview: "本周重点推进纸面体验精修，下周聚焦空间权限与日历联动。",
     count: "12 篇文档",
     updated: "刚刚更新",
-    tag: "周期笔记",
     icon: "calendar" as const,
   },
   {
     id: "c2",
     title: "京都秋季旅行",
+    preview: "岚山清晨步行、东山寺社动线与 5 日餐宿交通预算汇总。",
     count: "6 篇文档",
     updated: "昨天",
-    tag: "行程攻略",
     icon: "book-open" as const,
   },
   {
     id: "c3",
     title: "公开课学习资料",
+    preview: "认知科学第 4 讲：示能性、心智模型与反馈闭环复习卡片。",
     count: "9 篇文档",
     updated: "3 天前",
-    tag: "长期积累",
     icon: "layers" as const,
   },
   {
     id: "c4",
     title: "家庭月度预算",
+    preview: "固定开支、储蓄进度与 12 月冬季旅行专项预留明细。",
     count: "14 篇文档",
     updated: "上周",
-    tag: "生活账本",
     icon: "bookmark" as const,
   },
 ] as const;
@@ -102,8 +102,8 @@ export function DemoTodayAndGovView({
           <p className="m-0 text-sm text-muted-foreground">{meta.summary}</p>
         </header>
 
-        <section className="grid gap-6 rounded-xl border border-border bg-surface-app/75 p-6 lg:grid-cols-[1fr_auto]">
-          <div className="flex flex-col gap-5 rounded-xl border border-border/60 bg-background p-7 shadow-sm">
+        <section className="grid gap-6 lg:grid-cols-[1fr_auto]">
+          <div className="flex flex-col gap-5 rounded-[14px] border border-border/80 bg-background p-7 shadow-xs dark:bg-card">
             <div className="flex flex-wrap items-baseline justify-between gap-2">
               <div className="flex items-baseline gap-2.5">
                 <h2 className="m-0 text-2xl font-semibold tracking-tight text-foreground">
@@ -129,8 +129,8 @@ export function DemoTodayAndGovView({
               <Checkbox value="t3" label="19:30 归档本周公开课 3 篇摘录" />
             </Checkbox.Group>
 
-            <div className="border-t border-border/70 pt-4">
-              <span className="mb-1.5 block text-xs font-medium text-muted-foreground">
+            <div className="border-t border-border/60 pt-4">
+              <span className="mb-1 block text-xs font-medium text-muted-foreground">
                 今日随笔（Daily Note）
               </span>
               <Textarea
@@ -138,11 +138,12 @@ export function DemoTodayAndGovView({
                 value={todayNote}
                 onChange={(e) => setTodayNote(e.target.value)}
                 aria-label="今日随笔"
+                className="border-0 bg-transparent px-0 py-1 shadow-none focus-visible:ring-0"
               />
             </div>
           </div>
 
-          <div className="flex flex-col items-center justify-start rounded-xl border border-border/60 bg-background p-3 shadow-xs">
+          <div className="flex flex-col items-center justify-start rounded-[14px] border border-border/80 bg-background p-3 shadow-xs dark:bg-card">
             <Calendar mode="single" selected={todayDate} onSelect={setTodayDate} />
           </div>
         </section>
@@ -160,22 +161,22 @@ export function DemoTodayAndGovView({
                 key={item.id}
                 type="button"
                 onClick={() => toastManager.add({ title: `打开合集：${item.title}`, type: "info" })}
-                className="group flex cursor-pointer flex-col justify-between gap-6 rounded-xl border border-border bg-surface-subtle/70 p-5 text-left transition-colors hover:border-input hover:bg-surface-app"
+                className="group flex cursor-pointer flex-col justify-between gap-4 rounded-[14px] border border-border bg-surface-subtle/60 p-4.5 text-left transition-colors hover:border-input hover:bg-surface-app"
               >
-                <div className="flex items-center justify-between">
-                  <span className="inline-flex size-8 items-center justify-center rounded-lg border border-border/70 bg-background text-foreground/80">
+                <div className="flex flex-col gap-2.5">
+                  <span className="inline-flex size-8 items-center justify-center rounded-lg border border-border/70 bg-background text-foreground/80 dark:bg-card">
                     <Icon name={item.icon} size="xs" />
                   </span>
-                  <Badge variant="plain" tone="neutral">
-                    {item.tag}
-                  </Badge>
+                  <div className="flex flex-col gap-1">
+                    <span className="text-sm font-medium text-foreground">{item.title}</span>
+                    <span className="line-clamp-2 text-xs leading-relaxed text-muted-foreground">
+                      {item.preview}
+                    </span>
+                  </div>
                 </div>
-                <div className="flex flex-col gap-1">
-                  <span className="text-sm font-medium text-foreground">{item.title}</span>
-                  <span className="text-xs text-muted-foreground">
-                    {item.count} · {item.updated}
-                  </span>
-                </div>
+                <span className="text-[11px] text-muted-foreground/85">
+                  {item.count} · {item.updated}
+                </span>
               </button>
             ))}
           </div>
@@ -227,7 +228,7 @@ export function DemoTodayAndGovView({
         <HonestReceipt
           receiptKind="partial"
           statusTag="已留存本地"
-          committedLine="已更新本机「12 月家庭预算.md」并保存增量回滚快照"
+          committedLine="已更新本机「12 月家庭预算」并保存增量回滚快照"
           remainingLine="周报同步邮件尚未发送：远端网络中断，系统已自动锁定防重放"
           replayForbidden
           replayForbiddenLabel="自动重放已锁定"

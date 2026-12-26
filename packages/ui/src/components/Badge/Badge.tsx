@@ -40,7 +40,7 @@ export function Badge({
   variant = "plain",
   tone = "neutral",
   size = "sm",
-  radius = "pill",
+  radius = "tag",
   leading,
   trailing,
   className,
@@ -57,12 +57,12 @@ export function Badge({
       : variant === "outline"
         ? cn(
             badgeVariants({ variant: "outline", size: size === "md" ? "lg" : "default" }),
-            radius === "pill" ? "rounded-full px-2" : "rounded-sm px-1.5",
+            radius === "pill" ? "rounded-full px-2" : "rounded-[5px] px-1.5",
             PLAIN_TONE_CLASS[tone],
           )
         : cn(
             badgeVariants({ variant: SOFT_VARIANT_MAP[tone], size: size === "md" ? "lg" : "default" }),
-            radius === "pill" ? "rounded-full px-2" : "rounded-sm px-1.5",
+            radius === "pill" ? "rounded-full px-2" : "rounded-[5px] px-1.5",
           );
 
   return (

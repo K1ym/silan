@@ -4,6 +4,7 @@ import { cn } from "../../lib/utils.ts";
 import { SwitchPrimitive } from "../../primitives/index.ts";
 
 export type SwitchSize = "sm" | "md";
+export type SwitchLabelPlacement = "trailing" | "leading";
 
 export interface SwitchProps extends Omit<HTMLAttributes<HTMLElement>, "onChange" | "defaultChecked"> {
   ref?: Ref<HTMLElement>;
@@ -11,6 +12,7 @@ export interface SwitchProps extends Omit<HTMLAttributes<HTMLElement>, "onChange
   defaultChecked?: boolean;
   onCheckedChange?: (checked: boolean) => void;
   size?: SwitchSize;
+  labelPlacement?: SwitchLabelPlacement;
   disabled?: boolean;
   readOnly?: boolean;
   required?: boolean;
@@ -27,6 +29,7 @@ export function Switch({
   defaultChecked,
   onCheckedChange,
   size = "md",
+  labelPlacement = "trailing",
   disabled = false,
   readOnly = false,
   required = false,
@@ -76,6 +79,28 @@ export function Switch({
   );
 
   if (!label) return control;
+
+  if (labelPlacement === "leading") {
+    return (
+      <div
+        className={cn(
+          "flex w-full items-center justify-between gap-3",
+          disabled && "cursor-not-allowed opacity-60",
+          className,
+        )}
+      >
+        <label
+          id={labelId}
+          htmlFor={controlId}
+          className="flex min-w-0 flex-1 cursor-pointer flex-col gap-0.5 text-[13px] leading-snug text-foreground"
+        >
+          <span className="font-normal">{label}</span>
+          {description ? <span className="text-xs text-muted-foreground">{description}</span> : null}
+        </label>
+        <div className="shrink-0">{control}</div>
+      </div>
+    );
+  }
 
   return (
     <div

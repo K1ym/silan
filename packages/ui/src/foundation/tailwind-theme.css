@@ -20,7 +20,7 @@
   --primary-foreground: var(--color-control-primary-fg);
   --secondary: var(--color-bg-subtle);
   --secondary-foreground: var(--color-text-primary);
-  --muted: var(--color-bg-subtle);
+  --muted: var(--color-neutral-2);
   --muted-foreground: var(--color-text-secondary);
   --accent: var(--color-fill-hover);
   --accent-foreground: var(--color-text-primary);
@@ -73,7 +73,7 @@
   --primary-foreground: var(--color-control-primary-fg);
   --secondary: var(--color-bg-subtle);
   --secondary-foreground: var(--color-text-primary);
-  --muted: var(--color-bg-subtle);
+  --muted: var(--color-neutral-2);
   --muted-foreground: var(--color-text-secondary);
   --accent: var(--color-fill-hover);
   --accent-foreground: var(--color-text-primary);
@@ -180,7 +180,7 @@
   --color-surface-bubble: var(--surface-bubble);
   --color-scrim: var(--scrim);
 
-  --shadow-xs: var(--shadow-sm);
+  --shadow-xs: var(--shadow-xs-drop);
 }
 
 @utility shadow-none {
@@ -189,6 +189,10 @@
 
 @utility shadow-insert-card {
   box-shadow: var(--shadow-insert-card);
+}
+
+@utility shadow-composer {
+  box-shadow: var(--shadow-composer);
 }
 
 @utility shadow-sm {
@@ -285,10 +289,34 @@
   }
 
   .silan-editor-prose .ProseMirror ul[data-type="taskList"] li > label input[type="checkbox"] {
+    position: relative;
+    appearance: none;
+    -webkit-appearance: none;
     width: 15px;
     height: 15px;
-    accent-color: var(--color-accent-solid);
+    margin: 0;
+    border: 1px solid var(--color-border-strong);
+    border-radius: var(--radius-xs);
+    background-color: var(--color-bg-canvas);
     cursor: pointer;
+    transition: background-color 120ms ease, border-color 120ms ease;
+  }
+
+  .silan-editor-prose .ProseMirror ul[data-type="taskList"] li > label input[type="checkbox"]:checked {
+    background-color: var(--color-editor-check-bg);
+    border-color: var(--color-editor-check-bg);
+  }
+
+  .silan-editor-prose .ProseMirror ul[data-type="taskList"] li > label input[type="checkbox"]:checked::after {
+    content: "";
+    position: absolute;
+    left: 4px;
+    top: 1.5px;
+    width: 4.5px;
+    height: 8px;
+    border: solid var(--color-editor-check-fg);
+    border-width: 0 1.6px 1.6px 0;
+    transform: rotate(42deg);
   }
 
   .silan-editor-prose .ProseMirror blockquote {

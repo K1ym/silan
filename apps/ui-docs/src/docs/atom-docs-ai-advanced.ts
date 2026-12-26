@@ -23,7 +23,7 @@ export function PromptBarExample() {
       triggers={[
         {
           character: "@",
-          items: [{ id: "d1", label: "京都红叶季行程.md", type: "mention" }],
+          items: [{ id: "d1", label: "京都红叶季行程", type: "mention" }],
         },
         {
           character: "/",
@@ -63,18 +63,20 @@ export function PromptBarExample() {
 
 export function PromptSuggestionExample() {
   return (
-    <div className="flex flex-wrap gap-2">
-      <PromptSuggestion>帮我整理本周公开课摘录</PromptSuggestion>
-      <PromptSuggestion>按顺路度排好京都 5 日行程</PromptSuggestion>
-      <PromptSuggestion highlight="预算">
+    <div className="flex flex-col gap-2">
+      <div className="flex flex-wrap gap-2">
+        <PromptSuggestion>帮我整理本周公开课摘录</PromptSuggestion>
+        <PromptSuggestion>按顺路度排好京都 5 日行程</PromptSuggestion>
+      </div>
+      <PromptSuggestion layout="list" highlight="预算">
         汇总 12 月家庭预算与固定开支
       </PromptSuggestion>
     </div>
   );
 }`,
     props: [
-      { name: "highlight", type: "string", description: "传入搜索词时自动切换为左对齐高亮匹配列表模式" },
-      { name: "variant / size", type: "ButtonVariant / ButtonSize", description: "默认渲染轻描边圆胶囊按钮" },
+      { name: "layout", type: '"chip" | "list"', defaultValue: '"chip"', description: "chip 为无描边柔底胶囊；list 为 Craft 助手无框建议行" },
+      { name: "highlight", type: "string", description: "传入搜索词时自动高亮匹配词段" },
     ],
   },
   "atom-chat-container": {
@@ -108,33 +110,29 @@ export function ChatContainerExample() {
     ],
   },
   "atom-message": {
-    importPath: 'import { Message, MessageAction, MessageActions, MessageAvatar, MessageContent } from "@silan/ui/ai";',
+    importPath: 'import { Message, MessageAction, MessageActions, MessageContent } from "@silan/ui/ai";',
     sourceTag: "prompt-kit · MIT",
     code: `import {
   Message,
   MessageAction,
   MessageActions,
-  MessageAvatar,
   MessageContent,
 } from "@silan/ui/ai";
 import { Icon, IconButton } from "@silan/ui/components";
 
 export function MessageExample() {
   return (
-    <Message>
-      <MessageAvatar src="" alt="Silan" fallback="SL" />
-      <div className="flex flex-col gap-2">
-        <MessageContent markdown>
-          已按时间顺序汇总 **3 份本周阅读笔记**。
-        </MessageContent>
-        <MessageActions>
-          <MessageAction tooltip="复制内容">
-            <IconButton size="sm" variant="ghost" aria-label="复制">
-              <Icon name="copy" size="xs" />
-            </IconButton>
-          </MessageAction>
-        </MessageActions>
-      </div>
+    <Message className="flex-col items-stretch gap-2">
+      <MessageContent markdown className="bg-transparent p-0">
+        已按时间顺序汇总 **3 份本周阅读笔记**。
+      </MessageContent>
+      <MessageActions>
+        <MessageAction tooltip="复制内容">
+          <IconButton size="sm" variant="ghost" aria-label="复制">
+            <Icon name="copy" size="xs" />
+          </IconButton>
+        </MessageAction>
+      </MessageActions>
     </Message>
   );
 }`,
@@ -205,7 +203,7 @@ export function ChainOfThoughtExample() {
           核对本机 3 篇行程攻略与预算表
         </ChainOfThoughtTrigger>
         <ChainOfThoughtContent>
-          <ChainOfThoughtItem>读取「京都红叶季行程.md」</ChainOfThoughtItem>
+          <ChainOfThoughtItem>读取「京都红叶季行程」</ChainOfThoughtItem>
           <ChainOfThoughtItem>
             按片区合并步行路线，避开早高峰
           </ChainOfThoughtItem>
@@ -215,8 +213,8 @@ export function ChainOfThoughtExample() {
   );
 }`,
     props: [
-      { name: "ChainOfThoughtStep[defaultOpen]", type: "boolean", defaultValue: "false", description: "单个推理节点的默认展开状态，支持平滑箭头旋转" },
-      { name: "ChainOfThoughtTrigger[leftIcon]", type: "ReactNode", description: "步骤左侧图标，悬停自然切换为展开箭头" },
+      { name: "ChainOfThoughtStep[defaultOpen]", type: "boolean", defaultValue: "false", description: "单个推理节点的默认展开状态，尾部常驻轻量展开箭头" },
+      { name: "ChainOfThoughtTrigger[leftIcon]", type: "ReactNode", description: "步骤左侧淡灰线性图标，与下方 1px 竖线精准对齐" },
     ],
   },
   "atom-reasoning": {
@@ -278,9 +276,8 @@ export function StepsExample() {
 export function ToolExample() {
   return (
     <Tool
-      defaultOpen
       toolPart={{
-        type: "检索本地行程文档",
+        type: "已检索 3 份京都旅行笔记",
         state: "output-available",
         input: { 空间: "旅行规划", 关键字: "京都" },
         output: { 命中文档: 3, 预估预算: "¥8,600" },
@@ -289,8 +286,8 @@ export function ToolExample() {
   );
 }`,
     props: [
-      { name: "toolPart.type", type: "string", description: "面向人类可读的工具动作名称" },
-      { name: "toolPart.state", type: '"input-streaming" | "input-available" | "output-available" | "output-error"', description: "自动映射中文化状态徽章与语义图标" },
+      { name: "toolPart.type", type: "string", description: "自然语言动词短语，无框行内静默展示，点击按需展开" },
+      { name: "toolPart.state", type: '"input-streaming" | "input-available" | "output-available" | "output-error"', description: "流式态自动扫光，错误态温和标红，原始参数收于二级折叠" },
     ],
   },
   "atom-source": {
@@ -301,17 +298,17 @@ export function ToolExample() {
 export function SourceExample() {
   return (
     <Source href="#kyoto-itinerary">
-      <SourceTrigger label="1 · 京都红叶季行程.md" showFavicon />
+      <SourceTrigger label="1 · 京都红叶季行程" showFavicon />
       <SourceContent
         sourceLabel="本地文档"
-        title="京都红叶季行程.md"
+        title="京都红叶季行程"
         description="岚山清晨步行、东山寺社开放时段与餐宿预算。"
       />
     </Source>
   );
 }`,
     props: [
-      { name: "SourceTrigger[label]", type: "string | number", description: "来源胶囊展示名称，内置零外网请求的本地文档图标" },
+      { name: "SourceTrigger[label]", type: "string | number", description: "6px 圆角轻标签，内置零外网请求的本地文档图标" },
       { name: "SourceContent[sourceLabel]", type: "string", description: "本地锚点时的干净来源标签，不暴露原始 #hash" },
     ],
   },
@@ -323,16 +320,16 @@ export function SourceExample() {
 export function FeedbackBarExample() {
   return (
     <FeedbackBar
-      title="这份总结对你有帮助吗？"
+      onCopy={() => {}}
+      onRetry={() => {}}
       onHelpful={() => {}}
       onNotHelpful={() => {}}
-      onClose={() => {}}
     />
   );
 }`,
     props: [
-      { name: "title", type: "string", description: "简短提问引导文案" },
-      { name: "onHelpful / onNotHelpful / onClose", type: "() => void", description: "正向反馈、改进建议与轻关闭回调" },
+      { name: "variant", type: '"inline" | "card"', defaultValue: '"inline"', description: "默认无框单行微动作条，与正文左边缘光学校齐" },
+      { name: "onCopy / onRetry / onHelpful / onNotHelpful", type: "() => void", description: "复制、重试、正向反馈与改进建议回调" },
     ],
   },
   "atom-loader": {
@@ -399,7 +396,7 @@ export function ContextWindowRingExample() {
     props: [
       { name: "percent", type: "number", description: "上下文占用百分比（0–100）；>=75% 自动预警，>=90% 提示临限" },
       { name: "usageLabel", type: "string", description: "可选 Token 用量说明（如 41k / 128k）" },
-      { name: "showPercent", type: "boolean", defaultValue: "true", description: "在圆环旁显示等宽百分比数值" },
+      { name: "showPercent", type: "boolean", defaultValue: "false", description: "常态隐藏数字仅悬停提示；>=75% 预警或显式开启时显示" },
     ],
   },
   "atom-approval-card": {
@@ -437,7 +434,7 @@ export function HonestReceiptExample() {
     <HonestReceipt
       receiptKind="partial"
       statusTag="已留存本地"
-      committedLine="已更新本机「12 月家庭预算.md」并保存增量快照"
+      committedLine="已更新本机「12 月家庭预算」并保存增量快照"
       remainingLine="提醒邮件尚未发送：网络连接中断，未发生重复投递"
       replayForbidden
       replayForbiddenLabel="自动重放已锁定"

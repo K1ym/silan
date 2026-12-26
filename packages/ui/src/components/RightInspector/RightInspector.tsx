@@ -55,10 +55,7 @@ export function RightInspectorHeader({
   return (
     <div
       data-slot="right-inspector-header"
-      className={cn(
-        "flex h-[44px] shrink-0 items-center justify-between gap-2 border-b border-border/50 px-3.5",
-        className,
-      )}
+      className={cn("flex h-11 shrink-0 items-center justify-between gap-2 border-b border-border/50 px-3.5", className)}
       {...rest}
     >
       <div className="min-w-0 flex-1">{children}</div>
@@ -194,7 +191,7 @@ export function RightInspectorSection({
           {action}
         </div>
       ) : null}
-      {(!collapsible || open) ? <div className="flex flex-col gap-1.5">{children}</div> : null}
+      {(!collapsible || open) ? <div className="flex flex-col gap-1">{children}</div> : null}
     </section>
   );
 }
@@ -218,7 +215,7 @@ export function RightInspectorInsertCard({
       type="button"
       data-slot="right-inspector-insert-card"
       className={cn(
-        "group flex h-[36px] w-full cursor-pointer items-center justify-between gap-2 rounded-[8px] border border-border/70 bg-background px-2.5 text-left text-[13px] font-normal text-foreground shadow-insert-card transition-colors hover:border-border active:bg-surface-subtle focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+        "group flex h-8 w-full cursor-pointer items-center justify-between gap-2 rounded-[8px] border border-border/55 bg-background px-2.5 text-left text-[13px] font-normal text-foreground shadow-insert-card transition-colors hover:border-border active:bg-surface-subtle focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring dark:bg-card",
         className,
       )}
       {...rest}
@@ -345,7 +342,7 @@ export function RightInspectorStylePreview({
       )}
       {...rest}
     >
-      <div className="flex h-full w-32 flex-col justify-between rounded-lg bg-background p-2.5 shadow-sm">
+      <div className="flex h-full w-32 flex-col justify-between rounded-lg bg-background p-2.5 shadow-sm dark:border dark:border-white/8 dark:bg-card">
         <div className="flex flex-col gap-1">
           <span className="text-[11px] font-semibold leading-tight text-foreground">{title}</span>
           <span className="text-[9px] text-muted-foreground">{subtitle}</span>

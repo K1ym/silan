@@ -47,7 +47,7 @@ export function PyramidReport({
       aria-label={rest["aria-label"] ?? eyebrowLabel}
       data-pyramid-report=""
       className={cn(
-        "flex flex-col gap-3 rounded-2xl border border-border bg-card p-5 text-card-foreground shadow-xs/5",
+        "flex flex-col gap-3 rounded-[14px] border border-border bg-card p-5 text-card-foreground shadow-xs",
         className,
       )}
       {...rest}

@@ -4,8 +4,9 @@
     width: 100%;
     max-width: var(--stream-max-width);
     background-color: var(--color-bg-elevated);
-    border-radius: var(--radius-lg);
-    box-shadow: var(--shadow-sm);
+    border: var(--hairline) solid var(--color-border-hairline);
+    border-radius: var(--radius-card);
+    box-shadow: var(--shadow-xs-drop);
     padding: var(--pad-card-sm);
     display: flex;
     flex-direction: column;

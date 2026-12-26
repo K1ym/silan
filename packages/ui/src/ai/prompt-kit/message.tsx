@@ -85,7 +85,7 @@ const MessageActions = ({
   ...props
 }: MessageActionsProps) => (
   <div
-    className={cn("text-muted-foreground flex items-center gap-2", className)}
+    className={cn("-ml-1.5 flex items-center gap-0.5 text-muted-foreground/70", className)}
     {...props}
   >
     {children}

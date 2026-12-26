@@ -116,6 +116,7 @@
     "--color-border-specular",
     "--color-border-specular-strong",
     "--color-border-strong",
+    "--color-composer-bg",
     "--color-control-border-focus",
     "--color-control-border-hover",
     "--color-control-edge",
@@ -139,6 +140,8 @@
     "--color-danger-solid-active",
     "--color-danger-solid-hover",
     "--color-danger-text",
+    "--color-editor-check-bg",
+    "--color-editor-check-fg",
     "--color-fill-active",
     "--color-fill-hover",
     "--color-focus-glow",
@@ -244,6 +247,7 @@
     "--popover-width-sm",
     "--radius-2xl",
     "--radius-bubble",
+    "--radius-card",
     "--radius-full",
     "--radius-lg",
     "--radius-md",
@@ -254,6 +258,7 @@
     "--shadow-active-row",
     "--shadow-button-solid",
     "--shadow-card-hover",
+    "--shadow-composer",
     "--shadow-control-secondary",
     "--shadow-control-secondary-hover",
     "--shadow-dark-focus-accent",
@@ -270,6 +275,7 @@
     "--shadow-input-invalid-focus",
     "--shadow-insert-card",
     "--shadow-lg",
+    "--shadow-live-expanded",
     "--shadow-md",
     "--shadow-md-focus",
     "--shadow-none",
@@ -280,6 +286,7 @@
     "--shadow-sm",
     "--shadow-switch-thumb",
     "--shadow-tooltip",
+    "--shadow-xs-drop",
     "--sidebar-width",
     "--space-0",
     "--space-0-5",
@@ -1326,7 +1333,17 @@
           "required": false
         },
         {
+          "name": "labels",
+          "type": "FeedbackBarLabels",
+          "required": false
+        },
+        {
           "name": "onClose",
+          "type": "() => void",
+          "required": false
+        },
+        {
+          "name": "onCopy",
           "type": "() => void",
           "required": false
         },
@@ -1341,8 +1358,18 @@
           "required": false
         },
         {
+          "name": "onRetry",
+          "type": "() => void",
+          "required": false
+        },
+        {
           "name": "title",
           "type": "string",
+          "required": false
+        },
+        {
+          "name": "variant",
+          "type": "FeedbackBarVariant",
           "required": false
         }
       ],
@@ -2120,6 +2147,16 @@
           "required": false
         },
         {
+          "name": "icon",
+          "type": "React.ReactNode",
+          "required": false
+        },
+        {
+          "name": "layout",
+          "type": "\"chip\" | \"list\"",
+          "required": false
+        },
+        {
           "name": "size",
           "type": "VariantProps<typeof buttonVariants>[\"size\"]",
           "required": false
@@ -2131,7 +2168,8 @@
         }
       ],
       "slots": [
-        "children"
+        "children",
+        "icon"
       ],
       "examples": [
         {
@@ -2745,12 +2783,19 @@
           "required": false
         },
         {
+          "name": "icon",
+          "type": "ReactNode",
+          "required": false
+        },
+        {
           "name": "toolPart",
           "type": "ToolPart",
           "required": true
         }
       ],
-      "slots": [],
+      "slots": [
+        "icon"
+      ],
       "examples": [
         {
           "name": "DefaultTool",
@@ -10179,6 +10224,11 @@
         {
           "name": "label",
           "type": "ReactNode",
+          "required": false
+        },
+        {
+          "name": "labelPlacement",
+          "type": "SwitchLabelPlacement",
           "required": false
         },
         {

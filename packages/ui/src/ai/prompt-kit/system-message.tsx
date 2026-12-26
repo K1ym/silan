@@ -5,49 +5,24 @@ import { Button } from "../../components/coss/button.tsx"
 import { cn } from "../../lib/utils.ts"
 
 const systemMessageVariants = cva(
-  "flex flex-row items-center gap-3 rounded-xl border py-2.5 pr-2.5 pl-3.5 text-sm",
+  "flex flex-row items-center gap-2.5 rounded-[10px] border py-2 pr-2.5 pl-3 text-[13px]",
   {
     variants: {
       variant: {
-        action: "text-foreground",
-        error: "text-destructive-foreground",
-        warning: "text-warning-foreground",
+        action: "border-border/75 bg-muted/60 text-foreground",
+        error: "border-destructive/20 bg-destructive/6 text-destructive-foreground",
+        warning: "border-warning/20 bg-warning/6 text-warning-foreground",
       },
       fill: {
-        true: "bg-background",
+        true: "",
         false: "",
       },
     },
     compoundVariants: [
       {
         variant: "action",
-        fill: true,
-        class: "border-transparent bg-muted",
-      },
-      {
-        variant: "error",
-        fill: true,
-        class: "border-transparent bg-destructive/10",
-      },
-      {
-        variant: "warning",
-        fill: true,
-        class: "border-transparent bg-warning/12",
-      },
-      {
-        variant: "action",
         fill: false,
-        class: "border-border bg-card",
-      },
-      {
-        variant: "error",
-        fill: false,
-        class: "border-destructive/35 bg-card",
-      },
-      {
-        variant: "warning",
-        fill: false,
-        class: "border-warning/35 bg-card",
+        class: "border-border bg-surface-subtle/60",
       },
     ],
     defaultVariants: {
@@ -82,11 +57,11 @@ export function SystemMessage({
     if (isIconHidden) return null
     switch (variant) {
       case "error":
-        return <AlertCircle className="size-4 shrink-0" />
+        return <AlertCircle className="size-3.5 shrink-0" />
       case "warning":
-        return <AlertTriangle className="size-4 shrink-0" />
+        return <AlertTriangle className="size-3.5 shrink-0" />
       default:
-        return <Info className="size-4 shrink-0 text-brand-text" />
+        return <Info className="size-3.5 shrink-0 text-muted-foreground" />
     }
   }
 
@@ -99,11 +74,11 @@ export function SystemMessage({
       className={cn(systemMessageVariants({ variant, fill }), className)}
       {...props}
     >
-      <div className="flex flex-1 flex-row items-center gap-2.5 leading-normal">
+      <div className="flex flex-1 flex-row items-center gap-2 leading-normal">
         {resolvedIcon ? (
           <div className="flex shrink-0 items-center justify-center">{resolvedIcon}</div>
         ) : null}
-        <div className="min-w-0 flex-1 text-sm">{children}</div>
+        <div className="min-w-0 flex-1 text-[13px]">{children}</div>
       </div>
 
       {cta ? (

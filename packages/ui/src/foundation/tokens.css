@@ -86,6 +86,7 @@
     --color-bg-user-bubble: #F2F2F3;
     --color-bg-elevated: #FFFFFF;
     --color-bg-input: #FFFFFF;
+    --color-composer-bg: #FFFFFF;
     --color-bg-embedded-card: #FAFAFA;
     --color-table-header-bg: rgba(0, 0, 0, 0.02);
 
@@ -170,10 +171,13 @@
     --color-seg-track: #EFEFF1;
     --color-seg-thumb: #FFFFFF;
     --color-seg-floating-track: #FFFFFF;
-    --color-seg-floating-thumb: #EFEFF1;
+    --color-seg-floating-thumb: #ECECEE;
 
     --color-focus-glow: rgba(0, 0, 0, 0.055);
     --color-danger-glow: rgba(201, 53, 59, 0.12);
+
+    --color-editor-check-bg: #141414;
+    --color-editor-check-fg: #FFFFFF;
 
     /* ── Craft Atmospheric Paper Backdrops (Pure Token Gradients, Zero External Images) ── */
     --color-paper-backdrop-mist: linear-gradient(155deg, #E8E8E6 0%, #F3F3F2 50%, #E3E3E1 100%);
@@ -235,6 +239,7 @@
     --radius-sm: 6px;
     --radius-md: 8px;
     --radius-lg: 12px;
+    --radius-card: 14px;
     --radius-xl: 16px;
     --radius-bubble: 18px;
     --radius-2xl: 20px;
@@ -242,6 +247,11 @@
 
     /* ── 4-Level Pure Solid Elevation Shadows (Zero Fake Blur, shape-elevation.md §3) ── */
     --shadow-none: none;
+    --shadow-xs-drop: 0 1px 2px rgba(0, 0, 0, 0.04);
+    --shadow-composer: 0 1px 3px rgba(0, 0, 0, 0.04);
+    --shadow-live-expanded:
+      inset 0 0 0 var(--hairline) var(--color-border-hairline),
+      0 2px 10px -2px rgba(0, 0, 0, 0.06);
     --shadow-insert-card: 0 1px 1px rgba(0, 0, 0, 0.025);
     --shadow-sm:
       inset 0 0 0 var(--hairline) var(--color-border-hairline),
@@ -396,6 +406,7 @@
     --color-bg-user-bubble: #252528;
     --color-bg-elevated: #252529;
     --color-bg-input: #19191C;
+    --color-composer-bg: #1C1C1F;
     --color-bg-embedded-card: #1C1C1F;
     --color-table-header-bg: rgba(255, 255, 255, 0.025);
 
@@ -482,10 +493,19 @@
     --color-focus-glow: rgba(255, 255, 255, 0.08);
     --color-danger-glow: rgba(244, 126, 130, 0.16);
 
-    --color-paper-backdrop-mist: linear-gradient(155deg, #1E1E22 0%, #17171A 50%, #131316 100%);
-    --color-paper-backdrop-warm: linear-gradient(155deg, #24201C 0%, #1B1816 50%, #151412 100%);
-    --color-paper-backdrop-slate: linear-gradient(155deg, #1A232C 0%, #151B22 50%, #12161B 100%);
+    --color-editor-check-bg: #E4E4E7;
+    --color-editor-check-fg: #151517;
 
+    --color-paper-backdrop-mist: linear-gradient(155deg, #131316 0%, #101012 50%, #0C0C0E 100%);
+    --color-paper-backdrop-warm: linear-gradient(155deg, #171513 0%, #12110F 50%, #0E0D0C 100%);
+    --color-paper-backdrop-slate: linear-gradient(155deg, #12171D 0%, #0F1318 50%, #0B0E12 100%);
+
+    --shadow-xs-drop: 0 1px 2px rgba(0, 0, 0, 0.24);
+    --shadow-composer: 0 1px 3px rgba(0, 0, 0, 0.24);
+    --shadow-live-expanded:
+      inset 0 var(--hairline) 0 0 var(--color-border-specular),
+      inset 0 0 0 var(--hairline) var(--color-border-hairline),
+      0 4px 16px -2px rgba(0, 0, 0, 0.34);
     --shadow-insert-card:
       inset 0 var(--hairline) 0 0 var(--color-border-specular),
       0 1px 2px rgba(0, 0, 0, 0.24);
@@ -768,8 +788,6 @@
     background-color: var(--color-bg-canvas);
     color: var(--color-text-primary);
     font-family: var(--font-sans);
-    font-size: var(--type-body-size);
-    line-height: var(--type-body-lh);
     font-optical-sizing: auto;
     font-kerning: normal;
     text-autospace: normal;
@@ -784,6 +802,8 @@
     height: 100%;
     background-color: var(--color-bg-canvas);
     color: var(--color-text-primary);
+    font-size: var(--type-body-size);
+    line-height: var(--type-body-lh);
   }
 
   strong,

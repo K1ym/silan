@@ -1,3 +1,4 @@
+import { ArrowUpRight } from "lucide-react";
 import type { HTMLAttributes, ReactNode, Ref } from "react";
 import { Button, Icon, type IconName } from "../../components/index.ts";
 import { cn } from "../../lib/utils.ts";
@@ -63,7 +64,8 @@ export function HonestReceipt({
   const secondMeta = SECOND_ROW_META[receiptKind];
   const hasExplicitReplayAction = recoveryActions.some((act) => act.isReplay);
   const showDefaultReplayLock = replayForbidden && !hasExplicitReplayAction;
-  const showActionRow = showDefaultReplayLock || recoveryActions.length > 0;
+  const hasRecoveryButtons = recoveryActions.length > 0;
+  const mergeSilentLockFooter = showDefaultReplayLock && !hasRecoveryButtons;
 
   return (
     <section
@@ -73,40 +75,49 @@ export function HonestReceipt({
       data-receipt-kind={receiptKind}
       data-replay-forbidden={replayForbidden ? "true" : "false"}
       className={cn(
-        "overflow-hidden rounded-2xl border border-border bg-card text-card-foreground shadow-xs/5",
+        "overflow-hidden rounded-[14px] border border-border bg-card text-card-foreground shadow-xs",
         className,
       )}
       {...rest}
     >
-      {/* Row 1: Committed truth */}
-      <div data-receipt-row="committed" className="flex items-start gap-2.5 px-4 py-3 text-sm leading-snug">
-        <span className="mt-0.5 inline-flex shrink-0 text-success-foreground" aria-hidden="true">
-          <Icon name="check" size="xs" />
-        </span>
-        <div className="flex min-w-0 flex-1 flex-wrap items-center gap-1.5 text-foreground">
-          <AiSourceIcon spec={committedSourceIcon} size={16} className="shrink-0" />
-          <span>{committedLine}</span>
-          {artifactAction ? (
-            <button
-              type="button"
-              className="cursor-pointer text-xs font-medium text-brand-text underline-offset-4 hover:underline"
-              onClick={artifactAction.onOpen}
-            >
-              {artifactAction.label}
-            </button>
-          ) : null}
-        </div>
-        {statusTag ? (
-          <span className="shrink-0 rounded-full bg-muted px-2 py-0.5 text-[11px] font-medium text-muted-foreground">
-            {statusTag}
+      {/* Row 1: Committed truth + right-aligned unmistakable artifact action */}
+      <div
+        data-receipt-row="committed"
+        className="flex items-start justify-between gap-3 px-4 py-3 text-sm leading-snug"
+      >
+        <div className="flex min-w-0 flex-1 items-start gap-2.5">
+          <span className="mt-0.5 inline-flex shrink-0 text-success-foreground" aria-hidden="true">
+            <Icon name="check" size="xs" />
           </span>
+          <div className="flex min-w-0 flex-1 flex-wrap items-center gap-1.5 text-foreground">
+            <AiSourceIcon spec={committedSourceIcon} size={16} className="shrink-0" />
+            <span>{committedLine}</span>
+          </div>
+        </div>
+
+        {artifactAction || statusTag ? (
+          <div className="flex shrink-0 items-center gap-2.5 pt-0.5">
+            {statusTag ? (
+              <span className="text-[11px] font-normal text-muted-foreground">{statusTag}</span>
+            ) : null}
+            {artifactAction ? (
+              <button
+                type="button"
+                className="inline-flex shrink-0 cursor-pointer items-center gap-0.5 text-xs font-medium text-foreground underline decoration-border-strong underline-offset-4 transition-colors hover:decoration-foreground"
+                onClick={artifactAction.onOpen}
+              >
+                <span>{artifactAction.label}</span>
+                <ArrowUpRight className="size-3 shrink-0 text-muted-foreground" aria-hidden="true" />
+              </button>
+            ) : null}
+          </div>
         ) : null}
       </div>
 
       {/* Row 2: Remaining / rejected / unknown / interrupted truth */}
       <div
         data-receipt-row="remaining"
-        className="flex items-start gap-2.5 border-t border-border bg-muted/35 px-4 py-3 text-sm leading-snug"
+        className="flex items-start gap-2.5 border-t border-border bg-surface-subtle/65 px-4 py-3 text-sm leading-snug"
       >
         <span className={cn("mt-0.5 inline-flex shrink-0", secondMeta.toneClass)} aria-hidden="true">
           <Icon name={secondMeta.icon} size="xs" />
@@ -117,20 +128,17 @@ export function HonestReceipt({
         </div>
       </div>
 
-      {showActionRow ? (
+      {hasRecoveryButtons ? (
         <div className="flex flex-wrap items-center gap-2 border-t border-border px-4 py-2.5">
           {showDefaultReplayLock ? (
-            <Button
-              size="sm"
-              variant="secondary"
-              aria-disabled="true"
+            <span
               data-replay-lock="true"
               title={replayForbiddenReason ?? "结果尚未确认，禁止盲目重放"}
-              leading={<Icon name="lock" size="xs" />}
-              className="opacity-60"
+              className="inline-flex items-center gap-1.5 text-xs text-muted-foreground"
             >
-              {replayForbiddenLabel}
-            </Button>
+              <Icon name="lock" size="xs" />
+              <span>{replayForbiddenLabel}</span>
+            </span>
           ) : null}
 
           {recoveryActions.map((act) => {
@@ -143,7 +151,11 @@ export function HonestReceipt({
                 variant={act.variant ?? "secondary"}
                 aria-disabled={isLocked ? "true" : undefined}
                 data-replay-lock={lockedByReplay ? "true" : undefined}
-                title={lockedByReplay ? (act.disabledReason ?? replayForbiddenReason ?? "禁止盲目重放") : act.disabledReason}
+                title={
+                  lockedByReplay
+                    ? (act.disabledReason ?? replayForbiddenReason ?? "禁止盲目重放")
+                    : act.disabledReason
+                }
                 leading={lockedByReplay ? <Icon name="lock" size="xs" /> : undefined}
                 className={lockedByReplay ? "opacity-60" : undefined}
                 onClick={isLocked ? undefined : act.onSelect}
@@ -155,13 +167,26 @@ export function HonestReceipt({
         </div>
       ) : null}
 
-      {replayForbidden && replayForbiddenReason ? (
-        <div className="border-t border-border bg-muted/25 px-4 py-2 text-xs text-muted-foreground">
+      {mergeSilentLockFooter ? (
+        <div
+          data-replay-lock="true"
+          className="flex items-center gap-1.5 border-t border-border bg-surface-subtle/75 px-4 py-2 text-xs text-muted-foreground"
+        >
+          <Icon name="lock" size="xs" className="shrink-0 text-muted-foreground/80" />
+          <span>
+            {replayForbiddenLabel}
+            {replayForbiddenReason ? ` · ${replayForbiddenReason}` : ""}
+          </span>
+        </div>
+      ) : replayForbidden && replayForbiddenReason ? (
+        <div className="border-t border-border bg-surface-subtle/75 px-4 py-2 text-xs text-muted-foreground">
           {replayForbiddenReason}
         </div>
       ) : null}
 
-      {pendingSuspensionSlot ? <div className="border-t border-border p-3.5">{pendingSuspensionSlot}</div> : null}
+      {pendingSuspensionSlot ? (
+        <div className="border-t border-border p-3.5">{pendingSuspensionSlot}</div>
+      ) : null}
     </section>
   );
 }

@@ -69,7 +69,7 @@ export function TakeoverBanner({
       data-takeover-banner=""
       data-mode={mode}
       className={cn(
-        "flex flex-col gap-3 rounded-2xl border border-border bg-muted/45 px-4 py-3.5 text-foreground",
+        "flex flex-col gap-3 rounded-[14px] border border-border bg-card px-4 py-3.5 text-foreground shadow-xs",
         className,
       )}
       {...rest}

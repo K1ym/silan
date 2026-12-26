@@ -159,7 +159,7 @@ export function AtomsGeneralAView({ route, theme }: Props) {
             <Button variant="primary" size={btnSize} loading={btnLoading} shortcut="↵">
               主要操作
             </Button>
-            <Button variant="accent" size={btnSize} loading={btnLoading} shape="pill">
+            <Button variant="accent" size={btnSize} loading={btnLoading}>
               主题确认
             </Button>
             <Button variant="secondary" size={btnSize} loading={btnLoading}>

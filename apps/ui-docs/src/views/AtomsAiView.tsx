@@ -29,7 +29,6 @@ import {
   Message,
   MessageAction,
   MessageActions,
-  MessageAvatar,
   MessageContent,
   PromptBar,
   PromptSuggestion,
@@ -57,7 +56,6 @@ import {
   type PromptBarPhase,
 } from "@silan/ui/ai";
 import {
-  Badge,
   Button,
   Icon,
   IconButton,
@@ -70,9 +68,9 @@ import { getAtomDoc } from "../docs/index.ts";
 import { findNavItem, type AiAtomRouteId } from "../nav-catalog.ts";
 
 const MENTION_ITEMS: readonly ComposerItemValue[] = [
-  { id: "d1", label: "京都红叶季行程.md", description: "本机空间 · 5 日动线", type: "mention", kind: "file" },
-  { id: "d2", label: "12 月家庭预算.md", description: "生活账本 · 月度汇总", type: "mention", kind: "file" },
-  { id: "d3", label: "本周阅读摘录.md", description: "动态笔记 · 刚刚更新", type: "mention", kind: "note" },
+  { id: "d1", label: "京都红叶季行程", description: "本机空间 · 5 日动线", type: "mention", kind: "file" },
+  { id: "d2", label: "12 月家庭预算", description: "生活账本 · 月度汇总", type: "mention", kind: "file" },
+  { id: "d3", label: "本周阅读摘录", description: "动态笔记 · 刚刚更新", type: "mention", kind: "note" },
 ];
 
 const SLASH_ITEMS: readonly ComposerItemValue[] = [
@@ -113,6 +111,14 @@ interface Props {
 export function AtomsAiView({ route, theme }: Props) {
   const meta = findNavItem(route);
   const doc = getAtomDoc(route);
+  const stageProps = {
+    category: meta.groupLabel,
+    title: meta.title,
+    subtitle: meta.subtitle,
+    summary: meta.summary,
+    doc,
+    theme,
+  };
 
   const [composerVal, setComposerVal] = useState<ComposerValue>([]);
   const [promptBarVal, setPromptBarVal] = useState("帮我把本周公开课笔记整理成 5 张复习卡片");
@@ -165,13 +171,7 @@ export function AtomsAiView({ route, theme }: Props) {
 
   if (route === "atom-promptbar") {
     return (
-      <AtomicDocStage
-        category={meta.groupLabel}
-        title={meta.title}
-        subtitle={meta.subtitle}
-        summary={meta.summary}
-        doc={doc}
-        theme={theme}
+      <AtomicDocStage {...stageProps}
         controls={
           <SegmentedControl
             aria-label="运行阶段"
@@ -220,14 +220,36 @@ export function AtomsAiView({ route, theme }: Props) {
               </ComposerPopup>
               <ComposerActions>
                 <ComposerActionGroup>
-                  <Badge variant="soft" tone="neutral">
-                    @ 文档提及
-                  </Badge>
-                  <Badge variant="soft" tone="neutral">
-                    / 斜杠指令
-                  </Badge>
+                  <IconButton
+                    size="sm"
+                    variant="ghost"
+                    aria-label="添加本地附件"
+                    tooltip="添加本地附件"
+                    className="size-6.5"
+                    onClick={() => toastManager.add({ title: "选择本机附件", type: "info" })}
+                  >
+                    <Icon name="plus" size="xs" />
+                  </IconButton>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setComposerVal((prev) => [...prev, { type: "text", text: "@" }])
+                    }
+                    className="inline-flex h-6.5 cursor-pointer items-center rounded-md px-1.5 text-xs text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+                  >
+                    @ 引用
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setComposerVal((prev) => [...prev, { type: "text", text: "/" }])
+                    }
+                    className="inline-flex h-6.5 cursor-pointer items-center rounded-md px-1.5 text-xs text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+                  >
+                    / 指令
+                  </button>
                 </ComposerActionGroup>
-                <div className="flex items-center gap-2">
+                <div className="flex items-center gap-1.5">
                   <ContextWindowRing percent={34} usageLabel="43k / 128k" />
                   <ComposerSubmit
                     render={
@@ -259,7 +281,7 @@ export function AtomsAiView({ route, theme }: Props) {
             >
               <PromptBar.Attachments
                 items={[
-                  { id: "a1", kind: "note", label: "公开课第 4 讲.md", metaLabel: "本地笔记" },
+                  { id: "a1", kind: "note", label: "公开课第 4 讲", metaLabel: "本地笔记" },
                   { id: "a2", kind: "file", label: "期末复习大纲.pdf", metaLabel: "1.2 MB" },
                 ]}
                 onRemove={() => toastManager.add({ title: "已移除附件", type: "info" })}
@@ -280,13 +302,7 @@ export function AtomsAiView({ route, theme }: Props) {
 
   if (route === "atom-prompt-suggestion") {
     return (
-      <AtomicDocStage
-        category={meta.groupLabel}
-        title={meta.title}
-        subtitle={meta.subtitle}
-        summary={meta.summary}
-        doc={doc}
-        theme={theme}
+      <AtomicDocStage {...stageProps}
       >
         <div className="flex w-full max-w-xl flex-col gap-6">
           <div className="flex flex-wrap gap-2">
@@ -305,13 +321,33 @@ export function AtomsAiView({ route, theme }: Props) {
             ))}
           </div>
 
-          <div className="flex flex-col gap-1 rounded-xl border border-border bg-surface-subtle/40 p-3">
+          <div className="flex flex-col gap-1 border-t border-border/60 pt-4">
             <span className="px-2 pb-1 text-[11px] font-medium text-muted-foreground">
-              关键字高亮列表模式（highlight=&quot;预算&quot;）
+              无框列表行（Craft Assistant 风格）
             </span>
-            <PromptSuggestion highlight="预算">汇总 12 月家庭预算与固定开支</PromptSuggestion>
-            <PromptSuggestion highlight="预算">对比京都秋季 5 日机酒预算方案</PromptSuggestion>
-            <PromptSuggestion highlight="预算">生成下季度个人学习预算建议</PromptSuggestion>
+            <PromptSuggestion
+              layout="list"
+              icon={<Icon name="align-left" size="xs" />}
+              onClick={() => toastManager.add({ title: "已填入：提炼核心结论", type: "info" })}
+            >
+              提炼当前文档的 3 条核心结论
+            </PromptSuggestion>
+            <PromptSuggestion
+              layout="list"
+              icon={<Icon name="check-circle" size="xs" />}
+              highlight="预算"
+              onClick={() => toastManager.add({ title: "已填入：核对预算清单", type: "info" })}
+            >
+              汇总 12 月家庭预算与固定开支
+            </PromptSuggestion>
+            <PromptSuggestion
+              layout="list"
+              icon={<Icon name="calendar" size="xs" />}
+              highlight="预算"
+              onClick={() => toastManager.add({ title: "已填入：对比行程预算", type: "info" })}
+            >
+              对比京都秋季 5 日机酒预算方案
+            </PromptSuggestion>
           </div>
         </div>
       </AtomicDocStage>
@@ -320,13 +356,7 @@ export function AtomsAiView({ route, theme }: Props) {
 
   if (route === "atom-chat-container") {
     return (
-      <AtomicDocStage
-        category={meta.groupLabel}
-        title={meta.title}
-        subtitle={meta.subtitle}
-        summary={meta.summary}
-        doc={doc}
-        theme={theme}
+      <AtomicDocStage {...stageProps}
       >
         <div className="relative h-80 w-full max-w-xl overflow-hidden rounded-2xl border border-border bg-background">
           <ChatContainerRoot className="h-full px-5 py-4">
@@ -356,13 +386,7 @@ export function AtomsAiView({ route, theme }: Props) {
 
   if (route === "atom-message") {
     return (
-      <AtomicDocStage
-        category={meta.groupLabel}
-        title={meta.title}
-        subtitle={meta.subtitle}
-        summary={meta.summary}
-        doc={doc}
-        theme={theme}
+      <AtomicDocStage {...stageProps}
       >
         <div className="flex w-full max-w-xl flex-col gap-5">
           <div className="flex justify-end">
@@ -371,35 +395,34 @@ export function AtomsAiView({ route, theme }: Props) {
             </div>
           </div>
 
-          <Message className="items-start gap-3">
-            <MessageAvatar src="" alt="Silan" fallback="SL" />
-            <div className="flex min-w-0 flex-1 flex-col gap-2">
-              <MessageContent markdown className="bg-transparent p-0">
-                {"已整合 **3 篇设计心理学摘录**，提炼出「示能性」「心智模型」与「即时反馈」三条核心笔记。"}
-              </MessageContent>
-              <MessageActions>
-                <MessageAction tooltip="复制 Markdown">
-                  <IconButton
-                    size="sm"
-                    variant="ghost"
-                    aria-label="复制"
-                    onClick={() => toastManager.add({ title: "已复制内容", type: "success" })}
-                  >
-                    <Icon name="copy" size="xs" />
-                  </IconButton>
-                </MessageAction>
-                <MessageAction tooltip="重新整理">
-                  <IconButton
-                    size="sm"
-                    variant="ghost"
-                    aria-label="重试"
-                    onClick={() => toastManager.add({ title: "正在重新整理", type: "info" })}
-                  >
-                    <Icon name="refresh-cw" size="xs" />
-                  </IconButton>
-                </MessageAction>
-              </MessageActions>
-            </div>
+          <Message className="flex-col items-stretch gap-2">
+            <MessageContent markdown className="bg-transparent p-0">
+              {"已整合 **3 篇设计心理学摘录**，提炼出「示能性」「心智模型」与「即时反馈」三条核心笔记。"}
+            </MessageContent>
+            <MessageActions>
+              <MessageAction tooltip="复制 Markdown">
+                <IconButton
+                  size="sm"
+                  variant="ghost"
+                  aria-label="复制"
+                  className="size-6.5"
+                  onClick={() => toastManager.add({ title: "已复制内容", type: "success" })}
+                >
+                  <Icon name="copy" size="xs" />
+                </IconButton>
+              </MessageAction>
+              <MessageAction tooltip="重新整理">
+                <IconButton
+                  size="sm"
+                  variant="ghost"
+                  aria-label="重试"
+                  className="size-6.5"
+                  onClick={() => toastManager.add({ title: "正在重新整理", type: "info" })}
+                >
+                  <Icon name="refresh-cw" size="xs" />
+                </IconButton>
+              </MessageAction>
+            </MessageActions>
           </Message>
         </div>
       </AtomicDocStage>
@@ -408,13 +431,7 @@ export function AtomsAiView({ route, theme }: Props) {
 
   if (route === "atom-markdown") {
     return (
-      <AtomicDocStage
-        category={meta.groupLabel}
-        title={meta.title}
-        subtitle={meta.subtitle}
-        summary={meta.summary}
-        doc={doc}
-        theme={theme}
+      <AtomicDocStage {...stageProps}
         controls={
           <Button
             size="sm"
@@ -435,13 +452,7 @@ export function AtomsAiView({ route, theme }: Props) {
 
   if (route === "atom-codeblock") {
     return (
-      <AtomicDocStage
-        category={meta.groupLabel}
-        title={meta.title}
-        subtitle={meta.subtitle}
-        summary={meta.summary}
-        doc={doc}
-        theme={theme}
+      <AtomicDocStage {...stageProps}
       >
         <div className="w-full max-w-xl">
           <CodeBlock>
@@ -473,13 +484,7 @@ export function AtomsAiView({ route, theme }: Props) {
 
   if (route === "atom-cot") {
     return (
-      <AtomicDocStage
-        category={meta.groupLabel}
-        title={meta.title}
-        subtitle={meta.subtitle}
-        summary={meta.summary}
-        doc={doc}
-        theme={theme}
+      <AtomicDocStage {...stageProps}
       >
         <div className="w-full max-w-xl">
           <ChainOfThought>
@@ -488,7 +493,7 @@ export function AtomsAiView({ route, theme }: Props) {
                 检索本机旅行空间文档（命中 3 篇）
               </ChainOfThoughtTrigger>
               <ChainOfThoughtContent>
-                <ChainOfThoughtItem>读取「京都红叶季行程.md」与「秋季旅行预算表.md」</ChainOfThoughtItem>
+                <ChainOfThoughtItem>读取「京都红叶季行程」与「秋季旅行预算表」</ChainOfThoughtItem>
                 <ChainOfThoughtItem>过滤重复地点，保留清晨开放的岚山与东山路线</ChainOfThoughtItem>
               </ChainOfThoughtContent>
             </ChainOfThoughtStep>
@@ -508,13 +513,7 @@ export function AtomsAiView({ route, theme }: Props) {
 
   if (route === "atom-reasoning") {
     return (
-      <AtomicDocStage
-        category={meta.groupLabel}
-        title={meta.title}
-        subtitle={meta.subtitle}
-        summary={meta.summary}
-        doc={doc}
-        theme={theme}
+      <AtomicDocStage {...stageProps}
         controls={
           <Button
             size="sm"
@@ -527,10 +526,10 @@ export function AtomsAiView({ route, theme }: Props) {
       >
         <div className="w-full max-w-xl">
           <Reasoning isStreaming={reasoningStreaming} open={reasoningStreaming ? true : undefined}>
-            <ReasoningTrigger className="text-sm font-medium">
-              {reasoningStreaming ? "正在思考交通与预算平衡…" : "查看深度思考摘要（耗时 1.6 秒）"}
+            <ReasoningTrigger>
+              {reasoningStreaming ? "正在思考交通与预算平衡…" : "已思考 1.6 秒"}
             </ReasoningTrigger>
-            <ReasoningContent markdown className="mt-2 text-xs leading-relaxed">
+            <ReasoningContent markdown>
               {
                 "优先比较 **关西周游券** 与单次 IC 卡扣费：5 天内跨城仅 2 次，直接刷 IC 卡比买周游券节省约 **¥320**，且不用受限指定路线。"
               }
@@ -543,13 +542,7 @@ export function AtomsAiView({ route, theme }: Props) {
 
   if (route === "atom-steps") {
     return (
-      <AtomicDocStage
-        category={meta.groupLabel}
-        title={meta.title}
-        subtitle={meta.subtitle}
-        summary={meta.summary}
-        doc={doc}
-        theme={theme}
+      <AtomicDocStage {...stageProps}
       >
         <div className="w-full max-w-xl">
           <Steps defaultOpen>
@@ -569,27 +562,21 @@ export function AtomsAiView({ route, theme }: Props) {
 
   if (route === "atom-tool") {
     return (
-      <AtomicDocStage
-        category={meta.groupLabel}
-        title={meta.title}
-        subtitle={meta.subtitle}
-        summary={meta.summary}
-        doc={doc}
-        theme={theme}
+      <AtomicDocStage {...stageProps}
       >
         <div className="flex w-full max-w-xl flex-col gap-3">
           <Tool
             defaultOpen
             toolPart={{
-              type: "检索本地行程文档",
+              type: "已检索 3 份京都旅行笔记",
               state: "output-available",
               input: { 空间: "旅行规划", 关键字: "京都红叶" },
-              output: { 命中文档: 3, 行程天数: 5, 预估预算: "¥8,600" },
+              output: { 命中文档: 3, 行程天数: "5 日", 预估预算: "¥8,600" },
             }}
           />
           <Tool
             toolPart={{
-              type: "核对本机日历空闲时段",
+              type: "正在核对 11 月日历空闲时段",
               state: "input-streaming",
               input: { 月份: "2026-11" },
             }}
@@ -601,28 +588,22 @@ export function AtomsAiView({ route, theme }: Props) {
 
   if (route === "atom-source") {
     return (
-      <AtomicDocStage
-        category={meta.groupLabel}
-        title={meta.title}
-        subtitle={meta.subtitle}
-        summary={meta.summary}
-        doc={doc}
-        theme={theme}
+      <AtomicDocStage {...stageProps}
       >
         <div className="flex flex-wrap items-center justify-center gap-3">
           <Source href="#kyoto-itinerary">
-            <SourceTrigger label="1 · 京都红叶季行程.md" showFavicon />
+            <SourceTrigger label="1 · 京都红叶季行程" showFavicon />
             <SourceContent
               sourceLabel="本地文档"
-              title="京都红叶季行程.md（本机）"
+              title="京都红叶季行程"
               description="岚山清晨步行、东山寺社开放时段与周边餐馆备选清单。"
             />
           </Source>
           <Source href="#family-budget">
-            <SourceTrigger label="2 · 12 月家庭预算表.md" showFavicon />
+            <SourceTrigger label="2 · 12 月家庭预算表" showFavicon />
             <SourceContent
               sourceLabel="本地文档"
-              title="12 月家庭预算表.md（本机）"
+              title="12 月家庭预算表"
               description="固定开支、储蓄目标与旅行专项预算汇总。"
             />
           </Source>
@@ -633,33 +614,26 @@ export function AtomsAiView({ route, theme }: Props) {
 
   if (route === "atom-feedback-bar") {
     return (
-      <AtomicDocStage
-        category={meta.groupLabel}
-        title={meta.title}
-        subtitle={meta.subtitle}
-        summary={meta.summary}
-        doc={doc}
-        theme={theme}
+      <AtomicDocStage {...stageProps}
       >
-        <FeedbackBar
-          title="这份行程与预算整理是否清晰？"
-          onHelpful={() => toastManager.add({ title: "已记录正向反馈", type: "success" })}
-          onNotHelpful={() => toastManager.add({ title: "已记录改进建议", type: "info" })}
-          onClose={() => toastManager.add({ title: "已收起反馈条", type: "info" })}
-        />
+        <div className="flex w-full max-w-md flex-col gap-3">
+          <p className="m-0 text-sm leading-relaxed text-foreground">
+            已将 3 份京都旅行攻略整合为 5 日慢逛方案，总预算控制在 ¥8,600 以内。
+          </p>
+          <FeedbackBar
+            onCopy={() => toastManager.add({ title: "已复制回答正文", type: "success" })}
+            onRetry={() => toastManager.add({ title: "已触发重新整理", type: "info" })}
+            onHelpful={() => toastManager.add({ title: "已记录正向反馈", type: "success" })}
+            onNotHelpful={() => toastManager.add({ title: "已记录改进建议", type: "info" })}
+          />
+        </div>
       </AtomicDocStage>
     );
   }
 
   if (route === "atom-loader") {
     return (
-      <AtomicDocStage
-        category={meta.groupLabel}
-        title={meta.title}
-        subtitle={meta.subtitle}
-        summary={meta.summary}
-        doc={doc}
-        theme={theme}
+      <AtomicDocStage {...stageProps}
       >
         <div className="grid w-full max-w-xl gap-3.5 sm:grid-cols-2">
           <div className="flex items-center justify-between rounded-lg border border-border bg-surface-subtle/50 px-4 py-3">
@@ -685,13 +659,7 @@ export function AtomsAiView({ route, theme }: Props) {
 
   if (route === "atom-system-message") {
     return (
-      <AtomicDocStage
-        category={meta.groupLabel}
-        title={meta.title}
-        subtitle={meta.subtitle}
-        summary={meta.summary}
-        doc={doc}
-        theme={theme}
+      <AtomicDocStage {...stageProps}
       >
         <div className="flex w-full max-w-xl flex-col gap-3">
           <SystemMessage
@@ -718,13 +686,7 @@ export function AtomsAiView({ route, theme }: Props) {
 
   if (route === "atom-context-ring") {
     return (
-      <AtomicDocStage
-        category={meta.groupLabel}
-        title={meta.title}
-        subtitle={meta.subtitle}
-        summary={meta.summary}
-        doc={doc}
-        theme={theme}
+      <AtomicDocStage {...stageProps}
         controls={
           <SegmentedControl
             aria-label="占用级别"
@@ -739,7 +701,7 @@ export function AtomsAiView({ route, theme }: Props) {
         }
       >
         <div className="flex flex-col items-center gap-6">
-          <div className="flex flex-wrap items-center justify-center gap-4">
+          <div className="flex flex-wrap items-center justify-center gap-5">
             <ContextWindowRing
               percent={contextPct}
               usageLabel={`${Math.round((contextPct / 100) * 128)}k / 128k`}
@@ -750,7 +712,7 @@ export function AtomsAiView({ route, theme }: Props) {
             <ContextWindowRing percent={95} usageLabel="122k / 128k" />
           </div>
           <p className="m-0 text-xs text-muted-foreground">
-            75% 以下使用当前主题色；75%–89% 转为温和预警色；90% 以上提醒一键整理上下文。
+            常态仅呈 16px 无框微圆环（悬停 Tooltip 查看精确用量）；75% 起自动显露百分比并转预警色，90% 以上提醒整理上下文。
           </p>
         </div>
       </AtomicDocStage>
@@ -759,13 +721,7 @@ export function AtomsAiView({ route, theme }: Props) {
 
   if (route === "atom-approval-card") {
     return (
-      <AtomicDocStage
-        category={meta.groupLabel}
-        title={meta.title}
-        subtitle={meta.subtitle}
-        summary={meta.summary}
-        doc={doc}
-        theme={theme}
+      <AtomicDocStage {...stageProps}
         controls={
           <SegmentedControl
             aria-label="确认卡类型"
@@ -845,13 +801,7 @@ export function AtomsAiView({ route, theme }: Props) {
 
   if (route === "atom-honest-receipt") {
     return (
-      <AtomicDocStage
-        category={meta.groupLabel}
-        title={meta.title}
-        subtitle={meta.subtitle}
-        summary={meta.summary}
-        doc={doc}
-        theme={theme}
+      <AtomicDocStage {...stageProps}
         controls={
           <SegmentedControl
             aria-label="回执与汇报切换"
@@ -869,7 +819,7 @@ export function AtomsAiView({ route, theme }: Props) {
             <HonestReceipt
               receiptKind="partial"
               statusTag="已留存本地"
-              committedLine="已更新本机「12 月家庭预算.md」并生成增量快照"
+              committedLine="已更新本机「12 月家庭预算」并生成增量快照"
               remainingLine="提醒邮件尚未发出：网络握手超时，未发生重复投递"
               replayForbidden
               replayForbiddenLabel="自动重放已锁定"
@@ -905,13 +855,7 @@ export function AtomsAiView({ route, theme }: Props) {
   }
 
   return (
-    <AtomicDocStage
-      category={meta.groupLabel}
-      title={meta.title}
-      subtitle={meta.subtitle}
-      summary={meta.summary}
-      doc={doc}
-      theme={theme}
+    <AtomicDocStage {...stageProps}
       controls={
         <SegmentedControl
           aria-label="运行状态"
@@ -943,7 +887,7 @@ export function AtomsAiView({ route, theme }: Props) {
         >
           <LiveActivityBar.Panel
             steps={[
-              { id: "s1", label: "读取公开课第 4 讲.md", state: "done" },
+              { id: "s1", label: "读取公开课第 4 讲笔记", state: "done" },
               { id: "s2", label: "提炼 5 条核心复习要点", state: liveStatus === "working" ? "active" : "done" },
               { id: "s3", label: "生成可回滚笔记快照", state: liveStatus === "done" ? "done" : "queued" },
             ]}

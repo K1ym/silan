@@ -1,5 +1,4 @@
-import { cn } from "../../lib/utils.ts"
-import { ChevronDownIcon } from "lucide-react"
+import { ChevronRightIcon } from "lucide-react"
 import React, {
   createContext,
   useContext,
@@ -7,10 +6,13 @@ import React, {
   useRef,
   useState,
 } from "react"
+import { TextShimmer } from "../../components/motion/text-shimmer.tsx"
+import { cn } from "../../lib/utils.ts"
 import { Markdown } from "./markdown.tsx"
 
 type ReasoningContextType = {
   isOpen: boolean
+  isStreaming: boolean
   onOpenChange: (open: boolean) => void
 }
 
@@ -35,12 +37,13 @@ export type ReasoningProps = {
   onOpenChange?: (open: boolean) => void
   isStreaming?: boolean
 }
+
 function Reasoning({
   children,
   className,
   open,
   onOpenChange,
-  isStreaming,
+  isStreaming = false,
 }: ReasoningProps) {
   const [internalOpen, setInternalOpen] = useState(false)
   const [wasAutoOpened, setWasAutoOpened] = useState(false)
@@ -71,10 +74,13 @@ function Reasoning({
     <ReasoningContext.Provider
       value={{
         isOpen,
+        isStreaming,
         onOpenChange: handleOpenChange,
       }}
     >
-      <div className={className}>{children}</div>
+      <div data-slot="reasoning" className={className}>
+        {children}
+      </div>
     </ReasoningContext.Provider>
   )
 }
@@ -82,30 +88,41 @@ function Reasoning({
 export type ReasoningTriggerProps = {
   children: React.ReactNode
   className?: string
-} & React.HTMLAttributes<HTMLButtonElement>
+} & React.ButtonHTMLAttributes<HTMLButtonElement>
 
 function ReasoningTrigger({
   children,
   className,
+  type = "button",
   ...props
 }: ReasoningTriggerProps) {
-  const { isOpen, onOpenChange } = useReasoningContext()
+  const { isOpen, isStreaming, onOpenChange } = useReasoningContext()
 
   return (
     <button
-      className={cn("flex cursor-pointer items-center gap-2", className)}
+      type={type}
+      aria-expanded={isOpen}
+      className={cn(
+        "group/reasoning inline-flex cursor-pointer items-center gap-1.5 text-left text-[13px] font-normal text-muted-foreground transition-colors hover:text-foreground outline-none focus-visible:text-foreground",
+        className
+      )}
       onClick={() => onOpenChange(!isOpen)}
       {...props}
     >
-      <span className="text-primary">{children}</span>
-      <div
+      {isStreaming && typeof children === "string" ? (
+        <TextShimmer as="span" className="text-[13px] font-normal">
+          {children}
+        </TextShimmer>
+      ) : (
+        <span>{children}</span>
+      )}
+      <ChevronRightIcon
+        aria-hidden="true"
         className={cn(
-          "transform transition-transform",
-          isOpen ? "rotate-180" : ""
+          "size-3 shrink-0 opacity-55 transition-[transform,opacity] duration-150 group-hover/reasoning:opacity-100",
+          isOpen && "rotate-90"
         )}
-      >
-        <ChevronDownIcon className="size-4" />
-      </div>
+      />
     </button>
   )
 }
@@ -167,7 +184,7 @@ function ReasoningContent({
       <div
         ref={innerRef}
         className={cn(
-          "text-muted-foreground prose prose-sm dark:prose-invert",
+          "mt-1.5 ml-[5px] border-l border-border pl-3.5 text-[12.5px] leading-[1.65] text-muted-foreground [&_p]:my-1 [&_p]:text-muted-foreground [&_strong]:font-medium [&_strong]:text-foreground/80",
           contentClassName
         )}
       >

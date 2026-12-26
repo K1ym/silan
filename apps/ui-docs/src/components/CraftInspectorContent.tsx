@@ -329,6 +329,7 @@ export function CraftInspectorPanel({
               <div className="flex flex-col gap-3 px-1">
                 <Switch
                   size="sm"
+                  labelPlacement="leading"
                   checked={paperWidth === "wide"}
                   onCheckedChange={(checked) =>
                     onPaperWidthChange?.(checked ? "wide" : "comfortable")
@@ -337,12 +338,14 @@ export function CraftInspectorPanel({
                 />
                 <Switch
                   size="sm"
+                  labelPlacement="leading"
                   checked={showOutline}
                   onCheckedChange={(checked) => onShowOutlineChange?.(checked)}
                   label="顶部显示子页导航"
                 />
                 <Switch
                   size="sm"
+                  labelPlacement="leading"
                   checked={tabularNums}
                   onCheckedChange={setTabularNums}
                   label="等宽数字对齐"

@@ -1,9 +1,4 @@
 import {
-  ChainOfThought,
-  ChainOfThoughtContent,
-  ChainOfThoughtItem,
-  ChainOfThoughtStep,
-  ChainOfThoughtTrigger,
   ChatContainerContent,
   ChatContainerRoot,
   ChatContainerScrollAnchor,
@@ -16,7 +11,9 @@ import {
   ComposerPopup,
   ComposerSubmit,
   ContextWindowRing,
+  FeedbackBar,
   Markdown,
+  PromptSuggestion,
   Source,
   SourceContent,
   SourceTrigger,
@@ -37,17 +34,20 @@ import {
   EditorToolbarSeparator,
   Icon,
   IconButton,
-  Input,
   ResizableHandle,
   ResizablePanel,
   ResizablePanelGroup,
   RightInspector,
+  RightInspectorAction,
   RightInspectorBody,
   RightInspectorHeader,
+  RightInspectorRow,
+  RightInspectorSection,
+  RightInspectorTabs,
   SegmentedControl,
+  Separator,
   Sidebar,
   SidebarContent,
-  SidebarFooter,
   SidebarGroup,
   SidebarGroupContent,
   SidebarGroupLabel,
@@ -85,8 +85,8 @@ const WORKBENCH_REPLY = `已整合本机 **京都秋季 5 日行程笔记** 与 
 - **总预算控制**：机酒与餐食合计 **¥8,600**，留有 ¥600 机动余量。`;
 
 const WB_MENTIONS: readonly ComposerItemValue[] = [
-  { id: "m1", label: "京都红叶季行程.md", description: "旅行规划 · 刚刚更新", type: "mention", kind: "file" },
-  { id: "m2", label: "家庭月度预算.md", description: "生活账本 · 12 月", type: "mention", kind: "file" },
+  { id: "m1", label: "京都红叶季行程", description: "旅行规划 · 刚刚更新", type: "mention", kind: "file" },
+  { id: "m2", label: "家庭月度预算", description: "生活账本 · 12 月", type: "mention", kind: "file" },
 ];
 
 const WB_SLASH: readonly ComposerItemValue[] = [
@@ -104,24 +104,32 @@ const INITIAL_CRAFT_DOC = `# 京都秋季 5 日慢逛手册
 - [x] 整理岚山与东山清晨步行路线
 - [ ] 核对同行朋友的饮食偏好与酒店入住时间
 
-> 右侧检查器可随时插入内容块、调整纸面宽度与排版字体；切换到「文档助手」时自动接管右侧槽位，绝不遮挡正文或检查器文字。`;
+> 清晨 07:30 前抵达岚山渡月桥与竹林小径，可以避开 90% 的团队客流，留出从容的拍照与早餐时间。`;
 
 const ASSISTANT_PROMPTS = [
   {
     id: "sum",
+    icon: "align-left" as const,
     label: "提炼 3 条核心摘要",
     reply: "本手册覆盖京都 5 日慢逛路线：航班与岚山/东山路线已确认，仅剩同行饮食偏好与入住时间待最后核对。",
   },
   {
     id: "polish",
+    icon: "pencil" as const,
     label: "润色行前提醒段落",
     reply: "建议将行前提醒精简为「证件与交通卡」「清晨保暖外套」「离线行程备份」三条，阅读更清爽。",
   },
   {
     id: "todo",
+    icon: "check-circle" as const,
     label: "提取未完成待办",
     reply: "当前未完成待办（1 项）：核对同行朋友的饮食偏好与酒店入住时间。",
   },
+] as const;
+
+const WORKBENCH_CONTEXT_TABS = [
+  { id: "context", label: "关联资料" },
+  { id: "artifacts", label: "产物草稿" },
 ] as const;
 
 export function ComposedDemosView({ route }: Props) {
@@ -140,8 +148,8 @@ function WorkbenchAndCraftView({
   const meta = findNavItem(route);
 
   const [wbSidebarOpen, setWbSidebarOpen] = useState(true);
-  const [wbInspectorOpen, setWbInspectorOpen] = useState(true);
-  const [wbInspectorTab, setWbInspectorTab] = useState<CraftInspectorTabId>("info");
+  const [wbContextOpen, setWbContextOpen] = useState(true);
+  const [wbContextTab, setWbContextTab] = useState<"context" | "artifacts">("context");
   const [wbActiveNav, setWbActiveNav] = useState("chat");
   const [wbComposer, setWbComposer] = useState<ComposerValue>([]);
   const [wbTurns, setWbTurns] = useState<{ q: string; a: string }[]>([]);
@@ -215,9 +223,9 @@ function WorkbenchAndCraftView({
               size="sm"
               variant="secondary"
               leading={<Icon name="panel-right" size="xs" />}
-              onClick={() => setWbInspectorOpen((o) => !o)}
+              onClick={() => setWbContextOpen((o) => !o)}
             >
-              {wbInspectorOpen ? "收起检查器" : "展开检查器"}
+              {wbContextOpen ? "收起上下文" : "展开上下文"}
             </Button>
           </div>
         </header>
@@ -290,19 +298,6 @@ function WorkbenchAndCraftView({
                 </SidebarGroup>
               </SidebarContent>
 
-              <SidebarFooter className="border-t border-sidebar-border/70 p-2">
-                <SidebarMenu>
-                  <SidebarMenuItem>
-                    <SidebarMenuButton
-                      tooltip="收起/展开侧栏 · ⌘B"
-                      onClick={() => setWbSidebarOpen((o) => !o)}
-                    >
-                      <Icon name="panel-left" size="xs" />
-                      <span>{wbSidebarOpen ? "收起侧栏" : "展开侧栏"}</span>
-                    </SidebarMenuButton>
-                  </SidebarMenuItem>
-                </SidebarMenu>
-              </SidebarFooter>
               <SidebarRail />
             </Sidebar>
 
@@ -315,13 +310,12 @@ function WorkbenchAndCraftView({
                       京都秋季 5 日慢逛规划
                     </span>
                   </div>
-                  <div className="flex items-center gap-2">
-                    <ContextWindowRing percent={34} usageLabel="43k / 128k" />
+                  <div className="flex items-center gap-1.5">
                     <IconButton
                       size="sm"
                       variant="ghost"
-                      aria-label={wbInspectorOpen ? "收起右侧检查器" : "展开右侧检查器"}
-                      onClick={() => setWbInspectorOpen((o) => !o)}
+                      aria-label={wbContextOpen ? "收起对话上下文面板" : "展开对话上下文面板"}
+                      onClick={() => setWbContextOpen((o) => !o)}
                     >
                       <Icon name="panel-right" size="xs" />
                     </IconButton>
@@ -337,39 +331,44 @@ function WorkbenchAndCraftView({
                     </div>
 
                     <div className="flex flex-col gap-3">
-                      <ChainOfThought>
-                        <ChainOfThoughtStep defaultOpen={false}>
-                          <ChainOfThoughtTrigger leftIcon={<Icon name="search" size="xs" />}>
-                            已检索本机「京都秋季旅行」空间（3 份文档）
-                          </ChainOfThoughtTrigger>
-                          <ChainOfThoughtContent>
-                            <ChainOfThoughtItem>读取「京都红叶季行程.md」与「预算表」</ChainOfThoughtItem>
-                            <ChainOfThoughtItem>合并岚山清晨步行与东山寺社顺路动线</ChainOfThoughtItem>
-                          </ChainOfThoughtContent>
-                        </ChainOfThoughtStep>
-                      </ChainOfThought>
-
                       <Tool
                         defaultOpen={false}
                         toolPart={{
-                          type: "读取本机旅行笔记",
+                          type: "已检索 3 份京都旅行笔记并核对预算",
                           state: "output-available",
-                          input: { 空间: "京都秋季旅行" },
-                          output: { 命中文档: 3, 预估总预算: "¥8,600" },
+                          input: {
+                            空间: "京都秋季旅行",
+                            引用文档: "京都红叶季行程、12 月家庭预算、交通备忘",
+                          },
+                          output: {
+                            行程节奏: "5 日舒缓步行",
+                            预估总预算: "¥8,600（留余 ¥600）",
+                          },
                         }}
                       />
 
                       <Markdown>{WORKBENCH_REPLY}</Markdown>
 
-                      <div className="flex flex-wrap gap-2">
-                        <Source href="#wb-kyoto">
-                          <SourceTrigger label="1 · 京都红叶季行程.md" showFavicon />
-                          <SourceContent
-                            sourceLabel="本地文档"
-                            title="京都红叶季行程.md"
-                            description="5 日步行动线与开放时间备忘。"
-                          />
-                        </Source>
+                      <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <Source href="#wb-kyoto">
+                            <SourceTrigger label="1 · 京都红叶季行程" showFavicon />
+                            <SourceContent
+                              sourceLabel="本地文档"
+                              title="京都红叶季行程"
+                              description="5 日步行动线与开放时间备忘。"
+                            />
+                          </Source>
+                        </div>
+                        <FeedbackBar
+                          onCopy={() => {
+                            void navigator.clipboard?.writeText(WORKBENCH_REPLY);
+                            toastManager.add({ title: "已复制行程摘要", type: "success" });
+                          }}
+                          onRetry={() => toastManager.add({ title: "已重新整理行程", type: "info" })}
+                          onHelpful={() => toastManager.add({ title: "已记录正向反馈", type: "success" })}
+                          onNotHelpful={() => toastManager.add({ title: "已记录改进建议", type: "info" })}
+                        />
                       </div>
                     </div>
 
@@ -418,30 +417,156 @@ function WorkbenchAndCraftView({
                       </ComposerPopup>
                       <ComposerActions>
                         <ComposerActionGroup>
-                          <span className="text-xs text-muted-foreground">Enter 发送</span>
+                          <IconButton
+                            size="sm"
+                            variant="ghost"
+                            aria-label="添加本地附件"
+                            tooltip="添加本地附件"
+                            className="size-6.5"
+                            onClick={() => toastManager.add({ title: "选择本机附件", type: "info" })}
+                          >
+                            <Icon name="plus" size="xs" />
+                          </IconButton>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setWbComposer((prev) => [...prev, { type: "text", text: "@" }])
+                            }
+                            className="inline-flex h-6.5 cursor-pointer items-center rounded-md px-1.5 text-xs text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+                          >
+                            @ 引用
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setWbComposer((prev) => [...prev, { type: "text", text: "/" }])
+                            }
+                            className="inline-flex h-6.5 cursor-pointer items-center rounded-md px-1.5 text-xs text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+                          >
+                            / 指令
+                          </button>
                         </ComposerActionGroup>
-                        <ComposerSubmit
-                          render={
-                            <IconButton size="sm" variant="primary" shape="circle" aria-label="发送">
-                              <Icon name="arrow-up" size="xs" />
-                            </IconButton>
-                          }
-                        />
+                        <div className="flex items-center gap-1.5">
+                          <ContextWindowRing percent={34} usageLabel="43k / 128k" />
+                          <ComposerSubmit
+                            render={
+                              <IconButton size="sm" variant="primary" shape="circle" aria-label="发送">
+                                <Icon name="arrow-up" size="xs" />
+                              </IconButton>
+                            }
+                          />
+                        </div>
                       </ComposerActions>
                     </Composer>
                   </div>
                 </div>
               </div>
 
-              <CraftInspectorPanel
-                open={wbInspectorOpen}
-                onClose={() => setWbInspectorOpen(false)}
-                activeTab={wbInspectorTab}
-                onTabChange={setWbInspectorTab}
-                locationLabel="京都秋季旅行"
-                stats={{ chars: 312, lines: 9, todos: 3 }}
+              <RightInspector
+                open={wbContextOpen}
+                aria-label="对话上下文与产物面板"
                 widthClassName="w-72"
-              />
+              >
+                <RightInspectorHeader
+                  closeLabel="收起对话上下文面板"
+                  onClose={() => setWbContextOpen(false)}
+                >
+                  <RightInspectorTabs
+                    items={WORKBENCH_CONTEXT_TABS}
+                    value={wbContextTab}
+                    onValueChange={setWbContextTab}
+                    aria-label="对话上下文页签"
+                  />
+                </RightInspectorHeader>
+
+                <RightInspectorBody>
+                  {wbContextTab === "context" ? (
+                    <>
+                      <RightInspectorSection title="已引用本机资料">
+                        <RightInspectorAction
+                          icon={<Icon name="file-text" size="xs" />}
+                          label="京都红叶季行程"
+                          trailing="刚刚"
+                          onClick={() =>
+                            toastManager.add({ title: "打开文档：京都红叶季行程", type: "info" })
+                          }
+                        />
+                        <RightInspectorAction
+                          icon={<Icon name="file-text" size="xs" />}
+                          label="12 月家庭预算"
+                          trailing="昨天"
+                          onClick={() =>
+                            toastManager.add({ title: "打开文档：12 月家庭预算", type: "info" })
+                          }
+                        />
+                        <RightInspectorAction
+                          icon={<Icon name="book-open" size="xs" />}
+                          label="关西交通卡备忘"
+                          trailing="3 天前"
+                          onClick={() =>
+                            toastManager.add({ title: "打开文档：关西交通卡备忘", type: "info" })
+                          }
+                        />
+                      </RightInspectorSection>
+
+                      <Separator />
+
+                      <RightInspectorSection title="本轮执行边界">
+                        <RightInspectorRow
+                          icon={<Icon name="folder" size="xs" />}
+                          label="所在空间"
+                          value="京都秋季旅行"
+                        />
+                        <RightInspectorRow
+                          icon={<Icon name="shield-check" size="xs" />}
+                          label="权限范围"
+                          value="仅本机只读"
+                        />
+                        <RightInspectorRow
+                          icon={<Icon name="lock" size="xs" />}
+                          label="外部发送"
+                          value="0 次"
+                        />
+                      </RightInspectorSection>
+                    </>
+                  ) : (
+                    <>
+                      <RightInspectorSection title="已生成草稿产物">
+                        <div className="flex flex-col gap-2 rounded-[10px] border border-border/70 bg-background p-3 dark:bg-card">
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="text-[13px] font-medium text-foreground">
+                              京都 5 日慢逛摘要
+                            </span>
+                            <span className="font-mono text-[11px] text-muted-foreground">¥8,600</span>
+                          </div>
+                          <p className="m-0 text-xs leading-relaxed text-muted-foreground">
+                            涵盖岚山清晨步行、东山寺社与宇治半日行程，已自动留存本机可回滚草稿。
+                          </p>
+                        </div>
+                      </RightInspectorSection>
+
+                      <RightInspectorSection title="快捷动作">
+                        <RightInspectorAction
+                          icon={<Icon name="book-open" size="xs" />}
+                          label="保存为动态笔记"
+                          onClick={() =>
+                            toastManager.add({ title: "已保存至「京都秋季旅行」", type: "success" })
+                          }
+                        />
+                        <RightInspectorAction
+                          icon={<Icon name="copy" size="xs" />}
+                          label="复制为 Markdown"
+                          trailing="⌘⇧C"
+                          onClick={() => {
+                            void navigator.clipboard?.writeText(WORKBENCH_REPLY);
+                            toastManager.add({ title: "已复制行程摘要", type: "success" });
+                          }}
+                        />
+                      </RightInspectorSection>
+                    </>
+                  )}
+                </RightInspectorBody>
+              </RightInspector>
             </SidebarInset>
           </SidebarProvider>
         </section>
@@ -493,35 +618,13 @@ function WorkbenchAndCraftView({
       >
         <ResizablePanelGroup orientation="horizontal">
           <ResizablePanel defaultSize={rightSlotMode === "closed" ? "100%" : "68%"} minSize="48%">
-            <div className={`flex h-full flex-col overflow-y-auto p-5 transition-colors sm:p-7 ${activeBackdrop.className}`}>
-              {/* Subtle Craft Backdrop Quick Switcher */}
-              <div className="mx-auto mb-3 flex w-full max-w-3xl items-center justify-end gap-1.5">
-                {CRAFT_PAPER_BACKDROPS.map((bg) => {
-                  const selected = bg.id === docBackdrop;
-                  return (
-                    <button
-                      key={bg.id}
-                      type="button"
-                      aria-pressed={selected}
-                      onClick={() => setDocBackdrop(bg.id)}
-                      className={`inline-flex cursor-pointer items-center gap-1.5 rounded-md px-2 py-1 text-[11px] transition-colors ${
-                        selected
-                          ? "bg-background/90 font-medium text-foreground shadow-xs"
-                          : "bg-background/45 text-muted-foreground hover:bg-background/75 hover:text-foreground"
-                      }`}
-                    >
-                      <span
-                        className={`size-2.5 rounded-full border border-border/70 ${bg.className}`}
-                        aria-hidden="true"
-                      />
-                      <span>{bg.label}</span>
-                    </button>
-                  );
-                })}
-              </div>
-
+            <div
+              data-craft-backdrop=""
+              className={`flex h-full flex-col overflow-y-auto p-6 transition-colors sm:p-8 ${activeBackdrop.className}`}
+            >
               <article
-                className={`mx-auto flex w-full flex-1 flex-col rounded-2xl bg-background px-7 py-7 shadow-md transition-all sm:px-10 sm:py-9 ${
+                data-craft-paper=""
+                className={`mx-auto flex w-full flex-1 flex-col rounded-2xl bg-background px-7 py-7 shadow-md transition-all sm:px-10 sm:py-9 dark:border dark:border-white/8 dark:bg-card ${
                   docWidth === "wide" ? "max-w-3xl" : "max-w-xl"
                 } ${docFont === "mono" ? "font-mono" : docFont === "serif" ? "font-serif" : ""}`}
               >
@@ -667,22 +770,20 @@ function WorkbenchAndCraftView({
 
                     <RightInspectorBody className="justify-between">
                       <div className="flex flex-col gap-3">
-                        <p className="m-0 text-xs leading-relaxed text-muted-foreground">
-                          独立接管右侧面板，绝不遮挡文档正文或检查器文字。所有回答仅作参考，未经确认不改写原文。
-                        </p>
-
                         {assistantLog.length === 0 ? (
-                          <div className="flex flex-col gap-1.5">
+                          <div className="flex flex-col gap-1 pt-1">
+                            <span className="px-2 pb-1 text-[11px] font-medium text-muted-foreground">
+                              快捷建议
+                            </span>
                             {ASSISTANT_PROMPTS.map((item) => (
-                                <button
-                                  key={item.id}
-                                  type="button"
-                                  onClick={() => askDocAssistant(item.label, item.reply)}
-                                  className="flex h-9 cursor-pointer items-center justify-between rounded-[8px] border border-border/70 bg-background px-3 text-left text-xs font-normal text-foreground shadow-insert-card transition-colors hover:border-border"
-                                >
-                                  <span>{item.label}</span>
-                                  <Icon name="arrow-right" size="xs" className="text-muted-foreground" />
-                                </button>
+                              <PromptSuggestion
+                                key={item.id}
+                                layout="list"
+                                icon={<Icon name={item.icon} size="xs" />}
+                                onClick={() => askDocAssistant(item.label, item.reply)}
+                              >
+                                {item.label}
+                              </PromptSuggestion>
                             ))}
                           </div>
                         ) : (
@@ -690,9 +791,9 @@ function WorkbenchAndCraftView({
                             {assistantLog.map((entry, idx) => (
                               <div
                                 key={idx}
-                                className="flex flex-col gap-1.5 rounded-xl bg-background p-3 shadow-xs/5"
+                                className="flex flex-col gap-1.5 rounded-xl bg-background p-3 shadow-xs dark:bg-card"
                               >
-                                <span className="text-xs font-semibold text-foreground">
+                                <span className="text-xs font-medium text-foreground">
                                   {entry.q}
                                 </span>
                                 <span className="text-xs leading-relaxed text-muted-foreground">
@@ -704,27 +805,27 @@ function WorkbenchAndCraftView({
                         )}
                       </div>
 
-                      <div className="flex flex-col gap-2 rounded-xl border border-border bg-background p-2.5 shadow-xs/5">
+                      <form
+                        className="flex flex-col gap-2 rounded-[14px] border border-input bg-background p-2.5 shadow-composer dark:bg-card"
+                        onSubmit={(e) => {
+                          e.preventDefault();
+                          askDocAssistant(assistantInput);
+                        }}
+                      >
                         <div className="flex items-center gap-1.5">
-                          <span className="inline-flex items-center gap-1 rounded-md bg-muted px-2 py-0.5 text-[11px] font-medium text-foreground">
+                          <span className="inline-flex h-6 items-center gap-1.5 rounded-[6px] bg-muted px-2 text-[11px] font-medium text-foreground">
                             <Icon name="file-text" size="xs" className="text-muted-foreground" />
                             <span className="max-w-44 truncate">京都秋季 5 日慢逛手册</span>
                           </span>
                         </div>
-                        <form
-                          className="flex items-center gap-1.5"
-                          onSubmit={(e) => {
-                            e.preventDefault();
-                            askDocAssistant(assistantInput);
-                          }}
-                        >
-                          <Input
-                            size="sm"
-                            variant="subtle"
+                        <div className="flex items-center gap-1.5">
+                          <input
+                            type="text"
                             value={assistantInput}
                             onChange={(e) => setAssistantInput(e.target.value)}
                             placeholder="围绕当前文档提问…"
                             aria-label="向文档助手提问"
+                            className="h-7 min-w-0 flex-1 border-0 bg-transparent px-1 text-xs text-foreground placeholder:text-muted-foreground outline-none"
                           />
                           <IconButton
                             size="sm"
@@ -735,8 +836,8 @@ function WorkbenchAndCraftView({
                           >
                             <Icon name="arrow-up" size="xs" />
                           </IconButton>
-                        </form>
-                      </div>
+                        </div>
+                      </form>
                     </RightInspectorBody>
                   </RightInspector>
                 )}

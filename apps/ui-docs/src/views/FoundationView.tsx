@@ -215,7 +215,7 @@ export function FoundationView({ route, accent, onAccentChange }: FoundationView
                         <span>今日工作台</span>
                       </span>
                       <span className="truncate text-xs font-medium text-brand-text underline decoration-brand-border underline-offset-4">
-                        京都行程草稿.md
+                        京都行程草稿
                       </span>
                     </div>
 

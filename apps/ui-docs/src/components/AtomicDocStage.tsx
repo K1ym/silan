@@ -1,6 +1,6 @@
 import { CodeBlock, CodeBlockCode, CodeBlockGroup } from "@silan/ui/ai";
 import { Button, Icon, toastManager } from "@silan/ui/components";
-import { useState, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 
 export interface AtomPropSpec {
   readonly name: string;
@@ -41,6 +41,10 @@ export function AtomicDocStage({
   children,
 }: AtomicDocStageProps) {
   const [tab, setTab] = useState<"preview" | "code">("preview");
+
+  useEffect(() => {
+    setTab("preview");
+  }, [title]);
 
   const copyCode = () => {
     void navigator.clipboard?.writeText(doc.code);

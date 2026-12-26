@@ -64,10 +64,10 @@ export function AtomsNavigationView({ route, theme }: Props) {
   const meta = findNavItem(route);
   const doc = getAtomDoc(route);
 
-  // Sidebar live interactive state
+  // Sidebar live interactive state (strictly single active item)
   const [sidebarOpen, setSidebarOpen] = useState(true);
-  const [activeNav, setActiveNav] = useState("today");
-  const [activeDoc, setActiveDoc] = useState("5 日步行路线");
+  const [activeNav, setActiveNav] = useState<string>("today");
+  const [activeDoc, setActiveDoc] = useState<string | null>(null);
 
   // RightInspector live interactive state
   const [inspectorOpen, setInspectorOpen] = useState(true);
@@ -133,9 +133,12 @@ export function AtomsNavigationView({ route, theme }: Props) {
                       {PRIMARY_NAV.map((item) => (
                         <SidebarMenuItem key={item.id}>
                           <SidebarMenuButton
-                            isActive={activeNav === item.id}
+                            isActive={activeDoc === null && activeNav === item.id}
                             tooltip={`${item.label} · ${item.shortcut}`}
-                            onClick={() => setActiveNav(item.id)}
+                            onClick={() => {
+                              setActiveNav(item.id);
+                              setActiveDoc(null);
+                            }}
                           >
                             <Icon name={item.icon} size="xs" />
                             <span>{item.label}</span>
@@ -171,7 +174,7 @@ export function AtomsNavigationView({ route, theme }: Props) {
                                       isActive={activeDoc === d}
                                       onClick={() => {
                                         setActiveDoc(d);
-                                        setActiveNav("docs");
+                                        setActiveNav("");
                                       }}
                                     >
                                       <span>{d}</span>
@@ -218,7 +221,7 @@ export function AtomsNavigationView({ route, theme }: Props) {
                 <div className="flex items-center gap-2.5">
                   <SidebarTrigger />
                   <span className="text-sm font-medium text-foreground">
-                    {PRIMARY_NAV.find((n) => n.id === activeNav)?.label ?? "全部文档"}
+                    {activeDoc ?? PRIMARY_NAV.find((n) => n.id === activeNav)?.label ?? "全部文档"}
                   </span>
                   <Badge variant="soft" tone="neutral" size="sm">
                     {sidebarOpen ? "展开态" : "图标轨态"}
@@ -236,7 +239,8 @@ export function AtomsNavigationView({ route, theme }: Props) {
                     : "收起态：54px 极细居中图标轨，悬停任意图标自动浮现中文 Tooltip"}
                 </div>
                 <p className="m-0 max-w-md text-xs leading-relaxed text-muted-foreground">
-                  点击左上角切换钮、底部收起钮、分割边线或按 ⌘B，实时体验展开态与极细图标轨的顺滑过渡。当前选中文档：{activeDoc}。
+                  点击左上角切换钮、底部收起钮、分割边线或按 ⌘B，实时体验展开态与极细图标轨的顺滑过渡。当前选中：
+                  {activeDoc ?? PRIMARY_NAV.find((n) => n.id === activeNav)?.label ?? "今日计划"}。
                 </p>
                 <Button
                   size="sm"
@@ -314,7 +318,7 @@ export function AtomsNavigationView({ route, theme }: Props) {
                 </div>
 
                 <div
-                  className={`mx-auto flex w-full flex-1 flex-col gap-3 rounded-2xl bg-background p-6 shadow-md transition-all ${
+                  className={`mx-auto flex w-full flex-1 flex-col gap-3 rounded-2xl bg-background p-6 shadow-md transition-all dark:border dark:border-white/8 dark:bg-card ${
                     paperWidth === "wide" ? "max-w-full" : "max-w-md"
                   } ${paperFont === "mono" ? "font-mono" : paperFont === "serif" ? "font-serif" : ""}`}
                 >

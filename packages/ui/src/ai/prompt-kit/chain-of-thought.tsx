@@ -4,7 +4,7 @@ import {
   CollapsibleTrigger,
 } from "../../components/coss/collapsible.tsx"
 import { cn } from "../../lib/utils.ts"
-import { ChevronDown, Circle } from "lucide-react"
+import { ChevronRight, Circle } from "lucide-react"
 import React from "react"
 
 export type ChainOfThoughtItemProps = React.ComponentProps<"div">
@@ -14,7 +14,10 @@ export const ChainOfThoughtItem = ({
   className,
   ...props
 }: ChainOfThoughtItemProps) => (
-  <div className={cn("text-muted-foreground text-sm", className)} {...props}>
+  <div
+    className={cn("text-[12.5px] leading-[1.6] text-muted-foreground/90", className)}
+    {...props}
+  >
     {children}
   </div>
 )
@@ -30,41 +33,30 @@ export const ChainOfThoughtTrigger = ({
   children,
   className,
   leftIcon,
-  swapIconOnHover = true,
+  swapIconOnHover: _swapIconOnHover,
   ...props
 }: ChainOfThoughtTriggerProps) => (
   <CollapsibleTrigger
     className={cn(
-      "group/trigger text-muted-foreground hover:text-foreground flex cursor-pointer items-center justify-start gap-1 text-left text-sm transition-colors",
+      "group/trigger inline-flex max-w-full cursor-pointer items-center justify-start gap-1.5 text-left text-[13px] font-normal text-muted-foreground transition-colors hover:text-foreground outline-none focus-visible:text-foreground",
       className
     )}
     {...props}
   >
-    <div className="flex items-center gap-2">
-      {leftIcon ? (
-        <span className="relative inline-flex size-4 items-center justify-center">
-          <span
-            className={cn(
-              "transition-opacity",
-              swapIconOnHover && "group-hover/trigger:opacity-0"
-            )}
-          >
-            {leftIcon}
-          </span>
-          {swapIconOnHover && (
-            <ChevronDown className="absolute size-4 opacity-0 transition-[opacity,rotate] duration-150 group-hover/trigger:opacity-100 group-data-[panel-open]/trigger:rotate-180 group-aria-expanded/trigger:rotate-180" />
-          )}
-        </span>
-      ) : (
-        <span className="relative inline-flex size-4 items-center justify-center">
-          <Circle className="size-2 fill-current" />
-        </span>
-      )}
-      <span>{children}</span>
-    </div>
-    {!leftIcon && (
-      <ChevronDown className="size-4 transition-[rotate] duration-150 group-data-[panel-open]/trigger:rotate-180 group-aria-expanded/trigger:rotate-180" />
+    {leftIcon ? (
+      <span className="inline-flex size-3.5 shrink-0 items-center justify-center text-muted-foreground/70">
+        {leftIcon}
+      </span>
+    ) : (
+      <span className="inline-flex size-3.5 shrink-0 items-center justify-center text-muted-foreground/60">
+        <Circle className="size-1.5 fill-current" />
+      </span>
     )}
+    <span className="truncate">{children}</span>
+    <ChevronRight
+      aria-hidden="true"
+      className="size-3 shrink-0 opacity-55 transition-[transform,opacity] duration-150 group-hover/trigger:opacity-100 group-data-[panel-open]/trigger:rotate-90 group-aria-expanded/trigger:rotate-90"
+    />
   </CollapsibleTrigger>
 )
 
@@ -79,16 +71,13 @@ export const ChainOfThoughtContent = ({
 }: ChainOfThoughtContentProps) => {
   return (
     <CollapsibleContent
-      className={cn(
-        "text-popover-foreground overflow-hidden",
-        className
-      )}
+      className={cn("overflow-hidden text-muted-foreground", className)}
       {...props}
     >
-      <div className="grid grid-cols-[min-content_minmax(0,1fr)] gap-x-4">
-        <div className="bg-primary/20 ml-1.75 h-full w-px group-data-[last=true]:hidden" />
-        <div className="ml-1.75 h-full w-px bg-transparent group-data-[last=false]:hidden" />
-        <div className="mt-2 space-y-2">{children}</div>
+      <div className="grid grid-cols-[min-content_minmax(0,1fr)] gap-x-3">
+        <div className="ml-[6.5px] h-full w-px bg-border group-data-[last=true]:hidden" />
+        <div className="ml-[6.5px] h-full w-px bg-border group-data-[last=false]:hidden" />
+        <div className="mt-1.5 space-y-1.5 pb-1">{children}</div>
       </div>
     </CollapsibleContent>
   )
@@ -139,7 +128,7 @@ export const ChainOfThoughtStep = ({
     >
       {children}
       <div className="flex justify-start group-data-[last=true]:hidden">
-        <div className="bg-primary/20 ml-1.75 h-4 w-px" />
+        <div className="ml-[6.5px] h-3.5 w-px bg-border" />
       </div>
     </Collapsible>
   )

@@ -40,7 +40,7 @@ const ARCHITECTURE_INDEX = [
   {
     title: "导航与侧栏骨架",
     count: "3",
-    desc: "Sidebar (248px / 54px), RightInspector (36px 紧凑条), Resizable",
+    desc: "Sidebar (248px / 54px), RightInspector (32px 紧凑条), Resizable",
     route: "atom-sidebar" as StudioRouteId,
   },
   {
@@ -151,7 +151,7 @@ export function OverviewView({
                       onClick={() => onAccentChange(preset.id)}
                       className={`size-3.5 cursor-pointer rounded-full bg-brand transition-transform hover:scale-110 ${
                         isSelected
-                          ? "ring-2 ring-foreground/65 ring-offset-2 ring-offset-background"
+                          ? "ring-[1.5px] ring-foreground/65 ring-offset-[1.5px] ring-offset-background"
                           : "opacity-75 hover:opacity-100"
                       }`}
                     />
@@ -162,32 +162,29 @@ export function OverviewView({
           </div>
 
           <div className="flex flex-col gap-5">
-            {/* Buttons + Context Ring */}
-            <div className="flex flex-wrap items-center justify-between gap-3">
-              <div className="flex flex-wrap items-center gap-2">
-                <Button
-                  size="sm"
-                  variant="primary"
-                  onClick={() => toastManager.add({ title: "已保存至本机空间", type: "success" })}
-                >
-                  保存文档
-                </Button>
-                <Button
-                  size="sm"
-                  variant="secondary"
-                  onClick={() => onNavigate("demo-craft-doc")}
-                >
-                  打开纸面
-                </Button>
-                <Button
-                  size="sm"
-                  variant="accent"
-                  onClick={() => toastManager.add({ title: "高权重授权已确认", type: "info" })}
-                >
-                  确认授权
-                </Button>
-              </div>
-              <ContextWindowRing percent={34} usageLabel="43k / 128k" />
+            {/* Action Hierarchy (Zero Duplicate Black Buttons under Obsidian Ink) */}
+            <div className="flex flex-wrap items-center gap-2">
+              <Button
+                size="sm"
+                variant="accent"
+                onClick={() => toastManager.add({ title: "高权重授权已确认", type: "info" })}
+              >
+                确认授权
+              </Button>
+              <Button
+                size="sm"
+                variant="secondary"
+                onClick={() => onNavigate("demo-craft-doc")}
+              >
+                打开纸面
+              </Button>
+              <Button
+                size="sm"
+                variant="ghost"
+                onClick={() => toastManager.add({ title: "已保存至本机空间", type: "success" })}
+              >
+                保存快照
+              </Button>
             </div>
 
             {/* Segmented + Switch + Checkbox */}
@@ -258,14 +255,35 @@ export function OverviewView({
             <Composer value={composerVal} onValueChange={setComposerVal} onSubmit={handleQuickSend}>
               <ComposerInput placeholder="直接输入试玩 PromptBar，Enter 提交…" />
               <ComposerActions>
-                <span className="text-xs text-muted-foreground">本机执行 · 零外泄</span>
-                <ComposerSubmit
-                  render={
-                    <IconButton size="sm" variant="primary" shape="circle" aria-label="发送">
-                      <Icon name="arrow-up" size="xs" />
-                    </IconButton>
-                  }
-                />
+                <div className="flex items-center gap-0.5">
+                  <IconButton
+                    size="sm"
+                    variant="ghost"
+                    aria-label="添加本机文档"
+                    tooltip="添加本机文档"
+                    className="size-6.5"
+                    onClick={() => toastManager.add({ title: "选择本机文档", type: "info" })}
+                  >
+                    <Icon name="plus" size="xs" />
+                  </IconButton>
+                  <button
+                    type="button"
+                    onClick={() => setComposerVal((prev) => [...prev, { type: "text", text: "@" }])}
+                    className="inline-flex h-6.5 cursor-pointer items-center rounded-md px-1.5 text-xs text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+                  >
+                    @ 引用
+                  </button>
+                </div>
+                <div className="flex items-center gap-1.5">
+                  <ContextWindowRing percent={34} usageLabel="43k / 128k" />
+                  <ComposerSubmit
+                    render={
+                      <IconButton size="sm" variant="primary" shape="circle" aria-label="发送">
+                        <Icon name="arrow-up" size="xs" />
+                      </IconButton>
+                    }
+                  />
+                </div>
               </ComposerActions>
             </Composer>
           </div>
