@@ -1,5 +1,6 @@
-@import "./tokens.css";
+@layer theme, tokens, base, components, utilities;
 @import "tailwindcss";
+@import "./tokens.css";
 @import "tw-animate-css";
 
 @custom-variant dark (&:where([data-theme="dark"], [data-theme="dark"] *));
@@ -111,9 +112,7 @@
 }
 
 @theme inline {
-  --font-sans: var(--font-sans);
   --font-heading: var(--font-display);
-  --font-mono: var(--font-mono);
 
   --color-background: var(--background);
   --color-foreground: var(--foreground);
@@ -163,17 +162,7 @@
   --color-surface-bubble: var(--surface-bubble);
   --color-scrim: var(--scrim);
 
-  --radius-xs: var(--radius-xs);
-  --radius-sm: var(--radius-sm);
-  --radius-md: var(--radius-md);
-  --radius-lg: var(--radius-lg);
-  --radius-xl: var(--radius-xl);
-  --radius-2xl: var(--radius-2xl);
-
   --shadow-xs: var(--shadow-sm);
-  --shadow-sm: var(--shadow-sm);
-  --shadow-md: var(--shadow-md);
-  --shadow-lg: var(--shadow-lg);
 }
 
 @layer base {
