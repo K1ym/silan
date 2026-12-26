@@ -220,6 +220,7 @@ export const DAEMON_EVENT_TYPES = [
   "shared_space.excerpt_published",
   "shared_space.tombstoned",
   "shared_space.host_promoted",
+  "system.locked",
 ] as const;
 
 export const DaemonEventTypeSchema = z.enum(DAEMON_EVENT_TYPES);

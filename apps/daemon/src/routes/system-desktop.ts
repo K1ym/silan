@@ -1,9 +1,5 @@
 import type { Hono } from "hono";
-import {
-  DAEMON_EVENT_TYPES,
-  type DaemonEvent,
-  type DaemonEventType,
-} from "../../../../packages/contracts/src/index.ts";
+import type { DaemonEvent } from "../../../../packages/contracts/src/index.ts";
 import { isSpaceCompartmentShredded } from "../runtime/basis.ts";
 import { collectLiveMemoryExclusions } from "../runtime/bot-turn.ts";
 import { listSharedSpaceCompartmentIds } from "../security/shared-space-policy.ts";
@@ -49,8 +45,6 @@ export interface SystemTraySummaryResponse {
   readonly todayPendingCount: number; readonly timestampMs: number;
 }
 
-const CAN_PERSIST_SYSTEM_LOCKED = (DAEMON_EVENT_TYPES as readonly string[]).includes("system.locked");
-
 function collectExcludedTodayCompartments(deps: SystemDesktopRouteDeps, unrestricted: boolean): Set<string> {
   const live = collectLiveMemoryExclusions(deps, { callerMode: unrestricted ? "silan_brain" : undefined });
   const excluded = new Set<string>(live.excludedCompartmentIds ?? []);
@@ -95,7 +89,6 @@ export function registerSystemDesktopRoutes(
   opts?: SystemDesktopRouteOptions,
 ): void {
   const wsHub = opts?.wsHub ?? deps.wsHub;
-  let lastEphemeralLockCursor = 0;
 
   app.post("/api/system/lock", (c) => {
     c.header("Cache-Control", "no-store");
@@ -111,31 +104,13 @@ export function registerSystemDesktopRoutes(
     const authorityEpoch = deps.kernel.getAuthorityEpoch();
     const payload: SystemLockedEventPayload = { locked: true, lockEpoch, lockedAtMs };
 
-    if (CAN_PERSIST_SYSTEM_LOCKED) {
-      const persisted = deps.store.emitEvent({
-        type: "system.locked" as DaemonEventType,
-        spaceId: null,
-        authorityEpoch,
-        payload: { ...payload },
-      });
-      if (wsHub) {
-        if (wsHub.broadcastSystemEvent) wsHub.broadcastSystemEvent(persisted as unknown as SystemLockedWsEvent);
-        else wsHub.broadcast(persisted);
-      }
-    } else if (wsHub) {
-      const baseCursor = Math.max(wsHub.getLatestMonotonicCursor?.() ?? 0, deps.store.getLatestCursor());
-      lastEphemeralLockCursor = Math.max(lastEphemeralLockCursor, baseCursor) + 1;
-      const ev: SystemLockedWsEvent = {
-        cursor: lastEphemeralLockCursor,
-        type: "system.locked",
-        spaceId: null,
-        authorityEpoch,
-        timestampMs: lockedAtMs,
-        payload,
-      };
-      if (wsHub.broadcastSystemEvent) wsHub.broadcastSystemEvent(ev);
-      else wsHub.broadcast(ev as unknown as DaemonEvent);
-    }
+    const persisted = deps.store.emitEvent({
+      type: "system.locked",
+      spaceId: null,
+      authorityEpoch,
+      payload: { ...payload },
+    });
+    wsHub?.broadcastSystemEvent?.(persisted as unknown as SystemLockedWsEvent);
 
     const res: SystemLockResponse = { ok: true, locked: true, lockEpoch, lockedAtMs };
     return c.json(res, 200);

@@ -12,6 +12,7 @@ import type { CommandContext } from "../apps/cli/src/commands-core.ts";
 import { runCli } from "../apps/cli/src/index.ts";
 import { runTuiCommand, type TuiSessionSummary } from "../apps/cli/src/tui-workbench.ts";
 import { createDaemon, type DaemonAuthContext } from "../apps/daemon/src/index.ts";
+import { DaemonEventSchema } from "../packages/contracts/src/index.ts";
 import { createModelPort } from "../packages/ports/src/model/index.ts";
 import { OutputRedactor } from "../packages/secrets/src/index.ts";
 
@@ -85,14 +86,18 @@ test("BE-W6-B-1: /api/system/lock & /api/system/tray-summary enforce auth, zero 
     assert.equal(typeof before.json.timestampMs, "number");
 
     let resolveLockedMsg!: (msg: Record<string, unknown>) => void;
+    let resolveFollowUpMsg!: (msg: Record<string, unknown>) => void;
     const lockedMsgPromise = new Promise<Record<string, unknown>>((r) => { resolveLockedMsg = r; });
+    const followUpMsgPromise = new Promise<Record<string, unknown>>((r) => { resolveFollowUpMsg = r; });
     const ws = new WebSocket(daemon.wsUrl, { headers: { authorization: `Bearer ${HUMAN_TOKEN}` } });
     activeWs = ws;
     await new Promise<void>((resolve, reject) => {
       ws.on("message", (raw) => {
         const msg = JSON.parse(raw.toString("utf8")) as Record<string, unknown>;
         if (msg.type === "synced") resolve();
-        if (msg.type === "event" && (msg.event as { type?: string } | undefined)?.type === "system.locked") resolveLockedMsg(msg);
+        const evType = (msg.event as { type?: string } | undefined)?.type;
+        if (msg.type === "event" && evType === "system.locked") resolveLockedMsg(msg);
+        if (msg.type === "event" && evType === "commitment.created") resolveFollowUpMsg(msg);
       });
       ws.once("error", reject);
     });
@@ -112,9 +117,15 @@ test("BE-W6-B-1: /api/system/lock & /api/system/tray-summary enforce auth, zero 
     assert.deepStrictEqual({ renewed: renewAfterLock.renewed, locked: renewAfterLock.locked, reason: renewAfterLock.reason }, { renewed: false, locked: true, reason: "keychain_locked" });
 
     const wsLocked = await lockedMsgPromise;
+    const parsedLocked = DaemonEventSchema.parse(wsLocked.event);
     const rawWs = JSON.stringify(wsLocked);
-    assert.equal((wsLocked.event as { type: string }).type, "system.locked");
+    assert.equal(parsedLocked.type, "system.locked");
     assert.equal(rawWs.includes(dataDir) || rawWs.includes(HUMAN_TOKEN) || rawWs.includes("master.key"), false);
+
+    assert.equal((await apiJson(daemon.url, HUMAN_TOKEN, "POST", "/api/commitments", { spaceId: sp.id, title: "Post-lock event continuity" })).status, 201);
+    const parsedFollowUp = DaemonEventSchema.parse((await followUpMsgPromise).event);
+    assert.equal(parsedFollowUp.type, "commitment.created");
+    assert.ok(parsedFollowUp.cursor > parsedLocked.cursor, "Post-lock persisted event MUST retain strict monotonic cursor > system.locked");
 
     const after = await apiJson(daemon.url, HUMAN_TOKEN, "GET", "/api/system/tray-summary");
     assert.equal(after.status, 200);
