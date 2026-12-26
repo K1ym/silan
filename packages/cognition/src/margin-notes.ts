@@ -66,6 +66,8 @@ export interface EvaluateMarginNoteInput {
   nowMs?: number;
   /** Optional user-owned `D3③` budget policy; omitted preserves legacy <= 5% daily idle cap. */
   budgetPolicy?: BackgroundCognitionBudgetPolicy;
+  /** Optional shared daily spend total (e.g. from `BackgroundCognitionBudgetStore`) so Margin Notes share the global ledger. */
+  dailySpendUsd?: number;
   /** Optional monthly spend total used when enforcing `budgetPolicy.monthlyReminderLimitUsd`. */
   monthlySpendUsd?: number;
   /** Optional foreground-active AbortSignal for immediate yield with zero DB writes. */
@@ -331,6 +333,9 @@ export class MarginNoteStore {
     if (input.dailyBudgetUsd !== undefined && (!Number.isFinite(input.dailyBudgetUsd) || input.dailyBudgetUsd <= 0)) {
       throw new MarginNoteValidationError("dailyBudgetUsd must be a positive finite number");
     }
+    if (input.dailySpendUsd !== undefined && (!Number.isFinite(input.dailySpendUsd) || input.dailySpendUsd < 0)) {
+      throw new MarginNoteValidationError("dailySpendUsd must be a non-negative finite number");
+    }
     // Caller may only tighten (lower) the daily budget, NEVER raise above store's configured cap (legacy mode).
     const storeDailyBudget = this.resolveConfiguredDailyBudgetUsd();
     const effectiveDailyBudget =
@@ -352,7 +357,9 @@ export class MarginNoteStore {
       throw new MarginNoteValidationError("estimatedCostUsd must be non-negative and finite");
     }
     const reserveCost = input.generateDraft ? Math.max(rawEstimated, MIN_GENERATOR_RESERVE_USD) : rawEstimated;
-    const spentBeforeDay = this.getDailyMarginSpendUsd(dayKey);
+    const localSpentBefore = this.getDailyMarginSpendUsd(dayKey);
+    const externalDailyOffset = Math.max(0, Number(((input.dailySpendUsd ?? 0) - localSpentBefore).toFixed(6)));
+    const spentBeforeDay = Number((localSpentBefore + externalDailyOffset).toFixed(6));
     const remainingBefore = Number.isFinite(idleCapUsd)
       ? Math.max(0, Number((idleCapUsd - spentBeforeDay).toFixed(6)))
       : 999_999;
@@ -379,7 +386,8 @@ export class MarginNoteStore {
         !exemptFromMeteredRatioCap &&
         incursCost &&
         policy.monthlyReminderLimitUsd !== null &&
-        (input.monthlySpendUsd ?? spentBeforeDay) + reserveCost > policy.monthlyReminderLimitUsd + 1e-12
+        Math.max(spentBeforeDay, input.monthlySpendUsd ?? spentBeforeDay) + reserveCost >
+          policy.monthlyReminderLimitUsd + 1e-12
       ) {
         return skippedResult("skipped_budget_inquiry", remainingBefore);
       }
@@ -425,14 +433,15 @@ export class MarginNoteStore {
         .prepare(`SELECT id FROM margin_notes WHERE note_id = ? AND collision_fingerprint = ?`)
         .get(noteId, collision.fingerprint) as { id: string } | undefined;
       if (dup) {
+        const committedDup = Number((this.getDailyMarginSpendUsd(dayKey) + externalDailyOffset).toFixed(6));
         const rem = Number.isFinite(idleCapUsd)
-          ? Math.max(0, Number((idleCapUsd - this.getDailyMarginSpendUsd(dayKey)).toFixed(6)))
+          ? Math.max(0, Number((idleCapUsd - committedDup).toFixed(6)))
           : 999_999;
         this.db.exec("ROLLBACK");
         return skippedResult("duplicate_collision", rem, collision);
       }
 
-      const committedAndReserved = this.getDailyMarginSpendUsd(dayKey);
+      const committedAndReserved = Number((this.getDailyMarginSpendUsd(dayKey) + externalDailyOffset).toFixed(6));
       if (Number.isFinite(idleCapUsd) && committedAndReserved + reserveCost > idleCapUsd + 1e-12) {
         const rem = Math.max(0, Number((idleCapUsd - committedAndReserved).toFixed(6)));
         this.db.exec("ROLLBACK");
@@ -479,7 +488,7 @@ export class MarginNoteStore {
     this.db.exec("BEGIN IMMEDIATE");
     try {
       this.settleReservation(reservationId, actualCost);
-      const totalAfter = this.getDailyMarginSpendUsd(dayKey);
+      const totalAfter = Number((this.getDailyMarginSpendUsd(dayKey) + externalDailyOffset).toFixed(6));
       const remainingAfter = Number.isFinite(idleCapUsd)
         ? Math.max(0, Number((idleCapUsd - totalAfter).toFixed(6)))
         : 999_999;

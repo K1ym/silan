@@ -30,6 +30,7 @@ import {
   resolveAuthorizedSpaceId,
 } from "./helpers.ts";
 import { filterVisibleMarginNotes } from "../services/memory-wiki.ts";
+import { resolveBackgroundCognitionBudgetStore } from "../stores/background-cognition-budget.ts";
 import type {
   AuthSecurityDeps,
   DaemonVariables,
@@ -492,17 +493,15 @@ export function registerDailyRoutes(
     }
 
     try {
-      const budgetStore = deps.backgroundCognitionBudgetStore;
-      const customBudget = budgetStore?.hasCustomPolicy() ? budgetStore : null;
+      const budgetStore = resolveBackgroundCognitionBudgetStore(deps);
+      const hasCustomPolicy = budgetStore.hasCustomPolicy();
       const now = deps.nowMs ? deps.nowMs() : Date.now();
-      const customPolicy = customBudget ? customBudget.getPolicy() : undefined;
-      const customMonthlySpend = customBudget ? customBudget.getSpendSnapshot(now).monthlySpentUsd : undefined;
-      const lease = customBudget
-        ? customBudget.beginBackgroundTask("margin_notes", undefined, {
-            spaceId: space.id,
-            compartmentId: space.compartmentId,
-          })
-        : null;
+      const policy = hasCustomPolicy ? budgetStore.getPolicy() : undefined;
+      const spend = budgetStore.getSpendSnapshot(now);
+      const lease = budgetStore.beginBackgroundTask("margin_notes", undefined, {
+        spaceId: space.id,
+        compartmentId: space.compartmentId,
+      });
       let result;
       try {
         result = await deps.marginNoteStore.evaluateTrigger({
@@ -517,20 +516,31 @@ export function registerDailyRoutes(
           noteReader: deps.noteStore,
           dailyBudgetUsd: body.dailyBudgetUsd,
           estimatedCostUsd: body.estimatedCostUsd,
-          ...(customPolicy ? { budgetPolicy: customPolicy, monthlySpendUsd: customMonthlySpend } : {}),
-          ...(lease ? { signal: AbortSignal.any([lease.signal, c.req.raw.signal]) } : {}),
+          dailySpendUsd: spend.dailySpentUsd,
+          monthlySpendUsd: spend.monthlySpentUsd,
+          nowMs: now,
+          ...(policy ? { budgetPolicy: policy } : {}),
+          signal: AbortSignal.any([lease.signal, c.req.raw.signal]),
         });
       } finally {
-        lease?.finish();
+        lease.finish();
       }
-      if (customBudget && customPolicy && result.created && result.spentCostUsd > 0) {
-        customBudget.recordSpend({
+      if (result.spentCostUsd > 0) {
+        budgetStore.recordSpend({
           taskKind: "margin_notes",
-          billingSource: customPolicy.billingSource,
+          billingSource: policy ? policy.billingSource : "metered_api",
           costUsd: result.spentCostUsd,
           requestId: result.marginNote?.id,
           spaceId: space.id,
           compartmentId: space.compartmentId,
+          nowMs: now,
+        });
+      }
+      if (policy && result.reason === "skipped_budget_inquiry" && policy.promptState === "confirmed_active") {
+        budgetStore.evaluateBudgetGate({
+          taskKind: "margin_notes",
+          estimatedCostUsd: body.estimatedCostUsd ?? 0.005,
+          isManualOnDemand: true,
           nowMs: now,
         });
       }
