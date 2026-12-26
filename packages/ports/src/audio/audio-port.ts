@@ -131,6 +131,10 @@ export class AudioMemoPort {
     return Boolean(this.provider && this.provider.isConfigured());
   }
 
+  getProviderName(): string | null {
+    return this.isConfigured() ? this.provider!.name : null;
+  }
+
   private requireConfiguredProvider(): AsrProvider {
     if (!this.provider || !this.provider.isConfigured()) {
       throw new AsrUnconfiguredError();

@@ -1,12 +1,17 @@
+import fs from "node:fs";
 import path from "node:path";
 import type {
+  AudioMemoDecision,
+  AudioMemoResult,
   BackupCreateResult,
   BackupRestoreResult,
   ClippedSourceRecord,
   ImeDeviceSession,
   ImePairingGrantResponse,
+  LedgerCommitment,
   ModelProbeOverview,
   OpenExportSummary,
+  SupportedAudioMimeType,
 } from "../../../packages/contracts/src/index.ts";
 import {
   CliUsageError,
@@ -15,7 +20,7 @@ import {
   hasBoolFlag,
   parseIntFlag,
 } from "./argv.ts";
-import { readSecretValueSafely } from "./client.ts";
+import { DaemonApiError, readSecretValueSafely } from "./client.ts";
 import type { CommandContext, CommandOutput } from "./commands-core.ts";
 import { resolveTargetSpace } from "./commands-sec-fs.ts";
 import { formatKeyValues, formatTable, formatUsd } from "./format.ts";
@@ -283,4 +288,118 @@ export async function handleRevokeDeviceCommand(ctx: CommandContext, rest: reado
       ["Shredded Compartment", res.shredded],
     ]),
   };
+}
+
+export const ASR_UNCONFIGURED_GUIDANCE = [
+  "ASR provider is not configured (`asr_unconfigured`). Configure either:",
+  "  1) OpenAI-compatible /audio/transcriptions: store API key in Vault (`silan secret set openai_asr_api_key`) and optionally set `SILAN_ASR_BASE_URL` / `SILAN_ASR_MODEL` (or `SILAN_ASR_PROVIDER=openai`);",
+  "  2) Local whisper.cpp CLI: set `SILAN_WHISPER_CPP_BIN=/path/to/whisper-cli` and `SILAN_WHISPER_CPP_MODEL=/path/to/ggml-model.bin` (or `SILAN_ASR_PROVIDER=whisper_cpp`).",
+].join("\n");
+
+const EXT_TO_AUDIO_MIME: Readonly<Record<string, SupportedAudioMimeType>> = {
+  ".wav": "audio/wav",
+  ".ogg": "audio/ogg",
+  ".mp3": "audio/mpeg",
+  ".m4a": "audio/mp4",
+  ".mp4": "audio/mp4",
+  ".webm": "audio/webm",
+  ".pcm": "audio/pcm",
+};
+
+const MAX_CLI_AUDIO_BYTES = 25 * 1024 * 1024;
+
+export interface AudioMemoRouteResponse {
+  transcript: string;
+  cleanedText: string;
+  decisions: AudioMemoDecision[];
+  noteId: string | null;
+  commitments: LedgerCommitment[];
+  memo: AudioMemoResult;
+}
+
+export async function handleAudioMemoCommand(
+  ctx: CommandContext,
+  rest: readonly string[],
+): Promise<CommandOutput> {
+  const space = await resolveTargetSpace(ctx);
+  const fileArg = (rest[0] === "memo" ? rest[1] : rest[0]) ?? getStringFlag(ctx.parsed, "file");
+  if (!fileArg) {
+    throw new CliUsageError(
+      "Usage: silan audio memo <audioFilePath> --space <id> [--mime <mimeType>] [--locale <zh-CN|en-US>] [--title <title>] [--no-note] [--no-commitments]",
+    );
+  }
+  const absPath = path.resolve(fileArg);
+  if (!fs.existsSync(absPath) || !fs.statSync(absPath).isFile()) {
+    throw new CliUsageError(`AudioFileNotFound: '${absPath}' is not a readable regular file`);
+  }
+  const rawBytes = fs.readFileSync(absPath);
+  if (rawBytes.byteLength === 0) {
+    throw new CliUsageError(`AudioFileEmpty: '${absPath}' is empty`);
+  }
+  if (rawBytes.byteLength > MAX_CLI_AUDIO_BYTES) {
+    throw new CliUsageError(`AudioFileTooLarge: '${absPath}' exceeds 25MB limit`);
+  }
+
+  const ext = path.extname(absPath).toLowerCase();
+  const mimeType = (getStringFlag(ctx.parsed, "mime") ?? EXT_TO_AUDIO_MIME[ext]) as SupportedAudioMimeType | undefined;
+  if (!mimeType) {
+    throw new CliUsageError(
+      `UnsupportedAudioExtension: could not infer MIME for '${ext || "(none)"}'; pass --mime <audio/wav|audio/ogg|audio/mpeg|audio/mp4|audio/webm|audio/pcm>`,
+    );
+  }
+
+  const locale = getStringFlag(ctx.parsed, "locale");
+  const title = getStringFlag(ctx.parsed, "title");
+  const persistNote = !hasBoolFlag(ctx.parsed, "no-note");
+  const createCommitments = !hasBoolFlag(ctx.parsed, "no-commitments");
+
+  let res: AudioMemoRouteResponse;
+  try {
+    res = await ctx.getClient().requestJson<AudioMemoRouteResponse>(
+      "POST",
+      `/api/spaces/${encodeURIComponent(space.id)}/audio/memo`,
+      {
+        audioBase64: rawBytes.toString("base64"),
+        mimeType,
+        ...(locale ? { locale } : {}),
+        ...(title ? { title } : {}),
+        persistNote,
+        createCommitments,
+      },
+    );
+  } catch (err) {
+    if (err instanceof DaemonApiError && (err.status === 503 || err.bodyError.includes("asr_unconfigured"))) {
+      throw new Error(ASR_UNCONFIGURED_GUIDANCE);
+    }
+    throw err;
+  }
+
+  const owedByMe = res.commitments.filter((c) => c.direction === "owed_by_me").length;
+  const owedToMe = res.commitments.filter((c) => c.direction === "owed_to_me").length;
+  const sections: string[] = [
+    formatKeyValues([
+      ["Provider", res.memo.providerName],
+      ["Note ID", res.noteId ?? "(not persisted)"],
+      ["Decisions", res.decisions.length],
+      ["Commitments", `${res.commitments.length} (owed_by_me: ${owedByMe}, owed_to_me: ${owedToMe})`],
+      ["Cleaned Text", res.cleanedText.slice(0, 240)],
+    ]),
+  ];
+  if (res.decisions.length > 0) {
+    sections.push(
+      formatTable(
+        ["#", "DECISION"],
+        res.decisions.map((d, i) => [i + 1, d.summary]),
+      ),
+    );
+  }
+  if (res.commitments.length > 0) {
+    sections.push(
+      formatTable(
+        ["COMMITMENT_ID", "DIRECTION", "POSTURE", "TITLE"],
+        res.commitments.map((c) => [c.id, c.direction, c.posture, c.title]),
+      ),
+    );
+  }
+  return { data: res, text: sections.join("\n") };
 }
