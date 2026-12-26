@@ -66,8 +66,12 @@ import {
   type EvaluateReadOnlyBindingInput,
   type PreviewRuleEvolutionInput,
   type ResolveRuleEvolutionInput,
+  type ResolveSpaceMemorySummaryFn,
   type SavePersonalAppRecordInput,
+  type SpaceMemorySummaryItem,
 } from "./surface-evolution.ts";
+
+export type { EvaluateReadOnlyBindingInput, ResolveSpaceMemorySummaryFn, SpaceMemorySummaryItem };
 
 const TODAY_SOFT_CAP_HINT =
   "Today 建议最多钉选 4 张常用只读卡片以保持轻盈（防仪表盘化）；已为您保留本卡片，可随时取消钉选。";

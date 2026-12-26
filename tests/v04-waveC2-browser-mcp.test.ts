@@ -212,11 +212,14 @@ test("WAVE-C2-1: ipaddr.js strict unicast validator, authenticated LocalPinningP
       const hopJson = (await hopRes.json()) as { auth: string | null };
       assert.equal(hopJson.auth, null, "Authorization header must be stripped on cross-origin redirect");
     } finally {
+      upRedirect.closeAllConnections?.();
+      up2.closeAllConnections?.();
       await new Promise<void>((r) => upRedirect.close(() => r()));
       await new Promise<void>((r) => up2.close(() => r()));
     }
   } finally {
     await proxy.close();
+    upstream.closeAllConnections?.();
     await new Promise<void>((r) => upstream.close(() => r()));
   }
 });
@@ -405,6 +408,11 @@ test("WAVE-C2-2: Zero-IPC @playwright/mcp, native SSE passthrough, Chromium <-lo
     const dispOk = await apiJson(daemon, "POST", "/api/spaces/spc_brw/browser/dispatch", { sessionId, effectId: payEffectId });
     assert.equal(dispOk.status, 200);
     assert.equal(dispOk.data.state, "Confirmed");
+    await apiJson(daemon, "POST", "/api/spaces/spc_brw/browser/action", {
+      sessionId,
+      action: "wait_for",
+      waitText: "ORDER_CONFIRMED",
+    });
     assert.equal(submittedCount, 1);
 
     // 6. Tamper test A (price field changed $49 -> $999 between Prepared and dispatch -> 409 PreDispatchStateDrifted + cancelEffect!)
@@ -482,6 +490,7 @@ test("WAVE-C2-2: Zero-IPC @playwright/mcp, native SSE passthrough, Chromium <-lo
     assert.equal(cliClose.exitCode, 0);
   } finally {
     await daemon.close();
+    siteServer.closeAllConnections?.();
     await new Promise<void>((r) => siteServer.close(() => r()));
     fs.rmSync(dataDir, { recursive: true, force: true });
   }
@@ -837,6 +846,7 @@ await server.connect(transport);
     assert.equal(scanFileContains(path.join(dataDir, "kernel.sqlite"), OAUTH_ACCESS_TOKEN), false);
   } finally {
     await daemon.close();
+    httpServer.closeAllConnections?.();
     await new Promise<void>((r) => httpServer.close(() => r()));
     fs.rmSync(dataDir, { recursive: true, force: true });
   }
@@ -1210,6 +1220,8 @@ test("WAVE-C2-4: R1 browser/proxy/CLI regressions (C2-B1 press_key & staged text
     assert.equal(okUp.data.state, "Confirmed");
   } finally {
     await daemon.close();
+    siteServer.closeAllConnections?.();
+    wsServer.closeAllConnections?.();
     await new Promise<void>((r) => siteServer.close(() => r()));
     await new Promise<void>((r) => wsServer.close(() => r()));
     fs.rmSync(dataDir, { recursive: true, force: true });
@@ -1456,6 +1468,7 @@ await server.connect(transport);
     assert.equal(delShredded.status, 410);
   } finally {
     await daemon.close();
+    httpMcp.closeAllConnections?.();
     await new Promise<void>((r) => httpMcp.close(() => r()));
     fs.rmSync(dataDir, { recursive: true, force: true });
   }

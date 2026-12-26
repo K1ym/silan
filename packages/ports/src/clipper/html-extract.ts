@@ -39,6 +39,104 @@ export function decodeHtmlEntities(input: string): string {
   });
 }
 
+function isAsciiWhitespace(code: number): boolean {
+  return code === 32 || code === 9 || code === 10 || code === 13 || code === 12;
+}
+
+function isWhitespaceCode(code: number): boolean {
+  return code === 32 || (code >= 9 && code <= 13) || code === 0xa0;
+}
+
+function isTagNameChar(code: number): boolean {
+  return (
+    (code >= 97 && code <= 122) ||
+    (code >= 65 && code <= 90) ||
+    (code >= 48 && code <= 57) ||
+    code === 58 ||
+    code === 45
+  );
+}
+
+function collapseInlineWhitespace(raw: string): string {
+  const n = raw.length;
+  let needsRewrite = false;
+  let prevWs = false;
+  for (let i = 0; i < n; i++) {
+    const c = raw.charCodeAt(i);
+    if (isWhitespaceCode(c)) {
+      if (c !== 32 || prevWs) {
+        needsRewrite = true;
+        break;
+      }
+      prevWs = true;
+    } else {
+      prevWs = false;
+    }
+  }
+  if (!needsRewrite) return raw;
+  const out: string[] = [];
+  let start = 0;
+  let inWs = false;
+  for (let i = 0; i < n; i++) {
+    if (isWhitespaceCode(raw.charCodeAt(i))) {
+      if (!inWs) {
+        if (i > start) out.push(raw.slice(start, i));
+        out.push(" ");
+        inWs = true;
+      }
+    } else if (inWs) {
+      start = i;
+      inWs = false;
+    }
+  }
+  if (!inWs && start < n) out.push(raw.slice(start));
+  return out.join("");
+}
+
+class PlainTextBuilder {
+  private readonly parts: string[] = [];
+  private needsSpace = false;
+  private hasContent = false;
+
+  pushBreak(): void {
+    if (this.hasContent) this.needsSpace = true;
+  }
+
+  pushText(raw: string): void {
+    const n = raw.length;
+    if (n === 0) return;
+    let tokenStart = -1;
+    for (let i = 0; i < n; i++) {
+      if (isWhitespaceCode(raw.charCodeAt(i))) {
+        if (tokenStart !== -1) {
+          if (this.needsSpace) {
+            this.parts.push(" ");
+            this.needsSpace = false;
+          }
+          this.parts.push(raw.slice(tokenStart, i));
+          this.hasContent = true;
+          tokenStart = -1;
+        }
+        if (this.hasContent) this.needsSpace = true;
+      } else if (tokenStart === -1) {
+        tokenStart = i;
+      }
+    }
+    if (tokenStart !== -1) {
+      if (this.needsSpace) {
+        this.parts.push(" ");
+        this.needsSpace = false;
+      }
+      this.parts.push(tokenStart === 0 ? raw : raw.slice(tokenStart));
+      this.hasContent = true;
+    }
+  }
+
+  finish(): string {
+    return this.parts.join("");
+  }
+}
+
 /** Extracts an HTML attribute value from a single bounded tag slice in linear time. */
 function readTagAttr(tagBody: string, attrName: string): string | null {
   const lower = tagBody.toLowerCase();
@@ -47,42 +145,46 @@ function readTagAttr(tagBody: string, attrName: string): string | null {
   while (pos < lower.length) {
     const idx = lower.indexOf(target, pos);
     if (idx === -1) return null;
-    const prev = idx > 0 ? lower[idx - 1] : " ";
+    const prevCode = idx > 0 ? lower.charCodeAt(idx - 1) : 32;
     const afterName = idx + target.length;
-    if (!/[\s/]/.test(prev)) {
+    if (!isAsciiWhitespace(prevCode) && prevCode !== 47) {
       pos = afterName;
       continue;
     }
     let eq = afterName;
-    while (eq < lower.length && /\s/.test(lower[eq])) eq++;
-    if (lower[eq] !== "=") {
+    while (eq < lower.length && isAsciiWhitespace(lower.charCodeAt(eq))) eq++;
+    if (eq >= lower.length || lower.charCodeAt(eq) !== 61) {
       pos = afterName;
       continue;
     }
     let valStart = eq + 1;
-    while (valStart < tagBody.length && /\s/.test(tagBody[valStart])) valStart++;
+    while (valStart < tagBody.length && isAsciiWhitespace(tagBody.charCodeAt(valStart))) valStart++;
     if (valStart >= tagBody.length) return null;
-    const quote = tagBody[valStart];
-    if (quote === '"' || quote === "'") {
-      const end = tagBody.indexOf(quote, valStart + 1);
+    const quoteCode = tagBody.charCodeAt(valStart);
+    if (quoteCode === 34 || quoteCode === 39) {
+      const end = tagBody.indexOf(quoteCode === 34 ? '"' : "'", valStart + 1);
       return end === -1 ? null : tagBody.slice(valStart + 1, end);
     }
     let valEnd = valStart;
-    while (valEnd < tagBody.length && !/[\s/>]/.test(tagBody[valEnd])) valEnd++;
+    while (valEnd < tagBody.length) {
+      const c = tagBody.charCodeAt(valEnd);
+      if (isAsciiWhitespace(c) || c === 47 || c === 62) break;
+      valEnd++;
+    }
     return tagBody.slice(valStart, valEnd);
   }
   return null;
 }
 
 function findTagClose(html: string, openIdx: number): number {
-  let quote: string | null = null;
+  let quote = 0;
   for (let i = openIdx + 1; i < html.length; i++) {
-    const ch = html[i];
-    if (quote) {
-      if (ch === quote) quote = null;
-    } else if (ch === '"' || ch === "'") {
-      quote = ch;
-    } else if (ch === ">") {
+    const code = html.charCodeAt(i);
+    if (quote !== 0) {
+      if (code === quote) quote = 0;
+    } else if (code === 34 || code === 39) {
+      quote = code;
+    } else if (code === 62) {
       return i;
     }
   }
@@ -96,21 +198,30 @@ interface ParsedTag {
   readonly attrSlice: string;
 }
 
-function parseTagContent(inner: string): ParsedTag | null {
-  let start = 0;
-  while (start < inner.length && /\s/.test(inner[start])) start++;
-  if (start >= inner.length) return null;
-  const isClosing = inner[start] === "/";
+function parseTagContent(html: string, innerStart: number, innerEnd: number): ParsedTag | null {
+  let start = innerStart;
+  while (start < innerEnd && isAsciiWhitespace(html.charCodeAt(start))) start++;
+  if (start >= innerEnd) return null;
+  const isClosing = html.charCodeAt(start) === 47;
   if (isClosing) {
     start++;
-    while (start < inner.length && /\s/.test(inner[start])) start++;
+    while (start < innerEnd && isAsciiWhitespace(html.charCodeAt(start))) start++;
   }
   let nameEnd = start;
-  while (nameEnd < inner.length && /[A-Za-z0-9:-]/.test(inner[nameEnd])) nameEnd++;
+  let hasUpper = false;
+  while (nameEnd < innerEnd) {
+    const code = html.charCodeAt(nameEnd);
+    if (!isTagNameChar(code)) break;
+    if (code >= 65 && code <= 90) hasUpper = true;
+    nameEnd++;
+  }
   if (nameEnd === start) return null;
-  const name = inner.slice(start, nameEnd).toLowerCase();
-  const isSelfClosing = !isClosing && inner.trimEnd().endsWith("/");
-  const attrSlice = inner.slice(nameEnd);
+  const rawName = html.slice(start, nameEnd);
+  const name = hasUpper ? rawName.toLowerCase() : rawName;
+  let tailEnd = innerEnd;
+  while (tailEnd > nameEnd && isAsciiWhitespace(html.charCodeAt(tailEnd - 1))) tailEnd--;
+  const isSelfClosing = !isClosing && tailEnd > nameEnd && html.charCodeAt(tailEnd - 1) === 47;
+  const attrSlice = nameEnd < innerEnd ? html.slice(nameEnd, innerEnd) : "";
   return { name, isClosing, isSelfClosing, attrSlice };
 }
 
@@ -125,11 +236,11 @@ function resolveSafeHttpUrl(href: string, baseUrl: string): string | null {
 }
 
 function normalizeMarkdownOutput(raw: string): string {
-  return raw
-    .replace(/[ \t]{2,}/g, " ")
-    .replace(/[ \t]+\n/g, "\n")
-    .replace(/\n{3,}/g, "\n\n")
-    .trim();
+  let out = raw;
+  if (out.includes("  ") || out.includes("\t")) out = out.replace(/[ \t]{2,}/g, " ");
+  if (out.includes(" \n") || out.includes("\t\n")) out = out.replace(/[ \t]+\n/g, "\n");
+  if (out.includes("\n\n\n")) out = out.replace(/\n{3,}/g, "\n\n");
+  return out.trim();
 }
 
 /**
@@ -152,32 +263,60 @@ function parseHtmlLinear(html: string, finalUrl: string): ExtractedWebArticle {
   const allOut: string[] = [];
   const articleOut: string[] = [];
   const mainOut: string[] = [];
+  const allPlain = new PlainTextBuilder();
+  const articlePlain = new PlainTextBuilder();
+  const mainPlain = new PlainTextBuilder();
   let articleDepth = 0;
   let mainDepth = 0;
 
   let activeLinkHref: string | null = null;
   let activeLinkText: string[] = [];
 
-  const emit = (chunk: string) => {
+  const emitMarkup = (chunk: string) => {
     if (!chunk) return;
     if (activeLinkHref !== null) {
       activeLinkText.push(chunk);
       return;
     }
     allOut.push(chunk);
-    if (articleDepth > 0) articleOut.push(chunk);
-    if (mainDepth > 0) mainOut.push(chunk);
+    allPlain.pushBreak();
+    if (articleDepth > 0) {
+      articleOut.push(chunk);
+      articlePlain.pushBreak();
+    }
+    if (mainDepth > 0) {
+      mainOut.push(chunk);
+      mainPlain.pushBreak();
+    }
+  };
+
+  const emitText = (mdChunk: string, plainChunk: string) => {
+    if (!mdChunk) return;
+    if (activeLinkHref !== null) {
+      activeLinkText.push(mdChunk);
+      return;
+    }
+    allOut.push(mdChunk);
+    allPlain.pushText(plainChunk);
+    if (articleDepth > 0) {
+      articleOut.push(mdChunk);
+      articlePlain.pushText(plainChunk);
+    }
+    if (mainDepth > 0) {
+      mainOut.push(mdChunk);
+      mainPlain.pushText(plainChunk);
+    }
   };
 
   const flushLink = () => {
     if (activeLinkHref === null) return;
     const href = activeLinkHref;
-    const label = activeLinkText.join("").replace(/\s+/g, " ").trim();
+    const label = collapseInlineWhitespace(activeLinkText.join("")).trim();
     activeLinkHref = null;
     activeLinkText = [];
     if (!label) return;
     const resolved = resolveSafeHttpUrl(href, canonicalUrl);
-    emit(resolved ? `[${label}](${resolved})` : label);
+    emitText(resolved ? `[${label}](${resolved})` : label, label);
   };
 
   let i = 0;
@@ -194,21 +333,23 @@ function parseHtmlLinear(html: string, finalUrl: string): ExtractedWebArticle {
       } else if (skipContainerDepth === 0) {
         const decoded = decodeHtmlEntities(rawText);
         if (inH1 && h1Title.length < 400) h1Title += decoded;
-        emit(inPre ? decoded : /\s/.test(decoded) ? decoded.replace(/\s+/g, " ") : decoded);
+        const mdText = inPre ? decoded : collapseInlineWhitespace(decoded);
+        emitText(mdText, decoded);
       }
     }
 
     if (lt === -1) break;
 
     // HTML comment <!-- ... -->
-    if (html.startsWith("<!--", lt)) {
+    if (html.charCodeAt(lt + 1) === 33 && html.startsWith("<!--", lt)) {
       const commentEnd = html.indexOf("-->", lt + 4);
       i = commentEnd === -1 ? len : commentEnd + 3;
       continue;
     }
 
     // Doctype / CDATA / processing instruction
-    if (html[lt + 1] === "!" || html[lt + 1] === "?") {
+    const afterLt = html.charCodeAt(lt + 1);
+    if (afterLt === 33 || afterLt === 63) {
       const gt = html.indexOf(">", lt + 2);
       i = gt === -1 ? len : gt + 1;
       continue;
@@ -219,7 +360,7 @@ function parseHtmlLinear(html: string, finalUrl: string): ExtractedWebArticle {
       // Unterminated '<' at EOF — stop cleanly in O(1)
       break;
     }
-    const tag = parseTagContent(html.slice(lt + 1, gt));
+    const tag = parseTagContent(html, lt + 1, gt);
     i = gt + 1;
     if (!tag) continue;
 
@@ -242,7 +383,7 @@ function parseHtmlLinear(html: string, finalUrl: string): ExtractedWebArticle {
       const prop = readTagAttr(tag.attrSlice, "property")?.trim().toLowerCase();
       if (prop === "og:title") {
         const content = readTagAttr(tag.attrSlice, "content");
-        if (content) ogTitle = decodeHtmlEntities(content).replace(/\s+/g, " ").trim().slice(0, 300);
+        if (content) ogTitle = collapseInlineWhitespace(decodeHtmlEntities(content)).trim().slice(0, 300);
       }
       continue;
     }
@@ -284,10 +425,10 @@ function parseHtmlLinear(html: string, finalUrl: string): ExtractedWebArticle {
       if (!tag.isClosing && !tag.isSelfClosing) {
         flushLink();
         inPre = true;
-        emit("\n\n```\n");
+        emitMarkup("\n\n```\n");
       } else if (tag.isClosing && inPre) {
         inPre = false;
-        emit("\n```\n\n");
+        emitMarkup("\n```\n\n");
       }
       continue;
     }
@@ -297,11 +438,11 @@ function parseHtmlLinear(html: string, finalUrl: string): ExtractedWebArticle {
       if (!tag.isClosing && !tag.isSelfClosing) {
         flushLink();
         if (lvl === 1) inH1 = true;
-        emit(`\n\n${"#".repeat(lvl)} `);
+        emitMarkup(`\n\n${"#".repeat(lvl)} `);
       } else if (tag.isClosing) {
         flushLink();
         if (lvl === 1) inH1 = false;
-        emit("\n\n");
+        emitMarkup("\n\n");
       }
       continue;
     }
@@ -323,39 +464,51 @@ function parseHtmlLinear(html: string, finalUrl: string): ExtractedWebArticle {
     if (tag.name === "li") {
       if (!tag.isClosing) {
         flushLink();
-        emit("\n- ");
+        emitMarkup("\n- ");
       } else {
         flushLink();
-        emit("\n");
+        emitMarkup("\n");
       }
       continue;
     }
 
     if (tag.name === "blockquote") {
       flushLink();
-      emit(tag.isClosing ? "\n\n" : "\n\n> ");
+      emitMarkup(tag.isClosing ? "\n\n" : "\n\n> ");
       continue;
     }
 
     if (tag.name === "br") {
-      emit("\n");
+      emitMarkup("\n");
       continue;
     }
 
     if (BLOCK_BREAK_TAGS.has(tag.name)) {
       if (tag.isClosing) {
         flushLink();
-        emit("\n\n");
+        emitMarkup("\n\n");
       }
     }
   }
 
   flushLink();
 
-  const articleMd = normalizeMarkdownOutput(articleOut.join(""));
-  const mainMd = normalizeMarkdownOutput(mainOut.join(""));
-  const allMd = normalizeMarkdownOutput(allOut.join(""));
-  const markdown = articleMd.length >= 60 ? articleMd : mainMd.length >= 60 ? mainMd : allMd;
+  const articleMd = articleOut.length > 0 ? normalizeMarkdownOutput(articleOut.join("")) : "";
+  let markdown: string;
+  let textContent: string;
+  if (articleMd.length >= 60) {
+    markdown = articleMd;
+    textContent = articlePlain.finish();
+  } else {
+    const mainMd = mainOut.length > 0 ? normalizeMarkdownOutput(mainOut.join("")) : "";
+    if (mainMd.length >= 60) {
+      markdown = mainMd;
+      textContent = mainPlain.finish();
+    } else {
+      markdown = normalizeMarkdownOutput(allOut.join(""));
+      textContent = allPlain.finish();
+    }
+  }
 
   const fallbackHost = (() => {
     try {
@@ -366,17 +519,10 @@ function parseHtmlLinear(html: string, finalUrl: string): ExtractedWebArticle {
   })();
   const title = (
     ogTitle ||
-    titleBuf.replace(/\s+/g, " ").trim() ||
-    h1Title.replace(/\s+/g, " ").trim() ||
+    collapseInlineWhitespace(titleBuf).trim() ||
+    collapseInlineWhitespace(h1Title).trim() ||
     fallbackHost
   ).slice(0, 300);
-
-  const textContent = markdown
-    .replace(/```[\s\S]*?```/g, (b) => b.replace(/```/g, " "))
-    .replace(/\[([^\]]+)\]\([^)]+\)/g, "$1")
-    .replace(/^[#>-]+\s*/gm, "")
-    .replace(/\s+/g, " ")
-    .trim();
 
   return {
     title,

@@ -29,9 +29,12 @@ import {
   type NodePublicIdentity,
 } from "../packages/ports/src/index.ts";
 import {
+  applyPendingUpgradeRollbackIfPresent,
   createPreUpgradeSnapshot,
   listPreUpgradeSnapshots,
+  PENDING_ROLLBACK_FILE_NAME,
   rollbackToPreUpgradeSnapshot,
+  UPGRADE_SNAPSHOTS_DIR_NAME,
   UpgradeSnapshotError,
 } from "../packages/ports/src/backup/index.ts";
 import { acquireEnvLease } from "../packages/secrets/src/index.ts";
@@ -708,15 +711,25 @@ test("R1-M4: Sidecar symlink fails closed (symlink_blocked); HTTP rollback retur
   // Mutate after snapshot
   assert.equal((await apiJson(daemon.url, ADMIN_TOK, "POST", "/api/spaces", { id: "sp_after", name: "After Snapshot" })).status, 201);
 
-  // HTTP rollback returns restartRequired: true -> close -> restart -> verify full restoration!
-  const rbHttp = await apiJson<{ restartRequired: boolean; rollback: { sqliteIntegrityChecked: number } }>(
+  // HTTP rollback stages pending-rollback.json without mutating open SQLite -> close -> offline apply -> restart!
+  const rbHttp = await apiJson<{ ok: boolean; staged: boolean; restartRequired: boolean; snapshotId: string; rollback: { sqliteIntegrityChecked: number } }>(
     daemon.url, ADMIN_TOK, "POST", "/api/system/upgrade-snapshots/r1_m4_live_snap/rollback", {},
   );
   assert.equal(rbHttp.status, 200);
+  assert.equal(rbHttp.data.ok, true);
+  assert.equal(rbHttp.data.staged, true);
   assert.equal(rbHttp.data.restartRequired, true);
+  assert.equal(rbHttp.data.snapshotId, "r1_m4_live_snap");
   assert.ok(rbHttp.data.rollback.sqliteIntegrityChecked >= 2);
+  assert.equal(fs.existsSync(path.join(dataDir, UPGRADE_SNAPSHOTS_DIR_NAME, PENDING_ROLLBACK_FILE_NAME)), true);
+  assert.equal(daemon.store.getSpace("sp_after")?.name, "After Snapshot", "Live SQLite handles must remain untouched while daemon is running");
 
   await daemon.close();
+  const applied = await applyPendingUpgradeRollbackIfPresent(dataDir);
+  assert.equal(applied.applied, true);
+  assert.equal(applied.snapshotId, "r1_m4_live_snap");
+  assert.ok((applied.result?.sqliteIntegrityChecked ?? 0) >= 2);
+  assert.equal(fs.existsSync(path.join(dataDir, UPGRADE_SNAPSHOTS_DIR_NAME, PENDING_ROLLBACK_FILE_NAME)), false);
   daemon = await createDaemon({ dataDir, port: 0, authenticator: makeAuth() });
   assert.equal(daemon.startupReport.chainValid, true);
   assert.equal(daemon.store.getSpace(beforeSp.id)?.name, "Before Rollback");
@@ -746,6 +759,18 @@ test("R1-M4: Sidecar symlink fails closed (symlink_blocked); HTTP rollback retur
     (err: unknown) => err instanceof UpgradeSnapshotError && err.code === "symlink_blocked",
   );
   assert.deepEqual(fs.readFileSync(firstEntryPath), sentinelBytes, "Pre-flight must prevent partial rollback of earlier entries");
+  assert.equal(fs.readFileSync(outsideFile, "utf8"), "DO_NOT_DELETE");
+
+  // Pre-flight symlink under artifacts/ also fails closed with zero partial rollback
+  fs.unlinkSync(walSidecar);
+  const artDir = path.join(dataDir, "artifacts", "cmp_sym");
+  fs.mkdirSync(artDir, { recursive: true });
+  fs.symlinkSync(outsideFile, path.join(artDir, "evil.enc.json"));
+  assert.throws(
+    () => rollbackToPreUpgradeSnapshot({ dataDir, snapshotId: "r1_m4_sym_snap" }),
+    (err: unknown) => err instanceof UpgradeSnapshotError && err.code === "symlink_blocked",
+  );
+  assert.deepEqual(fs.readFileSync(firstEntryPath), sentinelBytes);
   assert.equal(fs.readFileSync(outsideFile, "utf8"), "DO_NOT_DELETE");
 });
 

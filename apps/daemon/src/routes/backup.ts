@@ -9,7 +9,6 @@ import {
   BackupAuthenticationError,
   BackupIntegrityError,
   BackupValidationError,
-  checkpointDataDirSqlites,
   createEncryptedBackup,
   createPreUpgradeSnapshot,
   exportOpenArchive,
@@ -17,7 +16,7 @@ import {
   listPreUpgradeSnapshots,
   restoreEncryptedBackup,
   RestoreTargetNotEmptyError,
-  rollbackToPreUpgradeSnapshot,
+  stagePendingUpgradeRollback,
   UpgradeSnapshotError,
 } from "../../../../packages/ports/src/backup/index.ts";
 import { ImePairingError } from "../../../../packages/ports/src/ime/index.ts";
@@ -521,7 +520,7 @@ export function registerPrivacyAndBackupRoutes(
     }
   });
 
-  app.post("/api/system/upgrade-snapshots/:snapshotId/rollback", (c) => {
+  app.post("/api/system/upgrade-snapshots/:snapshotId/rollback", async (c) => {
     if (!isUnrestrictedHuman(c.get("auth"))) {
       return c.json({ error: "SovereignGateDenied: pre-upgrade rollback requires unrestricted human authority" }, 403);
     }
@@ -530,12 +529,31 @@ export function registerPrivacyAndBackupRoutes(
       return c.json({ error: "InvalidSnapshotId" }, 400);
     }
     try {
-      try { checkpointDataDirSqlites(deps.dataDir); } catch { /* best-effort before rollback */ }
-      const rollback = rollbackToPreUpgradeSnapshot({ dataDir: deps.dataDir, snapshotId: rawId });
+      const staged = await stagePendingUpgradeRollback(deps.dataDir, rawId, deps.nowMs());
+      const shutdownHook = (deps as { requestControlledShutdown?: () => void }).requestControlledShutdown;
+      if (typeof shutdownHook === "function") {
+        setImmediate(() => {
+          try { shutdownHook(); } catch { /* ignore */ }
+        });
+      }
       return c.json({
-        rollback,
+        ok: true,
+        staged: true,
         restartRequired: true,
-        notice: "Pre-upgrade rollback restored SQLite and secret files on disk; restart the daemon immediately to reload restored handles.",
+        snapshotId: staged.snapshotId,
+        stagedAtMs: staged.stagedAtMs,
+        rollback: {
+          snapshotId: staged.snapshotId,
+          fromVersion: staged.manifest.fromVersion,
+          toVersion: staged.manifest.toVersion,
+          restoredEntries: 0,
+          verifiedChecksums: staged.manifest.entries.length,
+          sqliteIntegrityChecked: staged.manifest.summary.sqliteCount,
+          cleanedWalFiles: 0,
+          removedExtraSecretFiles: 0,
+          removedExtraArtifactFiles: 0,
+        },
+        notice: "Pre-upgrade rollback verified and staged to pending-rollback.json; restart the daemon to apply rollback offline before SQLite opens.",
       });
     } catch (err) {
       if (err instanceof UpgradeSnapshotError) {

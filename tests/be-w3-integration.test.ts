@@ -264,7 +264,12 @@ test("BE-W3 E2E-1: Single-active relay takeover, blind mailbox, persisted monoto
   const persisted = new NodeMonotoneStateStore({ filePath: stateFilePath });
   const wm = persisted.getWatermarks(primaryPub.pubId);
   assert.ok(wm && wm.minAcceptedFencingToken >= disp1.data.lease.fencingToken && wm.minAuthorityEpoch >= 2);
-  assert.equal(persisted.checkAndAdvance(primaryPub.pubId, wm.minAcceptedFencingToken - 1, wm.minAuthorityEpoch).accepted, false);
+  assert.equal(
+    persisted.checkAndAdvance(primaryPub.pubId, wm.minAcceptedFencingToken - 1, wm.minAuthorityEpoch, {
+      leaseId: disp1.data.lease.leaseId,
+    }).accepted,
+    false,
+  );
   assert.equal(persisted.checkAndAdvance(primaryPub.pubId, wm.minAcceptedFencingToken, wm.minAuthorityEpoch - 1).accepted, false);
 
   worker2 = new ExecutionNodeWorker({
@@ -281,9 +286,9 @@ test("BE-W3 E2E-1: Single-active relay takeover, blind mailbox, persisted monoto
   await worker2.connect();
   const staleEnv = sealE2eeEnvelope({
     sender: daemonB.nodeHub.primaryIdentity, recipient: nodeKp, msgType: "TASK_DISPATCH",
-    leaseId: "lease_stale_e2e1", fencingToken: wm.minAcceptedFencingToken - 1, authorityEpoch: wm.minAuthorityEpoch,
+    leaseId: disp1.data.lease.leaseId, fencingToken: wm.minAcceptedFencingToken - 1, authorityEpoch: wm.minAuthorityEpoch,
     seqNo: 999, expiresAtMs: Date.now() + 60_000,
-    payload: { leaseId: "lease_stale_e2e1", spaceId, taskKind: "inspect_file_artifact", effectClass: "pure_read", payload: {}, leaseExpiresAtMs: Date.now() + 60_000, maxRuntimeMs: 5000 },
+    payload: { leaseId: disp1.data.lease.leaseId, spaceId, taskKind: "inspect_file_artifact", effectClass: "pure_read", payload: {}, leaseExpiresAtMs: Date.now() + 60_000, maxRuntimeMs: 5000 },
   });
   await fetch(`${relay.url}/v1/envelopes`, {
     method: "POST", headers: { "content-type": "application/json", ...buildRelaySenderHeaders(daemonB.nodeHub.primaryIdentity) }, body: JSON.stringify(staleEnv),

@@ -6,10 +6,19 @@ import {
   zeroBuffer,
 } from "../../../secrets/src/index.ts";
 
+export const DEFAULT_CONTROL_LEASE_SLOT = "__ctrl__";
+export const MAX_LEASE_FENCING_SLOTS = 256;
+
+export interface LeaseFencingWatermark {
+  minAcceptedFencingToken: number;
+  lastUpdatedAtMs: number;
+}
+
 export interface PrimaryMonotoneWatermarks {
   minAcceptedFencingToken: number;
   minAuthorityEpoch: number;
   lastUpdatedAtMs: number;
+  fencingByLease?: Record<string, LeaseFencingWatermark>;
 }
 
 export type MonotoneCheckRejectionReason =
@@ -53,22 +62,89 @@ interface PersistedMonotoneStateV1 {
   byPrimaryPubId: Record<string, PrimaryMonotoneWatermarks>;
 }
 
-const MAX_RECENT_REJECTIONS = 64;
+interface InternalPrimaryMonotoneState {
+  minAcceptedFencingToken: number;
+  minAuthorityEpoch: number;
+  lastUpdatedAtMs: number;
+  fencingByLease: Map<string, LeaseFencingWatermark>;
+}
 
-function isValidWatermark(raw: unknown): raw is PrimaryMonotoneWatermarks {
-  if (!raw || typeof raw !== "object") return false;
+const MAX_RECENT_REJECTIONS = 64;
+const FORBIDDEN_SLOT_KEYS = new Set(["__proto__", "constructor", "prototype"]);
+
+function isValidLeaseFencingEntry(raw: unknown): raw is LeaseFencingWatermark {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return false;
   const w = raw as Record<string, unknown>;
   return (
     typeof w.minAcceptedFencingToken === "number" &&
     Number.isInteger(w.minAcceptedFencingToken) &&
     w.minAcceptedFencingToken >= 0 &&
-    typeof w.minAuthorityEpoch === "number" &&
-    Number.isInteger(w.minAuthorityEpoch) &&
-    w.minAuthorityEpoch >= 1 &&
     typeof w.lastUpdatedAtMs === "number" &&
     Number.isFinite(w.lastUpdatedAtMs) &&
     w.lastUpdatedAtMs >= 0
   );
+}
+
+function isValidSlotKey(key: string): boolean {
+  return key.length >= 1 && key.length <= 128 && !FORBIDDEN_SLOT_KEYS.has(key);
+}
+
+function evictOldestLeaseSlots(slots: Map<string, LeaseFencingWatermark>, keepKey: string): void {
+  while (slots.size > MAX_LEASE_FENCING_SLOTS) {
+    let oldestKey: string | null = null;
+    let oldestTs = Infinity;
+    for (const [k, v] of slots.entries()) {
+      if (k === keepKey) continue;
+      if (v.lastUpdatedAtMs < oldestTs) {
+        oldestTs = v.lastUpdatedAtMs;
+        oldestKey = k;
+      }
+    }
+    if (oldestKey === null) break;
+    slots.delete(oldestKey);
+  }
+}
+
+function toPublicWatermarks(state: InternalPrimaryMonotoneState): PrimaryMonotoneWatermarks {
+  const fencingByLease: Record<string, LeaseFencingWatermark> = {};
+  for (const [k, v] of [...state.fencingByLease.entries()].sort(([a], [b]) => a.localeCompare(b))) {
+    fencingByLease[k] = { ...v };
+  }
+  return {
+    minAcceptedFencingToken: state.minAcceptedFencingToken,
+    minAuthorityEpoch: state.minAuthorityEpoch,
+    lastUpdatedAtMs: state.lastUpdatedAtMs,
+    fencingByLease,
+  };
+}
+
+function isValidWatermark(raw: unknown): raw is PrimaryMonotoneWatermarks {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return false;
+  const w = raw as Record<string, unknown>;
+  if (
+    !(
+      typeof w.minAcceptedFencingToken === "number" &&
+      Number.isInteger(w.minAcceptedFencingToken) &&
+      w.minAcceptedFencingToken >= 0 &&
+      typeof w.minAuthorityEpoch === "number" &&
+      Number.isInteger(w.minAuthorityEpoch) &&
+      w.minAuthorityEpoch >= 1 &&
+      typeof w.lastUpdatedAtMs === "number" &&
+      Number.isFinite(w.lastUpdatedAtMs) &&
+      w.lastUpdatedAtMs >= 0
+    )
+  ) {
+    return false;
+  }
+  if (w.fencingByLease !== undefined) {
+    if (!w.fencingByLease || typeof w.fencingByLease !== "object" || Array.isArray(w.fencingByLease)) {
+      return false;
+    }
+    for (const [slotKey, slotVal] of Object.entries(w.fencingByLease as Record<string, unknown>)) {
+      if (!isValidSlotKey(slotKey) || !isValidLeaseFencingEntry(slotVal)) return false;
+    }
+  }
+  return true;
 }
 
 function assertSafeMonotonePath(resolvedPath: string): void {
@@ -103,7 +179,7 @@ function assertSafeMonotonePath(resolvedPath: string): void {
 export class NodeMonotoneStateStore {
   private readonly filePath: string | null;
   private readonly nowMs: () => number;
-  private readonly byPrimaryPubId = new Map<string, PrimaryMonotoneWatermarks>();
+  private readonly byPrimaryPubId = new Map<string, InternalPrimaryMonotoneState>();
   private readonly recentRejections: MonotoneRejectionRecord[] = [];
   private rejectedCount = 0;
 
@@ -133,15 +209,34 @@ export class NodeMonotoneStateStore {
       if (parsed.version !== 1 || !parsed.byPrimaryPubId || typeof parsed.byPrimaryPubId !== "object") {
         throw new Error("CorruptMonotoneStateFile: expected version 1 with byPrimaryPubId map");
       }
-      const next = new Map<string, PrimaryMonotoneWatermarks>();
+      const next = new Map<string, InternalPrimaryMonotoneState>();
       for (const [pubId, wm] of Object.entries(parsed.byPrimaryPubId)) {
         if (!pubId || pubId.length < 8 || pubId.length > 128 || !isValidWatermark(wm)) {
           throw new Error(`CorruptMonotoneStateFile: invalid watermark entry for '${pubId}'`);
         }
+        const slots = new Map<string, LeaseFencingWatermark>();
+        let maxFencing = wm.minAcceptedFencingToken;
+        if (wm.fencingByLease) {
+          for (const [slotKey, slotVal] of Object.entries(wm.fencingByLease)) {
+            slots.set(slotKey, {
+              minAcceptedFencingToken: slotVal.minAcceptedFencingToken,
+              lastUpdatedAtMs: slotVal.lastUpdatedAtMs,
+            });
+            if (slotVal.minAcceptedFencingToken > maxFencing) maxFencing = slotVal.minAcceptedFencingToken;
+          }
+          evictOldestLeaseSlots(slots, "");
+        } else {
+          // Legacy single-field v1 compatibility: seed control slot from prior global fencing watermark.
+          slots.set(DEFAULT_CONTROL_LEASE_SLOT, {
+            minAcceptedFencingToken: wm.minAcceptedFencingToken,
+            lastUpdatedAtMs: wm.lastUpdatedAtMs,
+          });
+        }
         next.set(pubId, {
-          minAcceptedFencingToken: wm.minAcceptedFencingToken,
+          minAcceptedFencingToken: maxFencing,
           minAuthorityEpoch: wm.minAuthorityEpoch,
           lastUpdatedAtMs: wm.lastUpdatedAtMs,
+          fencingByLease: slots,
         });
       }
       this.byPrimaryPubId.clear();
@@ -151,13 +246,15 @@ export class NodeMonotoneStateStore {
     }
   }
 
-  private persistMap(map: Map<string, PrimaryMonotoneWatermarks>): void {
+  private persistMap(map: Map<string, InternalPrimaryMonotoneState>): void {
     if (!this.filePath) return;
     assertSafeMonotonePath(this.filePath);
     const body: PersistedMonotoneStateV1 = {
       version: 1,
       byPrimaryPubId: Object.fromEntries(
-        [...map.entries()].sort(([a], [b]) => a.localeCompare(b)),
+        [...map.entries()]
+          .sort(([a], [b]) => a.localeCompare(b))
+          .map(([pubId, state]) => [pubId, toPublicWatermarks(state)]),
       ),
     };
     const serialized = Buffer.from(`${JSON.stringify(body, null, 2)}\n`, "utf8");
@@ -178,12 +275,19 @@ export class NodeMonotoneStateStore {
 
   getWatermarks(primaryPubId: string): PrimaryMonotoneWatermarks | null {
     const found = this.byPrimaryPubId.get(primaryPubId);
-    return found ? { ...found } : null;
+    return found ? toPublicWatermarks(found) : null;
+  }
+
+  getLeaseFencingWatermark(primaryPubId: string, leaseId?: string | null): number | null {
+    const found = this.byPrimaryPubId.get(primaryPubId);
+    if (!found) return null;
+    const slotKey = leaseId && leaseId.length > 0 ? leaseId : DEFAULT_CONTROL_LEASE_SLOT;
+    return found.fencingByLease.get(slotKey)?.minAcceptedFencingToken ?? null;
   }
 
   listWatermarks(): Record<string, PrimaryMonotoneWatermarks> {
     const out: Record<string, PrimaryMonotoneWatermarks> = {};
-    for (const [k, v] of this.byPrimaryPubId.entries()) out[k] = { ...v };
+    for (const [k, v] of this.byPrimaryPubId.entries()) out[k] = toPublicWatermarks(v);
     return out;
   }
 
@@ -197,10 +301,10 @@ export class NodeMonotoneStateStore {
 
   /**
    * Enforces strict monotonic acceptance for envelopes signed by `primaryPubId`:
-   * - Rejects whenever `authorityEpoch < persisted.minAuthorityEpoch` OR
-   *   `fencingToken < persisted.minAcceptedFencingToken`.
-   * - Atomically persists raised `(minAcceptedFencingToken, minAuthorityEpoch)` bounds BEFORE
-   *   confirming acceptance so restarts never regress.
+   * - `minAuthorityEpoch` is globally monotonic per `primaryPubId` (rejects any frame with lower epoch).
+   * - `minAcceptedFencingToken` is monotonic per `(primaryPubId, leaseId ?? "__ctrl__")` slot
+   *   (capped at 256 slots with oldest eviction) so concurrent leases arriving out of order never deadlock.
+   * - Atomically persists raised bounds BEFORE confirming acceptance so restarts never regress.
    */
   checkAndAdvance(
     primaryPubId: string,
@@ -209,10 +313,13 @@ export class NodeMonotoneStateStore {
     meta?: { msgType?: string; leaseId?: string | null },
   ): MonotoneCheckResult {
     const now = this.nowMs();
+    const rawLeaseId = meta?.leaseId ?? null;
+    const slotKey = rawLeaseId && rawLeaseId.length > 0 ? rawLeaseId : DEFAULT_CONTROL_LEASE_SLOT;
     if (
       !primaryPubId ||
       primaryPubId.length < 8 ||
       primaryPubId.length > 128 ||
+      !isValidSlotKey(slotKey) ||
       !Number.isInteger(fencingToken) ||
       fencingToken < 0 ||
       !Number.isInteger(authorityEpoch) ||
@@ -226,7 +333,7 @@ export class NodeMonotoneStateStore {
         persistedMinFencingToken: null,
         persistedMinAuthorityEpoch: null,
         msgType: meta?.msgType,
-        leaseId: meta?.leaseId ?? null,
+        leaseId: rawLeaseId,
         rejectedAtMs: now,
       });
       return {
@@ -238,6 +345,7 @@ export class NodeMonotoneStateStore {
     }
 
     const prev = this.byPrimaryPubId.get(primaryPubId);
+    const prevSlot = prev?.fencingByLease.get(slotKey);
     if (prev) {
       if (authorityEpoch < prev.minAuthorityEpoch) {
         this.recordRejection({
@@ -245,60 +353,70 @@ export class NodeMonotoneStateStore {
           reason: "StaleAuthorityEpoch",
           receivedFencingToken: fencingToken,
           receivedAuthorityEpoch: authorityEpoch,
-          persistedMinFencingToken: prev.minAcceptedFencingToken,
+          persistedMinFencingToken: prevSlot?.minAcceptedFencingToken ?? prev.minAcceptedFencingToken,
           persistedMinAuthorityEpoch: prev.minAuthorityEpoch,
           msgType: meta?.msgType,
-          leaseId: meta?.leaseId ?? null,
+          leaseId: rawLeaseId,
           rejectedAtMs: now,
         });
         return {
           accepted: false,
           reason: "StaleAuthorityEpoch",
-          persisted: { ...prev },
+          persisted: toPublicWatermarks(prev),
           received: { fencingToken, authorityEpoch },
         };
       }
-      if (fencingToken < prev.minAcceptedFencingToken) {
+      if (prevSlot && fencingToken < prevSlot.minAcceptedFencingToken) {
         this.recordRejection({
           primaryPubId,
           reason: "StaleFencingToken",
           receivedFencingToken: fencingToken,
           receivedAuthorityEpoch: authorityEpoch,
-          persistedMinFencingToken: prev.minAcceptedFencingToken,
+          persistedMinFencingToken: prevSlot.minAcceptedFencingToken,
           persistedMinAuthorityEpoch: prev.minAuthorityEpoch,
           msgType: meta?.msgType,
-          leaseId: meta?.leaseId ?? null,
+          leaseId: rawLeaseId,
           rejectedAtMs: now,
         });
         return {
           accepted: false,
           reason: "StaleFencingToken",
-          persisted: { ...prev },
+          persisted: toPublicWatermarks(prev),
           received: { fencingToken, authorityEpoch },
         };
       }
     }
 
-    const nextFencing = prev ? Math.max(prev.minAcceptedFencingToken, fencingToken) : fencingToken;
+    const nextSlotFencing = prevSlot ? Math.max(prevSlot.minAcceptedFencingToken, fencingToken) : fencingToken;
+    const nextSummaryFencing = prev ? Math.max(prev.minAcceptedFencingToken, nextSlotFencing) : nextSlotFencing;
     const nextEpoch = prev ? Math.max(prev.minAuthorityEpoch, authorityEpoch) : authorityEpoch;
-    const advanced =
-      !prev ||
-      nextFencing > prev.minAcceptedFencingToken ||
-      nextEpoch > prev.minAuthorityEpoch;
+    const slotAdvanced = !prevSlot || nextSlotFencing > prevSlot.minAcceptedFencingToken;
+    const epochAdvanced = !prev || nextEpoch > prev.minAuthorityEpoch;
+    const advanced = !prev || slotAdvanced || epochAdvanced;
 
     if (!advanced && prev) {
-      return { accepted: true, advanced: false, watermarks: { ...prev } };
+      return { accepted: true, advanced: false, watermarks: toPublicWatermarks(prev) };
     }
 
-    const nextWm: PrimaryMonotoneWatermarks = {
-      minAcceptedFencingToken: nextFencing,
+    const nextSlots = new Map<string, LeaseFencingWatermark>(
+      prev ? [...prev.fencingByLease.entries()].map(([k, v]) => [k, { ...v }]) : [],
+    );
+    nextSlots.set(slotKey, {
+      minAcceptedFencingToken: nextSlotFencing,
+      lastUpdatedAtMs: now,
+    });
+    evictOldestLeaseSlots(nextSlots, slotKey);
+
+    const nextState: InternalPrimaryMonotoneState = {
+      minAcceptedFencingToken: nextSummaryFencing,
       minAuthorityEpoch: nextEpoch,
       lastUpdatedAtMs: now,
+      fencingByLease: nextSlots,
     };
     const staged = new Map(this.byPrimaryPubId);
-    staged.set(primaryPubId, nextWm);
+    staged.set(primaryPubId, nextState);
     this.persistMap(staged);
-    this.byPrimaryPubId.set(primaryPubId, nextWm);
-    return { accepted: true, advanced: true, watermarks: { ...nextWm } };
+    this.byPrimaryPubId.set(primaryPubId, nextState);
+    return { accepted: true, advanced: true, watermarks: toPublicWatermarks(nextState) };
   }
 }

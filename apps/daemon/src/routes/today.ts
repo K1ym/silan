@@ -34,12 +34,17 @@ import { isCompartmentShreddedAnywhere, isSpaceCompartmentShredded } from "../ru
 import { collectLiveMemoryExclusions } from "../runtime/bot-turn.ts";
 import { getScannerForAuth } from "../runtime/tools.ts";
 import {
+  inspectSensitiveWritePayload,
+  resolveSensitiveWriteFirewall,
+} from "../security/sensitive-write-guard.ts";
+import {
   getSharedSpaceStrictCompartment,
   listSharedSpaceCompartmentIds,
   markSharedSpaceResponse,
 } from "../security/shared-space-policy.ts";
 import type {
   AuthSecurityDeps,
+  DaemonAuthContext,
   DaemonVariables,
   RouteMemoryWikiDeps,
   RouteNotesDeps,
@@ -48,6 +53,7 @@ import type {
 
 type TodayRouteDeps = Pick<RouteStorageCoreDeps, "kernel" | "store" | "nowMs"> &
   Pick<AuthSecurityDeps, "getLeakFirewallForAuth" | "scanner" | "getScannerForSpace"> &
+  Partial<Pick<AuthSecurityDeps, "leakFirewall" | "getLeakFirewallForSpace">> &
   Pick<RouteMemoryWikiDeps, "memoryStore"> &
   Pick<RouteNotesDeps, "noteStore">;
 
@@ -166,6 +172,35 @@ export function registerTodayAndMountRoutes(
   deps: TodayRouteDeps,
   ports: { todayPort: TodayNoteRoutePort; mountPort: NoteMountRoutePort },
 ): void {
+  const scanTodayWritePayload = (
+    auth: DaemonAuthContext,
+    spaceId: string,
+    source: string,
+    texts: readonly (string | null | undefined)[],
+  ) => {
+    const isShared = spaceId !== PERSONAL_KNOWLEDGE_SPACE_ID && getSharedSpaceStrictCompartment(deps, spaceId) !== null;
+    const scanner = isShared ? deps.getScannerForSpace(spaceId) : getScannerForAuth(deps, auth);
+    const firewall = resolveSensitiveWriteFirewall(
+      deps,
+      auth,
+      spaceId === PERSONAL_KNOWLEDGE_SPACE_ID ? null : { id: spaceId, spaceKind: isShared ? "shared" : "personal" },
+    );
+    const scanRes = inspectSensitiveWritePayload({
+      firewall,
+      scanner,
+      texts,
+      sourceKind: "note",
+    });
+    if (!scanRes.clean) {
+      deps.store.emitEvent({
+        type: "secret.scan_blocked",
+        spaceId,
+        authorityEpoch: deps.kernel.getAuthorityEpoch(),
+        payload: { source, findingCount: scanRes.findings.length, kinds: scanRes.findings.map((f) => f.kind) },
+      });
+    }
+    return scanRes;
+  };
   const resolveNoteAccess = (c: Context<{ Variables: DaemonVariables }>, noteId: string) => {
     const auth = c.get("auth");
     const note = deps.noteStore.getNote(noteId);
@@ -252,15 +287,12 @@ export function registerTodayAndMountRoutes(
       return c.json({ error: `ValidationError: ${issue?.path.join(".") || "body"} ${issue?.message ?? "invalid"}` }, 400);
     }
     const body = parsed.data;
-    const scanSample = [body.title ?? "", body.markdown ?? "", ...(body.blocks?.map((b) => b.content) ?? [])].join("\n");
-    const scanRes = getScannerForAuth(deps, auth).scan(scanSample);
+    const scanRes = scanTodayWritePayload(auth, PERSONAL_KNOWLEDGE_SPACE_ID, "today.note.upsert", [
+      body.title,
+      body.markdown,
+      ...(body.blocks?.flatMap((b) => [b.content, b.sourceRef]) ?? []),
+    ]);
     if (!scanRes.clean) {
-      deps.store.emitEvent({
-        type: "secret.scan_blocked",
-        spaceId: PERSONAL_KNOWLEDGE_SPACE_ID,
-        authorityEpoch: deps.kernel.getAuthorityEpoch(),
-        payload: { source: "today.note.upsert", findingCount: scanRes.findings.length, kinds: scanRes.findings.map((f) => f.kind) },
-      });
       return c.json({ error: "SecretPasteBlocked", clean: false, findings: scanRes.findings }, 400);
     }
 
@@ -368,18 +400,11 @@ export function registerTodayAndMountRoutes(
       }
     }
 
-    const scanSample = [
+    const scanRes = scanTodayWritePayload(auth, body.spaceId, "today.widget.pin", [
       surfaceSpecToCleanMarkdown(body.surfaceSpec),
       ...collectWidgetSecretScanStrings({ title: body.title, surfaceSpec: body.surfaceSpec, binding: body.binding }),
-    ].join("\n");
-    const scanRes = getScannerForAuth(deps, auth).scan(scanSample);
+    ]);
     if (!scanRes.clean) {
-      deps.store.emitEvent({
-        type: "secret.scan_blocked",
-        spaceId: body.spaceId,
-        authorityEpoch: deps.kernel.getAuthorityEpoch(),
-        payload: { source: "today.widget.pin", findingCount: scanRes.findings.length, kinds: scanRes.findings.map((f) => f.kind) },
-      });
       return c.json({ error: "SecretPasteBlocked", clean: false, findings: scanRes.findings }, 400);
     }
 
@@ -451,22 +476,15 @@ export function registerTodayAndMountRoutes(
       }
     }
     if (parsed.data.title !== undefined || parsed.data.surfaceSpec !== undefined || parsed.data.binding !== undefined) {
-      const scanSample = [
-        parsed.data.surfaceSpec ? surfaceSpecToCleanMarkdown(parsed.data.surfaceSpec) : "",
+      const scanRes = scanTodayWritePayload(auth, existing.spaceId, "today.widget.update", [
+        parsed.data.surfaceSpec ? surfaceSpecToCleanMarkdown(parsed.data.surfaceSpec) : undefined,
         ...collectWidgetSecretScanStrings({
           title: parsed.data.title,
           surfaceSpec: parsed.data.surfaceSpec,
           binding: parsed.data.binding,
         }),
-      ].join("\n");
-      const scanRes = getScannerForAuth(deps, auth).scan(scanSample);
+      ]);
       if (!scanRes.clean) {
-        deps.store.emitEvent({
-          type: "secret.scan_blocked",
-          spaceId: existing.spaceId,
-          authorityEpoch: deps.kernel.getAuthorityEpoch(),
-          payload: { source: "today.widget.update", findingCount: scanRes.findings.length, kinds: scanRes.findings.map((f) => f.kind) },
-        });
         return c.json({ error: "SecretPasteBlocked", clean: false, findings: scanRes.findings }, 400);
       }
     }

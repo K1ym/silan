@@ -58,6 +58,8 @@ export interface ExecutionNodeWorkerOptions {
   relayWsUrl?: string;
   relayRole?: RelaySessionRole;
   heartbeatIntervalMs?: number;
+  reconnectBaseDelayMs?: number;
+  reconnectMaxDelayMs?: number;
   taskHandler?: NodeTaskHandler;
   /** When provided (and no custom `taskHandler` is given), activates the real sandboxed artifact executor. */
   allowedRoots?: readonly string[];
@@ -124,6 +126,8 @@ export class ExecutionNodeWorker {
   private readonly relayWsUrl?: string;
   private readonly relayRole: RelaySessionRole;
   private readonly heartbeatIntervalMs: number;
+  private readonly reconnectBaseDelayMs: number;
+  private readonly reconnectMaxDelayMs: number;
   private readonly taskHandler: NodeTaskHandler;
   private readonly nowMs: () => number;
   private readonly onSessionControl?: (control: RelaySessionControl) => void;
@@ -134,6 +138,9 @@ export class ExecutionNodeWorker {
   private readonly seqByLease = new Map<string, number>();
   private ws: WebSocket | null = null;
   private heartbeatTimer: NodeJS.Timeout | null = null;
+  private reconnectTimer: NodeJS.Timeout | null = null;
+  private reconnectAttempt = 0;
+  private lastConnectOpts: ExecutionNodeConnectOptions = {};
   private closed = false;
   private autoReconnectStopped = false;
   private lastSessionControl: RelaySessionControl | null = null;
@@ -148,6 +155,8 @@ export class ExecutionNodeWorker {
     this.relayWsUrl = opts.relayWsUrl;
     this.relayRole = opts.relayRole ?? "node_worker";
     this.heartbeatIntervalMs = opts.heartbeatIntervalMs ?? 15_000;
+    this.reconnectBaseDelayMs = Math.max(20, opts.reconnectBaseDelayMs ?? 200);
+    this.reconnectMaxDelayMs = Math.max(this.reconnectBaseDelayMs, opts.reconnectMaxDelayMs ?? 5_000);
     this.nowMs = opts.nowMs ?? (() => Date.now());
     this.onSessionControl = opts.onSessionControl;
     this.monotoneState = new NodeMonotoneStateStore({
@@ -195,6 +204,35 @@ export class ExecutionNodeWorker {
     }
   }
 
+  private clearReconnectTimer(): void {
+    if (this.reconnectTimer) {
+      clearTimeout(this.reconnectTimer);
+      this.reconnectTimer = null;
+    }
+  }
+
+  private scheduleReconnect(): void {
+    if (this.closed || this.autoReconnectStopped || this.reconnectTimer) return;
+    const delay = Math.min(this.reconnectMaxDelayMs, this.reconnectBaseDelayMs * 2 ** this.reconnectAttempt);
+    this.reconnectAttempt += 1;
+    this.reconnectTimer = setTimeout(() => {
+      this.reconnectTimer = null;
+      if (this.closed || this.autoReconnectStopped) return;
+      void this.connect({ ...this.lastConnectOpts, reclaim: false }).catch(() => {
+        if (!this.closed && !this.autoReconnectStopped) {
+          this.scheduleReconnect();
+        }
+      });
+    }, delay);
+    this.reconnectTimer.unref?.();
+  }
+
+  private ackRelayEnvelope(envelopeId: string): void {
+    if (this.transportMode === "standby_relay" && this.ws?.readyState === WebSocket.OPEN) {
+      this.ws.send(JSON.stringify({ type: "ack", envelopeId }));
+    }
+  }
+
   private nextSeq(leaseId: string | null): number {
     const key = leaseId ?? "__ctrl__";
     const next = (this.seqByLease.get(key) ?? 0) + 1;
@@ -226,6 +264,8 @@ export class ExecutionNodeWorker {
     if (connectOpts.reclaim) {
       this.autoReconnectStopped = false;
     }
+    this.clearReconnectTimer();
+    this.lastConnectOpts = { ...connectOpts, reclaim: undefined };
 
     let targetUrl: string;
     if (this.transportMode === "standby_relay") {
@@ -271,20 +311,32 @@ export class ExecutionNodeWorker {
       this.ws = ws;
       const onOpen = () => {
         ws.off("error", onErr);
+        ws.on("error", () => { /* handled via close */ });
+        this.reconnectAttempt = 0;
         resolve();
       };
       const onErr = (err: Error) => {
         ws.off("open", onOpen);
+        if (this.ws === ws) this.ws = null;
         reject(err);
       };
       ws.once("open", onOpen);
       ws.once("error", onErr);
       ws.on("message", (raw) => this.handleRawFrame(raw.toString("utf8")));
       ws.on("close", (code) => {
-        if (this.ws === ws) this.ws = null;
+        const isCurrent = this.ws === ws;
+        if (isCurrent) {
+          this.ws = null;
+          this.stopHeartbeatTimer();
+        }
         if (code === RELAY_CLOSE_CODE_REPLACED) {
           this.autoReconnectStopped = true;
           this.stopHeartbeatTimer();
+          this.clearReconnectTimer();
+          return;
+        }
+        if (isCurrent && !this.closed && !this.autoReconnectStopped) {
+          this.scheduleReconnect();
         }
       });
     });
@@ -331,6 +383,7 @@ export class ExecutionNodeWorker {
       if (parsed.data.state === "replaced") {
         this.autoReconnectStopped = true;
         this.stopHeartbeatTimer();
+        this.clearReconnectTimer();
         const sock = this.ws;
         if (sock && (sock.readyState === WebSocket.OPEN || sock.readyState === WebSocket.CONNECTING)) {
           this.ws = null;
@@ -353,19 +406,17 @@ export class ExecutionNodeWorker {
         deferReplayCommit: true,
       });
     } catch {
+      // D2-B7: Drain unverifiable poison frames (e.g. rogue sender) so they cannot wedge the relay mailbox.
       const rawEnvId = (msg.envelope as { envelopeId?: unknown }).envelopeId;
-      if (typeof rawEnvId === "string" && rawEnvId.length > 0 && this.transportMode === "standby_relay" && this.ws?.readyState === WebSocket.OPEN) {
-        this.ws.send(JSON.stringify({ type: "ack", envelopeId: rawEnvId }));
+      if (typeof rawEnvId === "string" && rawEnvId.length > 0) {
+        this.ackRelayEnvelope(rawEnvId);
       }
       return;
     }
 
-    if (this.transportMode === "standby_relay" && this.ws?.readyState === WebSocket.OPEN) {
-      this.ws.send(JSON.stringify({ type: "ack", envelopeId: opened.envelope.envelopeId }));
-    }
-
     const { envelope, payload } = opened;
     // Strict persistent monotonic lower-bound check BEFORE executing any control or task (`C-5`).
+    // Never ack StandbyRelay before monotone check & dispatch branch succeed (`DEF-04`).
     const mono = this.monotoneState.checkAndAdvance(
       envelope.senderPubId,
       envelope.fencingToken,
@@ -395,6 +446,7 @@ export class ExecutionNodeWorker {
           this.activeLeases.delete(targetLeaseId);
         }
       }
+      this.ackRelayEnvelope(envelope.envelopeId);
       return;
     }
 
@@ -422,11 +474,16 @@ export class ExecutionNodeWorker {
           }
         }
       }
+      this.ackRelayEnvelope(envelope.envelopeId);
       return;
     }
 
     if (envelope.msgType === "TASK_DISPATCH" && envelope.leaseId) {
-      void this.executeDispatchedTask(envelope, payload as unknown as NodeTaskDispatchPayload);
+      const taskPayload = payload as unknown as NodeTaskDispatchPayload;
+      if (taskPayload.effectClass !== "pure_read" && taskPayload.effectClass !== "reversible") return;
+      if (this.revokedLeaseIds.includes(envelope.leaseId)) return;
+      void this.executeDispatchedTask(envelope, taskPayload);
+      this.ackRelayEnvelope(envelope.envelopeId);
     }
   }
 
@@ -523,6 +580,7 @@ export class ExecutionNodeWorker {
   async close(): Promise<void> {
     this.closed = true;
     this.stopHeartbeatTimer();
+    this.clearReconnectTimer();
     for (const active of this.activeLeases.values()) active.controller.abort(new Error("NodeWorkerStopping"));
     this.activeLeases.clear();
     if (this.ws) {

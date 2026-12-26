@@ -10,8 +10,10 @@ import { DaemonStore } from "../apps/daemon/src/stores/daemon-store.ts";
 import { PaymentApprovalStore, setPaymentGatewayExecutor } from "../apps/daemon/src/connectors/payment-approval.ts";
 import { Microkernel } from "../packages/kernel/src/index.ts";
 import {
+  applyPendingUpgradeRollbackIfPresent,
   createPreUpgradeSnapshot,
   listPreUpgradeSnapshots,
+  PENDING_ROLLBACK_FILE_NAME,
   rollbackToPreUpgradeSnapshot,
   runUpgradeWithAutoRollback,
   UPGRADE_SNAPSHOTS_DIR_NAME,
@@ -428,6 +430,10 @@ test("W3C-5: Pre-upgrade atomic snapshot, retention <= 5, tamper rejection, auto
     const store = new DaemonStore({ dataDir });
     store.createSpace({ id: "sp_up", name: "Pre-Upgrade Space", status: "active", compartmentId: "cmp_up", mountedFolders: [], tags: ["v05"] }, 1);
     store.close(); vault.close(); kekMgr.close(); kernel.close();
+    const artifactDir = path.join(dataDir, "artifacts", "cmp_up", "effects");
+    fs.mkdirSync(artifactDir, { recursive: true });
+    fs.writeFileSync(path.join(artifactDir, "eff_pre.enc.json"), JSON.stringify({ v: 1, tag: "pre-upgrade" }), "utf8");
+    fs.writeFileSync(path.join(artifactDir, ".tmp-ignore.enc.json"), "ignore", "utf8");
 
     // 1. Retention <= 5 + no recursive .upgrade-snapshots + 0700/0600 modes
     let clock = 1_766_000_000_000;
@@ -438,6 +444,8 @@ test("W3C-5: Pre-upgrade atomic snapshot, retention <= 5, tamper rejection, auto
     const listed = listPreUpgradeSnapshots({ dataDir });
     assert.equal(listed.length, 5);
     assert.equal(listed.some((s) => s.snapshotId === "snap_1"), false);
+    assert.equal(listed[0]!.manifest.entries.some((e) => e.relativePath === "artifacts/cmp_up/effects/eff_pre.enc.json" && e.kind === "artifact"), true);
+    assert.equal(listed[0]!.manifest.entries.some((e) => e.relativePath.includes(".tmp-ignore")), false);
     for (const entry of listed[0]!.manifest.entries) assert.equal(entry.relativePath.includes(UPGRADE_SNAPSHOTS_DIR_NAME), false);
     if (process.platform !== "win32") {
       assert.equal(fs.statSync(path.join(dataDir, UPGRADE_SNAPSHOTS_DIR_NAME)).mode & 0o777, 0o700);
@@ -453,6 +461,8 @@ test("W3C-5: Pre-upgrade atomic snapshot, retention <= 5, tamper rejection, auto
         fs.writeFileSync(path.join(d, "daemon.sqlite-wal"), Buffer.from("STALE_DIRTY_WAL"));
         fs.writeFileSync(path.join(d, "secrets", "master.key"), Buffer.alloc(32, 0xff));
         fs.writeFileSync(path.join(d, "secrets", "rogue-new.sec"), Buffer.from("rogue"));
+        fs.writeFileSync(path.join(d, "artifacts", "cmp_up", "effects", "eff_pre.enc.json"), "MUTATED_ARTIFACT");
+        fs.writeFileSync(path.join(d, "artifacts", "cmp_up", "effects", "eff_dangling.enc.json"), "DANGLING_ARTIFACT");
         throw new Error("SimulatedMigrationCrash");
       },
     });
@@ -461,6 +471,8 @@ test("W3C-5: Pre-upgrade atomic snapshot, retention <= 5, tamper rejection, auto
     assert.equal(outcome.error, "SimulatedMigrationCrash");
     assert.equal(fs.existsSync(path.join(dataDir, "daemon.sqlite-wal")), false);
     assert.equal(fs.existsSync(path.join(dataDir, "secrets", "rogue-new.sec")), false);
+    assert.equal(fs.existsSync(path.join(dataDir, "artifacts", "cmp_up", "effects", "eff_dangling.enc.json")), false);
+    assert.equal(fs.readFileSync(path.join(dataDir, "artifacts", "cmp_up", "effects", "eff_pre.enc.json"), "utf8"), JSON.stringify({ v: 1, tag: "pre-upgrade" }));
     assert.deepEqual(fs.readFileSync(path.join(dataDir, "secrets", "master.key")), masterKeyBefore);
 
     const restoredKernel = new Microkernel({ dir: dataDir, ballastBytes: 0 });
@@ -512,10 +524,30 @@ test("W3C-5: Pre-upgrade atomic snapshot, retention <= 5, tamper rejection, auto
       assert.equal((await apiJson(daemon.url, adminTok, "POST", `/api/system/upgrade-snapshots/${outcome.snapshotId}/rollback`, {})).status, 422);
       const okRb = await apiJson(daemon.url, adminTok, "POST", "/api/system/upgrade-snapshots/http_snap_1/rollback", {});
       assert.equal(okRb.status, 200);
-      assert.ok(((okRb.data.rollback as { verifiedChecksums: number }).verifiedChecksums) >= 3);
+      assert.equal(okRb.data.ok, true);
+      assert.equal(okRb.data.staged, true);
+      assert.equal(okRb.data.restartRequired, true);
+      assert.equal(okRb.data.snapshotId, "http_snap_1");
+      assert.ok(((okRb.data.rollback as { verifiedChecksums: number }).verifiedChecksums) >= 4);
+      const pendingPath = path.join(dataDir, UPGRADE_SNAPSHOTS_DIR_NAME, PENDING_ROLLBACK_FILE_NAME);
+      assert.equal(fs.existsSync(pendingPath), true);
+      if (process.platform !== "win32") assert.equal(fs.statSync(pendingPath).mode & 0o777, 0o600);
     } finally {
       await daemon.close();
     }
+
+    // 5. Offline startup hook applies staged rollback, removes dangling post-snapshot artifact & clears marker; corrupt marker fails closed
+    const postArtifact = path.join(dataDir, "artifacts", "cmp_up", "effects", "post_stage_dangling.enc.json");
+    fs.writeFileSync(postArtifact, "POST_STAGE_ARTIFACT", "utf8");
+    const applied = await applyPendingUpgradeRollbackIfPresent(dataDir);
+    assert.equal(applied.applied, true);
+    assert.equal(applied.snapshotId, "http_snap_1");
+    assert.equal(applied.result?.removedExtraArtifactFiles, 1);
+    assert.equal(fs.existsSync(postArtifact), false);
+    assert.equal((await applyPendingUpgradeRollbackIfPresent(dataDir)).applied, false);
+
+    fs.writeFileSync(path.join(dataDir, UPGRADE_SNAPSHOTS_DIR_NAME, PENDING_ROLLBACK_FILE_NAME), "{corrupt", "utf8");
+    await assert.rejects(() => applyPendingUpgradeRollbackIfPresent(dataDir), /corrupt_pending_rollback|corrupted/i);
   } finally {
     fs.rmSync(dataDir, { recursive: true, force: true });
   }

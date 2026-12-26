@@ -257,6 +257,24 @@ test("W3A-2: Lid-closed blind standby mailbox (STANDBY_MESSAGE + STANDBY_STOP ->
       acks.map((a) => [a.envelope.msgType, a.payload.ackedEnvelopeId, a.payload.ackedMsgType]),
       [["STANDBY_ACK", msgEnv.envelopeId, "STANDBY_MESSAGE"], ["STANDBY_ACK", stopEnv.envelopeId, "STANDBY_STOP"]],
     );
+
+    // Non-4001 transient relay drop on PrimaryNodeHub auto-reconnects & delivers new standby message
+    const hubSockets = (daemon.nodeHub as unknown as { relaySockets: Map<string, WebSocket> }).relaySockets;
+    const prevHubWs = [...hubSockets.values()][0]!;
+    prevHubWs.close(1011, "TransientPrimaryDrop");
+    await waitFor(() => {
+      const cur = [...hubSockets.values()][0];
+      return cur && cur !== prevHubWs && cur.readyState === WebSocket.OPEN ? true : null;
+    });
+    const postDropEnv = sealE2eeEnvelope({
+      sender: mobileKp, recipient: primaryPub, msgType: "STANDBY_MESSAGE",
+      leaseId: null, fencingToken: 1, authorityEpoch: 1, seqNo: 3, expiresAtMs: Date.now() + 300_000,
+      payload: { spaceId: "sp_standby", text: "POST_RECONNECT_STANDBY_OK" },
+    });
+    assert.equal((await fetch(`${relay.url}/v1/envelopes`, {
+      method: "POST", headers: { "content-type": "application/json", ...buildRelaySenderHeaders(mobileKp) }, body: JSON.stringify(postDropEnv),
+    })).status, 202);
+    await waitFor(() => (daemon.nodeHub.listStandbyInbox().some((i) => i.id === postDropEnv.envelopeId) ? true : null));
   } finally {
     await daemon.close();
     await relay.close();
@@ -322,21 +340,36 @@ test("W3A-3: Cross-restart persisted monotonic (minAcceptedFencingToken, minAuth
     });
     await worker2.connect();
 
-    // Old primary late validly-signed frames: lower fencing OR lower epoch -> 100% rejected!
-    await pushFromPrimary("lease_stale_fencing", 1, 3, 1);
+    // Old primary late validly-signed frames: lower fencing on SAME lease OR lower epoch globally -> 100% rejected & never pre-acked!
+    await pushFromPrimary("lease_high_2_3", 1, 3, 2);
     await pushFromPrimary("lease_stale_epoch_a", 2, 2, 1);
     await pushFromPrimary("lease_stale_epoch_b", 5, 2, 1);
     await waitFor(() => (worker2!.getMonotoneGuardStats().rejectedCount >= 3 ? true : null));
-    assert.equal(executedLeaseIds.includes("lease_stale_fencing"), false);
+    assert.equal(executedLeaseIds.filter((id) => id === "lease_high_2_3").length, 1);
     assert.equal(executedLeaseIds.includes("lease_stale_epoch_a"), false);
     assert.equal(executedLeaseIds.includes("lease_stale_epoch_b"), false);
+    assert.ok((relay.inspectOpaqueQueues()[workerKp.pubId]?.length ?? 0) >= 3, "Rejected frames must not be pre-acked");
 
-    // Higher (fencing=3, epoch=3) accepted & persisted
+    // Higher (fencing=3, epoch=3) accepted & persisted; concurrent Lease 2 (token=11) arriving before Lease 1 (token=10) still runs Lease 1!
     await pushFromPrimary("lease_valid_3_3", 3, 3, 1);
     await waitFor(() => (executedLeaseIds.includes("lease_valid_3_3") ? true : null));
     const reloaded = new NodeMonotoneStateStore({ filePath: stateFilePath });
     assert.equal(reloaded.getWatermarks(primaryKp.pubId)?.minAcceptedFencingToken, 3);
     assert.equal(reloaded.getWatermarks(primaryKp.pubId)?.minAuthorityEpoch, 3);
+
+    await pushFromPrimary("lease_conc_2", 11, 3, 1);
+    await pushFromPrimary("lease_conc_1", 10, 3, 1);
+    await waitFor(() => (executedLeaseIds.includes("lease_conc_2") && executedLeaseIds.includes("lease_conc_1") ? true : null));
+
+    // Non-4001 transient disconnect auto-reconnects with backoff and delivers subsequent frames
+    const w2Sock = (worker2 as unknown as { ws: WebSocket | null }).ws!;
+    w2Sock.close(1011, "TransientRelayDrop");
+    await waitFor(() => {
+      const nextWs = (worker2 as unknown as { ws: WebSocket | null }).ws;
+      return nextWs && nextWs !== w2Sock && nextWs.readyState === WebSocket.OPEN ? true : null;
+    });
+    await pushFromPrimary("lease_after_reconnect", 12, 3, 1);
+    await waitFor(() => (executedLeaseIds.includes("lease_after_reconnect") ? true : null));
 
     // Replaced control frame stops auto-reconnect and blocks plain connect() until reclaim:true
     takeoverWs = new WebSocket(`${relay.wsUrl}?pubId=${encodeURIComponent(workerKp.pubId)}&role=primary_host`, {

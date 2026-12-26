@@ -118,10 +118,14 @@ export class PrimaryNodeHub {
   private readonly relayPolicies = new Map<string, { relayUrl: string; allowPrivateLan: boolean; localAllowlist: string[] }>();
   private readonly relayLastCursor = new Map<string, number>();
   private readonly relayControlWaiters = new Map<string, Array<(state: RelayTakeoverState) => void>>();
+  private readonly relayReconnectTimers = new Map<string, NodeJS.Timeout>();
+  private readonly relayReconnectAttempts = new Map<string, number>();
   private readonly replayGuard = new E2eeReplayGuard();
   private readonly standbyInboxBuffer: StandbyInboxBuffer;
   private readonly outSeqByScope = new Map<string, number>();
   private closed = false;
+  private static readonly RELAY_RECONNECT_BASE_MS = 200;
+  private static readonly RELAY_RECONNECT_MAX_MS = 5_000;
 
   constructor(params: {
     secretsDir: string;
@@ -245,6 +249,48 @@ export class PrimaryNodeHub {
     for (const resolve of waiters) resolve({ ...state });
   }
 
+  private clearRelayReconnectTimer(origin: string): void {
+    const timer = this.relayReconnectTimers.get(origin);
+    if (timer) {
+      clearTimeout(timer);
+      this.relayReconnectTimers.delete(origin);
+    }
+  }
+
+  private scheduleRelayReconnect(origin: string): void {
+    if (this.closed || this.relayReconnectTimers.has(origin)) return;
+    const st = this.relayStates.get(origin);
+    if (st?.state === "replaced" || st?.autoReconnectStopped) return;
+    const policy = this.relayPolicies.get(origin);
+    if (!policy) return;
+
+    const attempt = this.relayReconnectAttempts.get(origin) ?? 0;
+    const delay = Math.min(
+      PrimaryNodeHub.RELAY_RECONNECT_MAX_MS,
+      PrimaryNodeHub.RELAY_RECONNECT_BASE_MS * 2 ** attempt,
+    );
+    this.relayReconnectAttempts.set(origin, attempt + 1);
+    const timer = setTimeout(() => {
+      this.relayReconnectTimers.delete(origin);
+      if (this.closed) return;
+      const latest = this.relayStates.get(origin);
+      if (latest?.state === "replaced" || latest?.autoReconnectStopped) return;
+      void this.ensureRelaySubscription(policy.relayUrl, {
+        allowPrivateLan: policy.allowPrivateLan,
+        localAllowlist: policy.localAllowlist,
+      }).catch(() => {
+        if (!this.closed) {
+          const after = this.relayStates.get(origin);
+          if (after?.state !== "replaced" && !after?.autoReconnectStopped) {
+            this.scheduleRelayReconnect(origin);
+          }
+        }
+      });
+    }, delay);
+    timer.unref?.();
+    this.relayReconnectTimers.set(origin, timer);
+  }
+
   private toRelayWsUrl(
     relayUrl: string,
     opts?: { afterCursor?: number; fencingToken?: number; deviceLabel?: string },
@@ -273,6 +319,8 @@ export class PrimaryNodeHub {
     const now = this.nowMs();
     const lastCursorSeq = this.relayLastCursor.get(origin) ?? 0;
     if (control.state === "replaced") {
+      this.clearRelayReconnectTimer(origin);
+      this.relayReconnectAttempts.delete(origin);
       const nextState: RelayTakeoverState = {
         relayOrigin: origin,
         relayUrl,
@@ -300,6 +348,8 @@ export class PrimaryNodeHub {
       return;
     }
 
+    this.clearRelayReconnectTimer(origin);
+    this.relayReconnectAttempts.delete(origin);
     const nextState: RelayTakeoverState = {
       relayOrigin: origin,
       relayUrl,
@@ -338,6 +388,7 @@ export class PrimaryNodeHub {
       return;
     }
     if (this.relayConnectInFlight.has(norm) && !opts?.forceReclaim) return;
+    this.clearRelayReconnectTimer(norm);
     this.relayConnectInFlight.add(norm);
     try {
       const resolved = await resolveAndValidateHost({
@@ -404,6 +455,9 @@ export class PrimaryNodeHub {
         },
       });
       this.relaySockets.set(norm, ws);
+      ws.on("open", () => {
+        this.relayReconnectAttempts.delete(norm);
+      });
       ws.on("message", (raw) => {
         try {
           const msg = JSON.parse(raw.toString("utf8")) as {
@@ -444,9 +498,12 @@ export class PrimaryNodeHub {
         }
       });
       const onClose = (code?: number) => {
-        if (this.relaySockets.get(norm) === ws) this.relaySockets.delete(norm);
+        const wasCurrent = this.relaySockets.get(norm) === ws;
+        if (wasCurrent) this.relaySockets.delete(norm);
         const st = this.relayStates.get(norm);
         if (code === RELAY_CLOSE_CODE_REPLACED) {
+          this.clearRelayReconnectTimer(norm);
+          this.relayReconnectAttempts.delete(norm);
           this.relayStates.set(norm, {
             relayOrigin: norm,
             relayUrl,
@@ -461,16 +518,22 @@ export class PrimaryNodeHub {
             lastCursorSeq: this.relayLastCursor.get(norm) ?? st?.lastCursorSeq ?? 0,
             updatedAtMs: this.nowMs(),
           });
-        } else if (st && st.state === "active") {
+          return;
+        }
+        if (st && st.state === "active") {
           this.relayStates.set(norm, {
             ...st,
             state: "disconnected",
             updatedAtMs: this.nowMs(),
           });
         }
+        const latest = this.relayStates.get(norm);
+        if (wasCurrent && !this.closed && latest?.state !== "replaced" && !latest?.autoReconnectStopped) {
+          this.scheduleRelayReconnect(norm);
+        }
       };
       ws.on("close", (code) => onClose(code));
-      ws.on("error", () => onClose());
+      ws.on("error", () => { /* close handler manages disconnect state & backoff reconnect */ });
 
       if (controlPromise) {
         await controlPromise;
@@ -843,6 +906,11 @@ export class PrimaryNodeHub {
 
   async closeAll(): Promise<void> {
     this.closed = true;
+    for (const timer of this.relayReconnectTimers.values()) {
+      clearTimeout(timer);
+    }
+    this.relayReconnectTimers.clear();
+    this.relayReconnectAttempts.clear();
     for (const ws of this.directSockets.values()) {
       try { ws.close(1001, "DaemonShuttingDown"); } catch { ws.terminate(); }
     }

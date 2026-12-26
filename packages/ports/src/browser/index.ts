@@ -566,29 +566,47 @@ export class ManagedBrowserPort {
     return { effectId, state: disp.state, witnessSha256: liveWitness.domWitnessSha256, outcomeDetail: disp.outcomeDetail };
   }
 
-  async closeSession(sessionId: string): Promise<boolean> {
-    const s = this.sessions.get(sessionId);
-    if (!s) return false;
-    s.closed = true;
-    this.sessions.delete(sessionId);
-    for (const ws of s.wsRoutes) { try { await ws.close({ code: 1001, reason: "SessionClosed" }); } catch { /* ignore */ } }
+  private async cleanupDetachedSession(s: ManagedBrowserSession): Promise<void> {
+    for (const ws of s.wsRoutes) {
+      try { await ws.close({ code: 1001, reason: "SessionClosed" }); } catch { /* ignore */ }
+    }
     s.wsRoutes.clear();
     s.proxy.destroyAllSockets();
     await s.mcpClient.close().catch(() => {});
     await s.mcpServer.close().catch(() => {});
     await s.context.close().catch(() => {});
     await s.proxy.close().catch(() => {});
+  }
+
+  async closeSession(sessionId: string): Promise<boolean> {
+    const s = this.sessions.get(sessionId);
+    if (!s) return false;
+    s.closed = true;
+    this.sessions.delete(sessionId);
+    s.proxy.destroyAllSockets();
+    await this.cleanupDetachedSession(s);
     return true;
   }
 
   async teardownSpace(spaceId: string): Promise<number> {
-    const ids = [...this.sessions.values()].filter((s) => s.spaceId === spaceId).map((s) => s.id);
-    for (const id of ids) await this.closeSession(id);
-    return ids.length;
+    const targets = [...this.sessions.values()].filter((s) => s.spaceId === spaceId);
+    for (const s of targets) {
+      s.closed = true;
+      this.sessions.delete(s.id);
+      s.proxy.destroyAllSockets();
+    }
+    await Promise.allSettled(targets.map((s) => this.cleanupDetachedSession(s)));
+    return targets.length;
   }
 
   async closeAll(): Promise<void> {
-    for (const id of [...this.sessions.keys()]) await this.closeSession(id);
+    const targets = [...this.sessions.values()];
+    for (const s of targets) {
+      s.closed = true;
+      this.sessions.delete(s.id);
+      s.proxy.destroyAllSockets();
+    }
+    await Promise.allSettled(targets.map((s) => this.cleanupDetachedSession(s)));
     if (this.browserInstance) {
       const b = this.browserInstance;
       this.browserInstance = null;

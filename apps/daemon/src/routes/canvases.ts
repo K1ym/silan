@@ -23,7 +23,16 @@ import {
 import { isCompartmentShreddedAnywhere, isSpaceCompartmentShredded } from "../runtime/basis.ts";
 import { collectLiveMemoryExclusions } from "../runtime/bot-turn.ts";
 import { getScannerForAuth } from "../runtime/tools.ts";
-import { getSharedSpaceStrictCompartment, markSharedSpaceResponse } from "../security/shared-space-policy.ts";
+import {
+  inspectSensitiveWritePayload,
+  resolveSensitiveWriteFirewall,
+} from "../security/sensitive-write-guard.ts";
+import {
+  enforceSharedSpacePolicy,
+  getSharedSpaceStrictCompartment,
+  markSharedSpaceResponse,
+} from "../security/shared-space-policy.ts";
+import { resolveCognitionQueries } from "../stores/cognition-queries.ts";
 import type {
   AuthSecurityDeps,
   DaemonAuthContext,
@@ -33,6 +42,7 @@ import type {
   RouteStorageCoreDeps,
 } from "../types.ts";
 import {
+  deriveActorId,
   isIsolatedCompartmentId,
   readRawJsonBody,
   resolveAuthorizedSpaceId,
@@ -40,8 +50,10 @@ import {
 import { deriveNoteAuthor } from "./notes.ts";
 
 type CanvasRouteDeps = Pick<RouteStorageCoreDeps, "kernel" | "store"> &
+  Partial<Pick<RouteStorageCoreDeps, "nowMs">> &
   Pick<AuthSecurityDeps, "scanner" | "getScannerForSpace"> &
-  Pick<RouteMemoryWikiDeps, "memoryStore"> &
+  Partial<Pick<AuthSecurityDeps, "leakFirewall" | "getLeakFirewallForAuth" | "getLeakFirewallForSpace">> &
+  Pick<RouteMemoryWikiDeps, "memoryStore" | "cognitionQueries"> &
   Pick<RouteNotesDeps, "noteStore">;
 
 const FORBIDDEN_ENVELOPE_AUTHOR_FIELDS = new Set([
@@ -269,12 +281,19 @@ export function registerCanvasRoutes(
   };
 
   const scanPayload = (auth: DaemonAuthContext, spaceId: string, source: string, payload: unknown) => {
-    const scanner =
-      getSharedSpaceStrictCompartment(deps, spaceId) !== null
-        ? deps.getScannerForSpace(spaceId)
-        : getScannerForAuth(deps, auth);
-    const sample = collectStringsForSecretScan(payload).join("\n");
-    const scanRes = scanner.scan(sample);
+    const isShared = getSharedSpaceStrictCompartment(deps, spaceId) !== null;
+    const scanner = isShared ? deps.getScannerForSpace(spaceId) : getScannerForAuth(deps, auth);
+    const firewall = resolveSensitiveWriteFirewall(
+      deps,
+      auth,
+      { id: spaceId, spaceKind: isShared ? "shared" : "personal" },
+    );
+    const scanRes = inspectSensitiveWritePayload({
+      firewall,
+      scanner,
+      texts: collectStringsForSecretScan(payload),
+      sourceKind: "note",
+    });
     if (!scanRes.clean) {
       deps.store.emitEvent({
         type: "secret.scan_blocked",
@@ -719,13 +738,53 @@ export function registerCanvasRoutes(
         403,
       );
     }
-    const excludedCompartmentIds = collectLiveMemoryExclusions(deps).excludedCompartmentIds;
+    const auth = c.get("auth");
+    const exclusions = collectLiveMemoryExclusions(deps);
+    const excludedCompartmentIds = exclusions.excludedCompartmentIds;
+    const archivedBotIds = deps.store.bots
+      .listBots({ includeArchived: true })
+      .filter((b) => b.lifecycleState === "archived")
+      .map((b) => b.id);
+    const excludedBotIds = [...new Set([...(exclusions.excludedBotIds ?? []), ...archivedBotIds])];
+    const nowMs = deps.nowMs?.() ?? Date.now();
     try {
       const evaluation = deps.noteStore.evaluateReadOnlySurfaceBinding({
         binding: parsed.data.binding,
         targetSpaceId: space.id,
         strictCompartmentId,
         excludedCompartmentIds,
+        nowMs,
+        resolveSpaceMemorySummary: (targetId, maxItems) => {
+          const memCtx = enforceSharedSpacePolicy(deps, {
+            actorId: deriveActorId(auth),
+            spaceId: targetId,
+            conversationId: null,
+            botId: null,
+            allowCrossSpace: false,
+            includeArchived: false,
+            excludedCompartmentIds,
+            excludedBotIds,
+            ...(strictCompartmentId ? { strictCompartmentId } : {}),
+          });
+          const page = resolveCognitionQueries(deps).listVisibleMemoriesPaginated(memCtx, nowMs, {
+            scopes: ["space"],
+            includeArchived: false,
+            limit: Math.min(200, Math.max(1, maxItems)),
+            offset: 0,
+          });
+          return page.entries.map((entry) => ({
+            id: entry.id,
+            title: entry.title,
+            summary: (entry.content || entry.evidenceQuote || entry.title).slice(0, 1000),
+            updatedAtMs: entry.recordedAtMs,
+            layer: entry.layer,
+            scope: entry.scope,
+            provenance: entry.provenance,
+            confidence: entry.confidence,
+            pinned: entry.pinned,
+            recordedAtMs: entry.recordedAtMs,
+          }));
+        },
       });
       return c.json({ evaluation });
     } catch (err) {

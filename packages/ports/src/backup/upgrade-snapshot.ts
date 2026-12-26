@@ -5,6 +5,7 @@ import { DatabaseSync } from "node:sqlite";
 import { fsyncDir, secureDeleteFile, zeroBuffer } from "../../../secrets/src/index.ts";
 
 export const UPGRADE_SNAPSHOTS_DIR_NAME = ".upgrade-snapshots";
+export const PENDING_ROLLBACK_FILE_NAME = "pending-rollback.json";
 export const MAX_UPGRADE_SNAPSHOTS_CAP = 5;
 const UPGRADE_SNAPSHOT_ID_RX = /^[A-Za-z0-9][A-Za-z0-9._-]{0,95}$/;
 const O_NOFOLLOW = fs.constants.O_NOFOLLOW ?? 0;
@@ -18,9 +19,11 @@ export class UpgradeSnapshotError extends Error {
   }
 }
 
+export type UpgradeSnapshotEntryKind = "sqlite" | "secret" | "artifact";
+
 export interface UpgradeSnapshotEntry {
   readonly relativePath: string;
-  readonly kind: "sqlite" | "secret";
+  readonly kind: UpgradeSnapshotEntryKind;
   readonly sizeBytes: number;
   readonly sha256: string;
 }
@@ -31,7 +34,12 @@ export interface UpgradeSnapshotManifest {
   readonly toVersion: string;
   readonly createdAtMs: number;
   readonly entries: UpgradeSnapshotEntry[];
-  readonly summary: { readonly sqliteCount: number; readonly secretCount: number; readonly totalBytes: number };
+  readonly summary: {
+    readonly sqliteCount: number;
+    readonly secretCount: number;
+    readonly artifactCount?: number;
+    readonly totalBytes: number;
+  };
 }
 export interface CreatePreUpgradeSnapshotOptions {
   readonly dataDir: string;
@@ -68,6 +76,18 @@ export interface RollbackPreUpgradeSnapshotResult {
   readonly sqliteIntegrityChecked: number;
   readonly cleanedWalFiles: number;
   readonly removedExtraSecretFiles: number;
+  readonly removedExtraArtifactFiles: number;
+}
+export type UpgradeRollbackResult = RollbackPreUpgradeSnapshotResult;
+export interface StagePendingUpgradeRollbackResult {
+  readonly snapshotId: string;
+  readonly stagedAtMs: number;
+  readonly manifest: UpgradeSnapshotManifest;
+}
+export interface ApplyPendingUpgradeRollbackResult {
+  readonly applied: boolean;
+  readonly snapshotId?: string;
+  readonly result?: UpgradeRollbackResult;
 }
 export interface RunUpgradeWithAutoRollbackOptions {
   readonly dataDir: string;
@@ -105,7 +125,7 @@ function assertValidVersionLabel(raw: string, label: string): string {
 }
 
 const sha256Hex = (buf: Buffer): string => crypto.createHash("sha256").update(buf).digest("hex");
-const isSecretPath = (entry: { kind: "sqlite" | "secret"; relativePath: string }): boolean =>
+const isSecretPath = (entry: { kind: UpgradeSnapshotEntryKind; relativePath: string }): boolean =>
   entry.kind === "secret" || entry.relativePath.toLowerCase().startsWith("secrets/");
 
 function assertSafeDataDir(dataDir: string): string {
@@ -218,7 +238,7 @@ function verifySqliteIntegrityReadOnly(dbPath: string): { ok: boolean; detail: s
   } finally { try { db?.close(); } catch { /* ignore */ } }
 }
 
-function isSnapshotTargetFile(relPosix: string): "sqlite" | "secret" | null {
+function isSnapshotTargetFile(relPosix: string): UpgradeSnapshotEntryKind | null {
   const lower = relPosix.toLowerCase();
   const base = path.posix.basename(lower);
   if (base === "ballast.bin" || base.startsWith(".tmp-") || base.includes(".lock") || base.endsWith("-wal") || base.endsWith("-shm") || base.endsWith("-journal")) {
@@ -226,10 +246,11 @@ function isSnapshotTargetFile(relPosix: string): "sqlite" | "secret" | null {
   }
   if (lower.endsWith(".sqlite")) return "sqlite";
   if (lower.startsWith("secrets/") || base === "local-auth.token" || base === "master.key" || base === "kek-envelopes.json") return "secret";
+  if (lower.startsWith("artifacts/")) return "artifact";
   return null;
 }
 
-function walkSnapshotTargets(rootDir: string, relPrefix = "", out: Array<{ relPosix: string; kind: "sqlite" | "secret" }> = []) {
+function walkSnapshotTargets(rootDir: string, relPrefix = "", out: Array<{ relPosix: string; kind: UpgradeSnapshotEntryKind }> = []) {
   const curDir = relPrefix ? path.join(rootDir, ...relPrefix.split("/")) : rootDir;
   for (const name of fs.readdirSync(curDir).sort()) {
     if (relPrefix === "" && name === UPGRADE_SNAPSHOTS_DIR_NAME) continue;
@@ -266,7 +287,11 @@ function loadManifestChecked(snapshotDir: string, expectedId: string): UpgradeSn
     throw new UpgradeSnapshotError("corrupt_manifest", "Snapshot manifest is malformed or corrupted");
   }
   for (const e of parsed.entries) {
-    if (!e || typeof e.relativePath !== "string" || (e.kind !== "sqlite" && e.kind !== "secret") || typeof e.sizeBytes !== "number" || !/^[a-f0-9]{64}$/.test(String(e.sha256))) {
+    if (
+      !e || typeof e.relativePath !== "string" ||
+      (e.kind !== "sqlite" && e.kind !== "secret" && e.kind !== "artifact") ||
+      typeof e.sizeBytes !== "number" || !/^[a-f0-9]{64}$/.test(String(e.sha256))
+    ) {
       throw new UpgradeSnapshotError("corrupt_manifest", "Snapshot manifest contains invalid entry metadata");
     }
     assertSafeRelativeEntryPath(e.relativePath);
@@ -313,6 +338,7 @@ export function createPreUpgradeSnapshot(opts: CreatePreUpgradeSnapshotOptions):
   const entries: UpgradeSnapshotEntry[] = [];
   let sqliteCount = 0;
   let secretCount = 0;
+  let artifactCount = 0;
   let totalBytes = 0;
   try {
     for (const target of walkSnapshotTargets(canonicalDataDir)) {
@@ -330,7 +356,8 @@ export function createPreUpgradeSnapshot(opts: CreatePreUpgradeSnapshotOptions):
       } else {
         bytes = readRegularFileNoFollow(srcAbs);
         atomicWriteFile0600(destAbs, bytes);
-        secretCount += 1;
+        if (target.kind === "secret") secretCount += 1;
+        else artifactCount += 1;
       }
       const hash = sha256Hex(bytes);
       const sizeBytes = bytes.byteLength;
@@ -341,7 +368,7 @@ export function createPreUpgradeSnapshot(opts: CreatePreUpgradeSnapshotOptions):
 
     const manifest: UpgradeSnapshotManifest = {
       formatVersion: 1, snapshotId, fromVersion, toVersion, createdAtMs: now, entries,
-      summary: { sqliteCount, secretCount, totalBytes },
+      summary: { sqliteCount, secretCount, artifactCount, totalBytes },
     };
     atomicWriteFile0600(path.join(stagingDir, "manifest.json"), Buffer.from(JSON.stringify(manifest, null, 2), "utf8"));
     fs.renameSync(stagingDir, finalDir);
@@ -367,7 +394,7 @@ export function listPreUpgradeSnapshots(opts: { readonly dataDir: string }): Pre
   if (!fs.existsSync(snapshotsRoot)) return [];
   const summaries: PreUpgradeSnapshotSummary[] = [];
   for (const name of fs.readdirSync(snapshotsRoot).sort()) {
-    if (name.startsWith(".tmp-") || !isValidUpgradeSnapshotId(name)) continue;
+    if (name.startsWith(".tmp-") || name === PENDING_ROLLBACK_FILE_NAME || !isValidUpgradeSnapshotId(name)) continue;
     const snapDir = path.join(snapshotsRoot, name);
     try {
       const st = fs.lstatSync(snapDir);
@@ -529,6 +556,46 @@ export function rollbackToPreUpgradeSnapshot(opts: { readonly dataDir: string; r
     plannedEntries.push({ entry, srcPath, destPath });
   }
 
+  const manifestSet = new Set(manifest.entries.map((e) => e.relativePath));
+  const extraArtifactFilesToRemove: string[] = [];
+  const artifactSubdirsPostOrder: string[] = [];
+  const artifactsRoot = path.join(canonicalDataDir, "artifacts");
+  let artifactsRootExists = false;
+  try {
+    const artRootSt = fs.lstatSync(artifactsRoot);
+    if (artRootSt.isSymbolicLink() || !artRootSt.isDirectory()) {
+      throw new UpgradeSnapshotError("symlink_blocked", "Refusing rollback: 'artifacts' is a symlink or non-directory");
+    }
+    artifactsRootExists = true;
+  } catch (err) {
+    if (err instanceof UpgradeSnapshotError) throw err;
+    if ((err as NodeJS.ErrnoException).code !== "ENOENT") throw err;
+  }
+  if (artifactsRootExists) {
+    const preflightArtifacts = (relPrefix: string) => {
+      const curDir = path.join(canonicalDataDir, ...relPrefix.split("/"));
+      for (const name of fs.readdirSync(curDir).sort()) {
+        const full = path.join(curDir, name);
+        const st = fs.lstatSync(full);
+        const relPosix = `${relPrefix}/${name}`;
+        if (st.isSymbolicLink()) {
+          throw new UpgradeSnapshotError("symlink_blocked", `Refusing rollback: symlink detected at '${relPosix}'`);
+        }
+        if (st.isDirectory()) {
+          preflightArtifacts(relPosix);
+          artifactSubdirsPostOrder.push(full);
+        } else if (st.isFile()) {
+          if (isSnapshotTargetFile(relPosix) === "artifact" && !manifestSet.has(relPosix)) {
+            extraArtifactFilesToRemove.push(full);
+          }
+        } else {
+          throw new UpgradeSnapshotError("non_regular_file", `Refusing rollback: non-regular entry at '${relPosix}'`);
+        }
+      }
+    };
+    preflightArtifacts("artifacts");
+  }
+
   for (const { entry, srcPath, destPath } of plannedEntries) {
     if (isSecretPath(entry)) ensureSecureDir0700(path.dirname(destPath));
     else fs.mkdirSync(path.dirname(destPath), { recursive: true });
@@ -546,7 +613,6 @@ export function rollbackToPreUpgradeSnapshot(opts: { readonly dataDir: string; r
   }
 
   let removedExtraSecretFiles = 0;
-  const manifestSet = new Set(manifest.entries.map((e) => e.relativePath));
   const secretsDir = path.join(canonicalDataDir, "secrets");
   if (fs.existsSync(secretsDir) && !fs.lstatSync(secretsDir).isSymbolicLink() && fs.lstatSync(secretsDir).isDirectory()) {
     const cleanSecrets = (relPrefix: string) => {
@@ -564,6 +630,18 @@ export function rollbackToPreUpgradeSnapshot(opts: { readonly dataDir: string; r
       }
     };
     cleanSecrets("secrets");
+  }
+
+  let removedExtraArtifactFiles = 0;
+  for (const extraPath of extraArtifactFilesToRemove) {
+    try { secureDeleteFile(extraPath); } catch { fs.unlinkSync(extraPath); }
+    fsyncDir(path.dirname(extraPath));
+    removedExtraArtifactFiles += 1;
+  }
+  for (const dirPath of artifactSubdirsPostOrder) {
+    try {
+      if (fs.readdirSync(dirPath).length === 0) fs.rmdirSync(dirPath);
+    } catch { /* ignore non-empty or already removed */ }
   }
 
   let verifiedChecksums = 0;
@@ -584,7 +662,132 @@ export function rollbackToPreUpgradeSnapshot(opts: { readonly dataDir: string; r
       sqliteIntegrityChecked += 1;
     }
   }
-  return { snapshotId: manifest.snapshotId, fromVersion: manifest.fromVersion, toVersion: manifest.toVersion, restoredEntries: manifest.entries.length, verifiedChecksums, sqliteIntegrityChecked, cleanedWalFiles, removedExtraSecretFiles };
+  return {
+    snapshotId: manifest.snapshotId, fromVersion: manifest.fromVersion, toVersion: manifest.toVersion,
+    restoredEntries: manifest.entries.length, verifiedChecksums, sqliteIntegrityChecked,
+    cleanedWalFiles, removedExtraSecretFiles, removedExtraArtifactFiles,
+  };
+}
+
+/**
+ * Verifies a pre-upgrade snapshot and atomically stages `<dataDir>/.upgrade-snapshots/pending-rollback.json` (0600)
+ * for offline application before any live SQLite handles are opened on the next daemon startup (`DEF-01`).
+ */
+export async function stagePendingUpgradeRollback(
+  dataDir: string,
+  snapshotId: string,
+  nowMs?: number,
+): Promise<StagePendingUpgradeRollbackResult> {
+  if (!isValidUpgradeSnapshotId(snapshotId)) {
+    throw new UpgradeSnapshotError("invalid_snapshot_id", "Invalid upgrade snapshot ID");
+  }
+  const canonicalDataDir = assertSafeDataDir(dataDir);
+  const snapshotsRoot = getSnapshotsRoot(canonicalDataDir, false);
+  const snapDir = path.join(snapshotsRoot, snapshotId);
+  let snapStat: fs.Stats;
+  try {
+    snapStat = fs.lstatSync(snapDir);
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code === "ENOENT") {
+      throw new UpgradeSnapshotError("not_found", "Upgrade snapshot not found");
+    }
+    throw err;
+  }
+  if (snapStat.isSymbolicLink() || !snapStat.isDirectory()) {
+    throw new UpgradeSnapshotError("symlink_blocked", "Upgrade snapshot directory is invalid or a symlink");
+  }
+
+  const verification = verifyPreUpgradeSnapshot({ dataDir: canonicalDataDir, snapshotId });
+  if (!verification.valid || !verification.manifest) {
+    throw new UpgradeSnapshotError("integrity_failed", `Snapshot failed integrity verification: ${verification.errors.join("; ")}`);
+  }
+
+  const pendingPath = assertNoSymlinkSegments(snapshotsRoot, PENDING_ROLLBACK_FILE_NAME);
+  try {
+    const existingSt = fs.lstatSync(pendingPath);
+    if (existingSt.isSymbolicLink() || !existingSt.isFile()) {
+      throw new UpgradeSnapshotError("symlink_blocked", "Pending rollback marker path is a symlink or non-regular file");
+    }
+  } catch (err) {
+    if (err instanceof UpgradeSnapshotError) throw err;
+    if ((err as NodeJS.ErrnoException).code !== "ENOENT") throw err;
+  }
+
+  const manifestSha256 = sha256Hex(readRegularFileNoFollow(path.join(snapDir, "manifest.json")));
+  const stagedAtMs = typeof nowMs === "number" && Number.isFinite(nowMs) && nowMs >= 0 ? Math.floor(nowMs) : Date.now();
+  const marker = { formatVersion: 1 as const, snapshotId, stagedAtMs, manifestSha256 };
+  atomicWriteFile0600(pendingPath, Buffer.from(`${JSON.stringify(marker, null, 2)}\n`, "utf8"));
+  return { snapshotId, stagedAtMs, manifest: verification.manifest };
+}
+
+/**
+ * Offline pre-SQLite startup hook: if `<dataDir>/.upgrade-snapshots/pending-rollback.json` exists,
+ * validates the marker and snapshot manifest hash, executes `rollbackToPreUpgradeSnapshot`, and
+ * atomically removes the marker. Fails closed (throws without removing marker) on corruption or failure.
+ */
+export async function applyPendingUpgradeRollbackIfPresent(
+  dataDir: string,
+): Promise<ApplyPendingUpgradeRollbackResult> {
+  const canonicalDataDir = assertSafeDataDir(dataDir);
+  const snapshotsRoot = getSnapshotsRoot(canonicalDataDir, false);
+  if (!fs.existsSync(snapshotsRoot)) return { applied: false };
+
+  const pendingPath = path.join(snapshotsRoot, PENDING_ROLLBACK_FILE_NAME);
+  let pendingStat: fs.Stats;
+  try {
+    pendingStat = fs.lstatSync(pendingPath);
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code === "ENOENT") return { applied: false };
+    throw err;
+  }
+  if (pendingStat.isSymbolicLink() || !pendingStat.isFile()) {
+    throw new UpgradeSnapshotError("symlink_blocked", "Pending rollback marker is a symlink or non-regular file");
+  }
+
+  let parsed: Partial<{ formatVersion: number; snapshotId: string; stagedAtMs: number; manifestSha256: string }>;
+  try {
+    parsed = JSON.parse(readRegularFileNoFollow(pendingPath).toString("utf8")) as typeof parsed;
+  } catch {
+    throw new UpgradeSnapshotError("corrupt_pending_rollback", "Pending rollback marker JSON is corrupted");
+  }
+  if (
+    !parsed || typeof parsed !== "object" ||
+    parsed.formatVersion !== 1 ||
+    typeof parsed.snapshotId !== "string" || !isValidUpgradeSnapshotId(parsed.snapshotId) ||
+    typeof parsed.stagedAtMs !== "number" || !Number.isFinite(parsed.stagedAtMs) || parsed.stagedAtMs < 0 ||
+    typeof parsed.manifestSha256 !== "string" || !/^[a-f0-9]{64}$/.test(parsed.manifestSha256)
+  ) {
+    throw new UpgradeSnapshotError("corrupt_pending_rollback", "Pending rollback marker is malformed or corrupted");
+  }
+
+  const snapDir = path.join(snapshotsRoot, parsed.snapshotId);
+  let snapStat: fs.Stats;
+  try {
+    snapStat = fs.lstatSync(snapDir);
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code === "ENOENT") {
+      throw new UpgradeSnapshotError("not_found", "Staged upgrade snapshot not found");
+    }
+    throw err;
+  }
+  if (snapStat.isSymbolicLink() || !snapStat.isDirectory()) {
+    throw new UpgradeSnapshotError("symlink_blocked", "Staged upgrade snapshot directory is invalid or a symlink");
+  }
+
+  const actualManifestSha = sha256Hex(readRegularFileNoFollow(path.join(snapDir, "manifest.json")));
+  if (actualManifestSha !== parsed.manifestSha256) {
+    throw new UpgradeSnapshotError("integrity_failed", "Staged upgrade snapshot manifest SHA-256 mismatch");
+  }
+
+  const result = rollbackToPreUpgradeSnapshot({ dataDir: canonicalDataDir, snapshotId: parsed.snapshotId });
+
+  const postStat = fs.lstatSync(pendingPath);
+  if (postStat.isSymbolicLink() || !postStat.isFile()) {
+    throw new UpgradeSnapshotError("symlink_blocked", "Pending rollback marker became a symlink");
+  }
+  fs.unlinkSync(pendingPath);
+  fsyncDir(snapshotsRoot);
+  return { applied: true, snapshotId: parsed.snapshotId, result };
 }
 
 /** Runs an upgrade behind an automatic pre-upgrade snapshot and fails closed with full rollback on error or DB corruption (`F-09.03`). */

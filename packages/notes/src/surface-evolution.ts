@@ -491,9 +491,29 @@ function parseMarkdownPipeTable(content: string): SafeBindingRow[] {
   });
 }
 
+export interface SpaceMemorySummaryItem {
+  readonly id: string;
+  readonly title?: string;
+  readonly summary: string;
+  readonly updatedAtMs: number;
+  readonly layer?: string;
+  readonly scope?: string;
+  readonly provenance?: string;
+  readonly confidence?: number;
+  readonly pinned?: boolean;
+  readonly recordedAtMs?: number;
+}
+
+export type ResolveSpaceMemorySummaryFn = (
+  spaceId: string,
+  maxItems: number,
+) => readonly SpaceMemorySummaryItem[];
+
 export interface EvaluateReadOnlyBindingInput {
   binding: SurfaceDataBinding; targetSpaceId: string;
-  strictCompartmentId?: string | null; excludedCompartmentIds?: readonly string[]; nowMs?: number;
+  strictCompartmentId?: string | null; excludedCompartmentIds?: readonly string[];
+  resolveSpaceMemorySummary?: ResolveSpaceMemorySummaryFn;
+  nowMs?: number;
 }
 
 export function evaluateReadOnlySurfaceBindingInDb(
@@ -550,14 +570,25 @@ export function evaluateReadOnlySurfaceBindingInDb(
       id: String(r.id), title: String(r.title), direction: String(r.direction), status: String(r.status),
       dueAtMs: r.due_at_ms == null ? null : Number(r.due_at_ms), createdAtMs: Number(r.created_at_ms), updatedAtMs: Number(r.updated_at_ms),
     }));
-  } else if (binding.source === "space_memory_summary" && personalSoftwareTableExists(db, "memory_entries")) {
-    const memRows = db
-      .prepare(`SELECT id, title, layer, scope, provenance, confidence, pinned, recorded_at FROM memory_entries WHERE is_head = 1 AND superseded_at IS NULL AND lifecycle_state = 'active' AND space_id = ? ${stSql} ${exSql} ORDER BY pinned DESC, recorded_at DESC, id ASC LIMIT 500`)
-      .all(targetSpaceId, ...scopeParams) as Array<Record<string, unknown>>;
-    rows = memRows.map((r) => ({
-      id: String(r.id), title: String(r.title), layer: String(r.layer), scope: String(r.scope),
-      provenance: String(r.provenance), confidence: Number(r.confidence), pinned: Number(r.pinned) === 1, recordedAtMs: Number(r.recorded_at),
-    }));
+  } else if (binding.source === "space_memory_summary") {
+    if (input.resolveSpaceMemorySummary) {
+      const fetchLimit = binding.filters?.length || binding.sortBy ? 500 : Math.min(100, Math.max(1, binding.limit ?? 50));
+      const memItems = input.resolveSpaceMemorySummary(targetSpaceId, fetchLimit);
+      rows = memItems.map((item) => ({
+        id: String(item.id).slice(0, 1000),
+        ...(item.title !== undefined ? { title: String(item.title).slice(0, 1000) } : {}),
+        summary: String(item.summary).slice(0, 1000),
+        updatedAtMs: Number(item.updatedAtMs),
+        ...(item.layer !== undefined ? { layer: String(item.layer).slice(0, 1000) } : {}),
+        ...(item.scope !== undefined ? { scope: String(item.scope).slice(0, 1000) } : {}),
+        ...(item.provenance !== undefined ? { provenance: String(item.provenance).slice(0, 1000) } : {}),
+        ...(typeof item.confidence === "number" && Number.isFinite(item.confidence) ? { confidence: item.confidence } : {}),
+        ...(typeof item.pinned === "boolean" ? { pinned: item.pinned } : {}),
+        ...(typeof item.recordedAtMs === "number" && Number.isFinite(item.recordedAtMs) ? { recordedAtMs: item.recordedAtMs } : {}),
+      }));
+    } else {
+      rows = [];
+    }
   }
 
   const filters = binding.filters ?? [];

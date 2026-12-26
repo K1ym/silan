@@ -363,6 +363,32 @@ test("W3B-C1-2: Read-only SurfaceDataBinding filters/sorts local data and blocks
     { binding: { source: "note_table", noteId: noteB.id } },
   );
   assert.equal(crossNoteRes.status, 403);
+
+  // DEF-05: space_memory_summary uses governed memoryStore read (excludes conversation, expired validToMs & suppressed)
+  const now = Date.now();
+  const baseMem = { compartmentId: spA.compartmentId, spaceId: spA.id, layer: "L1" as const, provenance: "stated" as const, evidenceQuote: "q", confidence: 0.9, validFromMs: now - 60_000 };
+  daemon.memoryStore.upsertEntry({ ...baseMem, id: "mem_ok", scope: "space", title: "Active Fact", content: "Allowed summary" });
+  daemon.memoryStore.upsertEntry({ ...baseMem, id: "mem_conv", scope: "conversation", conversationId: "conv_priv_1", title: "Private Conv", content: "Must exclude conv" });
+  daemon.memoryStore.upsertEntry({ ...baseMem, id: "mem_exp", scope: "space", title: "Expired Fact", content: "Must exclude expired", validFromMs: now - 120_000, validToMs: now - 1_000 });
+  daemon.memoryStore.upsertEntry({ ...baseMem, id: "mem_sup", scope: "space", title: "Suppressed SecretTopic", content: "Suppressed body" });
+  daemon.memoryStore.addSuppression({ compartmentId: spA.compartmentId, scope: "space", spaceId: spA.id, topicPattern: "SecretTopic", reason: "user_suppress", createdBy: "human:owner", blockAllProvenance: true });
+  const memBindRes = await apiJson<{ evaluation: { items: Array<{ id: string }> } }>(
+    daemon.url, HUMAN_TOKEN, "POST", `/api/spaces/${spA.id}/surfaces/evaluate-binding`,
+    { binding: { source: "space_memory_summary" } },
+  );
+  assert.equal(memBindRes.status, 200);
+  assert.deepStrictEqual(memBindRes.data.evaluation.items.map((i) => i.id), ["mem_ok"]);
+  assert.deepStrictEqual(daemon.noteStore.evaluateReadOnlySurfaceBinding({ binding: { source: "space_memory_summary", readOnly: true, allowArbitraryJsExpression: false, refreshMode: "manual" }, targetSpaceId: spA.id }).items, []);
+
+  // DEF-08: canvases & today block narrow sk- keys and Base64-encoded PATs via inspectSensitiveWritePayload
+  const narrowSk = "sk-org-A1b2C3d4E5f6G7h8I9j0";
+  const b64Pat = Buffer.from("ghp_1234567890abcdefghijklmnopqrstuvwxyz1234", "utf8").toString("base64");
+  const cleanSpec = SurfaceSpecV1Schema.parse({ version: 1, id: "surf_sec", title: "Safe", primitive: { kind: "metric_strip", metrics: [{ id: "m1", label: "K", value: 1 }] } });
+  for (const secretSample of [narrowSk, b64Pat]) {
+    assert.equal((await apiJson(daemon.url, HUMAN_TOKEN, "POST", `/api/spaces/${spA.id}/canvases`, { title: secretSample, nodes: [], edges: [] })).status, 400);
+    assert.equal((await apiJson(daemon.url, HUMAN_TOKEN, "PUT", "/api/today/note/2026-12-26", { markdown: `ref ${secretSample}` })).status, 400);
+    assert.equal((await apiJson(daemon.url, HUMAN_TOKEN, "POST", "/api/today/widgets", { spaceId: spA.id, title: secretSample, surfaceSpec: cleanSpec })).status, 400);
+  }
 });
 
 // ============================================================================

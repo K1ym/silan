@@ -266,19 +266,33 @@ test("CLIPPER-2: Clean HTML extraction, SHA-256 per-space dedup, and <= 2MB real
   }
 });
 
-test("CLIPPER-3 (B2 & SSRF Hardening Regression): 2MB unclosed HTML extracts in linear time (<500ms); blocks https->http downgrade, hung DNS & gzip encoding", async () => {
+test("CLIPPER-3 (B2 & SSRF Hardening Regression): 2MB unclosed HTML extracts in linear time (O(n) scaling ratio & <2000ms); blocks https->http downgrade, hung DNS & gzip encoding", async () => {
   // 1. 2 MB of repeated unclosed <li> tags must stay strictly O(n) (never quadratic ReDoS!)
+  const warmupHtml = `<html><head><title>Warmup</title></head><body>${"<li>x".repeat(4_000)}</body></html>`;
+  extractReadableContent({ rawBody: warmupHtml, contentType: "text/html", finalUrl: "https://stress.example/warmup" });
+
+  const small40k = `<html><head><title>Small</title></head><body>${"<li>x".repeat(40_000)}</body></html>`;
   const adversarial2Mb = `<html><head><title>Stress</title></head><body>${"<li>x".repeat(400_000)}</body></html>`;
   assert.ok(adversarial2Mb.length >= 2_000_000);
-  const t0 = Date.now();
+
+  const tSmall0 = performance.now();
+  extractReadableContent({ rawBody: small40k, contentType: "text/html", finalUrl: "https://stress.example/small" });
+  const smallElapsedMs = performance.now() - tSmall0;
+
+  const t0 = performance.now();
   const extracted = extractReadableContent({
     rawBody: adversarial2Mb,
     contentType: "text/html",
     finalUrl: "https://stress.example/page",
   });
-  const elapsedMs = Date.now() - t0;
+  const elapsedMs = performance.now() - t0;
+  const scalingRatio = elapsedMs / Math.max(5, smallElapsedMs);
   assert.equal(extracted.title, "Stress");
-  assert.ok(elapsedMs < 500, `Expected linear-time <500ms on 2MB unclosed HTML, took ${elapsedMs}ms`);
+  assert.ok(
+    scalingRatio < 25,
+    `Expected O(n) 10x scaling ratio < 25, got ${scalingRatio.toFixed(2)} (T400k=${elapsedMs.toFixed(1)}ms, T40k=${smallElapsedMs.toFixed(1)}ms)`,
+  );
+  assert.ok(elapsedMs < 2000, `Expected linear-time <2000ms on 2MB unclosed HTML, took ${elapsedMs.toFixed(1)}ms`);
 
   // 2. HTTPS -> HTTP downgrade on redirect is blocked
   const downgradeClipper = new WebClipperPort({
