@@ -56,9 +56,11 @@ import type {
   RenewUnlockedKeksResult,
 } from "../../../packages/secrets/src/index.ts";
 import type { CognitionPurgeCounters } from "./routes/helpers.ts";
+import type { SystemDesktopWsBroadcaster } from "./routes/system-desktop.ts";
 import type { BrowserSessionManager } from "./security/session-auth.ts";
 import type { ActiveWorkStore } from "./s2/active-work-store.ts";
 import type { S2AssetRegistry } from "./s2/asset-loader.ts";
+import type { FederationService, FederationServiceOptions } from "./services/federation-service.ts";
 import type {
   IdleCognitionScheduler,
   IdleCognitionSchedulerOptions,
@@ -192,6 +194,8 @@ export interface DaemonConfig {
   enableDetachedRuns?: boolean;
   /** Optional OS/desktop screen-lock or idle hook wired to `kekManager.renewUnlockedKeks(...)` (fail-closed lock on lock/idle). */
   onSessionLockSignal?: (notify: (signal: DaemonSessionLockSignal) => void) => (() => void) | void;
+  /** Optional v1.0 pre-foundation cross-instance federation options (allowLoopbackPeers defaults to false). */
+  federation?: FederationServiceOptions;
   onStartupPhase?: (phase: StartupPhase) => void;
 }
 
@@ -325,6 +329,7 @@ export interface DaemonHandle {
   readonly backgroundCognitionPort: ControlledBackgroundCognitionPort;
   readonly idleCognitionScheduler?: IdleCognitionScheduler;
   readonly proactiveTriggerService?: ProactiveTriggerService;
+  readonly federationService?: FederationService;
   /** Controlled KEK TTL renewal bound to an unlocked keychain and active user session (locks & zeroes KEKs on lock/idle). */
   renewUnlockedKeks(params: Omit<RenewUnlockedKeksParams, "kernel">): RenewUnlockedKeksResult;
   /** Deterministic clock-driven outbox flush & WS broadcast helper for detached runs. */
@@ -385,6 +390,7 @@ export interface RouteStorageCoreDeps {
   store: RouteSafeDaemonStore;
   envelopeStore: CompartmentEnvelopeStore;
   startupReport: DaemonStartupReport;
+  wsHub?: SystemDesktopWsBroadcaster;
   requestControlledShutdown?: () => void;
   nowMs: () => number;
 }
@@ -514,6 +520,7 @@ export interface RouteConnectorsDeps {
   connectorOAuth: ConnectorOAuthManager;
   activeConnectorAborts: Map<string, { spaceId: string; accountId: string; controller: AbortController }>;
   nodeHub: PrimaryNodeHub;
+  federationService?: FederationService;
   paymentApprovalStore?: PaymentApprovalStore;
   netDnsLookup?: NetDnsLookupFn;
 }

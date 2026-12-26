@@ -3,9 +3,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
-import { Hono } from "hono";
-import { createDaemon, type DaemonAuthContext, type DaemonHandle, type DaemonVariables } from "../apps/daemon/src/index.ts";
-import { registerCognitionOnboardingRoutes } from "../apps/daemon/src/routes/cognition-onboarding.ts";
+import { createDaemon, type DaemonAuthContext, type DaemonHandle } from "../apps/daemon/src/index.ts";
 import { selectStandaloneTurnTools } from "../apps/daemon/src/runtime/executor-turn-bridge.ts";
 import { runPeriodicReview, type CognitionOnboardingDeps } from "../apps/daemon/src/services/cognition-onboarding.ts";
 import { DEFAULT_BOT_CAP_PRESET, S2_TOOL_NAMES, S2ToolNameSchema, type Bot } from "../packages/contracts/src/index.ts";
@@ -16,8 +14,8 @@ const makeTempDir = (prefix: string) => fs.mkdtempSync(path.join(os.tmpdir(), pr
 const humanAuth = (req: { authorization?: string }): DaemonAuthContext =>
   req.authorization === `Bearer ${HUMAN_TOK}` ? { ok: true, principal: "lev", isHuman: true } : { ok: false };
 
-function buildOnboardingApp(daemon: DaemonHandle, nowFn: () => number) {
-  const deps: CognitionOnboardingDeps = {
+function buildOnboardingDeps(daemon: DaemonHandle, nowFn: () => number): CognitionOnboardingDeps {
+  return {
     kernel: daemon.kernel, store: daemon.store, nowMs: nowFn, kekManager: daemon.kekManager,
     leakFirewall: daemon.leakFirewall, getLeakFirewallForAuth: () => daemon.leakFirewall,
     getLeakFirewallForSpace: () => daemon.leakFirewall, scanner: daemon.scanner, getScannerForSpace: () => daemon.scanner,
@@ -25,24 +23,6 @@ function buildOnboardingApp(daemon: DaemonHandle, nowFn: () => number) {
     synthesisStore: daemon.synthesisStore, tensionStore: daemon.tensionStore,
     backgroundCognitionBudgetStore: daemon.backgroundCognitionBudgetStore, noteStore: daemon.noteStore,
   };
-  const app = new Hono<{ Variables: DaemonVariables }>();
-  app.use("/api/*", async (c, next) => {
-    const auth = humanAuth({ authorization: c.req.header("authorization") });
-    if (!auth.ok) return c.json({ error: "Unauthorized" }, 401);
-    c.set("auth", auth);
-    await next();
-  });
-  registerCognitionOnboardingRoutes(app, deps);
-  const reqJson = async (method: string, urlPath: string, body?: unknown) => {
-    const res = await app.request(`http://127.0.0.1${urlPath}`, {
-      method,
-      headers: { authorization: `Bearer ${HUMAN_TOK}`, ...(body !== undefined ? { "content-type": "application/json" } : {}) },
-      ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
-    });
-    const text = await res.text();
-    return { status: res.status, json: text ? (JSON.parse(text) as Record<string, unknown>) : {}, text };
-  };
-  return { app, deps, reqJson };
 }
 
 async function daemonApi(daemon: DaemonHandle, method: string, urlPath: string, body?: unknown) {
@@ -52,7 +32,7 @@ async function daemonApi(daemon: DaemonHandle, method: string, urlPath: string, 
     ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
   });
   const text = await res.text();
-  return { status: res.status, json: text ? (JSON.parse(text) as Record<string, unknown>) : {} };
+  return { status: res.status, json: text ? (JSON.parse(text) as Record<string, unknown>) : {}, text };
 }
 
 test("1. BE-W5 Minor: S2_TOOL_NAMES includes spreadsheet_write & single-tool whitelist Bot stays on S2 toolset", () => {
@@ -83,7 +63,6 @@ test("2. F-02.04: Cross-space analogies cite provenance & exclude archived/shred
   const dataDir = makeTempDir("silan-w6a-f0204-");
   const daemon = await createDaemon({ dataDir, port: 0, authenticator: humanAuth });
   try {
-    const { reqJson } = buildOnboardingApp(daemon, () => T0);
     for (const [id, name] of [["spc_bakery", "面包店运营"], ["spc_studio", "设计工作室"], ["spc_archived", "旧展览归档"], ["spc_forgotten", "已遗忘项目"]] as const) {
       assert.equal((await daemonApi(daemon, "POST", "/api/spaces", { id, name })).status, 201);
     }
@@ -112,7 +91,7 @@ test("2. F-02.04: Cross-space analogies cite provenance & exclude archived/shred
     assert.equal((await daemonApi(daemon, "POST", "/api/spaces/spc_archived/archive")).status, 200);
     assert.equal((await daemonApi(daemon, "POST", `/api/compartments/${forgotten.compartmentId}/shred`, { teardownSpace: true })).status, 200);
 
-    const hitRes = await reqJson("GET", `/api/spaces/spc_bakery/analogies?query=${encodeURIComponent(tensionText)}`);
+    const hitRes = await daemonApi(daemon, "GET", `/api/spaces/spc_bakery/analogies?query=${encodeURIComponent(tensionText)}`);
     assert.equal(hitRes.status, 200);
     const analogies = hitRes.json.analogies as Array<Record<string, unknown>>;
     assert.ok(analogies.length >= 3);
@@ -124,7 +103,7 @@ test("2. F-02.04: Cross-space analogies cite provenance & exclude archived/shred
     assert.ok(!hitRes.text.includes("space_private") && !hitRes.text.includes("sk-ant-api03") && !hitRes.text.includes(vaultSecret));
     assert.ok(Number(hitRes.json.filteredSensitiveCount) >= 3);
 
-    const silentRes = await reqJson("GET", `/api/spaces/spc_bakery/analogies?query=${encodeURIComponent("Bought fresh bread and oranges today")}`);
+    const silentRes = await daemonApi(daemon, "GET", `/api/spaces/spc_bakery/analogies?query=${encodeURIComponent("Bought fresh bread and oranges today")}`);
     assert.equal(silentRes.status, 200);
     assert.deepStrictEqual(silentRes.json.analogies, []);
     assert.equal(silentRes.json.silent, true);
@@ -138,7 +117,7 @@ test("3. F-02.09: Periodic review aggregates commitments/deliberations/trial pre
   const dataDir = makeTempDir("silan-w6a-f0209-");
   const daemon = await createDaemon({ dataDir, port: 0, authenticator: humanAuth });
   try {
-    const { deps, reqJson } = buildOnboardingApp(daemon, () => T0);
+    const deps = buildOnboardingDeps(daemon, () => T0);
     assert.equal((await daemonApi(daemon, "POST", "/api/spaces", { id: "spc_review", name: "季度筹备" })).status, 201);
     const space = daemon.store.getSpace("spc_review")!;
 
@@ -155,7 +134,7 @@ test("3. F-02.09: Periodic review aggregates commitments/deliberations/trial pre
     daemon.noteStore.createNote({ spaceId: space.id, compartmentId: space.compartmentId, title: "嘉宾联络清单", author: "user", actorId: "human:lev", blocks: [{ kind: "paragraph", content: "已确认 5 位分享嘉宾。" }], nowMs: T0 - 7_200_000 });
     daemon.memoryStore.upsertEntry({ compartmentId: space.compartmentId, scope: "space", spaceId: space.id, layer: "L1", title: "Space style preference: density = concise", content: "Prefer concise summaries.", provenance: "stated", worldScope: "real", evidenceQuote: "User selected concise sample.", confidence: 0.88, pinned: false, tags: ["preference", "preference_sample", "preference:trial", "trial:count:1", "dimension:density", "level:concise"], recordedAtMs: T0 - 1_800_000 });
 
-    const rev = await reqJson("POST", "/api/spaces/spc_review/periodic-review", { windowDays: 7 });
+    const rev = await daemonApi(daemon, "POST", "/api/spaces/spc_review/periodic-review", { windowDays: 7 });
     assert.equal(rev.status, 201);
     assert.equal(rev.json.budgetStatus, "completed");
     assert.equal(rev.json.spentCostUsd, 0);
@@ -175,7 +154,7 @@ test("3. F-02.09: Periodic review aggregates commitments/deliberations/trial pre
     // Budget cap enforcement & AbortSignal preemption
     daemon.backgroundCognitionBudgetStore.confirmEnable({ billingSource: "metered_api", dailyReminderLimitUsd: 0.05 }, T0);
     daemon.backgroundCognitionBudgetStore.recordSpend({ taskKind: "wiki_compile", billingSource: "metered_api", costUsd: 0.06, nowMs: T0 });
-    const blocked = await reqJson("POST", "/api/spaces/spc_review/periodic-review", { windowDays: 7 });
+    const blocked = await daemonApi(daemon, "POST", "/api/spaces/spc_review/periodic-review", { windowDays: 7 });
     assert.equal(blocked.status, 200);
     assert.equal(blocked.json.budgetStatus, "skipped_budget_inquiry");
     assert.equal(blocked.json.draftNoteId, null);
@@ -206,9 +185,8 @@ test("4. F-01.02: Folder icebreaker scans real mount into 3 domain-neutral sugge
     fs.symlinkSync(outsideDir, path.join(mountDir, "escape-link"));
 
     assert.equal((await daemonApi(daemon, "POST", "/api/spaces", { id: "spc_shop", name: "礼盒店", mountedFolders: [mountDir] })).status, 201);
-    const { reqJson } = buildOnboardingApp(daemon, () => T0);
 
-    const res = await reqJson("POST", "/api/spaces/spc_shop/folder-icebreaker", {});
+    const res = await daemonApi(daemon, "POST", "/api/spaces/spc_shop/folder-icebreaker", {});
     assert.equal(res.status, 200);
     assert.equal(res.json.totalFiles, 4);
     const suggestions = res.json.suggestions as Array<{ title: string; delegationPrompt: string; targetFiles: string[]; reason: string }>;
@@ -219,7 +197,7 @@ test("4. F-01.02: Folder icebreaker scans real mount into 3 domain-neutral sugge
     }
 
     for (const badPath of [outsideDir, "../outside", daemon.kekManager.secretsDir, path.join(mountDir, "escape-link")]) {
-      const denied = await reqJson("POST", "/api/spaces/spc_shop/folder-icebreaker", { folderPath: badPath });
+      const denied = await daemonApi(daemon, "POST", "/api/spaces/spc_shop/folder-icebreaker", { folderPath: badPath });
       assert.equal(denied.status, 403, `Expected 403 for ${badPath}, got ${denied.status}: ${denied.text}`);
     }
   } finally {
@@ -235,9 +213,8 @@ test("5. F-01.09: 2-choice preference calibration writes directly into BE-W2 dua
   const daemon = await createDaemon({ dataDir, port: 0, authenticator: humanAuth });
   try {
     assert.equal((await daemonApi(daemon, "POST", "/api/spaces", { id: "spc_cal", name: "写作与规划" })).status, 201);
-    const { reqJson } = buildOnboardingApp(daemon, () => T0);
 
-    const cal = await reqJson("POST", "/api/spaces/spc_cal/preference-calibration", { feedbackText: "平时同步有点太啰嗦了" });
+    const cal = await daemonApi(daemon, "POST", "/api/spaces/spc_cal/preference-calibration", { feedbackText: "平时同步有点太啰嗦了" });
     assert.equal(cal.status, 201);
     assert.equal(cal.json.optionsCount, 2);
     const sampleSet = cal.json.sampleSet as { id: string; dimension: string; fixedAxes: Record<string, string>; samples: Array<{ id: string; level: string }> };
@@ -245,10 +222,10 @@ test("5. F-01.09: 2-choice preference calibration writes directly into BE-W2 dua
     assert.equal(sampleSet.samples.length, 2);
     assert.equal(Object.keys(sampleSet.fixedAxes).length, 3);
 
-    const forged = await reqJson("POST", "/api/spaces/spc_cal/preference-calibration/choose", { sampleSetId: sampleSet.id, chosenSampleId: sampleSet.samples[0]!.id, isHuman: true });
+    const forged = await daemonApi(daemon, "POST", "/api/spaces/spc_cal/preference-calibration/choose", { sampleSetId: sampleSet.id, chosenSampleId: sampleSet.samples[0]!.id, isHuman: true });
     assert.equal(forged.status, 403);
 
-    const chosen = await reqJson("POST", "/api/spaces/spc_cal/preference-calibration/choose", {
+    const chosen = await daemonApi(daemon, "POST", "/api/spaces/spc_cal/preference-calibration/choose", {
       sampleSetId: sampleSet.id, chosenSampleId: sampleSet.samples[0]!.id, userRemark: "希望先说重点", layer: "L0",
     });
     assert.equal(chosen.status, 201);

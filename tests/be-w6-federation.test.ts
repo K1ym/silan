@@ -1,20 +1,15 @@
 import assert from "node:assert/strict";
 import crypto from "node:crypto";
 import fs from "node:fs";
-import http from "node:http";
-import type { AddressInfo } from "node:net";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
-import { Hono } from "hono";
-import { createNodeHonoHandler } from "../apps/daemon/src/http-bridge.ts";
 import { createDaemon } from "../apps/daemon/src/index.ts";
-import { isFederationInboxReceivePath, registerFederationRoutes } from "../apps/daemon/src/routes/federation.ts";
 import {
-  attachFederationServiceForShred, buildEnvelopeSigningBytes, computePayloadDigestSha256,
+  buildEnvelopeSigningBytes, computePayloadDigestSha256,
   computePublicKeyFingerprintSha256, FederationService,
 } from "../apps/daemon/src/services/federation-service.ts";
-import type { DaemonAuthContext, DaemonHandle, DaemonVariables } from "../apps/daemon/src/types.ts";
+import type { DaemonAuthContext, DaemonHandle } from "../apps/daemon/src/types.ts";
 import type {
   FederationClaimPayload, FederationIdentityCard, FederationPeer, IncomingClaim,
   OutboundHandoffRecord, SignedFederationEnvelope,
@@ -27,39 +22,22 @@ interface DualNodeHarness {
   close(): Promise<void>;
 }
 
-async function createRealFederationInstance(label: string): Promise<DualNodeHarness> {
+async function createRealFederationInstance(label: string, allowLoopbackPeers = true): Promise<DualNodeHarness> {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), `silan-w6c-${label}-`));
-  const daemon = await createDaemon({ dataDir: dir, port: 0, watchS2Assets: false });
-  const tok = daemon.authToken!;
-  const fedService = new FederationService(
-    {
-      db: daemon.store.getDatabase(), dataDir: dir, secretsDir: daemon.kekManager.secretsDir,
-      kernel: daemon.kernel, store: daemon.store, memoryStore: daemon.memoryStore, noteStore: daemon.noteStore,
-      leakFirewall: daemon.leakFirewall, scanner: daemon.scanner,
-      daemonHost: daemon.host, getDaemonPort: () => daemon.port,
+  const tok = `silan_w6c_${label}_human_0123456789abcdef`;
+  const agentTok = `silan_w6c_${label}_agent_0123456789abcdef`;
+  const daemon = await createDaemon({
+    dataDir: dir, port: 0, watchS2Assets: false,
+    authenticator: (req): DaemonAuthContext => {
+      if (req.authorization === `Bearer ${tok}`) return { ok: true, principal: `human:${label}`, isHuman: true, authMethod: "header" };
+      if (req.authorization === `Bearer ${agentTok}`) return { ok: true, principal: "agent:silan", isHuman: false, spaceId: "sp_collab", authMethod: "header" };
+      return { ok: false };
     },
-    { displayName: `Instance ${label.toUpperCase()}`, allowLoopbackPeers: true },
-  );
-  const detachShred = attachFederationServiceForShred(daemon.store, fedService);
-
-  const app = new Hono<{ Variables: DaemonVariables }>();
-  app.use("/api/*", async (c, next) => {
-    if (isFederationInboxReceivePath(c.req.path)) { await next(); return; }
-    const role = c.req.header("x-test-role");
-    if (role === "agent") {
-      c.set("auth", { ok: true, principal: "agent:silan", isHuman: false, spaceId: "sp_collab" } as DaemonAuthContext);
-      await next();
-      return;
-    }
-    if (c.req.header("authorization") !== `Bearer ${tok}`) return c.json({ error: "Unauthorized" }, 401);
-    c.set("auth", { ok: true, principal: `human:${label}`, isHuman: true, authMethod: "header" });
-    await next();
+    ...(allowLoopbackPeers ? { federation: { displayName: `Instance ${label.toUpperCase()}`, allowLoopbackPeers: true } } : {}),
   });
-  registerFederationRoutes(app, { store: daemon.store, nowMs: () => Date.now() }, { federationService: fedService });
-
-  const srv = http.createServer(createNodeHonoHandler({ app, bindHost: "127.0.0.1" }));
-  await new Promise<void>((resolve, reject) => { srv.once("error", reject); srv.listen(0, "127.0.0.1", () => resolve()); });
-  const fedUrl = `http://127.0.0.1:${(srv.address() as AddressInfo).port}`;
+  const fedService = daemon.federationService!;
+  assert.ok(fedService, "createDaemon must natively initialize federationService");
+  const fedUrl = daemon.url;
 
   const jsonFetch = async <T>(base: string, method: string, urlPath: string, body?: unknown, headers: Record<string, string> = {}) => {
     const res = await fetch(`${base}${urlPath}`, { method, headers: { ...(body !== undefined ? { "content-type": "application/json" } : {}), ...headers }, ...(body !== undefined ? { body: JSON.stringify(body) } : {}) });
@@ -70,12 +48,10 @@ async function createRealFederationInstance(label: string): Promise<DualNodeHarn
     dir, daemon, fedService, fedUrl,
     daemonReq: <T>(method: string, urlPath: string, body?: unknown) => jsonFetch<T>(daemon.url, method, urlPath, body, { authorization: `Bearer ${tok}` }),
     fedReq: <T>(method: string, urlPath: string, body?: unknown, opts?: { auth?: boolean; role?: "human" | "agent" }) => {
-      const headers: Record<string, string> = opts?.role === "agent" ? { "x-test-role": "agent" } : opts?.auth !== false ? { authorization: `Bearer ${tok}` } : {};
+      const headers: Record<string, string> = opts?.role === "agent" ? { authorization: `Bearer ${agentTok}` } : opts?.auth !== false ? { authorization: `Bearer ${tok}` } : {};
       return jsonFetch<T>(fedUrl, method, urlPath, body, headers);
     },
     async close() {
-      detachShred();
-      await new Promise<void>((resolve) => { srv.closeAllConnections?.(); srv.close(() => resolve()); });
       await daemon.close();
       fs.rmSync(dir, { recursive: true, force: true });
     },
@@ -125,6 +101,17 @@ test("BE-W6-C: Dual independent daemons complete 3 real handoffs, isolate foreig
   const spAPrivate = (await instA.daemonReq<{ space: { id: string; compartmentId: string } }>("POST", "/api/spaces", { id: "sp_a_private", name: "Private A" })).data.space;
   const spBCollab = (await instB.daemonReq<{ space: { id: string; compartmentId: string } }>("POST", "/api/spaces", { id: "sp_collab", name: "Collab B" })).data.space;
   const spBPrivate = (await instB.daemonReq<{ space: { id: string; compartmentId: string } }>("POST", "/api/spaces", { id: "sp_b_private", name: "Private B" })).data.space;
+
+  // Production default SSRF guard: default createDaemon() MUST have allowLoopbackPeers=false
+  const instDefault = await createRealFederationInstance("def", false);
+  try {
+    assert.equal((await instDefault.fedReq("POST", "/api/federation/peers", {
+      instanceId: idB.instanceId, displayName: "B", publicKeySpkiPem: idB.publicKeySpkiPem,
+      endpointUrl: instB.fedUrl, allowedSpaceIds: [spACollab.id],
+    })).status, 403);
+  } finally {
+    await instDefault.close();
+  }
 
   // Non-human agent denied; SSRF endpoints (cloud IMDS & self daemon port) rejected fail-closed
   assert.equal((await instA.fedReq("POST", "/api/federation/peers", { instanceId: idB.instanceId, displayName: "B", publicKeySpkiPem: idB.publicKeySpkiPem, allowedSpaceIds: [spACollab.id] }, { role: "agent" })).status, 403);

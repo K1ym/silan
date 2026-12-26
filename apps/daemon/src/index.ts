@@ -15,6 +15,7 @@ import { CredentialVault, KekManager, PreSendSecretScanner } from "../../../pack
 import { createAuthVerifier, createSessionAwareAuthenticator, isLoopbackHost, loadOrCreateLocalToken } from "./security/auth.ts";
 import {
   attachDaemonWsUpgrade,
+  attachFederationServiceForShred,
   attachProactiveTriggerServiceForShred,
   createInitialPurgeCounters,
   createRedactorManager,
@@ -43,6 +44,7 @@ import { createS2AssetRegistry, type S2AssetRegistry } from "./s2/asset-loader.t
 import { abortAllActiveDaemonRuns, createS2AssetAuditLogger } from "./s2/space-instructions.ts";
 import { abortS2RunsForTarget, createDaemonS2Factories, recoverIncompleteS2BatchesOnStartup } from "./s2/tool-backend.ts";
 import { createReadOnlyFolderSnapshotProvider } from "./services/folder-snapshot.ts";
+import { FederationService } from "./services/federation-service.ts";
 import { IdleCognitionScheduler } from "./services/idle-cognition-scheduler.ts";
 import { ProactiveTriggerService } from "./services/proactive-trigger-service.ts";
 import { canCallProviderModel, findConfiguredCustomGateway, resolveProviderApiKey } from "./runtime/tools.ts";
@@ -135,12 +137,14 @@ export async function createDaemon(config: DaemonConfig): Promise<DaemonHandle> 
   let outboxFlushScheduler: OutboxFlushSchedulerHandle | null = null;
   let idleCognitionScheduler: IdleCognitionScheduler | null = null;
   let proactiveTriggerService: ProactiveTriggerService | null = null;
+  let federationService: FederationService | null = null;
   let kekRenewalTimer: ReturnType<typeof setInterval> | null = null;
   let unsubscribeSessionLockSignal: (() => void) | null = null;
   let detachPreferenceRecorderShred: (() => void) | null = null;
   let detachNodeHubShred: (() => void) | null = null;
   let detachPaymentApprovalStore: (() => void) | null = null;
   let detachProactiveTriggerShred: (() => void) | null = null;
+  let detachFederationShred: (() => void) | null = null;
   let closed = false;
   let closePromise: Promise<void> | null = null;
   let s2AssetRegistry: S2AssetRegistry | null = null;
@@ -173,6 +177,7 @@ export async function createDaemon(config: DaemonConfig): Promise<DaemonHandle> 
     stopBackgroundTimers();
     idleCognitionScheduler = null;
     proactiveTriggerService = null;
+    federationService = null;
     detachPreferenceRecorderShred?.();
     detachPreferenceRecorderShred = null;
     detachNodeHubShred?.();
@@ -181,6 +186,8 @@ export async function createDaemon(config: DaemonConfig): Promise<DaemonHandle> 
     detachPaymentApprovalStore = null;
     detachProactiveTriggerShred?.();
     detachProactiveTriggerShred = null;
+    detachFederationShred?.();
+    detachFederationShred = null;
     bgCognition?.close();
     bgCognition = null;
     s2AssetRegistry?.close();
@@ -579,6 +586,16 @@ export async function createDaemon(config: DaemonConfig): Promise<DaemonHandle> 
     });
     const activeProactiveTriggerService = proactiveTriggerService;
     detachProactiveTriggerShred = attachProactiveTriggerServiceForShred(store, activeProactiveTriggerService);
+    federationService = new FederationService(
+      {
+        store, dataDir, secretsDir: kekManager.secretsDir, kernel, memoryStore, noteStore,
+        leakFirewall, getLeakFirewallForAuth, getLeakFirewallForSpace, scanner, getScannerForSpace,
+        daemonHost: host, getDaemonPort: () => boundPort, netDnsLookup: config.netDnsLookup, nowMs,
+      },
+      config.federation,
+    );
+    const activeFederationService = federationService;
+    detachFederationShred = attachFederationServiceForShred(store, activeFederationService);
     sharedSpacesRef = createSharedSpaceStoreWithBootRecovery({ kernel, store, memoryStore, envelopeStore: waveC1.envelopeStore, nowMs });
     const deferredPendingShreds = recoverPendingShredsOnStartup({ kernel, kekManager, store, activeIsolatedRunAborts, nowMs }, runShredForCompartment);
     sweepShreddedSharedRecordsOnStartup({ kernel, store, memoryStore, sharedSpaces: sharedSpacesRef });
@@ -613,6 +630,7 @@ export async function createDaemon(config: DaemonConfig): Promise<DaemonHandle> 
     });
 
     wsHub = new WsHub({ store, authenticator, getRedactorForAuth, sessionManager, bindHost: host, ...originConfig });
+    const activeWsHub = wsHub;
     wsHub.attachOutboxStore(outboxDeliveryStore);
     store.setEventListener((ev) => wsHub?.broadcast(ev));
 
@@ -710,6 +728,7 @@ export async function createDaemon(config: DaemonConfig): Promise<DaemonHandle> 
       backgroundCognitionBudgetStore, backgroundCognitionPort,
       idleCognitionScheduler: activeIdleScheduler,
       proactiveTriggerService: activeProactiveTriggerService,
+      federationService: activeFederationService,
       imePairing, imeInbox, clipperPort, audioPort, folderSnapshotProvider, modelPort,
       envelopeStore: waveC1.envelopeStore, executorRegistry: waveC1.executorRegistry,
       executorIsolationLauncher: waveC1.executorIsolationLauncher,
@@ -748,6 +767,7 @@ export async function createDaemon(config: DaemonConfig): Promise<DaemonHandle> 
       allowedOrigins: originConfig.allowedOrigins,
       webDistDir: config.webDistDir,
       startupReport,
+      wsHub: activeWsHub,
       requestControlledShutdown: () => {
         void closeDaemon({ gracefulHttp: true }).catch(() => {});
       },
@@ -886,6 +906,7 @@ export async function createDaemon(config: DaemonConfig): Promise<DaemonHandle> 
       backgroundCognitionPort,
       idleCognitionScheduler: activeIdleScheduler,
       proactiveTriggerService: activeProactiveTriggerService,
+      federationService: activeFederationService,
       renewUnlockedKeks(params) {
         return activeKekRef.renewUnlockedKeks({
           ...params,

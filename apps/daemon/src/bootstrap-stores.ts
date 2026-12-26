@@ -783,6 +783,8 @@ export function attachProactiveTriggerServiceForShred(
   };
 }
 
+export { attachFederationServiceForShred, createFederationShredParticipant } from "./services/federation-service.ts";
+
 export function attachDaemonWsUpgrade(
   server: http.Server,
   wsHub: WsHub,

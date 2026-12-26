@@ -20,6 +20,7 @@ import { registerBotDirectTurnRoutes } from "./bot-turn.ts";
 import { registerBotRoutes } from "./bots.ts";
 import { registerBrowserRoutes } from "./browser.ts";
 import { registerCanvasRoutes } from "./canvases.ts";
+import { registerCognitionOnboardingRoutes } from "./cognition-onboarding.ts";
 import { registerCognitionRoutes } from "./cognition.ts";
 import { registerCollaborationRoutes } from "./collaborations.ts";
 import { registerConnectorRoutes } from "./connectors.ts";
@@ -27,6 +28,7 @@ import { registerConversationRoutes } from "./conversations.ts";
 import { registerCoreRoutes } from "./core.ts";
 import { registerDailyRoutes } from "./daily.ts";
 import { registerEffectsRoutes } from "./effects.ts";
+import { isFederationInboxReceivePath, registerFederationRoutes } from "./federation.ts";
 import { registerFileRoutes } from "./files.ts";
 import { registerWorkspaceGrantRoutes } from "./grants.ts";
 import { isUnrestrictedHuman } from "./helpers.ts";
@@ -54,6 +56,7 @@ import { registerSharedSpaceRoutes } from "./shared-spaces.ts";
 import { registerSovereigntyRoutes } from "./sovereignty.ts";
 import { registerPortableSpaceRecipeRoutes } from "./space-recipes.ts";
 import { registerStaticWebRoutes } from "./static-web.ts";
+import { registerSystemDesktopRoutes } from "./system-desktop.ts";
 import { registerTodayAndMountRoutes } from "./today.ts";
 import { registerTrustCellRoutes } from "./trust-cells.ts";
 import { registerWikiRoutes, registerMemoryV2Routes } from "./wiki.ts";
@@ -107,8 +110,13 @@ export function createDaemonRouter(deps: DaemonDeps): Hono<{ Variables: DaemonVa
   registerPublicAuthRoutes(app, deps);
 
   app.use("/api/*", async (c, next) => {
-    // Strictly isolate `/api/ime/*` (ES256 DPoP) and `/api/auth/session` (public browser login/probe/logout).
-    if (isImeApiPath(c.req.path) || isPublicSessionAuthPath(c.req.path)) {
+    // Strictly isolate `/api/ime/*` (ES256 DPoP), `/api/auth/session` (public browser login/probe/logout),
+    // and `/api/federation/inbox/receive` (Ed25519 cryptographic envelope auth, zero local side effects).
+    if (
+      isImeApiPath(c.req.path) ||
+      isPublicSessionAuthPath(c.req.path) ||
+      isFederationInboxReceivePath(c.req.path)
+    ) {
       await next();
       return;
     }
@@ -190,6 +198,7 @@ export function createDaemonRouter(deps: DaemonDeps): Hono<{ Variables: DaemonVa
   registerWikiRoutes(app, deps, { wikiStorage: createDaemonWikiStoragePort(deps) });
   registerDailyRoutes(app, deps);
   registerCognitionRoutes(app, deps);
+  registerCognitionOnboardingRoutes(app, deps);
   registerRuntimeRoutes(app, deps);
   registerS2Routes(app, deps);
   registerS2RunRoutes(app, deps);
@@ -210,6 +219,10 @@ export function createDaemonRouter(deps: DaemonDeps): Hono<{ Variables: DaemonVa
   registerWorkspaceGrantRoutes(app, deps);
   registerEffectsRoutes(app, deps);
   registerSecurityRoutes(app, deps);
+  registerSystemDesktopRoutes(app, deps, { wsHub: deps.wsHub });
+  if (deps.federationService) {
+    registerFederationRoutes(app, deps, { federationService: deps.federationService });
+  }
   registerImeRoutes(app, deps);
   registerSovereigntyRoutes(app, deps);
   registerPrivacyAndBackupRoutes(app, deps);

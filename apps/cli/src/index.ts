@@ -67,6 +67,7 @@ import {
   handleRevokeDeviceCommand,
 } from "./commands-v03-sovereignty.ts";
 import { formatJson } from "./format.ts";
+import { runTuiCommand } from "./tui-workbench.ts";
 import type { CliDeps, CliResult } from "./types.ts";
 
 export * from "./argv.ts";
@@ -135,6 +136,7 @@ const HELP_TEXT = [
   "  search <query> [--space <id>] [--cross-space] Global Cmd+K search across notes/memory/commitments/deliberations",
   "  commit create|list|update|surfacing          Bidirectional Commitment Ledger & surfacing gate",
   "  chat --space <id> <prompt> [--stream] [--attach <f>] Run cognitive turn (multimodal + light/heavy routing)",
+  "  tui [--space <id>]                           Interactive ANSI terminal workbench (SSE streaming & inline approvals)",
   "  memory add|window|search|open|evidence|suppress|consolidate|conflicts  Unified 5-scope memory & consolidation",
   "  margin list|trigger|accept|dismiss|ignore    Quiet read-only margin notes",
   "  pref sample|choose --space <id>              Single-dimension preference calibration samples",
@@ -442,6 +444,9 @@ export async function runCli(argv: readonly string[], deps: CliDeps = {}): Promi
         break;
       case "chat":
         out = await handleChatCommand(ctx, rest);
+        break;
+      case "tui":
+        out = await runTuiCommand(ctx, rest);
         break;
       case "approve":
         out = await handleApproveOrCancel(ctx, "approve", rest);

@@ -1,23 +1,17 @@
 import assert from "node:assert/strict";
 import fs from "node:fs";
-import http from "node:http";
-import type { AddressInfo } from "node:net";
 import os from "node:os";
 import path from "node:path";
 import { PassThrough } from "node:stream";
 import test from "node:test";
 import { createModels, fauxAssistantMessage, fauxProvider, fauxText, fauxToolCall } from "@earendil-works/pi-ai";
-import { Hono } from "hono";
 import { WebSocket } from "ws";
 import { extractGlobalOptions, parseArgv } from "../apps/cli/src/argv.ts";
 import { DaemonClient, resolveAuthToken } from "../apps/cli/src/client.ts";
 import type { CommandContext } from "../apps/cli/src/commands-core.ts";
+import { runCli } from "../apps/cli/src/index.ts";
 import { runTuiCommand, type TuiSessionSummary } from "../apps/cli/src/tui-workbench.ts";
-import { createDaemon, createNodeHonoHandler, type ActiveS2RunAbort, type DaemonAuthContext, type DaemonVariables } from "../apps/daemon/src/index.ts";
-import { authenticateAdminApiRequest } from "../apps/daemon/src/routes/auth.ts";
-import { registerSystemDesktopRoutes } from "../apps/daemon/src/routes/system-desktop.ts";
-import { WsHub } from "../apps/daemon/src/runtime/ws-hub.ts";
-import { BrowserSessionManager } from "../apps/daemon/src/security/session-auth.ts";
+import { createDaemon, type DaemonAuthContext } from "../apps/daemon/src/index.ts";
 import { createModelPort } from "../packages/ports/src/model/index.ts";
 import { OutputRedactor } from "../packages/secrets/src/index.ts";
 
@@ -53,12 +47,6 @@ function buildTuiContext(argv: readonly string[], baseUrl: string, authToken?: s
 test("BE-W6-B-1: /api/system/lock & /api/system/tray-summary enforce auth, zero RAM KEKs, short-circuit renewal, and broadcast sanitized system.locked over WS", async () => {
   const dataDir = mkTmp("silan-w6b-desk-");
   const mountDir = mkTmp("silan-w6b-desk-mnt-");
-  const daemon = await createDaemon({
-    dataDir, port: 0, authToken: HUMAN_TOKEN,
-    authorizationMode: "explicit_default_b", enableDetachedRuns: true,
-    watchS2Assets: false, disableExternalHarnesses: true,
-  });
-  const sessionManager = new BrowserSessionManager();
   const authenticator = (req: { authorization?: string }): DaemonAuthContext => {
     const raw = req.authorization?.replace(/^Bearer\s+/i, "").trim() ?? "";
     if (raw === HUMAN_TOKEN) return { ok: true, principal: "lev", isHuman: true, authMethod: "header" };
@@ -66,28 +54,13 @@ test("BE-W6-B-1: /api/system/lock & /api/system/tray-summary enforce auth, zero 
     if (raw === AGENT_TOKEN) return { ok: true, principal: "agent", isHuman: false, spaceId: "sp_desk", authMethod: "header" };
     return { ok: false };
   };
-  const wsHub = new WsHub({ store: daemon.store, authenticator, getRedactorForAuth: () => daemon.redactor, sessionManager });
-  const activeS2RunAborts = new Map<string, ActiveS2RunAbort>();
-  const app = new Hono<{ Variables: DaemonVariables }>();
-  app.use("/api/*", async (c, next) => {
-    const authRes = await authenticateAdminApiRequest(c, { authenticator, baseAuthenticator: authenticator, sessionManager });
-    if (!authRes.ok) return c.json({ error: authRes.error }, authRes.status);
-    c.set("auth", authRes.auth);
-    await next();
+  const daemon = await createDaemon({
+    dataDir, port: 0, authenticator,
+    authorizationMode: "explicit_default_b", enableDetachedRuns: true,
+    watchS2Assets: false, disableExternalHarnesses: true,
   });
-  registerSystemDesktopRoutes(app, {
-    dataDir, kernel: daemon.kernel, store: daemon.store, envelopeStore: daemon.envelopeStore,
-    kekManager: daemon.kekManager, memoryStore: daemon.memoryStore, commitmentStore: daemon.commitmentStore,
-    backgroundCognitionBudgetStore: daemon.backgroundCognitionBudgetStore, activeS2RunAborts,
-    authorizationMode: "explicit_default_b", enableDetachedRuns: true, nowMs: () => Date.now(),
-  }, { wsHub });
-
-  const srv = http.createServer(createNodeHonoHandler({ app, bindHost: "127.0.0.1" }));
-  srv.on("upgrade", (req, sock, head) => wsHub.handleUpgrade(req, sock, head));
-  await new Promise<void>((r) => srv.listen(0, "127.0.0.1", r));
-  const bridgePort = (srv.address() as AddressInfo).port;
-  const bridgeUrl = `http://127.0.0.1:${bridgePort}`;
   let activeWs: WebSocket | undefined;
+  let bgLease: { finish(): void } | undefined;
 
   try {
     const sp = (await apiJson(daemon.url, HUMAN_TOKEN, "POST", "/api/spaces", { id: "sp_desk", name: "Desktop Space", mountedFolders: [mountDir] })).json.space as { id: string; compartmentId: string };
@@ -96,14 +69,14 @@ test("BE-W6-B-1: /api/system/lock & /api/system/tray-summary enforce auth, zero 
       summary: "Stage pending file", forceAsk: true,
       files: [{ path: "pending.txt", newContent: "hello\n", expectedPreState: { existed: false, sha256: null } }],
     })).status, 202);
-    activeS2RunAborts.set("run_bg_1", { spaceId: sp.id, botId: null, controller: new AbortController() });
+    bgLease = daemon.backgroundCognitionBudgetStore.beginBackgroundTask("wiki_compile", "bg_tray_1", { spaceId: sp.id, compartmentId: sp.compartmentId });
 
-    assert.equal((await apiJson(bridgeUrl, null, "POST", "/api/system/lock")).status, 401);
-    assert.equal((await apiJson(bridgeUrl, null, "GET", "/api/system/tray-summary")).status, 401);
-    assert.equal((await apiJson(bridgeUrl, SCOPED_TOKEN, "POST", "/api/system/lock")).status, 403);
-    assert.equal((await apiJson(bridgeUrl, AGENT_TOKEN, "POST", "/api/system/lock")).status, 403);
+    assert.equal((await apiJson(daemon.url, null, "POST", "/api/system/lock")).status, 401);
+    assert.equal((await apiJson(daemon.url, null, "GET", "/api/system/tray-summary")).status, 401);
+    assert.equal((await apiJson(daemon.url, SCOPED_TOKEN, "POST", "/api/system/lock")).status, 403);
+    assert.equal((await apiJson(daemon.url, AGENT_TOKEN, "POST", "/api/system/lock")).status, 403);
 
-    const before = await apiJson(bridgeUrl, HUMAN_TOKEN, "GET", "/api/system/tray-summary");
+    const before = await apiJson(daemon.url, HUMAN_TOKEN, "GET", "/api/system/tray-summary");
     assert.equal(before.status, 200);
     assert.deepStrictEqual(
       { ok: before.json.ok, status: before.json.status, locked: before.json.locked, mode: before.json.authorizationMode, detached: before.json.enableDetachedRuns, approvals: before.json.pendingApprovalsCount, bg: before.json.activeBackgroundRunsCount, today: before.json.todayPendingCount },
@@ -113,7 +86,7 @@ test("BE-W6-B-1: /api/system/lock & /api/system/tray-summary enforce auth, zero 
 
     let resolveLockedMsg!: (msg: Record<string, unknown>) => void;
     const lockedMsgPromise = new Promise<Record<string, unknown>>((r) => { resolveLockedMsg = r; });
-    const ws = new WebSocket(`ws://127.0.0.1:${bridgePort}/ws`, { headers: { authorization: `Bearer ${HUMAN_TOKEN}` } });
+    const ws = new WebSocket(daemon.wsUrl, { headers: { authorization: `Bearer ${HUMAN_TOKEN}` } });
     activeWs = ws;
     await new Promise<void>((resolve, reject) => {
       ws.on("message", (raw) => {
@@ -127,7 +100,7 @@ test("BE-W6-B-1: /api/system/lock & /api/system/tray-summary enforce auth, zero 
     const kekBuf = daemon.kernel.getActiveKekBuffer(sp.compartmentId);
     assert.equal(kekBuf.some((b) => b !== 0), true, "KEK should be active in RAM before lock");
 
-    const lockRes = await apiJson(bridgeUrl, HUMAN_TOKEN, "POST", "/api/system/lock");
+    const lockRes = await apiJson(daemon.url, HUMAN_TOKEN, "POST", "/api/system/lock");
     assert.equal(lockRes.status, 200);
     assert.equal(lockRes.json.ok, true);
     assert.equal(lockRes.json.locked, true);
@@ -143,13 +116,12 @@ test("BE-W6-B-1: /api/system/lock & /api/system/tray-summary enforce auth, zero 
     assert.equal((wsLocked.event as { type: string }).type, "system.locked");
     assert.equal(rawWs.includes(dataDir) || rawWs.includes(HUMAN_TOKEN) || rawWs.includes("master.key"), false);
 
-    const after = await apiJson(bridgeUrl, HUMAN_TOKEN, "GET", "/api/system/tray-summary");
+    const after = await apiJson(daemon.url, HUMAN_TOKEN, "GET", "/api/system/tray-summary");
     assert.equal(after.status, 200);
     assert.equal(after.json.locked, true);
   } finally {
+    bgLease?.finish();
     activeWs?.close();
-    await wsHub.closeAll();
-    await new Promise<void>((r) => srv.close(() => r()));
     await daemon.close();
     fs.rmSync(dataDir, { recursive: true, force: true });
     fs.rmSync(mountDir, { recursive: true, force: true });
@@ -176,6 +148,10 @@ test("BE-W6-B-2: runTuiCommand drives real daemon end-to-end (commands, SSE tool
   });
 
   try {
+    const helpRes = await runCli(["--help"]);
+    assert.equal(helpRes.exitCode, 0);
+    assert.ok(helpRes.stdout.includes("tui [--space <id>]"));
+
     assert.equal((await apiJson(daemon.url, HUMAN_TOKEN, "POST", "/api/spaces", { id: "sp_alpha", name: "Alpha", mountedFolders: [mountDir] })).status, 201);
     assert.equal((await apiJson(daemon.url, HUMAN_TOKEN, "POST", "/api/spaces", { id: "sp_beta", name: "Beta" })).status, 201);
     const noteRes = await apiJson(daemon.url, HUMAN_TOKEN, "POST", "/api/spaces/sp_alpha/notes", {
