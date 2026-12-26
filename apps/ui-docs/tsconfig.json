@@ -17,8 +17,11 @@
       "@silan/ui": ["../../packages/ui/src/index.ts"],
       "@silan/ui/foundation": ["../../packages/ui/src/foundation/index.ts"],
       "@silan/ui/foundation/tokens.css": ["../../packages/ui/src/foundation/tokens.css"],
+      "@silan/ui/foundation/tailwind-theme.css": ["../../packages/ui/src/foundation/tailwind-theme.css"],
       "@silan/ui/brand": ["../../packages/ui/src/brand/index.ts"],
-      "@silan/ui/components": ["../../packages/ui/src/components/index.ts"]
+      "@silan/ui/components": ["../../packages/ui/src/components/index.ts"],
+      "@silan/ui/ai": ["../../packages/ui/src/ai/index.ts"],
+      "@silan/ui/patterns": ["../../packages/ui/src/patterns/index.ts"]
     }
   },
   "include": ["src/**/*.ts", "src/**/*.tsx"]
