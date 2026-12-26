@@ -43,7 +43,6 @@ const COLLECTIONS = [
     count: "12 篇文档",
     updated: "刚刚更新",
     tag: "周期笔记",
-    tintClass: "bg-brand-soft/65",
     icon: "calendar" as const,
   },
   {
@@ -52,7 +51,6 @@ const COLLECTIONS = [
     count: "6 篇文档",
     updated: "昨天",
     tag: "行程攻略",
-    tintClass: "bg-muted/85",
     icon: "book-open" as const,
   },
   {
@@ -61,7 +59,6 @@ const COLLECTIONS = [
     count: "9 篇文档",
     updated: "3 天前",
     tag: "长期积累",
-    tintClass: "bg-surface-bubble",
     icon: "layers" as const,
   },
   {
@@ -70,7 +67,6 @@ const COLLECTIONS = [
     count: "14 篇文档",
     updated: "上周",
     tag: "生活账本",
-    tintClass: "bg-muted/65",
     icon: "bookmark" as const,
   },
 ] as const;
@@ -97,20 +93,20 @@ export function DemoTodayAndGovView({
 
   if (route === "demo-today-collections") {
     return (
-      <div className="mx-auto flex w-full max-w-5xl flex-col gap-10 px-6 py-9 sm:px-8">
-        <header className="flex flex-col gap-1.5">
-          <span className="text-xs font-medium text-brand-text">{meta.groupLabel} · 03</span>
-          <h1 className="m-0 text-3xl font-semibold tracking-tight text-foreground">
+      <div className="mx-auto flex w-full max-w-5xl flex-col gap-10 px-6 py-9 sm:px-10">
+        <header className="flex flex-col gap-1">
+          <span className="text-xs text-muted-foreground">{meta.groupLabel} / 03</span>
+          <h1 className="m-0 text-2xl font-semibold tracking-tight text-foreground">
             {meta.title}
           </h1>
           <p className="m-0 text-sm text-muted-foreground">{meta.summary}</p>
         </header>
 
-        <section className="grid gap-6 rounded-2xl bg-surface-app p-6 lg:grid-cols-[1fr_auto]">
-          <div className="flex flex-col gap-5 rounded-2xl bg-background p-7 shadow-md">
+        <section className="grid gap-6 rounded-xl border border-border bg-surface-app/75 p-6 lg:grid-cols-[1fr_auto]">
+          <div className="flex flex-col gap-5 rounded-xl border border-border/60 bg-background p-7 shadow-sm">
             <div className="flex flex-wrap items-baseline justify-between gap-2">
               <div className="flex items-baseline gap-2.5">
-                <h2 className="m-0 text-2xl font-semibold tracking-tight text-brand-text">
+                <h2 className="m-0 text-2xl font-semibold tracking-tight text-foreground">
                   Today
                 </h2>
                 <span className="font-mono text-sm text-muted-foreground">
@@ -118,7 +114,7 @@ export function DemoTodayAndGovView({
                   {WEEKDAYS_ZH[(todayDate ?? new Date(2026, 11, 26)).getDay()]}
                 </span>
               </div>
-              <Badge variant="soft" tone="accent">
+              <Badge variant="soft" tone="neutral">
                 已完成 {todayTasks.length} / 3
               </Badge>
             </div>
@@ -146,36 +142,36 @@ export function DemoTodayAndGovView({
             </div>
           </div>
 
-          <div className="flex flex-col items-center justify-start rounded-2xl bg-background p-3 shadow-sm">
+          <div className="flex flex-col items-center justify-start rounded-xl border border-border/60 bg-background p-3 shadow-xs">
             <Calendar mode="single" selected={todayDate} onSelect={setTodayDate} />
           </div>
         </section>
 
         <section className="flex flex-col gap-3">
           <div className="flex items-center justify-between">
-            <h2 className="m-0 text-sm font-semibold text-foreground">
-              柔底结构化合集 Collections
+            <h2 className="m-0 text-sm font-medium text-foreground">
+              结构化合集 Collections
             </h2>
             <span className="text-xs text-muted-foreground">4 个活跃空间 · 本机实时索引</span>
           </div>
-          <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+          <div className="grid gap-3.5 sm:grid-cols-2 lg:grid-cols-4">
             {COLLECTIONS.map((item) => (
               <button
                 key={item.id}
                 type="button"
                 onClick={() => toastManager.add({ title: `打开合集：${item.title}`, type: "info" })}
-                className={`group flex cursor-pointer flex-col justify-between gap-6 rounded-2xl p-5 text-left transition-all hover:shadow-sm ${item.tintClass}`}
+                className="group flex cursor-pointer flex-col justify-between gap-6 rounded-xl border border-border bg-surface-subtle/70 p-5 text-left transition-colors hover:border-input hover:bg-surface-app"
               >
                 <div className="flex items-center justify-between">
-                  <span className="inline-flex size-9 items-center justify-center rounded-xl bg-background text-brand-text shadow-xs/5">
-                    <Icon name={item.icon} size="sm" />
+                  <span className="inline-flex size-8 items-center justify-center rounded-lg border border-border/70 bg-background text-foreground/80">
+                    <Icon name={item.icon} size="xs" />
                   </span>
                   <Badge variant="plain" tone="neutral">
                     {item.tag}
                   </Badge>
                 </div>
                 <div className="flex flex-col gap-1">
-                  <span className="text-sm font-semibold text-foreground">{item.title}</span>
+                  <span className="text-sm font-medium text-foreground">{item.title}</span>
                   <span className="text-xs text-muted-foreground">
                     {item.count} · {item.updated}
                   </span>
@@ -189,11 +185,11 @@ export function DemoTodayAndGovView({
   }
 
   return (
-    <div className="mx-auto flex w-full max-w-5xl flex-col gap-8 px-6 py-9 sm:px-8">
+    <div className="mx-auto flex w-full max-w-5xl flex-col gap-8 px-6 py-9 sm:px-10">
       <header className="flex flex-wrap items-end justify-between gap-4">
-        <div className="flex flex-col gap-1.5">
-          <span className="text-xs font-medium text-brand-text">{meta.groupLabel} · 04</span>
-          <h1 className="m-0 text-3xl font-semibold tracking-tight text-foreground">{meta.title}</h1>
+        <div className="flex flex-col gap-1">
+          <span className="text-xs text-muted-foreground">{meta.groupLabel} / 04</span>
+          <h1 className="m-0 text-2xl font-semibold tracking-tight text-foreground">{meta.title}</h1>
           <p className="m-0 max-w-2xl text-sm text-muted-foreground">{meta.summary}</p>
         </div>
         <Button size="sm" variant="danger-ghost" onClick={() => setForgetOpen(true)}>

@@ -24,6 +24,7 @@
   --muted-foreground: var(--color-text-secondary);
   --accent: var(--color-fill-hover);
   --accent-foreground: var(--color-text-primary);
+  --fill-active: var(--color-fill-active);
   --brand: var(--color-accent-solid);
   --brand-hover: var(--color-accent-solid-hover);
   --brand-foreground: var(--color-accent-on-solid);
@@ -76,6 +77,7 @@
   --muted-foreground: var(--color-text-secondary);
   --accent: var(--color-fill-hover);
   --accent-foreground: var(--color-text-primary);
+  --fill-active: var(--color-fill-active);
   --brand: var(--color-accent-solid);
   --brand-hover: var(--color-accent-solid-hover);
   --brand-foreground: var(--color-accent-on-solid);
@@ -143,6 +145,7 @@
   --color-muted-foreground: var(--muted-foreground);
   --color-accent: var(--accent);
   --color-accent-foreground: var(--accent-foreground);
+  --color-fill-active: var(--fill-active);
   --color-brand: var(--brand);
   --color-brand-hover: var(--brand-hover);
   --color-brand-foreground: var(--brand-foreground);
@@ -182,6 +185,10 @@
 
 @utility shadow-none {
   box-shadow: none;
+}
+
+@utility shadow-insert-card {
+  box-shadow: var(--shadow-insert-card);
 }
 
 @utility shadow-sm {
@@ -285,7 +292,7 @@
   }
 
   .silan-editor-prose .ProseMirror blockquote {
-    border-left: 2px solid var(--color-accent-solid);
+    border-left: 2px solid var(--color-border-strong);
     padding-left: var(--space-4);
     color: var(--color-text-secondary);
     font-style: normal;
@@ -362,6 +369,19 @@
     color: var(--color-text-secondary);
     font-weight: var(--weight-medium);
     background-color: var(--color-table-header-bg);
+  }
+
+  /* ── Craft Atmospheric Paper Backdrops (100% Token-Backed) ── */
+  .silan-paper-backdrop-mist {
+    background: var(--color-paper-backdrop-mist);
+  }
+
+  .silan-paper-backdrop-warm {
+    background: var(--color-paper-backdrop-warm);
+  }
+
+  .silan-paper-backdrop-slate {
+    background: var(--color-paper-backdrop-slate);
   }
 
   /* ── Optical Color Picker Canvases (100% Token-Backed) ── */

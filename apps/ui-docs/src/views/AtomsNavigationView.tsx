@@ -34,8 +34,10 @@ import {
 import { useState } from "react";
 import { AtomicDocStage } from "../components/AtomicDocStage.tsx";
 import {
+  CRAFT_PAPER_BACKDROPS,
   CraftInspectorPanel,
   type CraftInspectorTabId,
+  type CraftPaperBackdrop,
   type CraftPaperFont,
 } from "../components/CraftInspectorContent.tsx";
 import { getAtomDoc } from "../docs/index.ts";
@@ -72,6 +74,7 @@ export function AtomsNavigationView({ route, theme }: Props) {
   const [inspectorTab, setInspectorTab] = useState<CraftInspectorTabId>("insert");
   const [paperWidth, setPaperWidth] = useState<"comfortable" | "wide">("comfortable");
   const [paperFont, setPaperFont] = useState<CraftPaperFont>("sans");
+  const [paperBackdrop, setPaperBackdrop] = useState<CraftPaperBackdrop>("mist");
   const [showOutline, setShowOutline] = useState(true);
   const [insertedLog, setInsertedLog] = useState<string[]>([
     "二级标题：今日阅读重点",
@@ -217,7 +220,7 @@ export function AtomsNavigationView({ route, theme }: Props) {
                   <span className="text-sm font-medium text-foreground">
                     {PRIMARY_NAV.find((n) => n.id === activeNav)?.label ?? "全部文档"}
                   </span>
-                  <Badge variant="soft" tone="accent" size="sm">
+                  <Badge variant="soft" tone="neutral" size="sm">
                     {sidebarOpen ? "展开态" : "图标轨态"}
                   </Badge>
                 </div>
@@ -237,7 +240,7 @@ export function AtomsNavigationView({ route, theme }: Props) {
                 </p>
                 <Button
                   size="sm"
-                  variant="accent"
+                  variant="primary"
                   onClick={() => setSidebarOpen((o) => !o)}
                 >
                   {sidebarOpen ? "立刻收起为图标轨" : "展开完整侧边栏"}
@@ -288,11 +291,16 @@ export function AtomsNavigationView({ route, theme }: Props) {
       >
         <div
           data-right-inspector-demo=""
-          className="h-[520px] w-full overflow-hidden rounded-xl border border-border bg-surface-app shadow-xs/5"
+          className="h-[540px] w-full overflow-hidden rounded-xl border border-border bg-surface-app shadow-xs"
         >
           <ResizablePanelGroup orientation="horizontal">
-            <ResizablePanel defaultSize="62%" minSize="42%">
-              <div className="flex h-full flex-col bg-surface-app p-5 sm:p-6">
+            <ResizablePanel defaultSize="64%" minSize="42%">
+              <div
+                className={`flex h-full flex-col p-5 transition-colors sm:p-6 ${
+                  (CRAFT_PAPER_BACKDROPS.find((b) => b.id === paperBackdrop) ??
+                    CRAFT_PAPER_BACKDROPS[0]!).className
+                }`}
+              >
                 <div className="mb-3 flex items-center justify-between">
                   <span className="text-xs font-medium text-muted-foreground">
                     纸面联动区（{paperWidth === "wide" ? "宽幅" : "标准"} ·{" "}
@@ -322,14 +330,14 @@ export function AtomsNavigationView({ route, theme }: Props) {
                     Craft 风格纯白纸面与右侧检查器
                   </h3>
                   <p className="m-0 text-xs leading-relaxed text-muted-foreground">
-                    点击右侧「插入」胶囊可即时向下方追加内容块；切到「样式」切换宽幅、字体与导航开关，左侧纸面同步变化；中间发丝手柄可自由拖拽调宽。
+                    点击右侧「插入」胶囊可即时向下方追加内容块；切到「样式」切换宽幅、字体、底纸与导航开关，左侧纸面同步变化；中间发丝手柄可自由拖拽调宽。
                   </p>
                   <div className="mt-2 flex flex-col gap-1.5 border-t border-border/70 pt-3">
-                    <span className="text-[11px] font-medium text-brand-text">最近插入记录</span>
+                    <span className="text-[11px] font-medium text-muted-foreground">最近插入记录</span>
                     {insertedLog.slice(-4).map((entry, i) => (
                       <div
                         key={`${entry}-${i}`}
-                        className="rounded-lg bg-surface-app/75 px-3 py-1.5 text-xs text-foreground"
+                        className="rounded-lg bg-surface-subtle px-3 py-1.5 text-xs text-foreground"
                       >
                         {entry}
                       </div>
@@ -342,7 +350,7 @@ export function AtomsNavigationView({ route, theme }: Props) {
             {inspectorOpen ? (
               <>
                 <ResizableHandle withHandle />
-                <ResizablePanel defaultSize="38%" minSize="28%" maxSize="48%">
+                <ResizablePanel defaultSize="36%" minSize="28%" maxSize="48%">
                   <CraftInspectorPanel
                     open={inspectorOpen}
                     onClose={() => setInspectorOpen(false)}
@@ -352,6 +360,8 @@ export function AtomsNavigationView({ route, theme }: Props) {
                     onPaperWidthChange={setPaperWidth}
                     paperFont={paperFont}
                     onPaperFontChange={setPaperFont}
+                    paperBackdrop={paperBackdrop}
+                    onPaperBackdropChange={setPaperBackdrop}
                     showOutline={showOutline}
                     onShowOutlineChange={setShowOutline}
                     onInsertBlock={(_snippet, label) => {
@@ -385,13 +395,13 @@ export function AtomsNavigationView({ route, theme }: Props) {
           <ResizablePanel defaultSize="24%" minSize="16%">
             <div className="flex h-full flex-col gap-1.5 p-4">
               <span className="px-2 text-[11px] font-medium text-muted-foreground">空间目录</span>
-              <div className="rounded-lg bg-brand-soft px-2.5 py-1.5 text-xs font-medium text-brand-text">
+              <div className="rounded-[7px] bg-fill-active px-2.5 py-1.5 text-xs font-medium text-foreground">
                 京都秋季 5 日行程清单
               </div>
-              <div className="rounded-lg px-2.5 py-1.5 text-xs text-muted-foreground">
+              <div className="rounded-[7px] px-2.5 py-1.5 text-xs text-muted-foreground">
                 交通周游券对比
               </div>
-              <div className="rounded-lg px-2.5 py-1.5 text-xs text-muted-foreground">
+              <div className="rounded-[7px] px-2.5 py-1.5 text-xs text-muted-foreground">
                 行前必备物品
               </div>
             </div>
@@ -400,7 +410,7 @@ export function AtomsNavigationView({ route, theme }: Props) {
           <ResizablePanel defaultSize="52%" minSize="30%">
             <div className="flex h-full flex-col justify-between bg-background p-6">
               <div className="flex flex-col gap-2">
-                <span className="text-xs font-medium text-brand-text">主画布</span>
+                <span className="text-xs font-medium text-muted-foreground">主画布</span>
                 <h3 className="m-0 text-base font-semibold text-foreground">
                   拖拽发丝手柄自由调整栏宽
                 </h3>

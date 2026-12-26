@@ -1,8 +1,8 @@
 export type ThemeMode = "light" | "dark";
 export type AccentPresetId =
+  | "obsidian-ink"
   | "apple-cobalt"
   | "linear-indigo"
-  | "obsidian-ink"
   | "nordic-teal"
   | "editorial-amber"
   | "silan-cerulean";
@@ -20,6 +20,16 @@ export interface AccentPresetMeta {
 
 export const SILAN_ACCENT_PRESETS: readonly AccentPresetMeta[] = [
   {
+    id: "obsidian-ink",
+    name: "纯墨极简",
+    benchmark: "Notion / Claude / OpenAI 极客基准",
+    lightHex: "#141414",
+    darkHex: "#F4F4F5",
+    lightContrast: "AAA 18.4:1",
+    darkContrast: "AAA 16.9:1",
+    summary: "极致黑白中性秩序，完全让位于文字、结构与文档本身。",
+  },
+  {
     id: "apple-cobalt",
     name: "清透钴蓝",
     benchmark: "Apple / Craft 基准",
@@ -27,7 +37,7 @@ export const SILAN_ACCENT_PRESETS: readonly AccentPresetMeta[] = [
     darkHex: "#409CFF",
     lightContrast: "AA 5.4:1",
     darkContrast: "AA 6.6:1",
-    summary: "清透准确的系统蓝，与冷润矿物灰纸面天然同频。",
+    summary: "清透克制的系统钴蓝，仅用于开关、焦点与高权重确认落点。",
   },
   {
     id: "linear-indigo",
@@ -37,17 +47,7 @@ export const SILAN_ACCENT_PRESETS: readonly AccentPresetMeta[] = [
     darkHex: "#7C86FF",
     lightContrast: "AA 5.5:1",
     darkContrast: "AA 6.0:1",
-    summary: "冷静克制的微紫调靛蓝，带有前沿工具软件的锐利质感。",
-  },
-  {
-    id: "obsidian-ink",
-    name: "石墨极简",
-    benchmark: "Notion / Claude 极客基准",
-    lightHex: "#18191D",
-    darkHex: "#F2F3F6",
-    lightContrast: "AAA 17.6:1",
-    darkContrast: "AAA 16.9:1",
-    summary: "极致黑白中性秩序，完全让位于内容与文档本身。",
+    summary: "冷静克制的微紫调靛蓝，带有前沿桌面工具的锐利微点缀感。",
   },
   {
     id: "nordic-teal",
@@ -57,7 +57,7 @@ export const SILAN_ACCENT_PRESETS: readonly AccentPresetMeta[] = [
     darkHex: "#36B5B0",
     lightContrast: "AA 5.5:1",
     darkContrast: "AAA 7.0:1",
-    summary: "温和低噪的矿物青绿，长时间阅读与整理零视觉疲劳。",
+    summary: "温和低噪的深青点缀，长时间阅读与整理零视觉疲劳。",
   },
   {
     id: "editorial-amber",
@@ -67,7 +67,7 @@ export const SILAN_ACCENT_PRESETS: readonly AccentPresetMeta[] = [
     darkHex: "#E88B5A",
     lightContrast: "AA 4.6:1",
     darkContrast: "AAA 7.4:1",
-    summary: "带有书刊温度的陶土琥珀，为冷灰界面注入人性呼吸感。",
+    summary: "带有书刊温度的陶土琥珀，为中性架构注入极克制的人性呼吸感。",
   },
   {
     id: "silan-cerulean",
@@ -77,7 +77,7 @@ export const SILAN_ACCENT_PRESETS: readonly AccentPresetMeta[] = [
     darkHex: "#226DA3",
     lightContrast: "AA 6.0:1",
     darkContrast: "AA 5.6:1",
-    summary: "初版霁青色基准，便于与其他五套候选色直接同屏比对。",
+    summary: "初版霁青色基准，便于与其他五套微点缀色直接同屏比对。",
   },
 ];
 

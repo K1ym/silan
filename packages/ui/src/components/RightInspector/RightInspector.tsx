@@ -28,7 +28,7 @@ export function RightInspector({
       data-slot="right-inspector"
       aria-label={rest["aria-label"] ?? "右侧检查器"}
       className={cn(
-        "flex h-full shrink-0 flex-col border-l border-border/80 bg-surface-app text-foreground",
+        "flex h-full shrink-0 flex-col border-l border-border/60 bg-surface-app text-foreground",
         widthClassName,
         className,
       )}
@@ -56,7 +56,7 @@ export function RightInspectorHeader({
     <div
       data-slot="right-inspector-header"
       className={cn(
-        "flex h-12 shrink-0 items-center justify-between gap-2 border-b border-border/60 px-4",
+        "flex h-[44px] shrink-0 items-center justify-between gap-2 border-b border-border/50 px-3.5",
         className,
       )}
       {...rest}
@@ -102,7 +102,7 @@ export function RightInspectorTabs<T extends string = string>({
       role="tablist"
       aria-label={ariaLabel}
       data-slot="right-inspector-tabs"
-      className={cn("flex items-center gap-4", className)}
+      className={cn("flex items-center gap-3.5", className)}
     >
       {items.map((item) => {
         const active = item.id === value;
@@ -114,19 +114,13 @@ export function RightInspectorTabs<T extends string = string>({
             aria-selected={active}
             onClick={() => onValueChange(item.id)}
             className={cn(
-              "relative cursor-pointer py-1.5 text-[13px] transition-colors outline-none focus-visible:text-foreground",
+              "cursor-pointer py-1 text-[13px] transition-colors outline-none focus-visible:text-foreground",
               active
-                ? "font-semibold text-foreground"
-                : "font-medium text-muted-foreground hover:text-foreground",
+                ? "font-medium text-foreground"
+                : "font-normal text-muted-foreground/75 hover:text-foreground",
             )}
           >
             {item.label}
-            {active ? (
-              <span
-                aria-hidden="true"
-                className="absolute inset-x-0 -bottom-[9px] h-[2px] rounded-full bg-brand"
-              />
-            ) : null}
           </button>
         );
       })}
@@ -142,7 +136,7 @@ export function RightInspectorBody({
   return (
     <div
       data-slot="right-inspector-body"
-      className={cn("flex min-h-0 flex-1 flex-col gap-5 overflow-y-auto px-4 py-4", className)}
+      className={cn("flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto px-3.5 py-3.5", className)}
       {...rest}
     >
       {children}
@@ -193,7 +187,7 @@ export function RightInspectorSection({
               />
             </button>
           ) : (
-            <span className="text-[11px] font-medium tracking-wider text-muted-foreground">
+            <span className="text-[11px] font-medium tracking-wide text-muted-foreground/80">
               {title}
             </span>
           )}
@@ -224,14 +218,14 @@ export function RightInspectorInsertCard({
       type="button"
       data-slot="right-inspector-insert-card"
       className={cn(
-        "group flex w-full cursor-pointer items-center justify-between gap-2.5 rounded-xl bg-background px-3 py-2 text-left text-[13px] font-medium text-foreground shadow-sm transition-all hover:bg-card hover:shadow-md active:scale-[0.99] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+        "group flex h-[36px] w-full cursor-pointer items-center justify-between gap-2 rounded-[8px] border border-border/70 bg-background px-2.5 text-left text-[13px] font-normal text-foreground shadow-insert-card transition-colors hover:border-border active:bg-surface-subtle focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
         className,
       )}
       {...rest}
     >
-      <span className="inline-flex min-w-0 items-center gap-2.5">
+      <span className="inline-flex min-w-0 items-center gap-2">
         {icon ? (
-          <span className="inline-flex size-5 shrink-0 items-center justify-center text-muted-foreground transition-colors group-hover:text-brand-text">
+          <span className="inline-flex size-4 shrink-0 items-center justify-center text-foreground/75 transition-colors group-hover:text-foreground">
             {icon}
           </span>
         ) : null}
@@ -239,7 +233,7 @@ export function RightInspectorInsertCard({
       </span>
       {showHandle ? (
         <GripVertical
-          className="size-3.5 shrink-0 text-muted-foreground/45 transition-colors group-hover:text-muted-foreground"
+          className="size-3.5 shrink-0 text-foreground opacity-25 transition-opacity group-hover:opacity-60"
           aria-hidden="true"
         />
       ) : null}
@@ -331,11 +325,13 @@ export function RightInspectorAction({
 export interface RightInspectorStylePreviewProps extends HTMLAttributes<HTMLDivElement> {
   title?: string;
   subtitle?: string;
+  backdropClassName?: string;
 }
 
 export function RightInspectorStylePreview({
   title = "纸面样式",
-  subtitle = "冷润矿物底",
+  subtitle = "无衬线 · 晨雾底",
+  backdropClassName = "silan-paper-backdrop-mist",
   className,
   ...rest
 }: RightInspectorStylePreviewProps) {
@@ -343,19 +339,20 @@ export function RightInspectorStylePreview({
     <div
       data-slot="right-inspector-style-preview"
       className={cn(
-        "flex h-28 w-full items-center justify-center rounded-xl border border-border/70 bg-muted/80 p-3",
+        "flex h-28 w-full items-center justify-center rounded-xl border border-border/70 p-3",
+        backdropClassName,
         className,
       )}
       {...rest}
     >
-      <div className="flex h-full w-32 flex-col justify-between rounded-lg bg-background p-2.5 shadow-md">
+      <div className="flex h-full w-32 flex-col justify-between rounded-lg bg-background p-2.5 shadow-sm">
         <div className="flex flex-col gap-1">
           <span className="text-[11px] font-semibold leading-tight text-foreground">{title}</span>
           <span className="text-[9px] text-muted-foreground">{subtitle}</span>
         </div>
         <div className="flex flex-col gap-1">
           <span className="h-1 w-full rounded-full bg-muted" />
-          <span className="h-1 w-3/4 rounded-full bg-brand/45" />
+          <span className="h-1 w-3/4 rounded-full bg-foreground/20" />
         </div>
       </div>
     </div>

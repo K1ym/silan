@@ -1,11 +1,5 @@
 import { CodeBlock, CodeBlockCode, CodeBlockGroup } from "@silan/ui/ai";
-import {
-  Badge,
-  Button,
-  Icon,
-  SegmentedControl,
-  toastManager,
-} from "@silan/ui/components";
+import { Button, Icon, toastManager } from "@silan/ui/components";
 import { useState, type ReactNode } from "react";
 
 export interface AtomPropSpec {
@@ -30,7 +24,7 @@ export interface AtomicDocStageProps {
   doc: AtomDocMeta;
   theme: "light" | "dark";
   controls?: ReactNode;
-  /** Keep preview tray wide/full-height for layout primitives like Sidebar or RightInspector. */
+  /** Keep layout primitives (Sidebar, RightInspector, Resizable) single-framed with zero double border. */
   flush?: boolean;
   children: ReactNode;
 }
@@ -66,52 +60,34 @@ export function AtomicDocStage({
   };
 
   return (
-    <div className="mx-auto flex w-full max-w-5xl flex-col gap-7 px-6 py-9 sm:px-8">
-      {/* Header */}
+    <div className="mx-auto flex w-full max-w-5xl flex-col gap-6 px-6 py-9 sm:px-10">
+      {/* Minimal Architectural Header (coss.com/ui & prompt-kit discipline) */}
       <header className="flex flex-col gap-3">
-        <div className="flex flex-wrap items-center gap-2">
-          <span className="text-xs font-medium text-brand-text">{category}</span>
-          <Badge variant="soft" tone="neutral" size="sm">
-            {doc.sourceTag}
-          </Badge>
+        <div className="flex flex-wrap items-center gap-1.5 text-xs text-muted-foreground">
+          <span>原子组件</span>
+          <span className="text-muted-foreground/45">/</span>
+          <span>{category.replace(/^原子组件\s*·\s*/, "")}</span>
+          <span className="text-muted-foreground/45">·</span>
+          <span>{doc.sourceTag}</span>
         </div>
 
-        <div className="flex flex-wrap items-end justify-between gap-4">
-          <div className="flex flex-col gap-1">
-            <div className="flex flex-wrap items-baseline gap-2.5">
-              <h1 className="m-0 text-2xl font-semibold tracking-tight text-foreground sm:text-3xl">
-                {title}
-              </h1>
-              {subtitle ? (
-                <span className="text-sm font-medium text-muted-foreground">{subtitle}</span>
-              ) : null}
-            </div>
-            <p className="m-0 max-w-2xl text-sm leading-relaxed text-muted-foreground">{summary}</p>
-          </div>
-
-          <div className="flex flex-wrap items-center gap-2.5">
-            {tab === "preview" && controls ? (
-              <div className="flex flex-wrap items-center gap-2">{controls}</div>
+        <div className="flex flex-col gap-1">
+          <div className="flex flex-wrap items-baseline gap-2.5">
+            <h1 className="m-0 text-2xl font-semibold tracking-tight text-foreground">{title}</h1>
+            {subtitle ? (
+              <span className="text-sm font-normal text-muted-foreground">{subtitle}</span>
             ) : null}
-            <SegmentedControl
-              aria-label="预览与调用代码切换"
-              size="sm"
-              value={tab}
-              onValueChange={(v) => setTab(v as "preview" | "code")}
-            >
-              <SegmentedControl.Item value="preview">预览</SegmentedControl.Item>
-              <SegmentedControl.Item value="code">调用代码</SegmentedControl.Item>
-            </SegmentedControl>
           </div>
+          <p className="m-0 max-w-2xl text-sm leading-relaxed text-muted-foreground">{summary}</p>
         </div>
 
-        {/* One-line copyable import bar */}
-        <div className="flex items-center justify-between gap-3 rounded-xl bg-surface-app/80 px-3.5 py-2">
+        {/* Compact Hairline Single-Line Import Bar */}
+        <div className="flex items-center justify-between gap-3 rounded-lg border border-border/80 bg-surface-subtle/50 px-3 py-1.5">
           <code className="truncate font-mono text-xs text-muted-foreground">{doc.importPath}</code>
           <button
             type="button"
             onClick={copyImport}
-            className="inline-flex shrink-0 cursor-pointer items-center gap-1 rounded-md px-2 py-1 text-xs font-medium text-muted-foreground transition-colors hover:bg-background hover:text-foreground"
+            className="inline-flex shrink-0 cursor-pointer items-center gap-1 rounded-md px-2 py-1 text-xs font-normal text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
           >
             <Icon name="copy" size="xs" />
             <span>复制导入</span>
@@ -119,58 +95,96 @@ export function AtomicDocStage({
         </div>
       </header>
 
-      {/* Main Stage: Preview (borderless cool mineral tray, nesting <= 1) OR Shiki Code */}
-      {tab === "preview" ? (
-        <section
-          data-atomic-preview=""
-          className={
-            flush
-              ? "w-full overflow-hidden rounded-2xl bg-surface-app/80 p-4 sm:p-5"
-              : "flex min-h-[340px] w-full flex-col items-center justify-center rounded-2xl bg-surface-app/80 p-7 sm:p-10"
-          }
-        >
-          {children}
-        </section>
-      ) : (
-        <section data-atomic-code="">
-          <CodeBlock>
-            <CodeBlockGroup className="border-b border-border bg-muted/40 px-4 py-2.5">
-              <div className="flex items-center gap-2">
-                <Icon name="code" size="xs" className="text-brand-text" />
-                <span className="font-mono text-xs font-medium text-foreground">
-                  usage-example.tsx
-                </span>
-              </div>
-              <Button
-                size="sm"
-                variant="secondary"
-                leading={<Icon name="copy" size="xs" />}
-                onClick={copyCode}
-              >
-                复制代码
-              </Button>
-            </CodeBlockGroup>
-            <CodeBlockCode
-              code={doc.code}
-              language="tsx"
-              theme={theme === "dark" ? "github-dark-default" : "github-light"}
-              className="[&>pre]:!bg-transparent"
-            />
-          </CodeBlock>
-        </section>
-      )}
+      {/* Minimal Underlined Text Tabs + Optional Preview Controls */}
+      <div className="flex flex-col gap-4">
+        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border">
+          <div role="tablist" aria-label="预览与调用代码切换" className="flex items-center gap-5">
+            <button
+              type="button"
+              role="tab"
+              aria-selected={tab === "preview"}
+              onClick={() => setTab("preview")}
+              className={`relative cursor-pointer pb-2.5 text-[13px] transition-colors outline-none ${
+                tab === "preview"
+                  ? "font-medium text-foreground after:absolute after:inset-x-0 after:-bottom-px after:h-[1.5px] after:bg-foreground"
+                  : "font-normal text-muted-foreground hover:text-foreground"
+              }`}
+            >
+              预览
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={tab === "code"}
+              onClick={() => setTab("code")}
+              className={`relative cursor-pointer pb-2.5 text-[13px] transition-colors outline-none ${
+                tab === "code"
+                  ? "font-medium text-foreground after:absolute after:inset-x-0 after:-bottom-px after:h-[1.5px] after:bg-foreground"
+                  : "font-normal text-muted-foreground hover:text-foreground"
+              }`}
+            >
+              调用代码
+            </button>
+          </div>
 
-      {/* Compact Core Props Quick Reference */}
+          {tab === "preview" && controls ? (
+            <div className="flex flex-wrap items-center gap-2 pb-2">{controls}</div>
+          ) : null}
+        </div>
+
+        {/* Single-Layer Hairline Preview Stage OR Shiki Code */}
+        {tab === "preview" ? (
+          <section
+            data-atomic-preview=""
+            className={
+              flush
+                ? "w-full"
+                : "flex min-h-[340px] w-full flex-col items-center justify-center rounded-xl border border-border bg-background p-8 sm:p-10"
+            }
+          >
+            {children}
+          </section>
+        ) : (
+          <section data-atomic-code="">
+            <CodeBlock>
+              <CodeBlockGroup className="border-b border-border bg-surface-subtle/60 px-4 py-2">
+                <div className="flex items-center gap-2">
+                  <Icon name="code" size="xs" className="text-muted-foreground" />
+                  <span className="font-mono text-xs font-medium text-foreground">
+                    usage-example.tsx
+                  </span>
+                </div>
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  leading={<Icon name="copy" size="xs" />}
+                  onClick={copyCode}
+                >
+                  复制代码
+                </Button>
+              </CodeBlockGroup>
+              <CodeBlockCode
+                code={doc.code}
+                language="tsx"
+                theme={theme === "dark" ? "github-dark-default" : "github-light"}
+                className="[&>pre]:!bg-transparent"
+              />
+            </CodeBlock>
+          </section>
+        )}
+      </div>
+
+      {/* Minimal Architectural Props Quick Reference */}
       {doc.props.length > 0 ? (
-        <section className="flex flex-col gap-3">
+        <section className="flex flex-col gap-2.5 pt-2">
           <div className="flex items-center justify-between">
-            <h2 className="m-0 text-sm font-semibold text-foreground">核心 Props 速查</h2>
+            <h2 className="m-0 text-sm font-medium text-foreground">核心 Props 速查</h2>
             <span className="text-xs text-muted-foreground">TypeScript 完整类型导出</span>
           </div>
-          <div className="overflow-x-auto rounded-xl border border-border bg-card">
+          <div className="overflow-x-auto rounded-xl border border-border bg-background">
             <table className="w-full border-collapse text-left text-xs">
               <thead>
-                <tr className="border-b border-border bg-muted/35 text-muted-foreground">
+                <tr className="border-b border-border bg-surface-subtle/50 text-muted-foreground">
                   <th className="px-4 py-2.5 font-medium">属性</th>
                   <th className="px-4 py-2.5 font-medium">类型</th>
                   <th className="px-4 py-2.5 font-medium">默认值</th>
@@ -180,10 +194,10 @@ export function AtomicDocStage({
               <tbody className="divide-y divide-border/70">
                 {doc.props.map((row) => (
                   <tr key={row.name} className="align-top">
-                    <td className="px-4 py-2.5 font-mono font-medium text-brand-text">
+                    <td className="px-4 py-2.5 font-mono font-medium text-foreground">
                       {row.name}
                     </td>
-                    <td className="px-4 py-2.5 font-mono text-foreground">{row.type}</td>
+                    <td className="px-4 py-2.5 font-mono text-muted-foreground">{row.type}</td>
                     <td className="px-4 py-2.5 font-mono text-muted-foreground">
                       {row.defaultValue ?? "—"}
                     </td>

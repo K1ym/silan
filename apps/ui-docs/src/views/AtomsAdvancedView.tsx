@@ -256,7 +256,7 @@ export function AtomsAdvancedView({ route, theme }: Props) {
           <FileUpload value={files} onValueChange={setFiles} maxFiles={3}>
             <FileUploadDropzone className="bg-background py-8">
               <div className="flex flex-col items-center gap-2 text-center">
-                <Icon name="upload" size="md" className="text-brand-text" />
+                <Icon name="upload" size="md" className="text-muted-foreground" />
                 <span className="text-sm font-medium text-foreground">
                   拖拽本地文件到这里，或点击选取
                 </span>
@@ -303,7 +303,7 @@ export function AtomsAdvancedView({ route, theme }: Props) {
         doc={doc}
         theme={theme}
       >
-        <div className="w-full max-w-md rounded-xl bg-background p-5 shadow-xs/5">
+        <div className="w-full max-w-md">
           <TagsInput value={tags} onValueChange={setTags}>
             <span className="mb-1 block text-xs font-medium text-muted-foreground">
               空间主题标签（回车新增，退格删末项）
@@ -332,7 +332,7 @@ export function AtomsAdvancedView({ route, theme }: Props) {
         doc={doc}
         theme={theme}
       >
-        <div className="w-full max-w-md rounded-xl bg-background p-5 shadow-xs/5">
+        <div className="w-full max-w-md">
           <Mention>
             <span className="mb-1.5 block text-xs font-medium text-muted-foreground">
               输入 @ 唤起本地文档提及列表
@@ -391,7 +391,7 @@ export function AtomsAdvancedView({ route, theme }: Props) {
         doc={doc}
         theme={theme}
       >
-        <div className="w-full max-w-lg rounded-2xl bg-background p-6 shadow-xs/5">
+        <div className="w-full max-w-lg">
           <Timeline activeIndex={1}>
             <TimelineItem>
               <TimelineDot />

@@ -20,6 +20,18 @@ import { useState } from "react";
 
 export type CraftInspectorTabId = "insert" | "format" | "style" | "info";
 export type CraftPaperFont = "sans" | "serif" | "mono";
+export type CraftPaperBackdrop = "mist" | "warm" | "slate";
+
+export const CRAFT_PAPER_BACKDROPS: readonly {
+  readonly id: CraftPaperBackdrop;
+  readonly label: string;
+  readonly shortLabel: string;
+  readonly className: string;
+}[] = [
+  { id: "mist", label: "晨雾白", shortLabel: "晨雾底", className: "silan-paper-backdrop-mist" },
+  { id: "warm", label: "暖纸雾", shortLabel: "暖纸底", className: "silan-paper-backdrop-warm" },
+  { id: "slate", label: "静谧蓝灰", shortLabel: "静谧底", className: "silan-paper-backdrop-slate" },
+];
 
 export interface CraftInspectorPanelProps {
   open?: boolean;
@@ -30,6 +42,8 @@ export interface CraftInspectorPanelProps {
   onPaperWidthChange?: (width: "comfortable" | "wide") => void;
   paperFont?: CraftPaperFont;
   onPaperFontChange?: (font: CraftPaperFont) => void;
+  paperBackdrop?: CraftPaperBackdrop;
+  onPaperBackdropChange?: (backdrop: CraftPaperBackdrop) => void;
   showOutline?: boolean;
   onShowOutlineChange?: (show: boolean) => void;
   stats?: { chars: number; lines: number; todos: number };
@@ -102,6 +116,8 @@ export function CraftInspectorPanel({
   onPaperWidthChange,
   paperFont = "sans",
   onPaperFontChange,
+  paperBackdrop = "mist",
+  onPaperBackdropChange,
   showOutline = true,
   onShowOutlineChange,
   stats = { chars: 268, lines: 11, todos: 3 },
@@ -249,16 +265,51 @@ export function CraftInspectorPanel({
         {tab === "style" ? (
           <>
             <RightInspectorSection title="纸面外观">
-              <RightInspectorStylePreview
-                title={paperWidth === "wide" ? "宽幅纸面" : "标准纸面"}
-                subtitle={
-                  paperFont === "mono"
-                    ? "等宽专注 · 矿物底"
-                    : paperFont === "serif"
-                      ? "阅读衬线 · 纸面"
-                      : "无衬线 · 矿物底"
-                }
-              />
+              {(() => {
+                const activeBg =
+                  CRAFT_PAPER_BACKDROPS.find((b) => b.id === paperBackdrop) ??
+                  CRAFT_PAPER_BACKDROPS[0]!;
+                return (
+                  <RightInspectorStylePreview
+                    title={paperWidth === "wide" ? "宽幅纸面" : "标准纸面"}
+                    subtitle={
+                      paperFont === "mono"
+                        ? `等宽专注 · ${activeBg.shortLabel}`
+                        : paperFont === "serif"
+                          ? `阅读衬线 · ${activeBg.shortLabel}`
+                          : `无衬线 · ${activeBg.shortLabel}`
+                    }
+                    backdropClassName={activeBg.className}
+                  />
+                );
+              })()}
+            </RightInspectorSection>
+
+            <RightInspectorSection title="氛围底纸">
+              <div className="grid grid-cols-3 gap-1.5">
+                {CRAFT_PAPER_BACKDROPS.map((bg) => {
+                  const selected = bg.id === paperBackdrop;
+                  return (
+                    <button
+                      key={bg.id}
+                      type="button"
+                      aria-pressed={selected}
+                      onClick={() => onPaperBackdropChange?.(bg.id)}
+                      className={`flex cursor-pointer flex-col items-center gap-1 rounded-[8px] border p-1.5 text-[11px] transition-colors ${
+                        selected
+                          ? "border-foreground/50 bg-background font-medium text-foreground"
+                          : "border-border/70 bg-background/70 text-muted-foreground hover:border-input hover:text-foreground"
+                      }`}
+                    >
+                      <span
+                        className={`h-5 w-full rounded-[5px] border border-border/50 ${bg.className}`}
+                        aria-hidden="true"
+                      />
+                      <span>{bg.label}</span>
+                    </button>
+                  );
+                })}
+              </div>
             </RightInspectorSection>
 
             <RightInspectorSection title="排版字体">
@@ -344,7 +395,7 @@ export function CraftInspectorPanel({
                   <RightInspectorRow
                     icon={<Icon name="lock" size="xs" />}
                     label="本地加密"
-                    value={<span className="text-brand-text">已校验</span>}
+                    value={<span className="text-foreground">已校验</span>}
                   />
                 </RightInspectorSection>
               </>

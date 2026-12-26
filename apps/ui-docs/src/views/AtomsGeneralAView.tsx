@@ -408,7 +408,7 @@ export function AtomsGeneralAView({ route, theme }: Props) {
         doc={doc}
         theme={theme}
       >
-        <div className="flex w-full max-w-md flex-col gap-5 rounded-xl bg-background p-6 shadow-xs/5">
+        <div className="flex w-full max-w-md flex-col gap-5">
           <Switch
             defaultChecked
             label="离页自动继续"
@@ -438,7 +438,7 @@ export function AtomsGeneralAView({ route, theme }: Props) {
         doc={doc}
         theme={theme}
       >
-        <div className="grid w-full max-w-xl gap-8 rounded-xl bg-background p-6 shadow-xs/5 sm:grid-cols-2">
+        <div className="grid w-full max-w-xl gap-8 sm:grid-cols-2">
           <div className="flex flex-col gap-3">
             <span className="text-xs font-medium text-muted-foreground">
               Checkbox.Group · 层级半选复选
@@ -493,7 +493,7 @@ export function AtomsGeneralAView({ route, theme }: Props) {
         doc={doc}
         theme={theme}
       >
-        <div className="flex w-full max-w-lg flex-col gap-7 rounded-xl bg-background p-6 shadow-xs/5">
+        <div className="flex w-full max-w-lg flex-col gap-7">
           <Slider
             value={sliderVal}
             onValueChange={(v) => setSliderVal(Array.isArray(v) ? v : [v])}
@@ -502,7 +502,7 @@ export function AtomsGeneralAView({ route, theme }: Props) {
           >
             <div className="mb-2 flex items-center justify-between text-xs">
               <span className="font-medium text-foreground">上下文自动保留阈值</span>
-              <SliderValue className="font-mono text-brand-text" />
+              <SliderValue className="font-mono text-foreground" />
             </div>
           </Slider>
 
@@ -540,7 +540,7 @@ export function AtomsGeneralAView({ route, theme }: Props) {
         doc={doc}
         theme={theme}
       >
-        <div className="grid w-full max-w-xl gap-6 rounded-xl bg-background p-6 shadow-xs/5 sm:grid-cols-2">
+        <div className="grid w-full max-w-xl gap-6 sm:grid-cols-2">
           <div className="flex flex-col gap-2.5">
             <span className="text-xs font-medium text-muted-foreground">
               NumberField · 授权天数步进器

@@ -28,7 +28,6 @@ import {
 } from "@silan/ui/ai";
 import { SilanLogo } from "@silan/ui/brand";
 import {
-  Badge,
   Button,
   Editor,
   EditorBubbleMenu,
@@ -65,8 +64,10 @@ import {
 } from "@silan/ui/components";
 import { useMemo, useState } from "react";
 import {
+  CRAFT_PAPER_BACKDROPS,
   CraftInspectorPanel,
   type CraftInspectorTabId,
+  type CraftPaperBackdrop,
   type CraftPaperFont,
 } from "../components/CraftInspectorContent.tsx";
 import { SILAN_EDITOR_LABELS } from "../editor-labels.ts";
@@ -153,6 +154,7 @@ function WorkbenchAndCraftView({
   const [docTab, setDocTab] = useState<CraftInspectorTabId>("insert");
   const [docWidth, setDocWidth] = useState<"comfortable" | "wide">("comfortable");
   const [docFont, setDocFont] = useState<CraftPaperFont>("sans");
+  const [docBackdrop, setDocBackdrop] = useState<CraftPaperBackdrop>("mist");
   const [docShowOutline, setDocShowOutline] = useState(true);
   const [assistantInput, setAssistantInput] = useState("");
   const [assistantLog, setAssistantLog] = useState<{ q: string; a: string }[]>([]);
@@ -190,11 +192,11 @@ function WorkbenchAndCraftView({
 
   if (route === "demo-workbench") {
     return (
-      <div className="mx-auto flex w-full max-w-6xl flex-col gap-5 px-6 py-8 sm:px-8">
+      <div className="mx-auto flex w-full max-w-6xl flex-col gap-5 px-6 py-8 sm:px-10">
         <header className="flex flex-wrap items-end justify-between gap-4">
           <div className="flex flex-col gap-1">
-            <span className="text-xs font-medium text-brand-text">{meta.groupLabel} · 01</span>
-            <h1 className="m-0 text-2xl font-semibold tracking-tight text-foreground sm:text-3xl">
+            <span className="text-xs text-muted-foreground">{meta.groupLabel} / 01</span>
+            <h1 className="m-0 text-2xl font-semibold tracking-tight text-foreground">
               {meta.title}
             </h1>
             <p className="m-0 text-sm text-muted-foreground">{meta.summary}</p>
@@ -222,7 +224,7 @@ function WorkbenchAndCraftView({
 
         <section
           data-demo-workbench=""
-          className="h-[600px] w-full overflow-hidden rounded-2xl border border-border bg-surface-app shadow-sm"
+          className="h-[620px] w-full overflow-hidden rounded-xl border border-border bg-surface-app shadow-xs"
         >
           <SidebarProvider
             contained
@@ -306,15 +308,12 @@ function WorkbenchAndCraftView({
 
             <SidebarInset className="flex min-w-0 flex-1 flex-row overflow-hidden bg-background">
               <div className="flex min-w-0 flex-1 flex-col">
-                <header className="flex h-12 shrink-0 items-center justify-between gap-2 border-b border-border/70 px-4">
+                <header className="flex h-11 shrink-0 items-center justify-between gap-2 border-b border-border/60 px-4">
                   <div className="flex items-center gap-2">
                     <SidebarTrigger />
-                    <span className="truncate text-sm font-medium text-foreground">
+                    <span className="truncate text-[13px] font-medium text-foreground">
                       京都秋季 5 日慢逛规划
                     </span>
-                    <Badge variant="soft" tone="accent" size="sm">
-                      本机协同
-                    </Badge>
                   </div>
                   <div className="flex items-center gap-2">
                     <ContextWindowRing percent={34} usageLabel="43k / 128k" />
@@ -388,7 +387,7 @@ function WorkbenchAndCraftView({
                   </ChatContainerContent>
                 </ChatContainerRoot>
 
-                <div className="shrink-0 border-t border-border/70 bg-muted/20 px-6 py-3.5">
+                <div className="shrink-0 px-6 pb-4 pt-2">
                   <div className="mx-auto max-w-2xl">
                     <Composer
                       value={wbComposer}
@@ -450,18 +449,21 @@ function WorkbenchAndCraftView({
     );
   }
 
+  const activeBackdrop =
+    CRAFT_PAPER_BACKDROPS.find((b) => b.id === docBackdrop) ?? CRAFT_PAPER_BACKDROPS[0]!;
+
   return (
-    <div className="mx-auto flex w-full max-w-6xl flex-col gap-5 px-6 py-8 sm:px-8">
+    <div className="mx-auto flex w-full max-w-6xl flex-col gap-5 px-6 py-8 sm:px-10">
       <header className="flex flex-wrap items-end justify-between gap-4">
         <div className="flex flex-col gap-1">
-          <span className="text-xs font-medium text-brand-text">{meta.groupLabel} · 02</span>
-          <h1 className="m-0 text-2xl font-semibold tracking-tight text-foreground sm:text-3xl">
+          <span className="text-xs text-muted-foreground">{meta.groupLabel} / 02</span>
+          <h1 className="m-0 text-2xl font-semibold tracking-tight text-foreground">
             {meta.title}
           </h1>
           <p className="m-0 text-sm text-muted-foreground">{meta.summary}</p>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2.5">
+        <div className="flex flex-wrap items-center gap-2">
           <SegmentedControl
             aria-label="文档视图"
             size="sm"
@@ -487,13 +489,39 @@ function WorkbenchAndCraftView({
 
       <section
         data-demo-craft-doc=""
-        className="h-[620px] w-full overflow-hidden rounded-2xl border border-border bg-surface-app shadow-sm"
+        className="h-[640px] w-full overflow-hidden rounded-xl border border-border bg-surface-app shadow-xs"
       >
         <ResizablePanelGroup orientation="horizontal">
-          <ResizablePanel defaultSize={rightSlotMode === "closed" ? "100%" : "66%"} minSize="48%">
-            <div className="flex h-full flex-col overflow-y-auto bg-surface-app p-5 sm:p-7">
+          <ResizablePanel defaultSize={rightSlotMode === "closed" ? "100%" : "68%"} minSize="48%">
+            <div className={`flex h-full flex-col overflow-y-auto p-5 transition-colors sm:p-7 ${activeBackdrop.className}`}>
+              {/* Subtle Craft Backdrop Quick Switcher */}
+              <div className="mx-auto mb-3 flex w-full max-w-3xl items-center justify-end gap-1.5">
+                {CRAFT_PAPER_BACKDROPS.map((bg) => {
+                  const selected = bg.id === docBackdrop;
+                  return (
+                    <button
+                      key={bg.id}
+                      type="button"
+                      aria-pressed={selected}
+                      onClick={() => setDocBackdrop(bg.id)}
+                      className={`inline-flex cursor-pointer items-center gap-1.5 rounded-md px-2 py-1 text-[11px] transition-colors ${
+                        selected
+                          ? "bg-background/90 font-medium text-foreground shadow-xs"
+                          : "bg-background/45 text-muted-foreground hover:bg-background/75 hover:text-foreground"
+                      }`}
+                    >
+                      <span
+                        className={`size-2.5 rounded-full border border-border/70 ${bg.className}`}
+                        aria-hidden="true"
+                      />
+                      <span>{bg.label}</span>
+                    </button>
+                  );
+                })}
+              </div>
+
               <article
-                className={`mx-auto flex w-full flex-1 flex-col rounded-2xl bg-background px-7 py-7 shadow-md transition-all sm:px-10 sm:py-8 ${
+                className={`mx-auto flex w-full flex-1 flex-col rounded-2xl bg-background px-7 py-7 shadow-md transition-all sm:px-10 sm:py-9 ${
                   docWidth === "wide" ? "max-w-3xl" : "max-w-xl"
                 } ${docFont === "mono" ? "font-mono" : docFont === "serif" ? "font-serif" : ""}`}
               >
@@ -545,9 +573,9 @@ function WorkbenchAndCraftView({
                   <button
                     type="button"
                     onClick={() => toastManager.add({ title: "打开子页：岚山清晨路线", type: "info" })}
-                    className="flex cursor-pointer items-center gap-3 rounded-xl bg-surface-app/75 px-3.5 py-2.5 text-left transition-colors hover:bg-accent"
+                    className="flex cursor-pointer items-center gap-3 rounded-xl border border-border/60 bg-surface-subtle/80 px-3.5 py-2.5 text-left transition-colors hover:border-border hover:bg-surface-app"
                   >
-                    <span className="inline-flex size-8 shrink-0 items-center justify-center rounded-lg bg-background text-brand-text shadow-xs/5">
+                    <span className="inline-flex size-8 shrink-0 items-center justify-center rounded-lg border border-border/60 bg-background text-foreground/75">
                       <Icon name="clock" size="sm" />
                     </span>
                     <span className="min-w-0">
@@ -562,9 +590,9 @@ function WorkbenchAndCraftView({
                   <button
                     type="button"
                     onClick={() => toastManager.add({ title: "打开子页：5 日交通预算表", type: "info" })}
-                    className="flex cursor-pointer items-center gap-3 rounded-xl bg-surface-app/75 px-3.5 py-2.5 text-left transition-colors hover:bg-accent"
+                    className="flex cursor-pointer items-center gap-3 rounded-xl border border-border/60 bg-surface-subtle/80 px-3.5 py-2.5 text-left transition-colors hover:border-border hover:bg-surface-app"
                   >
-                    <span className="inline-flex size-8 shrink-0 items-center justify-center rounded-lg bg-background text-brand-text shadow-xs/5">
+                    <span className="inline-flex size-8 shrink-0 items-center justify-center rounded-lg border border-border/60 bg-background text-foreground/75">
                       <Icon name="file-text" size="sm" />
                     </span>
                     <span className="min-w-0">
@@ -584,7 +612,7 @@ function WorkbenchAndCraftView({
           {rightSlotMode !== "closed" ? (
             <>
               <ResizableHandle withHandle />
-              <ResizablePanel defaultSize="34%" minSize="26%" maxSize="44%">
+              <ResizablePanel defaultSize="32%" minSize="26%" maxSize="44%">
                 {rightSlotMode === "inspector" ? (
                   <CraftInspectorPanel
                     open
@@ -595,6 +623,8 @@ function WorkbenchAndCraftView({
                     onPaperWidthChange={setDocWidth}
                     paperFont={docFont}
                     onPaperFontChange={setDocFont}
+                    paperBackdrop={docBackdrop}
+                    onPaperBackdropChange={setDocBackdrop}
                     showOutline={docShowOutline}
                     onShowOutlineChange={setDocShowOutline}
                     stats={docStats}
@@ -644,15 +674,15 @@ function WorkbenchAndCraftView({
                         {assistantLog.length === 0 ? (
                           <div className="flex flex-col gap-1.5">
                             {ASSISTANT_PROMPTS.map((item) => (
-                              <button
-                                key={item.id}
-                                type="button"
-                                onClick={() => askDocAssistant(item.label, item.reply)}
-                                className="flex cursor-pointer items-center justify-between rounded-xl bg-background px-3 py-2.5 text-left text-xs font-medium text-foreground shadow-xs/5 transition-colors hover:bg-card"
-                              >
-                                <span>{item.label}</span>
-                                <Icon name="arrow-right" size="xs" className="text-brand-text" />
-                              </button>
+                                <button
+                                  key={item.id}
+                                  type="button"
+                                  onClick={() => askDocAssistant(item.label, item.reply)}
+                                  className="flex h-9 cursor-pointer items-center justify-between rounded-[8px] border border-border/70 bg-background px-3 text-left text-xs font-normal text-foreground shadow-insert-card transition-colors hover:border-border"
+                                >
+                                  <span>{item.label}</span>
+                                  <Icon name="arrow-right" size="xs" className="text-muted-foreground" />
+                                </button>
                             ))}
                           </div>
                         ) : (
@@ -676,8 +706,8 @@ function WorkbenchAndCraftView({
 
                       <div className="flex flex-col gap-2 rounded-xl border border-border bg-background p-2.5 shadow-xs/5">
                         <div className="flex items-center gap-1.5">
-                          <span className="inline-flex items-center gap-1 rounded-md bg-brand-soft px-2 py-0.5 text-[11px] font-medium text-brand-text">
-                            <Icon name="file-text" size="xs" />
+                          <span className="inline-flex items-center gap-1 rounded-md bg-muted px-2 py-0.5 text-[11px] font-medium text-foreground">
+                            <Icon name="file-text" size="xs" className="text-muted-foreground" />
                             <span className="max-w-44 truncate">京都秋季 5 日慢逛手册</span>
                           </span>
                         </div>

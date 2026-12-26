@@ -206,7 +206,7 @@ export function AtomsGeneralBView({ route, theme, onOpenCommand }: Props) {
         doc={doc}
         theme={theme}
       >
-        <div className="flex w-full max-w-xl flex-col gap-7 rounded-xl bg-background p-6 shadow-xs/5">
+        <div className="flex w-full max-w-xl flex-col gap-7">
           <Tabs.Root variant="underline" defaultValue="t1" accentIndicator>
             <Tabs.List>
               <Tabs.Tab value="t1">文档内容</Tabs.Tab>
@@ -312,7 +312,7 @@ export function AtomsGeneralBView({ route, theme, onOpenCommand }: Props) {
         doc={doc}
         theme={theme}
       >
-        <div className="flex w-full max-w-xl flex-col gap-6 rounded-xl bg-background p-6 shadow-xs/5">
+        <div className="flex w-full max-w-xl flex-col gap-6">
           <div className="flex flex-wrap items-center gap-2.5">
             <Badge variant="plain" tone="accent">
               主题纯字眉标
@@ -376,7 +376,7 @@ export function AtomsGeneralBView({ route, theme, onOpenCommand }: Props) {
           <div className="flex flex-wrap gap-2.5 pt-2">
             <Button
               size="sm"
-              variant="accent"
+              variant="primary"
               onClick={() =>
                 toastManager.add({
                   title: "已保存快照",
@@ -417,7 +417,7 @@ export function AtomsGeneralBView({ route, theme, onOpenCommand }: Props) {
         theme={theme}
       >
         <div className="grid w-full max-w-2xl gap-5 sm:grid-cols-2">
-          <div className="rounded-xl bg-background px-4 py-2 shadow-xs/5">
+          <div className="rounded-xl border border-border bg-background px-4 py-2">
             <Accordion defaultValue={["a1"]}>
               <AccordionItem value="a1">
                 <AccordionTrigger>什么是本机优先存储？</AccordionTrigger>
@@ -436,7 +436,7 @@ export function AtomsGeneralBView({ route, theme, onOpenCommand }: Props) {
 
           <Collapsible
             defaultOpen
-            className="h-fit rounded-xl bg-background px-4 py-3 shadow-xs/5"
+            className="h-fit rounded-xl border border-border bg-background px-4 py-3"
           >
             <CollapsibleTrigger className="flex w-full cursor-pointer items-center justify-between text-sm font-medium text-foreground">
               <span>单区块折叠 Collapsible</span>
@@ -543,7 +543,7 @@ export function AtomsGeneralBView({ route, theme, onOpenCommand }: Props) {
         theme={theme}
       >
         <div className="flex w-full max-w-xl flex-col gap-6">
-          <div className="rounded-xl bg-background px-5 py-3.5 shadow-xs/5">
+          <div className="rounded-lg border border-border bg-surface-subtle/40 px-4 py-3">
             <Breadcrumb>
               <BreadcrumbList>
                 <BreadcrumbItem>
@@ -565,7 +565,7 @@ export function AtomsGeneralBView({ route, theme, onOpenCommand }: Props) {
             </Breadcrumb>
           </div>
 
-          <div className="rounded-xl bg-background p-5 shadow-xs/5">
+          <div className="rounded-lg border border-border bg-background p-5">
             <Empty className="py-4">
               <EmptyHeader>
                 <EmptyTitle>还没有星标文档</EmptyTitle>
@@ -574,7 +574,7 @@ export function AtomsGeneralBView({ route, theme, onOpenCommand }: Props) {
             </Empty>
           </div>
 
-          <div className="flex items-center gap-3 rounded-xl bg-background p-4 shadow-xs/5">
+          <div className="flex items-center gap-3 rounded-lg border border-border bg-background p-4">
             <Skeleton className="size-10 rounded-full" />
             <div className="flex flex-1 flex-col gap-2">
               <Skeleton className="h-3.5 w-44" />

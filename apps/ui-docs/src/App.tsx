@@ -113,7 +113,7 @@ const ADVANCED_ROUTES = new Set<string>([
 export function App() {
   const [route, setRoute] = useState<StudioRouteId>("overview");
   const [theme, setTheme] = useState<StudioTheme>("light");
-  const [accent, setAccent] = useState<AccentPresetId>("apple-cobalt");
+  const [accent, setAccent] = useState<AccentPresetId>("obsidian-ink");
   const [motion, setMotion] = useState<StudioMotion>("standard");
   const [railFilter, setRailFilter] = useState("");
   const [commandOpen, setCommandOpen] = useState(false);
@@ -190,35 +190,34 @@ export function App() {
       <ToastProvider position="bottom-right">
         <div
           data-studio-shell=""
-          className="flex h-full flex-col overflow-hidden bg-surface-app text-foreground"
+          className="flex h-full flex-col overflow-hidden bg-background text-foreground"
         >
-          {/* Minimal Craft + coss Topbar with Live 6-Accent Swatch Bar */}
-          <header className="grid h-14 shrink-0 grid-cols-[1fr_auto_1fr] items-center gap-3 px-5">
-            {/* Left: Silan Brand */}
-            <div className="flex items-center gap-2.5">
+          {/* 48px Architectural Minimalist Topbar (coss.com/ui & prompt-kit discipline) */}
+          <header className="grid h-12 shrink-0 grid-cols-[1fr_auto_1fr] items-center gap-3 border-b border-border bg-background px-5">
+            {/* Left: Crisp Silan / Studio Wordmark */}
+            <div className="flex items-center">
               <button
                 type="button"
                 onClick={() => navigateTo("overview")}
-                className="inline-flex cursor-pointer items-center gap-2.5 rounded-lg py-1 pr-2 text-left transition-opacity hover:opacity-85"
+                className="inline-flex cursor-pointer items-center gap-2 py-1 pr-2 text-left transition-opacity hover:opacity-80"
               >
-                <SilanLogo variant="cobalt" size={24} decorative />
+                <SilanLogo variant="cobalt" size={20} decorative />
                 <span className="text-sm font-semibold tracking-tight text-foreground">Silan</span>
-                <span className="rounded-md bg-background px-1.5 py-0.5 text-[11px] font-medium text-muted-foreground shadow-xs/5">
-                  Studio
-                </span>
+                <span className="text-xs text-muted-foreground/50">/</span>
+                <span className="text-[13px] font-normal text-muted-foreground">Studio</span>
               </button>
             </div>
 
-            {/* Center: Craft Quick Open Capsule */}
+            {/* Center: Compact Architectural Quick Search */}
             <button
               type="button"
               onClick={() => setCommandOpen(true)}
               aria-label="打开快捷检索命令面板"
-              className="flex h-9 w-56 cursor-pointer items-center justify-between gap-3 rounded-full border border-border bg-background/90 px-3.5 text-xs text-muted-foreground shadow-xs/5 transition-colors hover:bg-background hover:text-foreground sm:w-80"
+              className="flex h-8 w-56 cursor-pointer items-center justify-between gap-3 rounded-lg border border-border/80 bg-surface-subtle/60 px-2.5 text-xs text-muted-foreground transition-colors hover:border-input hover:bg-surface-subtle hover:text-foreground sm:w-72"
             >
               <span className="inline-flex items-center gap-2 truncate">
                 <Icon name="search" size="xs" />
-                <span className="truncate">搜索 53 枚原子组件、主题色或 Demo…</span>
+                <span className="truncate">检索原子组件或样板…</span>
               </span>
               <span className="inline-flex shrink-0 items-center gap-0.5">
                 <Kbd>⌘</Kbd>
@@ -226,12 +225,12 @@ export function App() {
               </span>
             </button>
 
-            {/* Right: 6-Accent Hot Switcher + Motion + Theme */}
-            <div className="flex items-center justify-end gap-2">
+            {/* Right: Unframed 6 Micro-Accent Dots + Motion + Theme */}
+            <div className="flex items-center justify-end gap-2.5">
               <div
                 role="radiogroup"
-                aria-label="实时切换主题色"
-                className="hidden items-center gap-1.5 rounded-full border border-border/80 bg-background/85 px-2.5 py-1.5 shadow-xs/5 lg:inline-flex"
+                aria-label="实时切换微点缀色"
+                className="hidden items-center gap-1.5 lg:inline-flex"
               >
                 {SILAN_ACCENT_PRESETS.map((preset) => {
                   const selected = accent === preset.id;
@@ -248,10 +247,10 @@ export function App() {
                         aria-label={`切换主题色为${preset.name}`}
                         data-accent={preset.id}
                         onClick={() => setAccent(preset.id)}
-                        className={`size-4 cursor-pointer rounded-full bg-brand transition-transform hover:scale-110 ${
+                        className={`size-3.5 cursor-pointer rounded-full bg-brand transition-transform hover:scale-110 ${
                           selected
-                            ? "ring-2 ring-brand ring-offset-2 ring-offset-background"
-                            : "opacity-80 hover:opacity-100"
+                            ? "ring-2 ring-foreground/65 ring-offset-2 ring-offset-background"
+                            : "opacity-75 hover:opacity-100"
                         }`}
                       />
                     </Tooltip>
@@ -259,11 +258,13 @@ export function App() {
                 })}
               </div>
 
+              <span className="hidden h-3.5 w-px bg-border lg:inline-block" aria-hidden="true" />
+
               <button
                 type="button"
                 onClick={() => setMotion((m) => (m === "standard" ? "reduced" : "standard"))}
                 aria-label="切换动效档位"
-                className="hidden h-8 cursor-pointer items-center gap-1.5 rounded-full px-2.5 text-xs font-medium text-muted-foreground transition-colors hover:bg-background/80 hover:text-foreground xl:inline-flex"
+                className="hidden h-7 cursor-pointer items-center gap-1.5 rounded-md px-2 text-xs font-normal text-muted-foreground transition-colors hover:bg-accent hover:text-foreground xl:inline-flex"
               >
                 <Icon name="sliders" size="xs" />
                 <span>{motion === "standard" ? "标准动效" : "减弱动效"}</span>
@@ -280,45 +281,45 @@ export function App() {
             </div>
           </header>
 
-          {/* Main Workspace: Filterable Left Tree + Clean Paper Canvas */}
+          {/* Main Workspace: Clean 236px Left Nav + Pure Architectural White Canvas */}
           <div className="flex min-h-0 flex-1 overflow-hidden">
             <aside
               aria-label="设计系统导航"
-              className="hidden w-64 shrink-0 flex-col px-3 pb-3 md:flex"
+              className="hidden w-[236px] shrink-0 flex-col border-r border-border bg-surface-subtle/50 px-2.5 pt-3 pb-3 md:flex"
             >
-              {/* Quick left-rail filter */}
-              <div className="relative mb-2.5 px-1">
-                <span className="pointer-events-none absolute top-1/2 left-3.5 -translate-y-1/2 text-muted-foreground">
+              {/* Compact Left-Rail Filter */}
+              <div className="relative mb-3 px-0.5">
+                <span className="pointer-events-none absolute top-1/2 left-2.5 -translate-y-1/2 text-muted-foreground/80">
                   <Icon name="filter" size="xs" />
                 </span>
                 <input
                   type="text"
                   value={railFilter}
                   onChange={(e) => setRailFilter(e.target.value)}
-                  placeholder="筛选原子组件或 Demo…"
+                  placeholder="筛选组件或样板…"
                   aria-label="筛选左侧导航"
-                  className="h-8 w-full rounded-lg border border-border/80 bg-background/85 pr-7 pl-8 text-xs text-foreground placeholder:text-muted-foreground outline-none transition-colors focus:border-brand-border focus:bg-background"
+                  className="h-8 w-full rounded-md border border-border/80 bg-background pr-7 pl-7.5 text-xs text-foreground placeholder:text-muted-foreground outline-none transition-colors focus:border-input"
                 />
                 {railFilter ? (
                   <button
                     type="button"
                     aria-label="清空筛选"
                     onClick={() => setRailFilter("")}
-                    className="absolute top-1/2 right-2.5 -translate-y-1/2 cursor-pointer text-muted-foreground hover:text-foreground"
+                    className="absolute top-1/2 right-2 -translate-y-1/2 cursor-pointer text-muted-foreground hover:text-foreground"
                   >
                     <Icon name="x" size="xs" />
                   </button>
                 ) : null}
               </div>
 
-              <nav className="flex min-h-0 flex-1 flex-col gap-3.5 overflow-y-auto pr-1 pb-4">
+              <nav className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto pr-0.5 pb-4">
                 {filteredRailGroups.map((group) => (
                   <div key={group.id} className="flex flex-col gap-0.5">
-                    <div className="flex items-center justify-between px-2.5 pb-0.5">
-                      <span className="text-[11px] font-semibold tracking-wide text-muted-foreground">
+                    <div className="flex items-center justify-between px-2 pb-1">
+                      <span className="text-[11px] font-medium text-muted-foreground/75">
                         {group.label}
                       </span>
-                      <span className="font-mono text-[10px] tabular-nums text-muted-foreground/75">
+                      <span className="font-mono text-[10px] tabular-nums text-muted-foreground/60">
                         {group.items.length}
                       </span>
                     </div>
@@ -330,16 +331,16 @@ export function App() {
                           type="button"
                           aria-current={active ? "page" : undefined}
                           onClick={() => navigateTo(item.id)}
-                          className={`flex w-full cursor-pointer items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-[13px] transition-colors ${
+                          className={`flex h-8 w-full cursor-pointer items-center gap-2 rounded-[7px] px-2 text-left text-[13px] transition-colors ${
                             active
-                              ? "bg-brand-soft font-medium text-brand-text"
-                              : "text-muted-foreground hover:bg-accent/70 hover:text-foreground"
+                              ? "bg-fill-active font-medium text-foreground"
+                              : "font-normal text-muted-foreground hover:bg-accent hover:text-foreground"
                           }`}
                         >
                           <Icon
                             name={item.icon}
                             size="xs"
-                            className={active ? "shrink-0 text-brand-text" : "shrink-0 text-muted-foreground"}
+                            className={active ? "shrink-0 text-foreground" : "shrink-0 text-muted-foreground/80"}
                           />
                           <span className="truncate">{item.title}</span>
                         </button>
@@ -348,7 +349,7 @@ export function App() {
                   </div>
                 ))}
                 {filteredRailGroups.length === 0 ? (
-                  <div className="px-2.5 py-4 text-xs text-muted-foreground">
+                  <div className="px-2 py-4 text-xs text-muted-foreground">
                     未找到匹配的组件，试试输入 Sidebar、Prompt 或 Kanban。
                   </div>
                 ) : null}
@@ -357,7 +358,7 @@ export function App() {
 
             <main
               ref={mainRef}
-              className="min-w-0 flex-1 overflow-y-auto rounded-tl-2xl border-t border-l border-border/75 bg-background"
+              className="min-w-0 flex-1 overflow-y-auto bg-background"
             >
               {route === "overview" ? (
                 <OverviewView
@@ -450,7 +451,7 @@ export function App() {
                               </span>
                             </div>
                             {item.id === route ? (
-                              <span className="mt-0.5 shrink-0 text-[11px] font-medium text-brand-text">
+                              <span className="mt-0.5 shrink-0 text-[11px] font-medium text-muted-foreground">
                                 当前
                               </span>
                             ) : null}

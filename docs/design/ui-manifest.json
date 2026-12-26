@@ -160,6 +160,9 @@
     "--color-neutral-7",
     "--color-neutral-8",
     "--color-neutral-9",
+    "--color-paper-backdrop-mist",
+    "--color-paper-backdrop-slate",
+    "--color-paper-backdrop-warm",
     "--color-scrim",
     "--color-secondary-active-bg",
     "--color-secondary-hover-bg",
@@ -265,6 +268,7 @@
     "--shadow-input-hover",
     "--shadow-input-invalid",
     "--shadow-input-invalid-focus",
+    "--shadow-insert-card",
     "--shadow-lg",
     "--shadow-md",
     "--shadow-md-focus",
@@ -8810,6 +8814,11 @@
       "barrel": "packages/ui/src/components/index.ts",
       "exportName": "RightInspectorStylePreview",
       "props": [
+        {
+          "name": "backdropClassName",
+          "type": "string",
+          "required": false
+        },
         {
           "name": "subtitle",
           "type": "string",

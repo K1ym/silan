@@ -305,7 +305,7 @@ export function AtomsAiView({ route, theme }: Props) {
             ))}
           </div>
 
-          <div className="flex flex-col gap-1 rounded-xl bg-background p-3 shadow-xs/5">
+          <div className="flex flex-col gap-1 rounded-xl border border-border bg-surface-subtle/40 p-3">
             <span className="px-2 pb-1 text-[11px] font-medium text-muted-foreground">
               关键字高亮列表模式（highlight=&quot;预算&quot;）
             </span>
@@ -364,7 +364,7 @@ export function AtomsAiView({ route, theme }: Props) {
         doc={doc}
         theme={theme}
       >
-        <div className="flex w-full max-w-xl flex-col gap-5 rounded-2xl bg-background p-6 shadow-xs/5">
+        <div className="flex w-full max-w-xl flex-col gap-5">
           <div className="flex justify-end">
             <div className="max-w-md rounded-2xl bg-surface-bubble px-4 py-2.5 text-sm text-foreground">
               把本周 3 篇设计心理学摘录合并成一页复习笔记。
@@ -426,7 +426,7 @@ export function AtomsAiView({ route, theme }: Props) {
           </Button>
         }
       >
-        <div className="w-full max-w-2xl rounded-2xl bg-background p-6 shadow-xs/5">
+        <div className="w-full max-w-2xl">
           <Markdown isAnimating={isStreaming}>{STREAM_SAMPLE.slice(0, streamLen)}</Markdown>
         </div>
       </AtomicDocStage>
@@ -481,7 +481,7 @@ export function AtomsAiView({ route, theme }: Props) {
         doc={doc}
         theme={theme}
       >
-        <div className="w-full max-w-xl rounded-2xl bg-background p-6 shadow-xs/5">
+        <div className="w-full max-w-xl">
           <ChainOfThought>
             <ChainOfThoughtStep defaultOpen>
               <ChainOfThoughtTrigger leftIcon={<Icon name="search" size="xs" />}>
@@ -525,7 +525,7 @@ export function AtomsAiView({ route, theme }: Props) {
           </Button>
         }
       >
-        <div className="w-full max-w-xl rounded-2xl bg-background p-6 shadow-xs/5">
+        <div className="w-full max-w-xl">
           <Reasoning isStreaming={reasoningStreaming} open={reasoningStreaming ? true : undefined}>
             <ReasoningTrigger className="text-sm font-medium">
               {reasoningStreaming ? "正在思考交通与预算平衡…" : "查看深度思考摘要（耗时 1.6 秒）"}
@@ -551,7 +551,7 @@ export function AtomsAiView({ route, theme }: Props) {
         doc={doc}
         theme={theme}
       >
-        <div className="w-full max-w-xl rounded-2xl bg-background p-6 shadow-xs/5">
+        <div className="w-full max-w-xl">
           <Steps defaultOpen>
             <StepsTrigger leftIcon={<Icon name="list" size="xs" />}>
               已完成 3 步只读整理（未触发外部动作）
@@ -661,20 +661,20 @@ export function AtomsAiView({ route, theme }: Props) {
         doc={doc}
         theme={theme}
       >
-        <div className="grid w-full max-w-xl gap-5 rounded-2xl bg-background p-6 shadow-xs/5 sm:grid-cols-2">
-          <div className="flex items-center justify-between rounded-xl bg-surface-app/75 px-4 py-3">
+        <div className="grid w-full max-w-xl gap-3.5 sm:grid-cols-2">
+          <div className="flex items-center justify-between rounded-lg border border-border bg-surface-subtle/50 px-4 py-3">
             <span className="text-xs text-muted-foreground">流光文字</span>
             <Loader variant="text-shimmer" text="正在整理本地笔记…" />
           </div>
-          <div className="flex items-center justify-between rounded-xl bg-surface-app/75 px-4 py-3">
+          <div className="flex items-center justify-between rounded-lg border border-border bg-surface-subtle/50 px-4 py-3">
             <span className="text-xs text-muted-foreground">输入三点</span>
             <Loader variant="typing" />
           </div>
-          <div className="flex items-center justify-between rounded-xl bg-surface-app/75 px-4 py-3">
+          <div className="flex items-center justify-between rounded-lg border border-border bg-surface-subtle/50 px-4 py-3">
             <span className="text-xs text-muted-foreground">旋转细环</span>
             <Loader variant="circular" />
           </div>
-          <div className="flex items-center justify-between rounded-xl bg-surface-app/75 px-4 py-3">
+          <div className="flex items-center justify-between rounded-lg border border-border bg-surface-subtle/50 px-4 py-3">
             <span className="text-xs text-muted-foreground">克制波纹</span>
             <Loader variant="wave" />
           </div>

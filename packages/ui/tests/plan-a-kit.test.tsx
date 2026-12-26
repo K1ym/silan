@@ -265,9 +265,9 @@ describe("Plan A upstream MIT kits (coss ui + Dice UI + prompt-kit + Streamdown 
 
   it("exposes 6 WCAG-verified theme accent presets and renders expanded Sidebar, RightInspector, ContextWindowRing, SystemMessage, and Dice UI atoms", () => {
     expect(SILAN_ACCENT_PRESETS.map((p) => p.id)).toEqual([
+      "obsidian-ink",
       "apple-cobalt",
       "linear-indigo",
-      "obsidian-ink",
       "nordic-teal",
       "editorial-amber",
       "silan-cerulean",
