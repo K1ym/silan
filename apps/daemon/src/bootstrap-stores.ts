@@ -56,6 +56,10 @@ import {
   attachBackgroundCognitionBudgetStoreForShred,
   getDefaultShredParticipantRegistry,
 } from "./services/shred-participants.ts";
+import {
+  createProactiveTriggerShredParticipant,
+  type ProactiveTriggerService,
+} from "./services/proactive-trigger-service.ts";
 import { ActiveWorkStore } from "./s2/active-work-store.ts";
 import { BackgroundCognitionBudgetStore } from "./stores/background-cognition-budget.ts";
 import { BrainExecutorSessionStore } from "./stores/brain-executor-sessions.ts";
@@ -748,6 +752,34 @@ export function initializeBackgroundCognitionServices(params: {
       backgroundCognitionBudgetStore.close();
       detachShred();
     },
+  };
+}
+
+const proactiveTriggersByDaemonStore = new WeakMap<DaemonStore, ProactiveTriggerService>();
+
+/** Registers `createProactiveTriggerShredParticipant` onto the default shred registry in a multi-daemon-safe manner. */
+export function attachProactiveTriggerServiceForShred(
+  store: DaemonStore,
+  service: ProactiveTriggerService,
+): () => void {
+  proactiveTriggersByDaemonStore.set(store, service);
+  const template = createProactiveTriggerShredParticipant(service);
+  getDefaultShredParticipantRegistry().register(
+    {
+      id: template.id,
+      priority: template.priority,
+      phase: template.phase,
+      purge(ctx) {
+        const attached = proactiveTriggersByDaemonStore.get(ctx.store);
+        return attached ? createProactiveTriggerShredParticipant(attached).purge(ctx) : undefined;
+      },
+    },
+    { replace: true },
+  );
+  return () => {
+    if (proactiveTriggersByDaemonStore.get(store) === service) {
+      proactiveTriggersByDaemonStore.delete(store);
+    }
   };
 }
 

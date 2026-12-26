@@ -160,6 +160,7 @@ export function registerRuntimeRoutes(app: Hono<{ Variables: DaemonVariables }>,
 
     const turnStartMs = performance.now();
     deps.idleCognitionScheduler?.recordForegroundActivity();
+    deps.proactiveTriggerService?.notifyForegroundActivity("runtime_turn");
     deps.backgroundCognitionBudgetStore?.abortAllForForegroundActivity(`foreground_turn:${space.id}`);
     const now = deps.nowMs();
     const actorId = deriveActorId(auth);

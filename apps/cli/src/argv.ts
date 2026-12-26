@@ -74,6 +74,9 @@ const BOOLEAN_FLAGS = new Set([
   "submit",
   "full-page",
   "enable-detached-runs",
+  "allow-local-fallback",
+  "no-note",
+  "no-commitments",
 ]);
 
 export class CliUsageError extends Error {

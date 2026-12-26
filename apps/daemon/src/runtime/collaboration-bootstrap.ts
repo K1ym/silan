@@ -147,6 +147,7 @@ export function createWaveC1Runtime(params: {
       onEffectDispatched,
     }),
     new ClaudeCliExecutorAdapter({
+      envelopeStore,
       redactor: patternOnlyRedactor,
       scanner: patternOnlyScanner,
       nowMs: params.nowMs,

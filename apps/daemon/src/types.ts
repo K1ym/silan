@@ -63,6 +63,7 @@ import type {
   IdleCognitionScheduler,
   IdleCognitionSchedulerOptions,
 } from "./services/idle-cognition-scheduler.ts";
+import type { ProactiveTriggerService } from "./services/proactive-trigger-service.ts";
 import type { BackgroundCognitionBudgetStore } from "./stores/background-cognition-budget.ts";
 import type { BrainExecutorSessionStore } from "./stores/brain-executor-sessions.ts";
 import type { CognitionQueryStore } from "./stores/cognition-queries.ts";
@@ -323,6 +324,7 @@ export interface DaemonHandle {
   readonly backgroundCognitionBudgetStore: BackgroundCognitionBudgetStore;
   readonly backgroundCognitionPort: ControlledBackgroundCognitionPort;
   readonly idleCognitionScheduler?: IdleCognitionScheduler;
+  readonly proactiveTriggerService?: ProactiveTriggerService;
   /** Controlled KEK TTL renewal bound to an unlocked keychain and active user session (locks & zeroes KEKs on lock/idle). */
   renewUnlockedKeks(params: Omit<RenewUnlockedKeksParams, "kernel">): RenewUnlockedKeksResult;
   /** Deterministic clock-driven outbox flush & WS broadcast helper for detached runs. */
@@ -449,6 +451,7 @@ export interface RouteMemoryWikiDeps {
   backgroundCognitionBudgetStore?: BackgroundCognitionBudgetStore;
   backgroundCognitionPort?: BackgroundCognitionInferencePort;
   idleCognitionScheduler?: IdleCognitionScheduler;
+  proactiveTriggerService?: ProactiveTriggerService;
 }
 
 /** Full internal Memory & Wiki slice (adds raw `MemoryProjectionStore` & `CommitmentStore` for store/service wiring). */

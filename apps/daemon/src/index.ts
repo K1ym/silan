@@ -5,7 +5,7 @@ import path from "node:path";
 import { CognitiveRuntime, createPreferenceRecorder } from "../../../packages/cognition/src/index.ts";
 import { S2AuthorizationModeSchema } from "../../../packages/contracts/src/index.ts";
 import { Microkernel } from "../../../packages/kernel/src/index.ts";
-import { AudioMemoPort } from "../../../packages/ports/src/audio/index.ts";
+import { AudioMemoPort, createConfiguredAsrProvider } from "../../../packages/ports/src/audio/index.ts";
 import { applyPendingUpgradeRollbackIfPresent } from "../../../packages/ports/src/backup/index.ts";
 import { WebClipperPort } from "../../../packages/ports/src/clipper/index.ts";
 import { ImeEventInbox, ImePairingService } from "../../../packages/ports/src/ime/index.ts";
@@ -15,6 +15,7 @@ import { CredentialVault, KekManager, PreSendSecretScanner } from "../../../pack
 import { createAuthVerifier, createSessionAwareAuthenticator, isLoopbackHost, loadOrCreateLocalToken } from "./security/auth.ts";
 import {
   attachDaemonWsUpgrade,
+  attachProactiveTriggerServiceForShred,
   createInitialPurgeCounters,
   createRedactorManager,
   createSharedSpaceStoreWithBootRecovery,
@@ -43,6 +44,7 @@ import { abortAllActiveDaemonRuns, createS2AssetAuditLogger } from "./s2/space-i
 import { abortS2RunsForTarget, createDaemonS2Factories, recoverIncompleteS2BatchesOnStartup } from "./s2/tool-backend.ts";
 import { createReadOnlyFolderSnapshotProvider } from "./services/folder-snapshot.ts";
 import { IdleCognitionScheduler } from "./services/idle-cognition-scheduler.ts";
+import { ProactiveTriggerService } from "./services/proactive-trigger-service.ts";
 import { canCallProviderModel, findConfiguredCustomGateway, resolveProviderApiKey } from "./runtime/tools.ts";
 import { createNodeHonoHandler, normalizeOriginConfig } from "./http-bridge.ts";
 import type { DaemonLockHandle } from "./lock.ts";
@@ -132,11 +134,13 @@ export async function createDaemon(config: DaemonConfig): Promise<DaemonHandle> 
   let sharedSpaceHubClose: (() => void) | null = null;
   let outboxFlushScheduler: OutboxFlushSchedulerHandle | null = null;
   let idleCognitionScheduler: IdleCognitionScheduler | null = null;
+  let proactiveTriggerService: ProactiveTriggerService | null = null;
   let kekRenewalTimer: ReturnType<typeof setInterval> | null = null;
   let unsubscribeSessionLockSignal: (() => void) | null = null;
   let detachPreferenceRecorderShred: (() => void) | null = null;
   let detachNodeHubShred: (() => void) | null = null;
   let detachPaymentApprovalStore: (() => void) | null = null;
+  let detachProactiveTriggerShred: (() => void) | null = null;
   let closed = false;
   let closePromise: Promise<void> | null = null;
   let s2AssetRegistry: S2AssetRegistry | null = null;
@@ -157,6 +161,7 @@ export async function createDaemon(config: DaemonConfig): Promise<DaemonHandle> 
       kekRenewalTimer = null;
     }
     idleCognitionScheduler?.stop();
+    proactiveTriggerService?.stop();
     unsubscribeSessionLockSignal?.();
     unsubscribeSessionLockSignal = null;
     outboxFlushScheduler?.stop();
@@ -167,12 +172,15 @@ export async function createDaemon(config: DaemonConfig): Promise<DaemonHandle> 
     closed = true;
     stopBackgroundTimers();
     idleCognitionScheduler = null;
+    proactiveTriggerService = null;
     detachPreferenceRecorderShred?.();
     detachPreferenceRecorderShred = null;
     detachNodeHubShred?.();
     detachNodeHubShred = null;
     detachPaymentApprovalStore?.();
     detachPaymentApprovalStore = null;
+    detachProactiveTriggerShred?.();
+    detachProactiveTriggerShred = null;
     bgCognition?.close();
     bgCognition = null;
     s2AssetRegistry?.close();
@@ -408,7 +416,10 @@ export async function createDaemon(config: DaemonConfig): Promise<DaemonHandle> 
       nowMs,
     });
     const audioPort = new AudioMemoPort({
-      provider: config.asrProvider ?? null,
+      provider:
+        config.asrProvider !== undefined
+          ? config.asrProvider
+          : (createConfiguredAsrProvider({ vault, env: process.env }) ?? null),
       nowMs,
     });
     const activeKekRef = kekManager;
@@ -545,6 +556,29 @@ export async function createDaemon(config: DaemonConfig): Promise<DaemonHandle> 
       config.idleCognition,
     );
     const activeIdleScheduler = idleCognitionScheduler;
+    proactiveTriggerService = new ProactiveTriggerService({
+      db: store.getDatabase(),
+      dataDir,
+      kernel,
+      store,
+      envelopeStore: waveC1.envelopeStore,
+      memoryStore,
+      noteStore,
+      commitmentStore,
+      marginNoteStore,
+      backgroundCognitionBudgetStore,
+      leakFirewall,
+      getLeakFirewallForAuth,
+      getLeakFirewallForSpace,
+      getRedactorForSpace,
+      scanner,
+      getScannerForSpace,
+      getActiveForegroundRunCount: () =>
+        activeS2RunAborts.size + activeIsolatedRunAborts.size + activeCollaborationAborts.size,
+      nowMs,
+    });
+    const activeProactiveTriggerService = proactiveTriggerService;
+    detachProactiveTriggerShred = attachProactiveTriggerServiceForShred(store, activeProactiveTriggerService);
     sharedSpacesRef = createSharedSpaceStoreWithBootRecovery({ kernel, store, memoryStore, envelopeStore: waveC1.envelopeStore, nowMs });
     const deferredPendingShreds = recoverPendingShredsOnStartup({ kernel, kekManager, store, activeIsolatedRunAborts, nowMs }, runShredForCompartment);
     sweepShreddedSharedRecordsOnStartup({ kernel, store, memoryStore, sharedSpaces: sharedSpacesRef });
@@ -675,6 +709,7 @@ export async function createDaemon(config: DaemonConfig): Promise<DaemonHandle> 
       pendingTrustEffectMeta, preferenceRecorder, synthesisStore, tensionStore, cognitiveRuntime,
       backgroundCognitionBudgetStore, backgroundCognitionPort,
       idleCognitionScheduler: activeIdleScheduler,
+      proactiveTriggerService: activeProactiveTriggerService,
       imePairing, imeInbox, clipperPort, audioPort, folderSnapshotProvider, modelPort,
       envelopeStore: waveC1.envelopeStore, executorRegistry: waveC1.executorRegistry,
       executorIsolationLauncher: waveC1.executorIsolationLauncher,
@@ -775,6 +810,7 @@ export async function createDaemon(config: DaemonConfig): Promise<DaemonHandle> 
             });
           }
           activeIdleScheduler.start();
+          activeProactiveTriggerService.start();
           const kekRenewalIntervalMs = config.kekRenewalIntervalMs ?? 6 * 60 * 60_000;
           if (Number.isFinite(kekRenewalIntervalMs) && kekRenewalIntervalMs > 0) {
             kekRenewalTimer = setInterval(() => {
@@ -849,6 +885,7 @@ export async function createDaemon(config: DaemonConfig): Promise<DaemonHandle> 
       backgroundCognitionBudgetStore,
       backgroundCognitionPort,
       idleCognitionScheduler: activeIdleScheduler,
+      proactiveTriggerService: activeProactiveTriggerService,
       renewUnlockedKeks(params) {
         return activeKekRef.renewUnlockedKeks({
           ...params,

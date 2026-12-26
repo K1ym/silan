@@ -6,7 +6,7 @@ import { assertSafeArtifactSegment } from "../../../../packages/ports/src/effect
 export const ACTIVE_WORK_TARGET_KINDS = ["note", "file", "artifact", "external"] as const;
 export type ActiveWorkTargetKind = (typeof ACTIVE_WORK_TARGET_KINDS)[number];
 
-export const ACTIVE_WORK_EXECUTORS = ["s2", "pi", "codex"] as const;
+export const ACTIVE_WORK_EXECUTORS = ["s2", "pi", "codex", "claude_cli", "acp", "antigravity"] as const;
 export type ActiveWorkExecutor = (typeof ACTIVE_WORK_EXECUTORS)[number];
 
 export const ACTIVE_WORK_TAIL_MAX_TOKENS = 500;
@@ -317,11 +317,48 @@ export function initActiveWorkSchema(db: DatabaseSync): void {
       touched_targets_json TEXT NOT NULL DEFAULT '[]',
       active_constraints_json TEXT NOT NULL DEFAULT '[]',
       open_questions_json TEXT NOT NULL DEFAULT '[]',
-      last_executor TEXT CHECK(last_executor IS NULL OR last_executor IN ('s2', 'pi', 'codex')),
+      last_executor TEXT CHECK(last_executor IS NULL OR last_executor IN ('s2', 'pi', 'codex', 'claude_cli', 'acp', 'antigravity')),
       created_at_ms INTEGER NOT NULL,
       updated_at_ms INTEGER NOT NULL,
       PRIMARY KEY (space_id, conversation_id)
     );
+  `);
+  const tableRow = db
+    .prepare(`SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'active_work_states'`)
+    .get() as { sql?: string } | undefined;
+  const ddl = tableRow?.sql ?? "";
+  if (ddl && (!ddl.includes("'claude_cli'") || !ddl.includes("'acp'") || !ddl.includes("'antigravity'"))) {
+    db.exec(`
+      BEGIN IMMEDIATE;
+      CREATE TABLE active_work_states__be_w5 (
+        space_id TEXT NOT NULL,
+        conversation_id TEXT NOT NULL,
+        compartment_id TEXT NOT NULL,
+        current_goal TEXT NOT NULL DEFAULT '',
+        touched_targets_json TEXT NOT NULL DEFAULT '[]',
+        active_constraints_json TEXT NOT NULL DEFAULT '[]',
+        open_questions_json TEXT NOT NULL DEFAULT '[]',
+        last_executor TEXT CHECK(last_executor IS NULL OR last_executor IN ('s2', 'pi', 'codex', 'claude_cli', 'acp', 'antigravity')),
+        created_at_ms INTEGER NOT NULL,
+        updated_at_ms INTEGER NOT NULL,
+        PRIMARY KEY (space_id, conversation_id)
+      );
+      INSERT INTO active_work_states__be_w5(
+        space_id, conversation_id, compartment_id, current_goal,
+        touched_targets_json, active_constraints_json, open_questions_json,
+        last_executor, created_at_ms, updated_at_ms
+      )
+      SELECT
+        space_id, conversation_id, compartment_id, current_goal,
+        touched_targets_json, active_constraints_json, open_questions_json,
+        last_executor, created_at_ms, updated_at_ms
+      FROM active_work_states;
+      DROP TABLE active_work_states;
+      ALTER TABLE active_work_states__be_w5 RENAME TO active_work_states;
+      COMMIT;
+    `);
+  }
+  db.exec(`
     CREATE INDEX IF NOT EXISTS idx_active_work_compartment
       ON active_work_states(compartment_id);
   `);

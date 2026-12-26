@@ -10,6 +10,12 @@ import { handleBrowserCommand, handleMcpCommand } from "./mcp-browser.ts";
 import { handleMcpMemoryCommand } from "./commands-mcp-memory.ts";
 import { handlePlaybookV2Command, handleSharedSpaceCommand } from "./commands-v05.ts";
 import { handleIsolateCommand } from "./commands-isolated.ts";
+import { runRecipeMergeCommand, runRemoteGateCommand } from "./commands-remote-gate.ts";
+import {
+  runProactiveTriggerCommand,
+  runSpaceRecipeExportCommand,
+  runSpaceRecipeImportCommand,
+} from "./commands-space-recipes.ts";
 import {
   handleChatCommand,
   handleDeliberationCommand,
@@ -51,6 +57,7 @@ import {
 } from "./commands-v03-cognition.ts";
 import { handleMarginCommand, handlePrefCommand } from "./commands-v03-extra.ts";
 import {
+  handleAudioMemoCommand,
   handleAuditCommand,
   handleBackupCommand,
   handleClipCommand,
@@ -70,6 +77,8 @@ export * from "./types.ts";
 const VALUE_FLAGS_FOR_STRIP = new Set([
   "--space", "-s", "--url", "--data-dir", "--token-file", "--playbook", "--proposal",
   "--id", "--name", "--display-name", "--relay", "--pub-id", "--reason", "--ttl",
+  "--repo", "--source", "--target", "--gate", "--node", "--recipe", "--cmd",
+  "--executor", "--timeout-ms", "--receipt", "--head-sha",
 ]);
 
 function stripLeadingCommandTokens(argv: readonly string[], tokens: readonly string[]): string[] {
@@ -136,6 +145,10 @@ const HELP_TEXT = [
   "  icebreak --space <id> [--save]               Minute-1 messy folder bootstrap proposal",
   "  playbook list | run --space <id> | v2 list|runs|reflect|approve  Repeatable Playbooks V1 & V2",
   "  shared-space list|create|show|invite|evict|promote-host|pull|forget  3-5 person E2EE Shared Spaces",
+  "  recipe remote-gate|merge --space <id>        Remote compute gate verification & audited --ff-only merge",
+  "  space-recipe export|import                   Portable Space Recipe export/import (0 secrets, defaults OFF)",
+  "  proactive status|enable|disable|runs --space <id>  Per-Space proactive trigger controls (default OFF)",
+  "  audio memo <file> --space <id> [--no-note] [--no-commitments]  Voice/meeting memo -> Note & Commitments",
   "  clip <url> --space <id> | clip list          SSRF-safe web/article clipper",
   "  backup export|restore [--stdin]              Encrypted scrypt+AES-GCM backup (passphrase via env/stdin)",
   "  open-export --out <dir>                      Lossless open Markdown + JSON export (0 secrets)",
@@ -373,6 +386,44 @@ export async function runCli(argv: readonly string[], deps: CliDeps = {}): Promi
         out = await handleSharedSpaceCommand(ctx, stripLeadingCommandTokens(argv, ["shared-space"]));
         break;
       }
+      case "remote-gate":
+        out = await runRemoteGateCommand(ctx, stripLeadingCommandTokens(argv, ["remote-gate"]));
+        break;
+      case "recipe-merge":
+        out = await runRecipeMergeCommand(ctx, stripLeadingCommandTokens(argv, ["recipe-merge"]));
+        break;
+      case "recipe": {
+        if (rest[0] === "remote-gate") {
+          out = await runRemoteGateCommand(ctx, stripLeadingCommandTokens(argv, ["recipe", "remote-gate"]));
+        } else if (rest[0] === "merge") {
+          out = await runRecipeMergeCommand(ctx, stripLeadingCommandTokens(argv, ["recipe", "merge"]));
+        } else {
+          throw new CliUsageError("Usage: silan recipe <remote-gate|merge> ...");
+        }
+        break;
+      }
+      case "space-recipe": {
+        if (rest[0] === "export") {
+          out = await runSpaceRecipeExportCommand(ctx, rest.slice(1));
+        } else if (rest[0] === "import") {
+          out = await runSpaceRecipeImportCommand(ctx, rest.slice(1));
+        } else {
+          throw new CliUsageError("Usage: silan space-recipe <export|import> ...");
+        }
+        break;
+      }
+      case "recipe-export":
+        out = await runSpaceRecipeExportCommand(ctx, rest);
+        break;
+      case "recipe-import":
+        out = await runSpaceRecipeImportCommand(ctx, rest);
+        break;
+      case "proactive":
+        out = await runProactiveTriggerCommand(ctx, rest);
+        break;
+      case "audio":
+        out = await handleAudioMemoCommand(ctx, rest);
+        break;
       case "clip":
         out = await handleClipCommand(ctx, rest);
         break;

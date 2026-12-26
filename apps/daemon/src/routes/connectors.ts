@@ -350,6 +350,9 @@ export function registerConnectorRoutes(
             authorityEpoch: deps.kernel.getAuthorityEpoch(),
             payload: { kind: account.kind, itemCount: storedItems.length, uidValidityReset: syncRes.uidValidityReset },
           });
+          await deps.proactiveTriggerService
+            ?.ingestImapSyncResult(space.id, account.id, syncRes, { auth: c.get("auth"), signal: abortCtrl.signal })
+            .catch(() => undefined);
           return c.json({
             synced: true,
             uidValidityReset: syncRes.uidValidityReset,
@@ -415,6 +418,9 @@ export function registerConnectorRoutes(
           authorityEpoch: deps.kernel.getAuthorityEpoch(),
           payload: { kind: account.kind, itemCount: storedItems.length, syncTokenReset: syncRes.syncTokenReset },
         });
+        await deps.proactiveTriggerService
+          ?.ingestCalDavSyncResult(space.id, account.id, syncRes, { auth: c.get("auth"), signal: abortCtrl.signal })
+          .catch(() => undefined);
         return c.json({
           synced: true,
           syncTokenReset: syncRes.syncTokenReset,

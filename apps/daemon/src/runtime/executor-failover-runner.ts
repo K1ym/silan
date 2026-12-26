@@ -652,6 +652,7 @@ export async function executeStepWithSafeFailover(params: SafeFailoverRunParams)
             compartmentId: space.compartmentId,
             ...(safeGoal.trim().length > 0 ? { currentGoal: safeGoal } : {}),
             ...(addTouchedTargets.length > 0 ? { addTouchedTargets } : {}),
+            lastExecutor: brainHarness,
           });
         } catch { /* best-effort active-work persistence */ }
       }

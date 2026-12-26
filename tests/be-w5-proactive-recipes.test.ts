@@ -12,6 +12,7 @@ import {
   runSpaceRecipeImportCommand,
 } from "../apps/cli/src/commands-space-recipes.ts";
 import { createInitialPurgeCounters, createRedactorManager, initializeCognitionStores, registerDaemonPorts } from "../apps/daemon/src/bootstrap-stores.ts";
+import { createDaemon } from "../apps/daemon/src/index.ts";
 import { registerProactiveTriggerRoutes } from "../apps/daemon/src/routes/proactive-triggers.ts";
 import { registerSpaceRecipeRoutes } from "../apps/daemon/src/routes/space-recipes.ts";
 import { createProactiveTriggerShredParticipant, ProactiveTriggerService } from "../apps/daemon/src/services/proactive-trigger-service.ts";
@@ -332,4 +333,52 @@ test("W5C-2: Portable Space Recipes export 0-byte secrets/paths/memories, fail-c
     assert.equal(blockedExp.data.error, "SecretLeakBlocked");
     assert.equal(JSON.stringify(blockedExp.data).includes(vaultSecret), false, "Error response must not echo plaintext secret");
   } finally { h.close(); fs.rmSync(mountDir, { recursive: true, force: true }); }
+});
+
+// 3. Real createDaemon thin-wiring E2E: production defaults, HTTP routes, 503 asr_unconfigured, & Space Forget 0-byte shred
+test("W5C-3: createDaemon preserves production defaults, wires proactive/recipe routes, returns 503 asr_unconfigured, and 0-byte shreds proactive tables", async (t) => {
+  const dir = makeTmp("silan-w5-int-e2e-");
+  const daemon = await createDaemon({ dataDir: dir, port: 0, watchS2Assets: false });
+  t.after(async () => { await daemon.close(); fs.rmSync(dir, { recursive: true, force: true }); });
+  const tok = daemon.authToken!;
+  const call = async <T>(method: string, urlPath: string, body?: unknown) => {
+    const res = await fetch(`${daemon.url}${urlPath}`, {
+      method,
+      headers: { authorization: `Bearer ${tok}`, ...(body !== undefined ? { "content-type": "application/json" } : {}) },
+      ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
+    });
+    return { status: res.status, data: (await res.json()) as T };
+  };
+
+  const health = await call<{ authorizationMode: string; enableDetachedRuns: boolean }>("GET", "/api/health");
+  assert.equal(health.status, 200);
+  assert.equal(health.data.authorizationMode, "legacy_trust_cell");
+  assert.equal(health.data.enableDetachedRuns, false);
+
+  const sp = (await call<{ space: { id: string; compartmentId: string } }>("POST", "/api/spaces", { id: "sp_w5_int", name: "W5 Integration Space" })).data.space;
+  assert.equal((await call<{ config: { enabled: boolean } }>("GET", `/api/spaces/${sp.id}/proactive-triggers`)).data.config.enabled, false);
+
+  const wavB64 = Buffer.from("RIFF\x24\x00\x00\x00WAVEfmt \x10\x00\x00\x00\x01\x00\x01\x00\x80\x3e\x00\x00\x00\x7d\x00\x00\x02\x00\x10\x00data\x00\x00\x00\x00", "latin1").toString("base64");
+  const asrRes = await call<{ error: string }>("POST", `/api/spaces/${sp.id}/audio/memo`, { audioBase64: wavB64, mimeType: "audio/wav" });
+  assert.equal(asrRes.status, 503);
+  assert.equal(asrRes.data.error, "asr_unconfigured");
+
+  const exp = await call<{ recipe: Record<string, unknown> }>("GET", `/api/spaces/${sp.id}/recipe/export`);
+  assert.equal(exp.status, 200);
+  const imp = await call<{ space: { id: string }; proactiveTriggers: { enabled: boolean } }>("POST", "/api/spaces/recipes/import", { recipe: exp.data.recipe, spaceName: "W5 Imported Space" });
+  assert.equal(imp.status, 201);
+  assert.equal(imp.data.proactiveTriggers.enabled, false);
+  assert.equal((await call<{ config: { enabled: boolean } }>("GET", `/api/spaces/${imp.data.space.id}/proactive-triggers`)).data.config.enabled, false);
+
+  assert.equal((await call("PUT", `/api/spaces/${sp.id}/proactive-triggers`, { enabled: true, emailReplyEnabled: true })).status, 200);
+  assert.equal((await call("POST", `/api/spaces/${sp.id}/proactive-triggers/events`, { kind: "email_reply", from: "u@ex.test", subject: "Check", textBody: "Check" })).status, 200);
+  const runs = (await call<{ runs: Array<{ id: string }> }>("GET", `/api/spaces/${sp.id}/proactive-triggers/runs`)).data.runs;
+  assert.equal(runs.length, 1);
+  const runId = runs[0]!.id;
+
+  assert.equal((await call("POST", `/api/compartments/${sp.compartmentId}/shred`, {})).status, 200);
+  const db = daemon.store.getDatabase();
+  assert.equal((db.prepare(`SELECT COUNT(*) AS n FROM proactive_trigger_configs WHERE space_id = ?`).get(sp.id) as { n: number }).n, 0);
+  assert.equal((db.prepare(`SELECT COUNT(*) AS n FROM proactive_trigger_runs WHERE space_id = ?`).get(sp.id) as { n: number }).n, 0);
+  assert.equal(fs.readFileSync(path.join(dir, "daemon.sqlite")).includes(runId), false);
 });

@@ -42,6 +42,7 @@ import { registerNodeRoutes } from "./nodes.ts";
 import { registerNoteRoutes } from "./notes.ts";
 import { registerPlanRoutes } from "./plans.ts";
 import { registerPlaybookV2Routes } from "./playbooks.ts";
+import { registerProactiveTriggerRoutes } from "./proactive-triggers.ts";
 import { registerSpaceRecipeRoutes } from "./recipes.ts";
 import { registerRuntimeRoutes } from "./runtime.ts";
 import { registerS2Routes } from "./s2.ts";
@@ -51,6 +52,7 @@ import { registerSettingsRoutes } from "./settings.ts";
 import { registerSharedSpaceModeBRoutes } from "./shared-space-mode-b.ts";
 import { registerSharedSpaceRoutes } from "./shared-spaces.ts";
 import { registerSovereigntyRoutes } from "./sovereignty.ts";
+import { registerPortableSpaceRecipeRoutes } from "./space-recipes.ts";
 import { registerStaticWebRoutes } from "./static-web.ts";
 import { registerTodayAndMountRoutes } from "./today.ts";
 import { registerTrustCellRoutes } from "./trust-cells.ts";
@@ -196,6 +198,14 @@ export function createDaemonRouter(deps: DaemonDeps): Hono<{ Variables: DaemonVa
   registerSharedSpaceRoutes(app, deps);
   registerSharedSpaceModeBRoutes(app, deps);
   registerSpaceRecipeRoutes(app, deps);
+  registerPortableSpaceRecipeRoutes(app, deps, {
+    proactiveTriggerService: deps.proactiveTriggerService,
+  });
+  if (deps.proactiveTriggerService) {
+    registerProactiveTriggerRoutes(app, deps, {
+      proactiveTriggerService: deps.proactiveTriggerService,
+    });
+  }
   registerTrustCellRoutes(app, deps);
   registerWorkspaceGrantRoutes(app, deps);
   registerEffectsRoutes(app, deps);
