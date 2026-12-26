@@ -176,4 +176,8 @@ export { Reasoning, ReasoningContent, ReasoningTrigger } from "./prompt-kit/reas
 export { ScrollButton } from "./prompt-kit/scroll-button.tsx";
 export { Source, SourceContent, SourceTrigger } from "./prompt-kit/source.tsx";
 export { Steps, StepsBar, StepsContent, StepsItem, StepsTrigger } from "./prompt-kit/steps.tsx";
+export { SystemMessage } from "./prompt-kit/system-message.tsx";
+export type { SystemMessageProps } from "./prompt-kit/system-message.tsx";
 export { Tool } from "./prompt-kit/tool.tsx";
+export { ContextWindowRing } from "./ContextWindowRing/ContextWindowRing.tsx";
+export type { ContextWindowRingProps } from "./ContextWindowRing/ContextWindowRing.tsx";

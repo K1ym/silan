@@ -10,6 +10,7 @@ import {
   ComposerActions,
   ComposerInput,
   ComposerSubmit,
+  ContextWindowRing,
   FeedbackBar,
   Markdown,
   Source,
@@ -19,16 +20,29 @@ import {
   StepsContent,
   StepsItem,
   StepsTrigger,
+  SystemMessage,
   Tool,
 } from "../src/ai/index.ts";
 import {
+  Breadcrumb,
+  BreadcrumbItem,
+  BreadcrumbLink,
+  BreadcrumbList,
+  BreadcrumbPage,
+  BreadcrumbSeparator,
   Calendar,
   Card,
   CardDescription,
   CardHeader,
   CardPanel,
   CardTitle,
+  ColorPicker,
+  ColorPickerSwatch,
   DataTable,
+  Editable,
+  EditableArea,
+  EditableInput,
+  EditablePreview,
   Editor,
   EditorContent,
   FileUpload,
@@ -38,17 +52,61 @@ import {
   FrameHeader,
   FramePanel,
   FrameTitle,
+  InputOTP,
+  InputOTPGroup,
+  InputOTPSlot,
+  Kanban,
+  KanbanBoard,
+  KanbanColumn,
+  KanbanItem,
+  Meter,
+  MeterIndicator,
+  MeterLabel,
+  MeterTrack,
   MorphSurface,
+  NumberField,
+  NumberFieldDecrement,
+  NumberFieldGroup,
+  NumberFieldIncrement,
+  NumberFieldInput,
+  Radio,
+  RadioGroup,
   ResizableHandle,
   ResizablePanel,
   ResizablePanelGroup,
+  RightInspector,
+  RightInspectorBody,
+  RightInspectorHeader,
+  RightInspectorInsertCard,
+  RightInspectorSection,
+  RightInspectorTabs,
+  Sidebar,
+  SidebarContent,
+  SidebarGroup,
+  SidebarGroupContent,
+  SidebarGroupLabel,
+  SidebarInset,
+  SidebarMenu,
+  SidebarMenuButton,
+  SidebarMenuItem,
+  SidebarProvider,
+  SidebarTrigger,
+  Slider,
   TagsInput,
   TagsInputInput,
   TagsInputItem,
   TagsInputList,
   TextShimmer,
+  Timeline,
+  TimelineContent,
+  TimelineDot,
+  TimelineHeader,
+  TimelineItem,
+  TimelineTitle,
+  Tooltip,
   formatCalendarDate,
 } from "../src/components/index.ts";
+import { SILAN_ACCENT_PRESETS } from "../src/foundation/index.ts";
 
 afterEach(cleanup);
 
@@ -203,5 +261,135 @@ describe("Plan A upstream MIT kits (coss ui + Dice UI + prompt-kit + Streamdown 
     expect(screen.getByText("输入")).toBeTruthy();
     expect(screen.getByText("输出")).toBeTruthy();
     expect(formatCalendarDate(new Date(2026, 11, 26))).toBe("2026-12-26");
+  });
+
+  it("exposes 6 WCAG-verified theme accent presets and renders expanded Sidebar, RightInspector, ContextWindowRing, SystemMessage, and Dice UI atoms", () => {
+    expect(SILAN_ACCENT_PRESETS.map((p) => p.id)).toEqual([
+      "apple-cobalt",
+      "linear-indigo",
+      "obsidian-ink",
+      "nordic-teal",
+      "editorial-amber",
+      "silan-cerulean",
+    ]);
+
+    const onTabChange = vi.fn();
+    render(
+      <Tooltip.Provider>
+        <SidebarProvider contained defaultOpen>
+          <Sidebar collapsible="icon">
+            <SidebarContent>
+              <SidebarGroup>
+                <SidebarGroupLabel>工作区</SidebarGroupLabel>
+                <SidebarGroupContent>
+                  <SidebarMenu>
+                    <SidebarMenuItem>
+                      <SidebarMenuButton isActive tooltip="今日概览">
+                        <span>今日概览</span>
+                      </SidebarMenuButton>
+                    </SidebarMenuItem>
+                  </SidebarMenu>
+                </SidebarGroupContent>
+              </SidebarGroup>
+            </SidebarContent>
+          </Sidebar>
+          <SidebarInset>
+            <SidebarTrigger />
+            <RightInspector>
+              <RightInspectorHeader>
+                <RightInspectorTabs
+                  value="insert"
+                  onValueChange={onTabChange}
+                  items={[
+                    { id: "insert", label: "插入" },
+                    { id: "style", label: "样式" },
+                  ]}
+                />
+              </RightInspectorHeader>
+              <RightInspectorBody>
+                <RightInspectorSection title="区块">
+                  <RightInspectorInsertCard label="子页面" />
+                </RightInspectorSection>
+              </RightInspectorBody>
+            </RightInspector>
+            <ContextWindowRing percent={30} usageLabel="38k / 128k" />
+            <SystemMessage variant="action">模型上下文已自动整理。</SystemMessage>
+            <Breadcrumb>
+              <BreadcrumbList>
+                <BreadcrumbItem>
+                  <BreadcrumbLink href="#home">空间</BreadcrumbLink>
+                </BreadcrumbItem>
+                <BreadcrumbSeparator />
+                <BreadcrumbItem>
+                  <BreadcrumbPage>周报草稿</BreadcrumbPage>
+                </BreadcrumbItem>
+              </BreadcrumbList>
+            </Breadcrumb>
+            <Slider defaultValue={[45]} />
+            <Meter value={62}>
+              <MeterLabel>本地索引容量</MeterLabel>
+              <MeterTrack>
+                <MeterIndicator />
+              </MeterTrack>
+            </Meter>
+            <NumberField defaultValue={3}>
+              <NumberFieldGroup>
+                <NumberFieldDecrement />
+                <NumberFieldInput />
+                <NumberFieldIncrement />
+              </NumberFieldGroup>
+            </NumberField>
+            <RadioGroup defaultValue="a">
+              <Radio value="a" />
+            </RadioGroup>
+            <InputOTP maxLength={4}>
+              <InputOTPGroup>
+                <InputOTPSlot index={0} />
+                <InputOTPSlot index={1} />
+              </InputOTPGroup>
+            </InputOTP>
+            <Editable defaultValue="年度旅行计划">
+              <EditableArea>
+                <EditablePreview />
+                <EditableInput />
+              </EditableArea>
+            </Editable>
+            <Timeline activeIndex={0}>
+              <TimelineItem>
+                <TimelineDot />
+                <TimelineHeader>
+                  <TimelineTitle>提交行程草案</TimelineTitle>
+                </TimelineHeader>
+                <TimelineContent>已确认车次与住宿</TimelineContent>
+              </TimelineItem>
+            </Timeline>
+            <ColorPicker defaultValue="#0066D6" inline>
+              <ColorPickerSwatch />
+            </ColorPicker>
+            <Kanban
+              value={{ todo: [{ id: "k1", title: "核对清单" }] }}
+              getItemValue={(item) => item.id}
+            >
+              <KanbanBoard>
+                <KanbanColumn value="todo">
+                  <KanbanItem value="k1">核对清单</KanbanItem>
+                </KanbanColumn>
+              </KanbanBoard>
+            </Kanban>
+          </SidebarInset>
+        </SidebarProvider>
+      </Tooltip.Provider>,
+    );
+
+    expect(screen.getByText("今日概览")).toBeTruthy();
+    expect(screen.getByText("子页面")).toBeTruthy();
+    expect(screen.getByText("模型上下文已自动整理。")).toBeTruthy();
+    expect(screen.getByText("30%")).toBeTruthy();
+    expect(screen.getByText("年度旅行计划")).toBeTruthy();
+    expect(screen.getByText("提交行程草案")).toBeTruthy();
+    expect(screen.getByText("核对清单")).toBeTruthy();
+
+    fireEvent.click(screen.getByRole("tab", { name: "样式" }));
+    expect(onTabChange).toHaveBeenCalledWith("style");
   });
 });

@@ -101,7 +101,32 @@ export type { TooltipProps, TooltipProviderProps } from "./Tooltip/Tooltip.tsx";
 // ── Plan A: Upstream coss ui (MIT, pure @base-ui/react + Tailwind v4) ──
 export { Accordion, AccordionItem, AccordionPanel, AccordionTrigger } from "./coss/accordion.tsx";
 export { Alert, AlertAction, AlertDescription, AlertTitle } from "./coss/alert.tsx";
+export {
+  Autocomplete,
+  AutocompleteClear,
+  AutocompleteCollection,
+  AutocompleteEmpty,
+  AutocompleteGroup,
+  AutocompleteGroupLabel,
+  AutocompleteInput,
+  AutocompleteItem,
+  AutocompleteList,
+  AutocompletePopup,
+  AutocompleteSeparator,
+  AutocompleteStatus,
+  AutocompleteTrigger,
+  AutocompleteValue,
+} from "./coss/autocomplete.tsx";
 export { Avatar, AvatarFallback, AvatarImage } from "./coss/avatar.tsx";
+export {
+  Breadcrumb,
+  BreadcrumbEllipsis,
+  BreadcrumbItem,
+  BreadcrumbLink,
+  BreadcrumbList,
+  BreadcrumbPage,
+  BreadcrumbSeparator,
+} from "./coss/breadcrumb.tsx";
 export { Calendar, formatCalendarDate } from "./coss/calendar.tsx";
 export {
   Card,
@@ -117,6 +142,7 @@ export {
   CardPanel,
   CardTitle,
 } from "./coss/card.tsx";
+export { CheckboxGroup } from "./coss/checkbox-group.tsx";
 export { Collapsible, CollapsibleContent, CollapsiblePanel, CollapsibleTrigger } from "./coss/collapsible.tsx";
 export {
   Combobox,
@@ -151,8 +177,36 @@ export {
   CommandSeparator,
   CommandShortcut,
 } from "./coss/command.tsx";
+export {
+  Drawer,
+  DrawerBackdrop,
+  DrawerBar,
+  DrawerClose,
+  DrawerContent,
+  DrawerDescription,
+  DrawerFooter,
+  DrawerHeader,
+  DrawerMenu,
+  DrawerMenuCheckboxItem,
+  DrawerMenuGroup,
+  DrawerMenuGroupLabel,
+  DrawerMenuItem,
+  DrawerMenuRadioGroup,
+  DrawerMenuRadioItem,
+  DrawerMenuSeparator,
+  DrawerPanel,
+  DrawerPopup,
+  DrawerPortal,
+  DrawerSwipeArea,
+  DrawerTitle,
+  DrawerTrigger,
+  DrawerViewport,
+} from "./coss/drawer.tsx";
 export { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "./coss/empty.tsx";
+export { Fieldset, FieldsetLegend } from "./coss/fieldset.tsx";
+export { Form } from "./coss/form.tsx";
 export { Frame, FrameDescription, FrameFooter, FrameHeader, FramePanel, FrameTitle } from "./coss/frame.tsx";
+export { Group, GroupSeparator, GroupText } from "./coss/group.tsx";
 export {
   HoverCard,
   HoverCardContent,
@@ -161,7 +215,36 @@ export {
   PreviewCardPopup,
   PreviewCardTrigger,
 } from "./coss/preview-card.tsx";
+export {
+  InputGroup,
+  InputGroupAddon,
+  InputGroupInput,
+  InputGroupText,
+  InputGroupTextarea,
+} from "./coss/input-group.tsx";
+export { InputOTP, InputOTPGroup, InputOTPSeparator, InputOTPSlot } from "./coss/input-otp.tsx";
+export type { InputOTPProps } from "./coss/input-otp.tsx";
+export { Label } from "./coss/label.tsx";
+export { Meter, MeterIndicator, MeterLabel, MeterTrack, MeterValue } from "./coss/meter.tsx";
+export {
+  NumberField,
+  NumberFieldDecrement,
+  NumberFieldGroup,
+  NumberFieldIncrement,
+  NumberFieldInput,
+  NumberFieldScrubArea,
+} from "./coss/number-field.tsx";
+export {
+  Pagination,
+  PaginationContent,
+  PaginationEllipsis,
+  PaginationItem,
+  PaginationLink,
+  PaginationNext,
+  PaginationPrevious,
+} from "./coss/pagination.tsx";
 export { Progress, ProgressIndicator, ProgressLabel, ProgressTrack, ProgressValue } from "./coss/progress.tsx";
+export { Radio, RadioGroup } from "./coss/radio-group.tsx";
 export { ScrollArea } from "./coss/scroll-area.tsx";
 export { Separator } from "./coss/separator.tsx";
 export {
@@ -175,7 +258,34 @@ export {
   SheetTitle,
   SheetTrigger,
 } from "./coss/sheet.tsx";
+export {
+  Sidebar,
+  SidebarContent,
+  SidebarFooter,
+  SidebarGroup,
+  SidebarGroupAction,
+  SidebarGroupContent,
+  SidebarGroupLabel,
+  SidebarHeader,
+  SidebarInput,
+  SidebarInset,
+  SidebarMenu,
+  SidebarMenuAction,
+  SidebarMenuBadge,
+  SidebarMenuButton,
+  SidebarMenuItem,
+  SidebarMenuSkeleton,
+  SidebarMenuSub,
+  SidebarMenuSubButton,
+  SidebarMenuSubItem,
+  SidebarProvider,
+  SidebarRail,
+  SidebarSeparator,
+  SidebarTrigger,
+  useSidebar,
+} from "./coss/sidebar.tsx";
 export { Skeleton } from "./coss/skeleton.tsx";
+export { Slider, SliderValue } from "./coss/slider.tsx";
 export { Spinner } from "./coss/spinner.tsx";
 export {
   Table,
@@ -195,8 +305,77 @@ export {
 } from "./coss/toast.tsx";
 export { Toggle } from "./coss/toggle.tsx";
 export { ToggleGroup, ToggleGroupItem, ToggleGroupSeparator } from "./coss/toggle-group.tsx";
+export {
+  Toolbar,
+  ToolbarButton,
+  ToolbarGroup,
+  ToolbarInput,
+  ToolbarLink,
+  ToolbarSeparator,
+} from "./coss/toolbar.tsx";
+
+// ── Plan A: Craft-Grade RightInspector (pure Base UI + Tailwind v4) ──
+export {
+  RightInspector,
+  RightInspectorAction,
+  RightInspectorBody,
+  RightInspectorHeader,
+  RightInspectorInsertCard,
+  RightInspectorRow,
+  RightInspectorSection,
+  RightInspectorStylePreview,
+  RightInspectorTabs,
+} from "./RightInspector/RightInspector.tsx";
+export type {
+  RightInspectorActionProps,
+  RightInspectorHeaderProps,
+  RightInspectorInsertCardProps,
+  RightInspectorProps,
+  RightInspectorRowProps,
+  RightInspectorSectionProps,
+  RightInspectorStylePreviewProps,
+  RightInspectorTabItem,
+  RightInspectorTabsProps,
+} from "./RightInspector/RightInspector.tsx";
 
 // ── Plan A: Upstream Dice UI (MIT, native Base UI + Tiptap v3) ──
+export {
+  ColorPicker,
+  ColorPickerAlphaSlider,
+  ColorPickerArea,
+  ColorPickerContent,
+  ColorPickerEyeDropper,
+  ColorPickerFormatSelect,
+  ColorPickerHueSlider,
+  ColorPickerInput,
+  ColorPickerSwatch,
+  ColorPickerTrigger,
+  useColorPicker,
+} from "./diceui/color-picker.tsx";
+export type { ColorFormat, ColorPickerProps } from "./diceui/color-picker.tsx";
+export {
+  Editable,
+  EditableArea,
+  EditableCancel,
+  EditableInput,
+  EditableLabel,
+  EditablePreview,
+  EditableSubmit,
+  EditableToolbar,
+  EditableTrigger,
+  useEditable,
+} from "./diceui/editable.tsx";
+export type {
+  EditableAreaProps,
+  EditableCancelProps,
+  EditableInputProps,
+  EditableLabelProps,
+  EditablePreviewProps,
+  EditableProps,
+  EditableSubmitProps,
+  EditableToolbarProps,
+  EditableTriggerProps,
+} from "./diceui/editable.tsx";
 export {
   Editor,
   EditorBlock,
@@ -236,7 +415,27 @@ export {
   FileUploadTrigger,
   useFileUpload,
 } from "./diceui/file-upload.tsx";
+export {
+  Kanban,
+  KanbanBoard,
+  KanbanColumn,
+  KanbanColumnHandle,
+  KanbanItem,
+  KanbanItemHandle,
+  KanbanOverlay,
+} from "./diceui/kanban.tsx";
+export type {
+  KanbanBoardProps,
+  KanbanColumnHandleProps,
+  KanbanColumnProps,
+  KanbanItemHandleProps,
+  KanbanItemProps,
+  KanbanMoveEvent,
+  KanbanOverlayProps,
+  KanbanProps,
+} from "./diceui/kanban.tsx";
 export { Mention, MentionContent, MentionInput, MentionItem, MentionLabel } from "./diceui/mention.tsx";
+export { Scroller } from "./diceui/scroller.tsx";
 export { Sortable, SortableContent, SortableItem, SortableItemHandle, SortableOverlay } from "./diceui/sortable.tsx";
 export {
   TagsInput,
@@ -246,6 +445,17 @@ export {
   TagsInputLabel,
   TagsInputList,
 } from "./diceui/tags-input.tsx";
+export {
+  Timeline,
+  TimelineConnector,
+  TimelineContent,
+  TimelineDescription,
+  TimelineDot,
+  TimelineHeader,
+  TimelineItem,
+  TimelineTime,
+  TimelineTitle,
+} from "./diceui/timeline.tsx";
 
 // ── Plan A: Motion Primitives & SmoothUI (MIT) ──
 export { MorphSurface } from "./motion/morph-surface.tsx";

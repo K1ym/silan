@@ -127,6 +127,10 @@
     "--color-control-secondary-bg",
     "--color-control-secondary-border",
     "--color-control-secondary-hover",
+    "--color-cp-black",
+    "--color-cp-checker",
+    "--color-cp-hue-gradient",
+    "--color-cp-white",
     "--color-danger-ghost-active",
     "--color-danger-glow",
     "--color-danger-on-solid",
@@ -1252,6 +1256,49 @@
           "name": "DefaultComposer",
           "file": "packages/ui/src/ai/Composer/Composer.examples.tsx",
           "exportName": "DefaultComposer"
+        }
+      ]
+    },
+    {
+      "id": "ai/ContextWindowRing",
+      "name": "ContextWindowRing",
+      "layer": "ai",
+      "entry": "packages/ui/src/ai/ContextWindowRing/ContextWindowRing.tsx",
+      "barrel": "packages/ui/src/ai/index.ts",
+      "exportName": "ContextWindowRing",
+      "props": [
+        {
+          "name": "percent",
+          "type": "number",
+          "required": true
+        },
+        {
+          "name": "ref",
+          "type": "Ref<HTMLButtonElement>",
+          "required": false
+        },
+        {
+          "name": "showPercent",
+          "type": "boolean",
+          "required": false
+        },
+        {
+          "name": "size",
+          "type": "number",
+          "required": false
+        },
+        {
+          "name": "usageLabel",
+          "type": "string",
+          "required": false
+        }
+      ],
+      "slots": [],
+      "examples": [
+        {
+          "name": "DefaultContextWindowRing",
+          "file": "packages/ui/src/ai/ContextWindowRing/ContextWindowRing.examples.tsx",
+          "exportName": "DefaultContextWindowRing"
         }
       ]
     },
@@ -2515,6 +2562,41 @@
       ]
     },
     {
+      "id": "ai/SystemMessage",
+      "name": "SystemMessage",
+      "layer": "ai",
+      "entry": "packages/ui/src/ai/prompt-kit/system-message.tsx",
+      "barrel": "packages/ui/src/ai/index.ts",
+      "exportName": "SystemMessage",
+      "props": [
+        {
+          "name": "cta",
+          "type": "{ label: string onClick?: () => void variant?: \"solid\" | \"outline\" | \"ghost\" }",
+          "required": false
+        },
+        {
+          "name": "icon",
+          "type": "React.ReactNode",
+          "required": false
+        },
+        {
+          "name": "isIconHidden",
+          "type": "boolean",
+          "required": false
+        }
+      ],
+      "slots": [
+        "icon"
+      ],
+      "examples": [
+        {
+          "name": "DefaultSystemMessage",
+          "file": "packages/ui/src/ai/prompt-kit/system-message.examples.tsx",
+          "exportName": "DefaultSystemMessage"
+        }
+      ]
+    },
+    {
       "id": "ai/TakeoverBanner",
       "name": "TakeoverBanner",
       "layer": "ai",
@@ -2950,6 +3032,313 @@
       ]
     },
     {
+      "id": "components/Autocomplete",
+      "name": "Autocomplete",
+      "layer": "components",
+      "entry": "packages/ui/src/components/coss/autocomplete.tsx",
+      "barrel": "packages/ui/src/components/index.ts",
+      "exportName": "Autocomplete",
+      "props": [],
+      "slots": [],
+      "examples": [
+        {
+          "name": "DefaultAutocomplete",
+          "file": "packages/ui/src/components/coss/autocomplete.examples.tsx",
+          "exportName": "DefaultAutocomplete"
+        }
+      ]
+    },
+    {
+      "id": "components/AutocompleteClear",
+      "name": "AutocompleteClear",
+      "layer": "components",
+      "entry": "packages/ui/src/components/coss/autocomplete.tsx",
+      "barrel": "packages/ui/src/components/index.ts",
+      "exportName": "AutocompleteClear",
+      "props": [],
+      "slots": [],
+      "examples": [
+        {
+          "name": "DefaultAutocomplete",
+          "file": "packages/ui/src/components/coss/autocomplete.examples.tsx",
+          "exportName": "DefaultAutocomplete"
+        }
+      ]
+    },
+    {
+      "id": "components/AutocompleteCollection",
+      "name": "AutocompleteCollection",
+      "layer": "components",
+      "entry": "packages/ui/src/components/coss/autocomplete.tsx",
+      "barrel": "packages/ui/src/components/index.ts",
+      "exportName": "AutocompleteCollection",
+      "props": [],
+      "slots": [],
+      "examples": [
+        {
+          "name": "DefaultAutocomplete",
+          "file": "packages/ui/src/components/coss/autocomplete.examples.tsx",
+          "exportName": "DefaultAutocomplete"
+        }
+      ]
+    },
+    {
+      "id": "components/AutocompleteEmpty",
+      "name": "AutocompleteEmpty",
+      "layer": "components",
+      "entry": "packages/ui/src/components/coss/autocomplete.tsx",
+      "barrel": "packages/ui/src/components/index.ts",
+      "exportName": "AutocompleteEmpty",
+      "props": [],
+      "slots": [],
+      "examples": [
+        {
+          "name": "DefaultAutocomplete",
+          "file": "packages/ui/src/components/coss/autocomplete.examples.tsx",
+          "exportName": "DefaultAutocomplete"
+        }
+      ]
+    },
+    {
+      "id": "components/AutocompleteGroup",
+      "name": "AutocompleteGroup",
+      "layer": "components",
+      "entry": "packages/ui/src/components/coss/autocomplete.tsx",
+      "barrel": "packages/ui/src/components/index.ts",
+      "exportName": "AutocompleteGroup",
+      "props": [],
+      "slots": [],
+      "examples": [
+        {
+          "name": "DefaultAutocomplete",
+          "file": "packages/ui/src/components/coss/autocomplete.examples.tsx",
+          "exportName": "DefaultAutocomplete"
+        }
+      ]
+    },
+    {
+      "id": "components/AutocompleteGroupLabel",
+      "name": "AutocompleteGroupLabel",
+      "layer": "components",
+      "entry": "packages/ui/src/components/coss/autocomplete.tsx",
+      "barrel": "packages/ui/src/components/index.ts",
+      "exportName": "AutocompleteGroupLabel",
+      "props": [],
+      "slots": [],
+      "examples": [
+        {
+          "name": "DefaultAutocomplete",
+          "file": "packages/ui/src/components/coss/autocomplete.examples.tsx",
+          "exportName": "DefaultAutocomplete"
+        }
+      ]
+    },
+    {
+      "id": "components/AutocompleteInput",
+      "name": "AutocompleteInput",
+      "layer": "components",
+      "entry": "packages/ui/src/components/coss/autocomplete.tsx",
+      "barrel": "packages/ui/src/components/index.ts",
+      "exportName": "AutocompleteInput",
+      "props": [
+        {
+          "name": "clearProps",
+          "type": "AutocompletePrimitive.Clear.Props",
+          "required": false
+        },
+        {
+          "name": "ref",
+          "type": "React.Ref<HTMLInputElement>",
+          "required": false
+        },
+        {
+          "name": "showClear",
+          "type": "boolean",
+          "required": false
+        },
+        {
+          "name": "showTrigger",
+          "type": "boolean",
+          "required": false
+        },
+        {
+          "name": "size",
+          "type": "\"sm\" | \"default\" | \"lg\" | number",
+          "required": false
+        },
+        {
+          "name": "startAddon",
+          "type": "React.ReactNode",
+          "required": false
+        },
+        {
+          "name": "triggerProps",
+          "type": "AutocompletePrimitive.Trigger.Props",
+          "required": false
+        }
+      ],
+      "slots": [
+        "startAddon"
+      ],
+      "examples": [
+        {
+          "name": "DefaultAutocomplete",
+          "file": "packages/ui/src/components/coss/autocomplete.examples.tsx",
+          "exportName": "DefaultAutocomplete"
+        }
+      ]
+    },
+    {
+      "id": "components/AutocompleteItem",
+      "name": "AutocompleteItem",
+      "layer": "components",
+      "entry": "packages/ui/src/components/coss/autocomplete.tsx",
+      "barrel": "packages/ui/src/components/index.ts",
+      "exportName": "AutocompleteItem",
+      "props": [],
+      "slots": [],
+      "examples": [
+        {
+          "name": "DefaultAutocomplete",
+          "file": "packages/ui/src/components/coss/autocomplete.examples.tsx",
+          "exportName": "DefaultAutocomplete"
+        }
+      ]
+    },
+    {
+      "id": "components/AutocompleteList",
+      "name": "AutocompleteList",
+      "layer": "components",
+      "entry": "packages/ui/src/components/coss/autocomplete.tsx",
+      "barrel": "packages/ui/src/components/index.ts",
+      "exportName": "AutocompleteList",
+      "props": [],
+      "slots": [],
+      "examples": [
+        {
+          "name": "DefaultAutocomplete",
+          "file": "packages/ui/src/components/coss/autocomplete.examples.tsx",
+          "exportName": "DefaultAutocomplete"
+        }
+      ]
+    },
+    {
+      "id": "components/AutocompletePopup",
+      "name": "AutocompletePopup",
+      "layer": "components",
+      "entry": "packages/ui/src/components/coss/autocomplete.tsx",
+      "barrel": "packages/ui/src/components/index.ts",
+      "exportName": "AutocompletePopup",
+      "props": [
+        {
+          "name": "align",
+          "type": "AutocompletePrimitive.Positioner.Props[\"align\"]",
+          "required": false
+        },
+        {
+          "name": "alignOffset",
+          "type": "AutocompletePrimitive.Positioner.Props[\"alignOffset\"]",
+          "required": false
+        },
+        {
+          "name": "anchor",
+          "type": "AutocompletePrimitive.Positioner.Props[\"anchor\"]",
+          "required": false
+        },
+        {
+          "name": "portalProps",
+          "type": "AutocompletePrimitive.Portal.Props",
+          "required": false
+        },
+        {
+          "name": "side",
+          "type": "AutocompletePrimitive.Positioner.Props[\"side\"]",
+          "required": false
+        },
+        {
+          "name": "sideOffset",
+          "type": "AutocompletePrimitive.Positioner.Props[\"sideOffset\"]",
+          "required": false
+        }
+      ],
+      "slots": [],
+      "examples": [
+        {
+          "name": "DefaultAutocomplete",
+          "file": "packages/ui/src/components/coss/autocomplete.examples.tsx",
+          "exportName": "DefaultAutocomplete"
+        }
+      ]
+    },
+    {
+      "id": "components/AutocompleteSeparator",
+      "name": "AutocompleteSeparator",
+      "layer": "components",
+      "entry": "packages/ui/src/components/coss/autocomplete.tsx",
+      "barrel": "packages/ui/src/components/index.ts",
+      "exportName": "AutocompleteSeparator",
+      "props": [],
+      "slots": [],
+      "examples": [
+        {
+          "name": "DefaultAutocomplete",
+          "file": "packages/ui/src/components/coss/autocomplete.examples.tsx",
+          "exportName": "DefaultAutocomplete"
+        }
+      ]
+    },
+    {
+      "id": "components/AutocompleteStatus",
+      "name": "AutocompleteStatus",
+      "layer": "components",
+      "entry": "packages/ui/src/components/coss/autocomplete.tsx",
+      "barrel": "packages/ui/src/components/index.ts",
+      "exportName": "AutocompleteStatus",
+      "props": [],
+      "slots": [],
+      "examples": [
+        {
+          "name": "DefaultAutocomplete",
+          "file": "packages/ui/src/components/coss/autocomplete.examples.tsx",
+          "exportName": "DefaultAutocomplete"
+        }
+      ]
+    },
+    {
+      "id": "components/AutocompleteTrigger",
+      "name": "AutocompleteTrigger",
+      "layer": "components",
+      "entry": "packages/ui/src/components/coss/autocomplete.tsx",
+      "barrel": "packages/ui/src/components/index.ts",
+      "exportName": "AutocompleteTrigger",
+      "props": [],
+      "slots": [],
+      "examples": [
+        {
+          "name": "DefaultAutocomplete",
+          "file": "packages/ui/src/components/coss/autocomplete.examples.tsx",
+          "exportName": "DefaultAutocomplete"
+        }
+      ]
+    },
+    {
+      "id": "components/AutocompleteValue",
+      "name": "AutocompleteValue",
+      "layer": "components",
+      "entry": "packages/ui/src/components/coss/autocomplete.tsx",
+      "barrel": "packages/ui/src/components/index.ts",
+      "exportName": "AutocompleteValue",
+      "props": [],
+      "slots": [],
+      "examples": [
+        {
+          "name": "DefaultAutocomplete",
+          "file": "packages/ui/src/components/coss/autocomplete.examples.tsx",
+          "exportName": "DefaultAutocomplete"
+        }
+      ]
+    },
+    {
       "id": "components/Avatar",
       "name": "Avatar",
       "layer": "components",
@@ -3059,6 +3448,125 @@
           "name": "PureTextEyebrowsAndRestrainedTags",
           "file": "packages/ui/src/components/Badge/Badge.examples.tsx",
           "exportName": "PureTextEyebrowsAndRestrainedTags"
+        }
+      ]
+    },
+    {
+      "id": "components/Breadcrumb",
+      "name": "Breadcrumb",
+      "layer": "components",
+      "entry": "packages/ui/src/components/coss/breadcrumb.tsx",
+      "barrel": "packages/ui/src/components/index.ts",
+      "exportName": "Breadcrumb",
+      "props": [],
+      "slots": [],
+      "examples": [
+        {
+          "name": "DefaultBreadcrumb",
+          "file": "packages/ui/src/components/coss/breadcrumb.examples.tsx",
+          "exportName": "DefaultBreadcrumb"
+        }
+      ]
+    },
+    {
+      "id": "components/BreadcrumbEllipsis",
+      "name": "BreadcrumbEllipsis",
+      "layer": "components",
+      "entry": "packages/ui/src/components/coss/breadcrumb.tsx",
+      "barrel": "packages/ui/src/components/index.ts",
+      "exportName": "BreadcrumbEllipsis",
+      "props": [],
+      "slots": [],
+      "examples": [
+        {
+          "name": "DefaultBreadcrumb",
+          "file": "packages/ui/src/components/coss/breadcrumb.examples.tsx",
+          "exportName": "DefaultBreadcrumb"
+        }
+      ]
+    },
+    {
+      "id": "components/BreadcrumbItem",
+      "name": "BreadcrumbItem",
+      "layer": "components",
+      "entry": "packages/ui/src/components/coss/breadcrumb.tsx",
+      "barrel": "packages/ui/src/components/index.ts",
+      "exportName": "BreadcrumbItem",
+      "props": [],
+      "slots": [],
+      "examples": [
+        {
+          "name": "DefaultBreadcrumb",
+          "file": "packages/ui/src/components/coss/breadcrumb.examples.tsx",
+          "exportName": "DefaultBreadcrumb"
+        }
+      ]
+    },
+    {
+      "id": "components/BreadcrumbLink",
+      "name": "BreadcrumbLink",
+      "layer": "components",
+      "entry": "packages/ui/src/components/coss/breadcrumb.tsx",
+      "barrel": "packages/ui/src/components/index.ts",
+      "exportName": "BreadcrumbLink",
+      "props": [],
+      "slots": [],
+      "examples": [
+        {
+          "name": "DefaultBreadcrumb",
+          "file": "packages/ui/src/components/coss/breadcrumb.examples.tsx",
+          "exportName": "DefaultBreadcrumb"
+        }
+      ]
+    },
+    {
+      "id": "components/BreadcrumbList",
+      "name": "BreadcrumbList",
+      "layer": "components",
+      "entry": "packages/ui/src/components/coss/breadcrumb.tsx",
+      "barrel": "packages/ui/src/components/index.ts",
+      "exportName": "BreadcrumbList",
+      "props": [],
+      "slots": [],
+      "examples": [
+        {
+          "name": "DefaultBreadcrumb",
+          "file": "packages/ui/src/components/coss/breadcrumb.examples.tsx",
+          "exportName": "DefaultBreadcrumb"
+        }
+      ]
+    },
+    {
+      "id": "components/BreadcrumbPage",
+      "name": "BreadcrumbPage",
+      "layer": "components",
+      "entry": "packages/ui/src/components/coss/breadcrumb.tsx",
+      "barrel": "packages/ui/src/components/index.ts",
+      "exportName": "BreadcrumbPage",
+      "props": [],
+      "slots": [],
+      "examples": [
+        {
+          "name": "DefaultBreadcrumb",
+          "file": "packages/ui/src/components/coss/breadcrumb.examples.tsx",
+          "exportName": "DefaultBreadcrumb"
+        }
+      ]
+    },
+    {
+      "id": "components/BreadcrumbSeparator",
+      "name": "BreadcrumbSeparator",
+      "layer": "components",
+      "entry": "packages/ui/src/components/coss/breadcrumb.tsx",
+      "barrel": "packages/ui/src/components/index.ts",
+      "exportName": "BreadcrumbSeparator",
+      "props": [],
+      "slots": [],
+      "examples": [
+        {
+          "name": "DefaultBreadcrumb",
+          "file": "packages/ui/src/components/coss/breadcrumb.examples.tsx",
+          "exportName": "DefaultBreadcrumb"
         }
       ]
     },
@@ -3487,6 +3995,23 @@
       ]
     },
     {
+      "id": "components/CheckboxGroup",
+      "name": "CheckboxGroup",
+      "layer": "components",
+      "entry": "packages/ui/src/components/coss/checkbox-group.tsx",
+      "barrel": "packages/ui/src/components/index.ts",
+      "exportName": "CheckboxGroup",
+      "props": [],
+      "slots": [],
+      "examples": [
+        {
+          "name": "DefaultCheckboxGroup",
+          "file": "packages/ui/src/components/coss/checkbox-group.examples.tsx",
+          "exportName": "DefaultCheckboxGroup"
+        }
+      ]
+    },
+    {
       "id": "components/Collapsible",
       "name": "Collapsible",
       "layer": "components",
@@ -3551,6 +4076,254 @@
           "name": "DefaultCollapsible",
           "file": "packages/ui/src/components/coss/collapsible.examples.tsx",
           "exportName": "DefaultCollapsible"
+        }
+      ]
+    },
+    {
+      "id": "components/ColorPicker",
+      "name": "ColorPicker",
+      "layer": "components",
+      "entry": "packages/ui/src/components/diceui/color-picker-core.tsx",
+      "barrel": "packages/ui/src/components/index.ts",
+      "exportName": "ColorPicker",
+      "props": [
+        {
+          "name": "defaultFormat",
+          "type": "ColorFormat",
+          "required": false
+        },
+        {
+          "name": "defaultValue",
+          "type": "string",
+          "required": false
+        },
+        {
+          "name": "dir",
+          "type": "Direction",
+          "required": false
+        },
+        {
+          "name": "disabled",
+          "type": "boolean",
+          "required": false
+        },
+        {
+          "name": "format",
+          "type": "ColorFormat",
+          "required": false
+        },
+        {
+          "name": "inline",
+          "type": "boolean",
+          "required": false
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "required": false
+        },
+        {
+          "name": "onFormatChange",
+          "type": "(format: ColorFormat) => void",
+          "required": false
+        },
+        {
+          "name": "onOpenChange",
+          "type": "( open: boolean, eventDetails?: PopoverChangeEventDetails, ) => void",
+          "required": false
+        },
+        {
+          "name": "onValueChange",
+          "type": "(value: string) => void",
+          "required": false
+        },
+        {
+          "name": "readOnly",
+          "type": "boolean",
+          "required": false
+        },
+        {
+          "name": "required",
+          "type": "boolean",
+          "required": false
+        },
+        {
+          "name": "value",
+          "type": "string",
+          "required": false
+        }
+      ],
+      "slots": [],
+      "examples": [
+        {
+          "name": "DefaultColorPickerCore",
+          "file": "packages/ui/src/components/diceui/color-picker-core.examples.tsx",
+          "exportName": "DefaultColorPickerCore"
+        }
+      ]
+    },
+    {
+      "id": "components/ColorPickerAlphaSlider",
+      "name": "ColorPickerAlphaSlider",
+      "layer": "components",
+      "entry": "packages/ui/src/components/diceui/color-picker-core.tsx",
+      "barrel": "packages/ui/src/components/index.ts",
+      "exportName": "ColorPickerAlphaSlider",
+      "props": [],
+      "slots": [],
+      "examples": [
+        {
+          "name": "DefaultColorPickerCore",
+          "file": "packages/ui/src/components/diceui/color-picker-core.examples.tsx",
+          "exportName": "DefaultColorPickerCore"
+        }
+      ]
+    },
+    {
+      "id": "components/ColorPickerArea",
+      "name": "ColorPickerArea",
+      "layer": "components",
+      "entry": "packages/ui/src/components/diceui/color-picker-core.tsx",
+      "barrel": "packages/ui/src/components/index.ts",
+      "exportName": "ColorPickerArea",
+      "props": [],
+      "slots": [],
+      "examples": [
+        {
+          "name": "DefaultColorPickerCore",
+          "file": "packages/ui/src/components/diceui/color-picker-core.examples.tsx",
+          "exportName": "DefaultColorPickerCore"
+        }
+      ]
+    },
+    {
+      "id": "components/ColorPickerContent",
+      "name": "ColorPickerContent",
+      "layer": "components",
+      "entry": "packages/ui/src/components/diceui/color-picker-core.tsx",
+      "barrel": "packages/ui/src/components/index.ts",
+      "exportName": "ColorPickerContent",
+      "props": [],
+      "slots": [],
+      "examples": [
+        {
+          "name": "DefaultColorPickerCore",
+          "file": "packages/ui/src/components/diceui/color-picker-core.examples.tsx",
+          "exportName": "DefaultColorPickerCore"
+        }
+      ]
+    },
+    {
+      "id": "components/ColorPickerEyeDropper",
+      "name": "ColorPickerEyeDropper",
+      "layer": "components",
+      "entry": "packages/ui/src/components/diceui/color-picker-inputs.tsx",
+      "barrel": "packages/ui/src/components/index.ts",
+      "exportName": "ColorPickerEyeDropper",
+      "props": [],
+      "slots": [],
+      "examples": [
+        {
+          "name": "DefaultColorPickerInputs",
+          "file": "packages/ui/src/components/diceui/color-picker-inputs.examples.tsx",
+          "exportName": "DefaultColorPickerInputs"
+        }
+      ]
+    },
+    {
+      "id": "components/ColorPickerFormatSelect",
+      "name": "ColorPickerFormatSelect",
+      "layer": "components",
+      "entry": "packages/ui/src/components/diceui/color-picker-inputs.tsx",
+      "barrel": "packages/ui/src/components/index.ts",
+      "exportName": "ColorPickerFormatSelect",
+      "props": [
+        {
+          "name": "aria-label",
+          "type": "string",
+          "required": false
+        }
+      ],
+      "slots": [],
+      "examples": [
+        {
+          "name": "DefaultColorPickerInputs",
+          "file": "packages/ui/src/components/diceui/color-picker-inputs.examples.tsx",
+          "exportName": "DefaultColorPickerInputs"
+        }
+      ]
+    },
+    {
+      "id": "components/ColorPickerHueSlider",
+      "name": "ColorPickerHueSlider",
+      "layer": "components",
+      "entry": "packages/ui/src/components/diceui/color-picker-core.tsx",
+      "barrel": "packages/ui/src/components/index.ts",
+      "exportName": "ColorPickerHueSlider",
+      "props": [],
+      "slots": [],
+      "examples": [
+        {
+          "name": "DefaultColorPickerCore",
+          "file": "packages/ui/src/components/diceui/color-picker-core.examples.tsx",
+          "exportName": "DefaultColorPickerCore"
+        }
+      ]
+    },
+    {
+      "id": "components/ColorPickerInput",
+      "name": "ColorPickerInput",
+      "layer": "components",
+      "entry": "packages/ui/src/components/diceui/color-picker-inputs.tsx",
+      "barrel": "packages/ui/src/components/index.ts",
+      "exportName": "ColorPickerInput",
+      "props": [
+        {
+          "name": "withoutAlpha",
+          "type": "boolean",
+          "required": false
+        }
+      ],
+      "slots": [],
+      "examples": [
+        {
+          "name": "DefaultColorPickerInputs",
+          "file": "packages/ui/src/components/diceui/color-picker-inputs.examples.tsx",
+          "exportName": "DefaultColorPickerInputs"
+        }
+      ]
+    },
+    {
+      "id": "components/ColorPickerSwatch",
+      "name": "ColorPickerSwatch",
+      "layer": "components",
+      "entry": "packages/ui/src/components/diceui/color-picker-core.tsx",
+      "barrel": "packages/ui/src/components/index.ts",
+      "exportName": "ColorPickerSwatch",
+      "props": [],
+      "slots": [],
+      "examples": [
+        {
+          "name": "DefaultColorPickerCore",
+          "file": "packages/ui/src/components/diceui/color-picker-core.examples.tsx",
+          "exportName": "DefaultColorPickerCore"
+        }
+      ]
+    },
+    {
+      "id": "components/ColorPickerTrigger",
+      "name": "ColorPickerTrigger",
+      "layer": "components",
+      "entry": "packages/ui/src/components/diceui/color-picker-core.tsx",
+      "barrel": "packages/ui/src/components/index.ts",
+      "exportName": "ColorPickerTrigger",
+      "props": [],
+      "slots": [],
+      "examples": [
+        {
+          "name": "DefaultColorPickerCore",
+          "file": "packages/ui/src/components/diceui/color-picker-core.examples.tsx",
+          "exportName": "DefaultColorPickerCore"
         }
       ]
     },
@@ -4278,6 +5051,799 @@
       ]
     },
     {
+      "id": "components/Drawer",
+      "name": "Drawer",
+      "layer": "components",
+      "entry": "packages/ui/src/components/coss/drawer.tsx",
+      "barrel": "packages/ui/src/components/index.ts",
+      "exportName": "Drawer",
+      "props": [
+        {
+          "name": "position",
+          "type": "DrawerPosition",
+          "required": false
+        }
+      ],
+      "slots": [],
+      "examples": [
+        {
+          "name": "DefaultDrawer",
+          "file": "packages/ui/src/components/coss/drawer.examples.tsx",
+          "exportName": "DefaultDrawer"
+        }
+      ]
+    },
+    {
+      "id": "components/DrawerBackdrop",
+      "name": "DrawerBackdrop",
+      "layer": "components",
+      "entry": "packages/ui/src/components/coss/drawer.tsx",
+      "barrel": "packages/ui/src/components/index.ts",
+      "exportName": "DrawerBackdrop",
+      "props": [],
+      "slots": [],
+      "examples": [
+        {
+          "name": "DefaultDrawer",
+          "file": "packages/ui/src/components/coss/drawer.examples.tsx",
+          "exportName": "DefaultDrawer"
+        }
+      ]
+    },
+    {
+      "id": "components/DrawerBar",
+      "name": "DrawerBar",
+      "layer": "components",
+      "entry": "packages/ui/src/components/coss/drawer.tsx",
+      "barrel": "packages/ui/src/components/index.ts",
+      "exportName": "DrawerBar",
+      "props": [
+        {
+          "name": "position",
+          "type": "DrawerPosition",
+          "required": false
+        }
+      ],
+      "slots": [],
+      "examples": [
+        {
+          "name": "DefaultDrawer",
+          "file": "packages/ui/src/components/coss/drawer.examples.tsx",
+          "exportName": "DefaultDrawer"
+        }
+      ]
+    },
+    {
+      "id": "components/DrawerClose",
+      "name": "DrawerClose",
+      "layer": "components",
+      "entry": "packages/ui/src/components/coss/drawer.tsx",
+      "barrel": "packages/ui/src/components/index.ts",
+      "exportName": "DrawerClose",
+      "props": [],
+      "slots": [],
+      "examples": [
+        {
+          "name": "DefaultDrawer",
+          "file": "packages/ui/src/components/coss/drawer.examples.tsx",
+          "exportName": "DefaultDrawer"
+        }
+      ]
+    },
+    {
+      "id": "components/DrawerContent",
+      "name": "DrawerContent",
+      "layer": "components",
+      "entry": "packages/ui/src/components/coss/drawer.tsx",
+      "barrel": "packages/ui/src/components/index.ts",
+      "exportName": "DrawerContent",
+      "props": [],
+      "slots": [],
+      "examples": [
+        {
+          "name": "DefaultDrawer",
+          "file": "packages/ui/src/components/coss/drawer.examples.tsx",
+          "exportName": "DefaultDrawer"
+        }
+      ]
+    },
+    {
+      "id": "components/DrawerDescription",
+      "name": "DrawerDescription",
+      "layer": "components",
+      "entry": "packages/ui/src/components/coss/drawer.tsx",
+      "barrel": "packages/ui/src/components/index.ts",
+      "exportName": "DrawerDescription",
+      "props": [],
+      "slots": [],
+      "examples": [
+        {
+          "name": "DefaultDrawer",
+          "file": "packages/ui/src/components/coss/drawer.examples.tsx",
+          "exportName": "DefaultDrawer"
+        }
+      ]
+    },
+    {
+      "id": "components/DrawerFooter",
+      "name": "DrawerFooter",
+      "layer": "components",
+      "entry": "packages/ui/src/components/coss/drawer.tsx",
+      "barrel": "packages/ui/src/components/index.ts",
+      "exportName": "DrawerFooter",
+      "props": [
+        {
+          "name": "allowSelection",
+          "type": "boolean",
+          "required": false
+        },
+        {
+          "name": "variant",
+          "type": "\"default\" | \"bare\"",
+          "required": false
+        }
+      ],
+      "slots": [],
+      "examples": [
+        {
+          "name": "DefaultDrawer",
+          "file": "packages/ui/src/components/coss/drawer.examples.tsx",
+          "exportName": "DefaultDrawer"
+        }
+      ]
+    },
+    {
+      "id": "components/DrawerHeader",
+      "name": "DrawerHeader",
+      "layer": "components",
+      "entry": "packages/ui/src/components/coss/drawer.tsx",
+      "barrel": "packages/ui/src/components/index.ts",
+      "exportName": "DrawerHeader",
+      "props": [
+        {
+          "name": "allowSelection",
+          "type": "boolean",
+          "required": false
+        }
+      ],
+      "slots": [],
+      "examples": [
+        {
+          "name": "DefaultDrawer",
+          "file": "packages/ui/src/components/coss/drawer.examples.tsx",
+          "exportName": "DefaultDrawer"
+        }
+      ]
+    },
+    {
+      "id": "components/DrawerMenu",
+      "name": "DrawerMenu",
+      "layer": "components",
+      "entry": "packages/ui/src/components/coss/drawer.tsx",
+      "barrel": "packages/ui/src/components/index.ts",
+      "exportName": "DrawerMenu",
+      "props": [],
+      "slots": [],
+      "examples": [
+        {
+          "name": "DefaultDrawer",
+          "file": "packages/ui/src/components/coss/drawer.examples.tsx",
+          "exportName": "DefaultDrawer"
+        }
+      ]
+    },
+    {
+      "id": "components/DrawerMenuCheckboxItem",
+      "name": "DrawerMenuCheckboxItem",
+      "layer": "components",
+      "entry": "packages/ui/src/components/coss/drawer.tsx",
+      "barrel": "packages/ui/src/components/index.ts",
+      "exportName": "DrawerMenuCheckboxItem",
+      "props": [
+        {
+          "name": "render",
+          "type": "React.ReactElement",
+          "required": false
+        },
+        {
+          "name": "variant",
+          "type": "\"default\" | \"switch\"",
+          "required": false
+        }
+      ],
+      "slots": [
+        "render"
+      ],
+      "examples": [
+        {
+          "name": "DefaultDrawer",
+          "file": "packages/ui/src/components/coss/drawer.examples.tsx",
+          "exportName": "DefaultDrawer"
+        }
+      ]
+    },
+    {
+      "id": "components/DrawerMenuGroup",
+      "name": "DrawerMenuGroup",
+      "layer": "components",
+      "entry": "packages/ui/src/components/coss/drawer.tsx",
+      "barrel": "packages/ui/src/components/index.ts",
+      "exportName": "DrawerMenuGroup",
+      "props": [],
+      "slots": [],
+      "examples": [
+        {
+          "name": "DefaultDrawer",
+          "file": "packages/ui/src/components/coss/drawer.examples.tsx",
+          "exportName": "DefaultDrawer"
+        }
+      ]
+    },
+    {
+      "id": "components/DrawerMenuGroupLabel",
+      "name": "DrawerMenuGroupLabel",
+      "layer": "components",
+      "entry": "packages/ui/src/components/coss/drawer.tsx",
+      "barrel": "packages/ui/src/components/index.ts",
+      "exportName": "DrawerMenuGroupLabel",
+      "props": [],
+      "slots": [],
+      "examples": [
+        {
+          "name": "DefaultDrawer",
+          "file": "packages/ui/src/components/coss/drawer.examples.tsx",
+          "exportName": "DefaultDrawer"
+        }
+      ]
+    },
+    {
+      "id": "components/DrawerMenuItem",
+      "name": "DrawerMenuItem",
+      "layer": "components",
+      "entry": "packages/ui/src/components/coss/drawer.tsx",
+      "barrel": "packages/ui/src/components/index.ts",
+      "exportName": "DrawerMenuItem",
+      "props": [
+        {
+          "name": "variant",
+          "type": "\"default\" | \"destructive\"",
+          "required": false
+        }
+      ],
+      "slots": [],
+      "examples": [
+        {
+          "name": "DefaultDrawer",
+          "file": "packages/ui/src/components/coss/drawer.examples.tsx",
+          "exportName": "DefaultDrawer"
+        }
+      ]
+    },
+    {
+      "id": "components/DrawerMenuRadioGroup",
+      "name": "DrawerMenuRadioGroup",
+      "layer": "components",
+      "entry": "packages/ui/src/components/coss/drawer.tsx",
+      "barrel": "packages/ui/src/components/index.ts",
+      "exportName": "DrawerMenuRadioGroup",
+      "props": [],
+      "slots": [],
+      "examples": [
+        {
+          "name": "DefaultDrawer",
+          "file": "packages/ui/src/components/coss/drawer.examples.tsx",
+          "exportName": "DefaultDrawer"
+        }
+      ]
+    },
+    {
+      "id": "components/DrawerMenuRadioItem",
+      "name": "DrawerMenuRadioItem",
+      "layer": "components",
+      "entry": "packages/ui/src/components/coss/drawer.tsx",
+      "barrel": "packages/ui/src/components/index.ts",
+      "exportName": "DrawerMenuRadioItem",
+      "props": [
+        {
+          "name": "render",
+          "type": "React.ReactElement",
+          "required": false
+        },
+        {
+          "name": "value",
+          "type": "string",
+          "required": true
+        }
+      ],
+      "slots": [
+        "render"
+      ],
+      "examples": [
+        {
+          "name": "DefaultDrawer",
+          "file": "packages/ui/src/components/coss/drawer.examples.tsx",
+          "exportName": "DefaultDrawer"
+        }
+      ]
+    },
+    {
+      "id": "components/DrawerMenuSeparator",
+      "name": "DrawerMenuSeparator",
+      "layer": "components",
+      "entry": "packages/ui/src/components/coss/drawer.tsx",
+      "barrel": "packages/ui/src/components/index.ts",
+      "exportName": "DrawerMenuSeparator",
+      "props": [],
+      "slots": [],
+      "examples": [
+        {
+          "name": "DefaultDrawer",
+          "file": "packages/ui/src/components/coss/drawer.examples.tsx",
+          "exportName": "DefaultDrawer"
+        }
+      ]
+    },
+    {
+      "id": "components/DrawerPanel",
+      "name": "DrawerPanel",
+      "layer": "components",
+      "entry": "packages/ui/src/components/coss/drawer.tsx",
+      "barrel": "packages/ui/src/components/index.ts",
+      "exportName": "DrawerPanel",
+      "props": [
+        {
+          "name": "allowSelection",
+          "type": "boolean",
+          "required": false
+        },
+        {
+          "name": "scrollable",
+          "type": "boolean",
+          "required": false
+        },
+        {
+          "name": "scrollFade",
+          "type": "boolean",
+          "required": false
+        }
+      ],
+      "slots": [],
+      "examples": [
+        {
+          "name": "DefaultDrawer",
+          "file": "packages/ui/src/components/coss/drawer.examples.tsx",
+          "exportName": "DefaultDrawer"
+        }
+      ]
+    },
+    {
+      "id": "components/DrawerPopup",
+      "name": "DrawerPopup",
+      "layer": "components",
+      "entry": "packages/ui/src/components/coss/drawer.tsx",
+      "barrel": "packages/ui/src/components/index.ts",
+      "exportName": "DrawerPopup",
+      "props": [
+        {
+          "name": "portalProps",
+          "type": "DrawerPrimitive.Portal.Props",
+          "required": false
+        },
+        {
+          "name": "position",
+          "type": "DrawerPosition",
+          "required": false
+        },
+        {
+          "name": "showBar",
+          "type": "boolean",
+          "required": false
+        },
+        {
+          "name": "showCloseButton",
+          "type": "boolean",
+          "required": false
+        },
+        {
+          "name": "variant",
+          "type": "\"default\" | \"straight\" | \"inset\"",
+          "required": false
+        }
+      ],
+      "slots": [],
+      "examples": [
+        {
+          "name": "DefaultDrawer",
+          "file": "packages/ui/src/components/coss/drawer.examples.tsx",
+          "exportName": "DefaultDrawer"
+        }
+      ]
+    },
+    {
+      "id": "components/DrawerPortal",
+      "name": "DrawerPortal",
+      "layer": "components",
+      "entry": "packages/ui/src/components/coss/drawer.tsx",
+      "barrel": "packages/ui/src/components/index.ts",
+      "exportName": "DrawerPortal",
+      "props": [],
+      "slots": [],
+      "examples": [
+        {
+          "name": "DefaultDrawer",
+          "file": "packages/ui/src/components/coss/drawer.examples.tsx",
+          "exportName": "DefaultDrawer"
+        }
+      ]
+    },
+    {
+      "id": "components/DrawerSwipeArea",
+      "name": "DrawerSwipeArea",
+      "layer": "components",
+      "entry": "packages/ui/src/components/coss/drawer.tsx",
+      "barrel": "packages/ui/src/components/index.ts",
+      "exportName": "DrawerSwipeArea",
+      "props": [
+        {
+          "name": "position",
+          "type": "DrawerPosition",
+          "required": false
+        }
+      ],
+      "slots": [],
+      "examples": [
+        {
+          "name": "DefaultDrawer",
+          "file": "packages/ui/src/components/coss/drawer.examples.tsx",
+          "exportName": "DefaultDrawer"
+        }
+      ]
+    },
+    {
+      "id": "components/DrawerTitle",
+      "name": "DrawerTitle",
+      "layer": "components",
+      "entry": "packages/ui/src/components/coss/drawer.tsx",
+      "barrel": "packages/ui/src/components/index.ts",
+      "exportName": "DrawerTitle",
+      "props": [],
+      "slots": [],
+      "examples": [
+        {
+          "name": "DefaultDrawer",
+          "file": "packages/ui/src/components/coss/drawer.examples.tsx",
+          "exportName": "DefaultDrawer"
+        }
+      ]
+    },
+    {
+      "id": "components/DrawerTrigger",
+      "name": "DrawerTrigger",
+      "layer": "components",
+      "entry": "packages/ui/src/components/coss/drawer.tsx",
+      "barrel": "packages/ui/src/components/index.ts",
+      "exportName": "DrawerTrigger",
+      "props": [],
+      "slots": [],
+      "examples": [
+        {
+          "name": "DefaultDrawer",
+          "file": "packages/ui/src/components/coss/drawer.examples.tsx",
+          "exportName": "DefaultDrawer"
+        }
+      ]
+    },
+    {
+      "id": "components/DrawerViewport",
+      "name": "DrawerViewport",
+      "layer": "components",
+      "entry": "packages/ui/src/components/coss/drawer.tsx",
+      "barrel": "packages/ui/src/components/index.ts",
+      "exportName": "DrawerViewport",
+      "props": [
+        {
+          "name": "position",
+          "type": "DrawerPosition",
+          "required": false
+        },
+        {
+          "name": "variant",
+          "type": "\"default\" | \"straight\" | \"inset\"",
+          "required": false
+        }
+      ],
+      "slots": [],
+      "examples": [
+        {
+          "name": "DefaultDrawer",
+          "file": "packages/ui/src/components/coss/drawer.examples.tsx",
+          "exportName": "DefaultDrawer"
+        }
+      ]
+    },
+    {
+      "id": "components/Editable",
+      "name": "Editable",
+      "layer": "components",
+      "entry": "packages/ui/src/components/diceui/editable-core.tsx",
+      "barrel": "packages/ui/src/components/index.ts",
+      "exportName": "Editable",
+      "props": [
+        {
+          "name": "autosize",
+          "type": "boolean",
+          "required": false
+        },
+        {
+          "name": "defaultEditing",
+          "type": "boolean",
+          "required": false
+        },
+        {
+          "name": "defaultValue",
+          "type": "string",
+          "required": false
+        },
+        {
+          "name": "dir",
+          "type": "Direction",
+          "required": false
+        },
+        {
+          "name": "disabled",
+          "type": "boolean",
+          "required": false
+        },
+        {
+          "name": "editing",
+          "type": "boolean",
+          "required": false
+        },
+        {
+          "name": "id",
+          "type": "string",
+          "required": false
+        },
+        {
+          "name": "invalid",
+          "type": "boolean",
+          "required": false
+        },
+        {
+          "name": "maxLength",
+          "type": "number",
+          "required": false
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "required": false
+        },
+        {
+          "name": "onCancel",
+          "type": "() => void",
+          "required": false
+        },
+        {
+          "name": "onEdit",
+          "type": "() => void",
+          "required": false
+        },
+        {
+          "name": "onEditingChange",
+          "type": "(editing: boolean) => void",
+          "required": false
+        },
+        {
+          "name": "onEnterKeyDown",
+          "type": "(event: KeyboardEvent) => void",
+          "required": false
+        },
+        {
+          "name": "onEscapeKeyDown",
+          "type": "(event: KeyboardEvent) => void",
+          "required": false
+        },
+        {
+          "name": "onSubmit",
+          "type": "(value: string) => void",
+          "required": false
+        },
+        {
+          "name": "onValueChange",
+          "type": "(value: string) => void",
+          "required": false
+        },
+        {
+          "name": "placeholder",
+          "type": "string",
+          "required": false
+        },
+        {
+          "name": "readOnly",
+          "type": "boolean",
+          "required": false
+        },
+        {
+          "name": "required",
+          "type": "boolean",
+          "required": false
+        },
+        {
+          "name": "triggerMode",
+          "type": "EditableContextValue[\"triggerMode\"]",
+          "required": false
+        },
+        {
+          "name": "value",
+          "type": "string",
+          "required": false
+        }
+      ],
+      "slots": [],
+      "examples": [
+        {
+          "name": "DefaultEditableCore",
+          "file": "packages/ui/src/components/diceui/editable-core.examples.tsx",
+          "exportName": "DefaultEditableCore"
+        }
+      ]
+    },
+    {
+      "id": "components/EditableArea",
+      "name": "EditableArea",
+      "layer": "components",
+      "entry": "packages/ui/src/components/diceui/editable-core.tsx",
+      "barrel": "packages/ui/src/components/index.ts",
+      "exportName": "EditableArea",
+      "props": [],
+      "slots": [],
+      "examples": [
+        {
+          "name": "DefaultEditableCore",
+          "file": "packages/ui/src/components/diceui/editable-core.examples.tsx",
+          "exportName": "DefaultEditableCore"
+        }
+      ]
+    },
+    {
+      "id": "components/EditableCancel",
+      "name": "EditableCancel",
+      "layer": "components",
+      "entry": "packages/ui/src/components/diceui/editable-controls.tsx",
+      "barrel": "packages/ui/src/components/index.ts",
+      "exportName": "EditableCancel",
+      "props": [],
+      "slots": [],
+      "examples": [
+        {
+          "name": "DefaultEditableControls",
+          "file": "packages/ui/src/components/diceui/editable-controls.examples.tsx",
+          "exportName": "DefaultEditableControls"
+        }
+      ]
+    },
+    {
+      "id": "components/EditableInput",
+      "name": "EditableInput",
+      "layer": "components",
+      "entry": "packages/ui/src/components/diceui/editable-controls.tsx",
+      "barrel": "packages/ui/src/components/index.ts",
+      "exportName": "EditableInput",
+      "props": [
+        {
+          "name": "maxLength",
+          "type": "number",
+          "required": false
+        }
+      ],
+      "slots": [],
+      "examples": [
+        {
+          "name": "DefaultEditableControls",
+          "file": "packages/ui/src/components/diceui/editable-controls.examples.tsx",
+          "exportName": "DefaultEditableControls"
+        }
+      ]
+    },
+    {
+      "id": "components/EditableLabel",
+      "name": "EditableLabel",
+      "layer": "components",
+      "entry": "packages/ui/src/components/diceui/editable-core.tsx",
+      "barrel": "packages/ui/src/components/index.ts",
+      "exportName": "EditableLabel",
+      "props": [],
+      "slots": [],
+      "examples": [
+        {
+          "name": "DefaultEditableCore",
+          "file": "packages/ui/src/components/diceui/editable-core.examples.tsx",
+          "exportName": "DefaultEditableCore"
+        }
+      ]
+    },
+    {
+      "id": "components/EditablePreview",
+      "name": "EditablePreview",
+      "layer": "components",
+      "entry": "packages/ui/src/components/diceui/editable-core.tsx",
+      "barrel": "packages/ui/src/components/index.ts",
+      "exportName": "EditablePreview",
+      "props": [],
+      "slots": [],
+      "examples": [
+        {
+          "name": "DefaultEditableCore",
+          "file": "packages/ui/src/components/diceui/editable-core.examples.tsx",
+          "exportName": "DefaultEditableCore"
+        }
+      ]
+    },
+    {
+      "id": "components/EditableSubmit",
+      "name": "EditableSubmit",
+      "layer": "components",
+      "entry": "packages/ui/src/components/diceui/editable-controls.tsx",
+      "barrel": "packages/ui/src/components/index.ts",
+      "exportName": "EditableSubmit",
+      "props": [],
+      "slots": [],
+      "examples": [
+        {
+          "name": "DefaultEditableControls",
+          "file": "packages/ui/src/components/diceui/editable-controls.examples.tsx",
+          "exportName": "DefaultEditableControls"
+        }
+      ]
+    },
+    {
+      "id": "components/EditableToolbar",
+      "name": "EditableToolbar",
+      "layer": "components",
+      "entry": "packages/ui/src/components/diceui/editable-controls.tsx",
+      "barrel": "packages/ui/src/components/index.ts",
+      "exportName": "EditableToolbar",
+      "props": [
+        {
+          "name": "orientation",
+          "type": "\"horizontal\" | \"vertical\"",
+          "required": false
+        }
+      ],
+      "slots": [],
+      "examples": [
+        {
+          "name": "DefaultEditableControls",
+          "file": "packages/ui/src/components/diceui/editable-controls.examples.tsx",
+          "exportName": "DefaultEditableControls"
+        }
+      ]
+    },
+    {
+      "id": "components/EditableTrigger",
+      "name": "EditableTrigger",
+      "layer": "components",
+      "entry": "packages/ui/src/components/diceui/editable-controls.tsx",
+      "barrel": "packages/ui/src/components/index.ts",
+      "exportName": "EditableTrigger",
+      "props": [
+        {
+          "name": "forceMount",
+          "type": "boolean",
+          "required": false
+        }
+      ],
+      "slots": [],
+      "examples": [
+        {
+          "name": "DefaultEditableControls",
+          "file": "packages/ui/src/components/diceui/editable-controls.examples.tsx",
+          "exportName": "DefaultEditableControls"
+        }
+      ]
+    },
+    {
       "id": "components/Editor",
       "name": "Editor",
       "layer": "components",
@@ -4806,6 +6372,40 @@
       ]
     },
     {
+      "id": "components/Fieldset",
+      "name": "Fieldset",
+      "layer": "components",
+      "entry": "packages/ui/src/components/coss/fieldset.tsx",
+      "barrel": "packages/ui/src/components/index.ts",
+      "exportName": "Fieldset",
+      "props": [],
+      "slots": [],
+      "examples": [
+        {
+          "name": "DefaultFieldset",
+          "file": "packages/ui/src/components/coss/fieldset.examples.tsx",
+          "exportName": "DefaultFieldset"
+        }
+      ]
+    },
+    {
+      "id": "components/FieldsetLegend",
+      "name": "FieldsetLegend",
+      "layer": "components",
+      "entry": "packages/ui/src/components/coss/fieldset.tsx",
+      "barrel": "packages/ui/src/components/index.ts",
+      "exportName": "FieldsetLegend",
+      "props": [],
+      "slots": [],
+      "examples": [
+        {
+          "name": "DefaultFieldset",
+          "file": "packages/ui/src/components/coss/fieldset.examples.tsx",
+          "exportName": "DefaultFieldset"
+        }
+      ]
+    },
+    {
       "id": "components/FileUpload",
       "name": "FileUpload",
       "layer": "components",
@@ -5120,6 +6720,23 @@
       ]
     },
     {
+      "id": "components/Form",
+      "name": "Form",
+      "layer": "components",
+      "entry": "packages/ui/src/components/coss/form.tsx",
+      "barrel": "packages/ui/src/components/index.ts",
+      "exportName": "Form",
+      "props": [],
+      "slots": [],
+      "examples": [
+        {
+          "name": "DefaultForm",
+          "file": "packages/ui/src/components/coss/form.examples.tsx",
+          "exportName": "DefaultForm"
+        }
+      ]
+    },
+    {
       "id": "components/Frame",
       "name": "Frame",
       "layer": "components",
@@ -5218,6 +6835,81 @@
           "name": "DefaultFrame",
           "file": "packages/ui/src/components/coss/frame.examples.tsx",
           "exportName": "DefaultFrame"
+        }
+      ]
+    },
+    {
+      "id": "components/Group",
+      "name": "Group",
+      "layer": "components",
+      "entry": "packages/ui/src/components/coss/group.tsx",
+      "barrel": "packages/ui/src/components/index.ts",
+      "exportName": "Group",
+      "props": [
+        {
+          "name": "children",
+          "type": "React.ReactNode",
+          "required": true
+        },
+        {
+          "name": "className",
+          "type": "string",
+          "required": false
+        },
+        {
+          "name": "orientation",
+          "type": "VariantProps<typeof groupVariants>[\"orientation\"]",
+          "required": false
+        }
+      ],
+      "slots": [
+        "children"
+      ],
+      "examples": [
+        {
+          "name": "DefaultGroup",
+          "file": "packages/ui/src/components/coss/group.examples.tsx",
+          "exportName": "DefaultGroup"
+        }
+      ]
+    },
+    {
+      "id": "components/GroupSeparator",
+      "name": "GroupSeparator",
+      "layer": "components",
+      "entry": "packages/ui/src/components/coss/group.tsx",
+      "barrel": "packages/ui/src/components/index.ts",
+      "exportName": "GroupSeparator",
+      "props": [
+        {
+          "name": "className",
+          "type": "string",
+          "required": false
+        }
+      ],
+      "slots": [],
+      "examples": [
+        {
+          "name": "DefaultGroup",
+          "file": "packages/ui/src/components/coss/group.examples.tsx",
+          "exportName": "DefaultGroup"
+        }
+      ]
+    },
+    {
+      "id": "components/GroupText",
+      "name": "GroupText",
+      "layer": "components",
+      "entry": "packages/ui/src/components/coss/group.tsx",
+      "barrel": "packages/ui/src/components/index.ts",
+      "exportName": "GroupText",
+      "props": [],
+      "slots": [],
+      "examples": [
+        {
+          "name": "DefaultGroup",
+          "file": "packages/ui/src/components/coss/group.examples.tsx",
+          "exportName": "DefaultGroup"
         }
       ]
     },
@@ -5493,6 +7185,421 @@
       ]
     },
     {
+      "id": "components/InputGroup",
+      "name": "InputGroup",
+      "layer": "components",
+      "entry": "packages/ui/src/components/coss/input-group.tsx",
+      "barrel": "packages/ui/src/components/index.ts",
+      "exportName": "InputGroup",
+      "props": [],
+      "slots": [],
+      "examples": [
+        {
+          "name": "DefaultInputGroup",
+          "file": "packages/ui/src/components/coss/input-group.examples.tsx",
+          "exportName": "DefaultInputGroup"
+        }
+      ]
+    },
+    {
+      "id": "components/InputGroupAddon",
+      "name": "InputGroupAddon",
+      "layer": "components",
+      "entry": "packages/ui/src/components/coss/input-group.tsx",
+      "barrel": "packages/ui/src/components/index.ts",
+      "exportName": "InputGroupAddon",
+      "props": [],
+      "slots": [],
+      "examples": [
+        {
+          "name": "DefaultInputGroup",
+          "file": "packages/ui/src/components/coss/input-group.examples.tsx",
+          "exportName": "DefaultInputGroup"
+        }
+      ]
+    },
+    {
+      "id": "components/InputGroupInput",
+      "name": "InputGroupInput",
+      "layer": "components",
+      "entry": "packages/ui/src/components/coss/input-group.tsx",
+      "barrel": "packages/ui/src/components/index.ts",
+      "exportName": "InputGroupInput",
+      "props": [],
+      "slots": [],
+      "examples": [
+        {
+          "name": "DefaultInputGroup",
+          "file": "packages/ui/src/components/coss/input-group.examples.tsx",
+          "exportName": "DefaultInputGroup"
+        }
+      ]
+    },
+    {
+      "id": "components/InputGroupText",
+      "name": "InputGroupText",
+      "layer": "components",
+      "entry": "packages/ui/src/components/coss/input-group.tsx",
+      "barrel": "packages/ui/src/components/index.ts",
+      "exportName": "InputGroupText",
+      "props": [],
+      "slots": [],
+      "examples": [
+        {
+          "name": "DefaultInputGroup",
+          "file": "packages/ui/src/components/coss/input-group.examples.tsx",
+          "exportName": "DefaultInputGroup"
+        }
+      ]
+    },
+    {
+      "id": "components/InputGroupTextarea",
+      "name": "InputGroupTextarea",
+      "layer": "components",
+      "entry": "packages/ui/src/components/coss/input-group.tsx",
+      "barrel": "packages/ui/src/components/index.ts",
+      "exportName": "InputGroupTextarea",
+      "props": [],
+      "slots": [],
+      "examples": [
+        {
+          "name": "DefaultInputGroup",
+          "file": "packages/ui/src/components/coss/input-group.examples.tsx",
+          "exportName": "DefaultInputGroup"
+        }
+      ]
+    },
+    {
+      "id": "components/InputOTP",
+      "name": "InputOTP",
+      "layer": "components",
+      "entry": "packages/ui/src/components/coss/input-otp.tsx",
+      "barrel": "packages/ui/src/components/index.ts",
+      "exportName": "InputOTP",
+      "props": [
+        {
+          "name": "aria-label",
+          "type": "string",
+          "required": false
+        },
+        {
+          "name": "defaultValue",
+          "type": "string",
+          "required": false
+        },
+        {
+          "name": "disabled",
+          "type": "boolean",
+          "required": false
+        },
+        {
+          "name": "maxLength",
+          "type": "number",
+          "required": true
+        },
+        {
+          "name": "onValueChange",
+          "type": "(value: string) => void",
+          "required": false
+        },
+        {
+          "name": "pattern",
+          "type": "RegExp",
+          "required": false
+        },
+        {
+          "name": "value",
+          "type": "string",
+          "required": false
+        }
+      ],
+      "slots": [],
+      "examples": [
+        {
+          "name": "DefaultInputOTP",
+          "file": "packages/ui/src/components/coss/input-otp.examples.tsx",
+          "exportName": "DefaultInputOTP"
+        }
+      ]
+    },
+    {
+      "id": "components/InputOTPGroup",
+      "name": "InputOTPGroup",
+      "layer": "components",
+      "entry": "packages/ui/src/components/coss/input-otp.tsx",
+      "barrel": "packages/ui/src/components/index.ts",
+      "exportName": "InputOTPGroup",
+      "props": [],
+      "slots": [],
+      "examples": [
+        {
+          "name": "DefaultInputOTP",
+          "file": "packages/ui/src/components/coss/input-otp.examples.tsx",
+          "exportName": "DefaultInputOTP"
+        }
+      ]
+    },
+    {
+      "id": "components/InputOTPSeparator",
+      "name": "InputOTPSeparator",
+      "layer": "components",
+      "entry": "packages/ui/src/components/coss/input-otp.tsx",
+      "barrel": "packages/ui/src/components/index.ts",
+      "exportName": "InputOTPSeparator",
+      "props": [],
+      "slots": [],
+      "examples": [
+        {
+          "name": "DefaultInputOTP",
+          "file": "packages/ui/src/components/coss/input-otp.examples.tsx",
+          "exportName": "DefaultInputOTP"
+        }
+      ]
+    },
+    {
+      "id": "components/InputOTPSlot",
+      "name": "InputOTPSlot",
+      "layer": "components",
+      "entry": "packages/ui/src/components/coss/input-otp.tsx",
+      "barrel": "packages/ui/src/components/index.ts",
+      "exportName": "InputOTPSlot",
+      "props": [
+        {
+          "name": "index",
+          "type": "number",
+          "required": true
+        }
+      ],
+      "slots": [],
+      "examples": [
+        {
+          "name": "DefaultInputOTP",
+          "file": "packages/ui/src/components/coss/input-otp.examples.tsx",
+          "exportName": "DefaultInputOTP"
+        }
+      ]
+    },
+    {
+      "id": "components/Kanban",
+      "name": "Kanban",
+      "layer": "components",
+      "entry": "packages/ui/src/components/diceui/kanban-core.tsx",
+      "barrel": "packages/ui/src/components/index.ts",
+      "exportName": "Kanban",
+      "props": [
+        {
+          "name": "flatCursor",
+          "type": "boolean",
+          "required": false
+        },
+        {
+          "name": "getColumnLabel",
+          "type": "(column: UniqueIdentifier) => string",
+          "required": false
+        },
+        {
+          "name": "getItemLabel",
+          "type": "(item: T) => string",
+          "required": false
+        },
+        {
+          "name": "onMove",
+          "type": "(event: KanbanMoveEvent) => void",
+          "required": false
+        },
+        {
+          "name": "onValueChange",
+          "type": "(columns: Record<UniqueIdentifier, T[]>) => void",
+          "required": false
+        },
+        {
+          "name": "orientation",
+          "type": "\"horizontal\" | \"vertical\"",
+          "required": false
+        },
+        {
+          "name": "strategy",
+          "type": "SortableContextProps[\"strategy\"]",
+          "required": false
+        },
+        {
+          "name": "value",
+          "type": "Record<UniqueIdentifier, T[]>",
+          "required": true
+        }
+      ],
+      "slots": [],
+      "examples": [
+        {
+          "name": "DefaultKanbanCore",
+          "file": "packages/ui/src/components/diceui/kanban-core.examples.tsx",
+          "exportName": "DefaultKanbanCore"
+        }
+      ]
+    },
+    {
+      "id": "components/KanbanBoard",
+      "name": "KanbanBoard",
+      "layer": "components",
+      "entry": "packages/ui/src/components/diceui/kanban-parts.tsx",
+      "barrel": "packages/ui/src/components/index.ts",
+      "exportName": "KanbanBoard",
+      "props": [
+        {
+          "name": "children",
+          "type": "React.ReactNode",
+          "required": true
+        }
+      ],
+      "slots": [
+        "children"
+      ],
+      "examples": [
+        {
+          "name": "DefaultKanbanParts",
+          "file": "packages/ui/src/components/diceui/kanban-parts.examples.tsx",
+          "exportName": "DefaultKanbanParts"
+        }
+      ]
+    },
+    {
+      "id": "components/KanbanColumn",
+      "name": "KanbanColumn",
+      "layer": "components",
+      "entry": "packages/ui/src/components/diceui/kanban-parts.tsx",
+      "barrel": "packages/ui/src/components/index.ts",
+      "exportName": "KanbanColumn",
+      "props": [
+        {
+          "name": "asHandle",
+          "type": "boolean",
+          "required": false
+        },
+        {
+          "name": "children",
+          "type": "React.ReactNode",
+          "required": true
+        },
+        {
+          "name": "disabled",
+          "type": "boolean",
+          "required": false
+        },
+        {
+          "name": "value",
+          "type": "UniqueIdentifier",
+          "required": true
+        }
+      ],
+      "slots": [
+        "children"
+      ],
+      "examples": [
+        {
+          "name": "DefaultKanbanParts",
+          "file": "packages/ui/src/components/diceui/kanban-parts.examples.tsx",
+          "exportName": "DefaultKanbanParts"
+        }
+      ]
+    },
+    {
+      "id": "components/KanbanColumnHandle",
+      "name": "KanbanColumnHandle",
+      "layer": "components",
+      "entry": "packages/ui/src/components/diceui/kanban-parts.tsx",
+      "barrel": "packages/ui/src/components/index.ts",
+      "exportName": "KanbanColumnHandle",
+      "props": [],
+      "slots": [],
+      "examples": [
+        {
+          "name": "DefaultKanbanParts",
+          "file": "packages/ui/src/components/diceui/kanban-parts.examples.tsx",
+          "exportName": "DefaultKanbanParts"
+        }
+      ]
+    },
+    {
+      "id": "components/KanbanItem",
+      "name": "KanbanItem",
+      "layer": "components",
+      "entry": "packages/ui/src/components/diceui/kanban-parts.tsx",
+      "barrel": "packages/ui/src/components/index.ts",
+      "exportName": "KanbanItem",
+      "props": [
+        {
+          "name": "asHandle",
+          "type": "boolean",
+          "required": false
+        },
+        {
+          "name": "disabled",
+          "type": "boolean",
+          "required": false
+        },
+        {
+          "name": "value",
+          "type": "UniqueIdentifier",
+          "required": true
+        }
+      ],
+      "slots": [],
+      "examples": [
+        {
+          "name": "DefaultKanbanParts",
+          "file": "packages/ui/src/components/diceui/kanban-parts.examples.tsx",
+          "exportName": "DefaultKanbanParts"
+        }
+      ]
+    },
+    {
+      "id": "components/KanbanItemHandle",
+      "name": "KanbanItemHandle",
+      "layer": "components",
+      "entry": "packages/ui/src/components/diceui/kanban-parts.tsx",
+      "barrel": "packages/ui/src/components/index.ts",
+      "exportName": "KanbanItemHandle",
+      "props": [],
+      "slots": [],
+      "examples": [
+        {
+          "name": "DefaultKanbanParts",
+          "file": "packages/ui/src/components/diceui/kanban-parts.examples.tsx",
+          "exportName": "DefaultKanbanParts"
+        }
+      ]
+    },
+    {
+      "id": "components/KanbanOverlay",
+      "name": "KanbanOverlay",
+      "layer": "components",
+      "entry": "packages/ui/src/components/diceui/kanban-parts.tsx",
+      "barrel": "packages/ui/src/components/index.ts",
+      "exportName": "KanbanOverlay",
+      "props": [
+        {
+          "name": "children",
+          "type": "| React.ReactNode | ((params: { value: UniqueIdentifier; variant: \"column\" | \"item\"; }) => React.ReactNode)",
+          "required": false
+        },
+        {
+          "name": "container",
+          "type": "Element | DocumentFragment | null",
+          "required": false
+        }
+      ],
+      "slots": [
+        "children"
+      ],
+      "examples": [
+        {
+          "name": "DefaultKanbanParts",
+          "file": "packages/ui/src/components/diceui/kanban-parts.examples.tsx",
+          "exportName": "DefaultKanbanParts"
+        }
+      ]
+    },
+    {
       "id": "components/Kbd",
       "name": "Kbd",
       "layer": "components",
@@ -5519,6 +7626,23 @@
           "name": "KeycapVariants",
           "file": "packages/ui/src/components/Button/Kbd.examples.tsx",
           "exportName": "KeycapVariants"
+        }
+      ]
+    },
+    {
+      "id": "components/Label",
+      "name": "Label",
+      "layer": "components",
+      "entry": "packages/ui/src/components/coss/label.tsx",
+      "barrel": "packages/ui/src/components/index.ts",
+      "exportName": "Label",
+      "props": [],
+      "slots": [],
+      "examples": [
+        {
+          "name": "DefaultLabel",
+          "file": "packages/ui/src/components/coss/label.examples.tsx",
+          "exportName": "DefaultLabel"
         }
       ]
     },
@@ -5741,6 +7865,91 @@
       ]
     },
     {
+      "id": "components/Meter",
+      "name": "Meter",
+      "layer": "components",
+      "entry": "packages/ui/src/components/coss/meter.tsx",
+      "barrel": "packages/ui/src/components/index.ts",
+      "exportName": "Meter",
+      "props": [],
+      "slots": [],
+      "examples": [
+        {
+          "name": "DefaultMeter",
+          "file": "packages/ui/src/components/coss/meter.examples.tsx",
+          "exportName": "DefaultMeter"
+        }
+      ]
+    },
+    {
+      "id": "components/MeterIndicator",
+      "name": "MeterIndicator",
+      "layer": "components",
+      "entry": "packages/ui/src/components/coss/meter.tsx",
+      "barrel": "packages/ui/src/components/index.ts",
+      "exportName": "MeterIndicator",
+      "props": [],
+      "slots": [],
+      "examples": [
+        {
+          "name": "DefaultMeter",
+          "file": "packages/ui/src/components/coss/meter.examples.tsx",
+          "exportName": "DefaultMeter"
+        }
+      ]
+    },
+    {
+      "id": "components/MeterLabel",
+      "name": "MeterLabel",
+      "layer": "components",
+      "entry": "packages/ui/src/components/coss/meter.tsx",
+      "barrel": "packages/ui/src/components/index.ts",
+      "exportName": "MeterLabel",
+      "props": [],
+      "slots": [],
+      "examples": [
+        {
+          "name": "DefaultMeter",
+          "file": "packages/ui/src/components/coss/meter.examples.tsx",
+          "exportName": "DefaultMeter"
+        }
+      ]
+    },
+    {
+      "id": "components/MeterTrack",
+      "name": "MeterTrack",
+      "layer": "components",
+      "entry": "packages/ui/src/components/coss/meter.tsx",
+      "barrel": "packages/ui/src/components/index.ts",
+      "exportName": "MeterTrack",
+      "props": [],
+      "slots": [],
+      "examples": [
+        {
+          "name": "DefaultMeter",
+          "file": "packages/ui/src/components/coss/meter.examples.tsx",
+          "exportName": "DefaultMeter"
+        }
+      ]
+    },
+    {
+      "id": "components/MeterValue",
+      "name": "MeterValue",
+      "layer": "components",
+      "entry": "packages/ui/src/components/coss/meter.tsx",
+      "barrel": "packages/ui/src/components/index.ts",
+      "exportName": "MeterValue",
+      "props": [],
+      "slots": [],
+      "examples": [
+        {
+          "name": "DefaultMeter",
+          "file": "packages/ui/src/components/coss/meter.examples.tsx",
+          "exportName": "DefaultMeter"
+        }
+      ]
+    },
+    {
       "id": "components/MorphSurface",
       "name": "MorphSurface",
       "layer": "components",
@@ -5807,6 +8016,250 @@
           "name": "DefaultMorphSurface",
           "file": "packages/ui/src/components/motion/morph-surface.examples.tsx",
           "exportName": "DefaultMorphSurface"
+        }
+      ]
+    },
+    {
+      "id": "components/NumberField",
+      "name": "NumberField",
+      "layer": "components",
+      "entry": "packages/ui/src/components/coss/number-field.tsx",
+      "barrel": "packages/ui/src/components/index.ts",
+      "exportName": "NumberField",
+      "props": [
+        {
+          "name": "size",
+          "type": "\"sm\" | \"default\" | \"lg\"",
+          "required": false
+        }
+      ],
+      "slots": [],
+      "examples": [
+        {
+          "name": "DefaultNumberField",
+          "file": "packages/ui/src/components/coss/number-field.examples.tsx",
+          "exportName": "DefaultNumberField"
+        }
+      ]
+    },
+    {
+      "id": "components/NumberFieldDecrement",
+      "name": "NumberFieldDecrement",
+      "layer": "components",
+      "entry": "packages/ui/src/components/coss/number-field.tsx",
+      "barrel": "packages/ui/src/components/index.ts",
+      "exportName": "NumberFieldDecrement",
+      "props": [],
+      "slots": [],
+      "examples": [
+        {
+          "name": "DefaultNumberField",
+          "file": "packages/ui/src/components/coss/number-field.examples.tsx",
+          "exportName": "DefaultNumberField"
+        }
+      ]
+    },
+    {
+      "id": "components/NumberFieldGroup",
+      "name": "NumberFieldGroup",
+      "layer": "components",
+      "entry": "packages/ui/src/components/coss/number-field.tsx",
+      "barrel": "packages/ui/src/components/index.ts",
+      "exportName": "NumberFieldGroup",
+      "props": [],
+      "slots": [],
+      "examples": [
+        {
+          "name": "DefaultNumberField",
+          "file": "packages/ui/src/components/coss/number-field.examples.tsx",
+          "exportName": "DefaultNumberField"
+        }
+      ]
+    },
+    {
+      "id": "components/NumberFieldIncrement",
+      "name": "NumberFieldIncrement",
+      "layer": "components",
+      "entry": "packages/ui/src/components/coss/number-field.tsx",
+      "barrel": "packages/ui/src/components/index.ts",
+      "exportName": "NumberFieldIncrement",
+      "props": [],
+      "slots": [],
+      "examples": [
+        {
+          "name": "DefaultNumberField",
+          "file": "packages/ui/src/components/coss/number-field.examples.tsx",
+          "exportName": "DefaultNumberField"
+        }
+      ]
+    },
+    {
+      "id": "components/NumberFieldInput",
+      "name": "NumberFieldInput",
+      "layer": "components",
+      "entry": "packages/ui/src/components/coss/number-field.tsx",
+      "barrel": "packages/ui/src/components/index.ts",
+      "exportName": "NumberFieldInput",
+      "props": [],
+      "slots": [],
+      "examples": [
+        {
+          "name": "DefaultNumberField",
+          "file": "packages/ui/src/components/coss/number-field.examples.tsx",
+          "exportName": "DefaultNumberField"
+        }
+      ]
+    },
+    {
+      "id": "components/NumberFieldScrubArea",
+      "name": "NumberFieldScrubArea",
+      "layer": "components",
+      "entry": "packages/ui/src/components/coss/number-field.tsx",
+      "barrel": "packages/ui/src/components/index.ts",
+      "exportName": "NumberFieldScrubArea",
+      "props": [
+        {
+          "name": "label",
+          "type": "string",
+          "required": true
+        }
+      ],
+      "slots": [],
+      "examples": [
+        {
+          "name": "DefaultNumberField",
+          "file": "packages/ui/src/components/coss/number-field.examples.tsx",
+          "exportName": "DefaultNumberField"
+        }
+      ]
+    },
+    {
+      "id": "components/Pagination",
+      "name": "Pagination",
+      "layer": "components",
+      "entry": "packages/ui/src/components/coss/pagination.tsx",
+      "barrel": "packages/ui/src/components/index.ts",
+      "exportName": "Pagination",
+      "props": [],
+      "slots": [],
+      "examples": [
+        {
+          "name": "DefaultPagination",
+          "file": "packages/ui/src/components/coss/pagination.examples.tsx",
+          "exportName": "DefaultPagination"
+        }
+      ]
+    },
+    {
+      "id": "components/PaginationContent",
+      "name": "PaginationContent",
+      "layer": "components",
+      "entry": "packages/ui/src/components/coss/pagination.tsx",
+      "barrel": "packages/ui/src/components/index.ts",
+      "exportName": "PaginationContent",
+      "props": [],
+      "slots": [],
+      "examples": [
+        {
+          "name": "DefaultPagination",
+          "file": "packages/ui/src/components/coss/pagination.examples.tsx",
+          "exportName": "DefaultPagination"
+        }
+      ]
+    },
+    {
+      "id": "components/PaginationEllipsis",
+      "name": "PaginationEllipsis",
+      "layer": "components",
+      "entry": "packages/ui/src/components/coss/pagination.tsx",
+      "barrel": "packages/ui/src/components/index.ts",
+      "exportName": "PaginationEllipsis",
+      "props": [],
+      "slots": [],
+      "examples": [
+        {
+          "name": "DefaultPagination",
+          "file": "packages/ui/src/components/coss/pagination.examples.tsx",
+          "exportName": "DefaultPagination"
+        }
+      ]
+    },
+    {
+      "id": "components/PaginationItem",
+      "name": "PaginationItem",
+      "layer": "components",
+      "entry": "packages/ui/src/components/coss/pagination.tsx",
+      "barrel": "packages/ui/src/components/index.ts",
+      "exportName": "PaginationItem",
+      "props": [],
+      "slots": [],
+      "examples": [
+        {
+          "name": "DefaultPagination",
+          "file": "packages/ui/src/components/coss/pagination.examples.tsx",
+          "exportName": "DefaultPagination"
+        }
+      ]
+    },
+    {
+      "id": "components/PaginationLink",
+      "name": "PaginationLink",
+      "layer": "components",
+      "entry": "packages/ui/src/components/coss/pagination.tsx",
+      "barrel": "packages/ui/src/components/index.ts",
+      "exportName": "PaginationLink",
+      "props": [
+        {
+          "name": "isActive",
+          "type": "boolean",
+          "required": false
+        },
+        {
+          "name": "size",
+          "type": "React.ComponentProps<typeof Button>[\"size\"]",
+          "required": false
+        }
+      ],
+      "slots": [],
+      "examples": [
+        {
+          "name": "DefaultPagination",
+          "file": "packages/ui/src/components/coss/pagination.examples.tsx",
+          "exportName": "DefaultPagination"
+        }
+      ]
+    },
+    {
+      "id": "components/PaginationNext",
+      "name": "PaginationNext",
+      "layer": "components",
+      "entry": "packages/ui/src/components/coss/pagination.tsx",
+      "barrel": "packages/ui/src/components/index.ts",
+      "exportName": "PaginationNext",
+      "props": [],
+      "slots": [],
+      "examples": [
+        {
+          "name": "DefaultPagination",
+          "file": "packages/ui/src/components/coss/pagination.examples.tsx",
+          "exportName": "DefaultPagination"
+        }
+      ]
+    },
+    {
+      "id": "components/PaginationPrevious",
+      "name": "PaginationPrevious",
+      "layer": "components",
+      "entry": "packages/ui/src/components/coss/pagination.tsx",
+      "barrel": "packages/ui/src/components/index.ts",
+      "exportName": "PaginationPrevious",
+      "props": [],
+      "slots": [],
+      "examples": [
+        {
+          "name": "DefaultPagination",
+          "file": "packages/ui/src/components/coss/pagination.examples.tsx",
+          "exportName": "DefaultPagination"
         }
       ]
     },
@@ -6008,6 +8461,40 @@
       ]
     },
     {
+      "id": "components/Radio",
+      "name": "Radio",
+      "layer": "components",
+      "entry": "packages/ui/src/components/coss/radio-group.tsx",
+      "barrel": "packages/ui/src/components/index.ts",
+      "exportName": "Radio",
+      "props": [],
+      "slots": [],
+      "examples": [
+        {
+          "name": "DefaultRadioGroup",
+          "file": "packages/ui/src/components/coss/radio-group.examples.tsx",
+          "exportName": "DefaultRadioGroup"
+        }
+      ]
+    },
+    {
+      "id": "components/RadioGroup",
+      "name": "RadioGroup",
+      "layer": "components",
+      "entry": "packages/ui/src/components/coss/radio-group.tsx",
+      "barrel": "packages/ui/src/components/index.ts",
+      "exportName": "RadioGroup",
+      "props": [],
+      "slots": [],
+      "examples": [
+        {
+          "name": "DefaultRadioGroup",
+          "file": "packages/ui/src/components/coss/radio-group.examples.tsx",
+          "exportName": "DefaultRadioGroup"
+        }
+      ]
+    },
+    {
       "id": "components/ResizableHandle",
       "name": "ResizableHandle",
       "layer": "components",
@@ -6065,6 +8552,327 @@
       ]
     },
     {
+      "id": "components/RightInspector",
+      "name": "RightInspector",
+      "layer": "components",
+      "entry": "packages/ui/src/components/RightInspector/RightInspector.tsx",
+      "barrel": "packages/ui/src/components/index.ts",
+      "exportName": "RightInspector",
+      "props": [
+        {
+          "name": "children",
+          "type": "ReactNode",
+          "required": true
+        },
+        {
+          "name": "open",
+          "type": "boolean",
+          "required": false
+        },
+        {
+          "name": "ref",
+          "type": "Ref<HTMLElement>",
+          "required": false
+        },
+        {
+          "name": "widthClassName",
+          "type": "string",
+          "required": false
+        }
+      ],
+      "slots": [
+        "children"
+      ],
+      "examples": [
+        {
+          "name": "DefaultRightInspector",
+          "file": "packages/ui/src/components/RightInspector/RightInspector.examples.tsx",
+          "exportName": "DefaultRightInspector"
+        }
+      ]
+    },
+    {
+      "id": "components/RightInspectorAction",
+      "name": "RightInspectorAction",
+      "layer": "components",
+      "entry": "packages/ui/src/components/RightInspector/RightInspector.tsx",
+      "barrel": "packages/ui/src/components/index.ts",
+      "exportName": "RightInspectorAction",
+      "props": [
+        {
+          "name": "icon",
+          "type": "ReactNode",
+          "required": false
+        },
+        {
+          "name": "label",
+          "type": "string",
+          "required": true
+        },
+        {
+          "name": "tone",
+          "type": "\"default\" | \"danger\"",
+          "required": false
+        },
+        {
+          "name": "trailing",
+          "type": "ReactNode",
+          "required": false
+        }
+      ],
+      "slots": [
+        "icon",
+        "trailing"
+      ],
+      "examples": [
+        {
+          "name": "DefaultRightInspector",
+          "file": "packages/ui/src/components/RightInspector/RightInspector.examples.tsx",
+          "exportName": "DefaultRightInspector"
+        }
+      ]
+    },
+    {
+      "id": "components/RightInspectorBody",
+      "name": "RightInspectorBody",
+      "layer": "components",
+      "entry": "packages/ui/src/components/RightInspector/RightInspector.tsx",
+      "barrel": "packages/ui/src/components/index.ts",
+      "exportName": "RightInspectorBody",
+      "props": [],
+      "slots": [],
+      "examples": [
+        {
+          "name": "DefaultRightInspector",
+          "file": "packages/ui/src/components/RightInspector/RightInspector.examples.tsx",
+          "exportName": "DefaultRightInspector"
+        }
+      ]
+    },
+    {
+      "id": "components/RightInspectorHeader",
+      "name": "RightInspectorHeader",
+      "layer": "components",
+      "entry": "packages/ui/src/components/RightInspector/RightInspector.tsx",
+      "barrel": "packages/ui/src/components/index.ts",
+      "exportName": "RightInspectorHeader",
+      "props": [
+        {
+          "name": "children",
+          "type": "ReactNode",
+          "required": true
+        },
+        {
+          "name": "closeLabel",
+          "type": "string",
+          "required": false
+        },
+        {
+          "name": "onClose",
+          "type": "() => void",
+          "required": false
+        }
+      ],
+      "slots": [
+        "children"
+      ],
+      "examples": [
+        {
+          "name": "DefaultRightInspector",
+          "file": "packages/ui/src/components/RightInspector/RightInspector.examples.tsx",
+          "exportName": "DefaultRightInspector"
+        }
+      ]
+    },
+    {
+      "id": "components/RightInspectorInsertCard",
+      "name": "RightInspectorInsertCard",
+      "layer": "components",
+      "entry": "packages/ui/src/components/RightInspector/RightInspector.tsx",
+      "barrel": "packages/ui/src/components/index.ts",
+      "exportName": "RightInspectorInsertCard",
+      "props": [
+        {
+          "name": "icon",
+          "type": "ReactNode",
+          "required": false
+        },
+        {
+          "name": "label",
+          "type": "string",
+          "required": true
+        },
+        {
+          "name": "showHandle",
+          "type": "boolean",
+          "required": false
+        }
+      ],
+      "slots": [
+        "icon"
+      ],
+      "examples": [
+        {
+          "name": "DefaultRightInspector",
+          "file": "packages/ui/src/components/RightInspector/RightInspector.examples.tsx",
+          "exportName": "DefaultRightInspector"
+        }
+      ]
+    },
+    {
+      "id": "components/RightInspectorRow",
+      "name": "RightInspectorRow",
+      "layer": "components",
+      "entry": "packages/ui/src/components/RightInspector/RightInspector.tsx",
+      "barrel": "packages/ui/src/components/index.ts",
+      "exportName": "RightInspectorRow",
+      "props": [
+        {
+          "name": "icon",
+          "type": "ReactNode",
+          "required": false
+        },
+        {
+          "name": "label",
+          "type": "string",
+          "required": true
+        },
+        {
+          "name": "value",
+          "type": "ReactNode",
+          "required": false
+        }
+      ],
+      "slots": [
+        "icon",
+        "value"
+      ],
+      "examples": [
+        {
+          "name": "DefaultRightInspector",
+          "file": "packages/ui/src/components/RightInspector/RightInspector.examples.tsx",
+          "exportName": "DefaultRightInspector"
+        }
+      ]
+    },
+    {
+      "id": "components/RightInspectorSection",
+      "name": "RightInspectorSection",
+      "layer": "components",
+      "entry": "packages/ui/src/components/RightInspector/RightInspector.tsx",
+      "barrel": "packages/ui/src/components/index.ts",
+      "exportName": "RightInspectorSection",
+      "props": [
+        {
+          "name": "action",
+          "type": "ReactNode",
+          "required": false
+        },
+        {
+          "name": "children",
+          "type": "ReactNode",
+          "required": true
+        },
+        {
+          "name": "collapsible",
+          "type": "boolean",
+          "required": false
+        },
+        {
+          "name": "defaultOpen",
+          "type": "boolean",
+          "required": false
+        },
+        {
+          "name": "title",
+          "type": "string",
+          "required": false
+        }
+      ],
+      "slots": [
+        "action",
+        "children"
+      ],
+      "examples": [
+        {
+          "name": "DefaultRightInspector",
+          "file": "packages/ui/src/components/RightInspector/RightInspector.examples.tsx",
+          "exportName": "DefaultRightInspector"
+        }
+      ]
+    },
+    {
+      "id": "components/RightInspectorStylePreview",
+      "name": "RightInspectorStylePreview",
+      "layer": "components",
+      "entry": "packages/ui/src/components/RightInspector/RightInspector.tsx",
+      "barrel": "packages/ui/src/components/index.ts",
+      "exportName": "RightInspectorStylePreview",
+      "props": [
+        {
+          "name": "subtitle",
+          "type": "string",
+          "required": false
+        },
+        {
+          "name": "title",
+          "type": "string",
+          "required": false
+        }
+      ],
+      "slots": [],
+      "examples": [
+        {
+          "name": "DefaultRightInspector",
+          "file": "packages/ui/src/components/RightInspector/RightInspector.examples.tsx",
+          "exportName": "DefaultRightInspector"
+        }
+      ]
+    },
+    {
+      "id": "components/RightInspectorTabs",
+      "name": "RightInspectorTabs",
+      "layer": "components",
+      "entry": "packages/ui/src/components/RightInspector/RightInspector.tsx",
+      "barrel": "packages/ui/src/components/index.ts",
+      "exportName": "RightInspectorTabs",
+      "props": [
+        {
+          "name": "aria-label",
+          "type": "string",
+          "required": false
+        },
+        {
+          "name": "className",
+          "type": "string",
+          "required": false
+        },
+        {
+          "name": "items",
+          "type": "readonly RightInspectorTabItem<T>[]",
+          "required": true
+        },
+        {
+          "name": "onValueChange",
+          "type": "(value: T) => void",
+          "required": true
+        },
+        {
+          "name": "value",
+          "type": "T",
+          "required": true
+        }
+      ],
+      "slots": [],
+      "examples": [
+        {
+          "name": "DefaultRightInspector",
+          "file": "packages/ui/src/components/RightInspector/RightInspector.examples.tsx",
+          "exportName": "DefaultRightInspector"
+        }
+      ]
+    },
+    {
       "id": "components/ScrollArea",
       "name": "ScrollArea",
       "layer": "components",
@@ -6104,6 +8912,49 @@
           "name": "DefaultScrollArea",
           "file": "packages/ui/src/components/coss/scroll-area.examples.tsx",
           "exportName": "DefaultScrollArea"
+        }
+      ]
+    },
+    {
+      "id": "components/Scroller",
+      "name": "Scroller",
+      "layer": "components",
+      "entry": "packages/ui/src/components/diceui/scroller.tsx",
+      "barrel": "packages/ui/src/components/index.ts",
+      "exportName": "Scroller",
+      "props": [
+        {
+          "name": "offset",
+          "type": "number",
+          "required": false
+        },
+        {
+          "name": "scrollStep",
+          "type": "number",
+          "required": false
+        },
+        {
+          "name": "scrollTriggerMode",
+          "type": "\"press\" | \"hover\" | \"click\"",
+          "required": false
+        },
+        {
+          "name": "size",
+          "type": "number",
+          "required": false
+        },
+        {
+          "name": "withNavigation",
+          "type": "boolean",
+          "required": false
+        }
+      ],
+      "slots": [],
+      "examples": [
+        {
+          "name": "DefaultScroller",
+          "file": "packages/ui/src/components/diceui/scroller.examples.tsx",
+          "exportName": "DefaultScroller"
         }
       ]
     },
@@ -6466,6 +9317,478 @@
       ]
     },
     {
+      "id": "components/Sidebar",
+      "name": "Sidebar",
+      "layer": "components",
+      "entry": "packages/ui/src/components/coss/sidebar.tsx",
+      "barrel": "packages/ui/src/components/index.ts",
+      "exportName": "Sidebar",
+      "props": [
+        {
+          "name": "collapsible",
+          "type": "\"offcanvas\" | \"icon\" | \"none\"",
+          "required": false
+        },
+        {
+          "name": "contained",
+          "type": "boolean",
+          "required": false
+        },
+        {
+          "name": "side",
+          "type": "\"left\" | \"right\"",
+          "required": false
+        },
+        {
+          "name": "variant",
+          "type": "\"sidebar\" | \"floating\" | \"inset\"",
+          "required": false
+        }
+      ],
+      "slots": [],
+      "examples": [
+        {
+          "name": "DefaultSidebar",
+          "file": "packages/ui/src/components/coss/sidebar.examples.tsx",
+          "exportName": "DefaultSidebar"
+        }
+      ]
+    },
+    {
+      "id": "components/SidebarContent",
+      "name": "SidebarContent",
+      "layer": "components",
+      "entry": "packages/ui/src/components/coss/sidebar.tsx",
+      "barrel": "packages/ui/src/components/index.ts",
+      "exportName": "SidebarContent",
+      "props": [],
+      "slots": [],
+      "examples": [
+        {
+          "name": "DefaultSidebar",
+          "file": "packages/ui/src/components/coss/sidebar.examples.tsx",
+          "exportName": "DefaultSidebar"
+        }
+      ]
+    },
+    {
+      "id": "components/SidebarFooter",
+      "name": "SidebarFooter",
+      "layer": "components",
+      "entry": "packages/ui/src/components/coss/sidebar.tsx",
+      "barrel": "packages/ui/src/components/index.ts",
+      "exportName": "SidebarFooter",
+      "props": [],
+      "slots": [],
+      "examples": [
+        {
+          "name": "DefaultSidebar",
+          "file": "packages/ui/src/components/coss/sidebar.examples.tsx",
+          "exportName": "DefaultSidebar"
+        }
+      ]
+    },
+    {
+      "id": "components/SidebarGroup",
+      "name": "SidebarGroup",
+      "layer": "components",
+      "entry": "packages/ui/src/components/coss/sidebar.tsx",
+      "barrel": "packages/ui/src/components/index.ts",
+      "exportName": "SidebarGroup",
+      "props": [],
+      "slots": [],
+      "examples": [
+        {
+          "name": "DefaultSidebar",
+          "file": "packages/ui/src/components/coss/sidebar.examples.tsx",
+          "exportName": "DefaultSidebar"
+        }
+      ]
+    },
+    {
+      "id": "components/SidebarGroupAction",
+      "name": "SidebarGroupAction",
+      "layer": "components",
+      "entry": "packages/ui/src/components/coss/sidebar.tsx",
+      "barrel": "packages/ui/src/components/index.ts",
+      "exportName": "SidebarGroupAction",
+      "props": [],
+      "slots": [],
+      "examples": [
+        {
+          "name": "DefaultSidebar",
+          "file": "packages/ui/src/components/coss/sidebar.examples.tsx",
+          "exportName": "DefaultSidebar"
+        }
+      ]
+    },
+    {
+      "id": "components/SidebarGroupContent",
+      "name": "SidebarGroupContent",
+      "layer": "components",
+      "entry": "packages/ui/src/components/coss/sidebar.tsx",
+      "barrel": "packages/ui/src/components/index.ts",
+      "exportName": "SidebarGroupContent",
+      "props": [],
+      "slots": [],
+      "examples": [
+        {
+          "name": "DefaultSidebar",
+          "file": "packages/ui/src/components/coss/sidebar.examples.tsx",
+          "exportName": "DefaultSidebar"
+        }
+      ]
+    },
+    {
+      "id": "components/SidebarGroupLabel",
+      "name": "SidebarGroupLabel",
+      "layer": "components",
+      "entry": "packages/ui/src/components/coss/sidebar.tsx",
+      "barrel": "packages/ui/src/components/index.ts",
+      "exportName": "SidebarGroupLabel",
+      "props": [],
+      "slots": [],
+      "examples": [
+        {
+          "name": "DefaultSidebar",
+          "file": "packages/ui/src/components/coss/sidebar.examples.tsx",
+          "exportName": "DefaultSidebar"
+        }
+      ]
+    },
+    {
+      "id": "components/SidebarHeader",
+      "name": "SidebarHeader",
+      "layer": "components",
+      "entry": "packages/ui/src/components/coss/sidebar.tsx",
+      "barrel": "packages/ui/src/components/index.ts",
+      "exportName": "SidebarHeader",
+      "props": [],
+      "slots": [],
+      "examples": [
+        {
+          "name": "DefaultSidebar",
+          "file": "packages/ui/src/components/coss/sidebar.examples.tsx",
+          "exportName": "DefaultSidebar"
+        }
+      ]
+    },
+    {
+      "id": "components/SidebarInput",
+      "name": "SidebarInput",
+      "layer": "components",
+      "entry": "packages/ui/src/components/coss/sidebar.tsx",
+      "barrel": "packages/ui/src/components/index.ts",
+      "exportName": "SidebarInput",
+      "props": [],
+      "slots": [],
+      "examples": [
+        {
+          "name": "DefaultSidebar",
+          "file": "packages/ui/src/components/coss/sidebar.examples.tsx",
+          "exportName": "DefaultSidebar"
+        }
+      ]
+    },
+    {
+      "id": "components/SidebarInset",
+      "name": "SidebarInset",
+      "layer": "components",
+      "entry": "packages/ui/src/components/coss/sidebar.tsx",
+      "barrel": "packages/ui/src/components/index.ts",
+      "exportName": "SidebarInset",
+      "props": [],
+      "slots": [],
+      "examples": [
+        {
+          "name": "DefaultSidebar",
+          "file": "packages/ui/src/components/coss/sidebar.examples.tsx",
+          "exportName": "DefaultSidebar"
+        }
+      ]
+    },
+    {
+      "id": "components/SidebarMenu",
+      "name": "SidebarMenu",
+      "layer": "components",
+      "entry": "packages/ui/src/components/coss/sidebar.tsx",
+      "barrel": "packages/ui/src/components/index.ts",
+      "exportName": "SidebarMenu",
+      "props": [],
+      "slots": [],
+      "examples": [
+        {
+          "name": "DefaultSidebar",
+          "file": "packages/ui/src/components/coss/sidebar.examples.tsx",
+          "exportName": "DefaultSidebar"
+        }
+      ]
+    },
+    {
+      "id": "components/SidebarMenuAction",
+      "name": "SidebarMenuAction",
+      "layer": "components",
+      "entry": "packages/ui/src/components/coss/sidebar.tsx",
+      "barrel": "packages/ui/src/components/index.ts",
+      "exportName": "SidebarMenuAction",
+      "props": [
+        {
+          "name": "showOnHover",
+          "type": "boolean",
+          "required": false
+        }
+      ],
+      "slots": [],
+      "examples": [
+        {
+          "name": "DefaultSidebar",
+          "file": "packages/ui/src/components/coss/sidebar.examples.tsx",
+          "exportName": "DefaultSidebar"
+        }
+      ]
+    },
+    {
+      "id": "components/SidebarMenuBadge",
+      "name": "SidebarMenuBadge",
+      "layer": "components",
+      "entry": "packages/ui/src/components/coss/sidebar.tsx",
+      "barrel": "packages/ui/src/components/index.ts",
+      "exportName": "SidebarMenuBadge",
+      "props": [],
+      "slots": [],
+      "examples": [
+        {
+          "name": "DefaultSidebar",
+          "file": "packages/ui/src/components/coss/sidebar.examples.tsx",
+          "exportName": "DefaultSidebar"
+        }
+      ]
+    },
+    {
+      "id": "components/SidebarMenuButton",
+      "name": "SidebarMenuButton",
+      "layer": "components",
+      "entry": "packages/ui/src/components/coss/sidebar.tsx",
+      "barrel": "packages/ui/src/components/index.ts",
+      "exportName": "SidebarMenuButton",
+      "props": [
+        {
+          "name": "isActive",
+          "type": "boolean",
+          "required": false
+        },
+        {
+          "name": "tooltip",
+          "type": "string | React.ComponentProps<typeof TooltipPopup>",
+          "required": false
+        }
+      ],
+      "slots": [],
+      "examples": [
+        {
+          "name": "DefaultSidebar",
+          "file": "packages/ui/src/components/coss/sidebar.examples.tsx",
+          "exportName": "DefaultSidebar"
+        }
+      ]
+    },
+    {
+      "id": "components/SidebarMenuItem",
+      "name": "SidebarMenuItem",
+      "layer": "components",
+      "entry": "packages/ui/src/components/coss/sidebar.tsx",
+      "barrel": "packages/ui/src/components/index.ts",
+      "exportName": "SidebarMenuItem",
+      "props": [],
+      "slots": [],
+      "examples": [
+        {
+          "name": "DefaultSidebar",
+          "file": "packages/ui/src/components/coss/sidebar.examples.tsx",
+          "exportName": "DefaultSidebar"
+        }
+      ]
+    },
+    {
+      "id": "components/SidebarMenuSkeleton",
+      "name": "SidebarMenuSkeleton",
+      "layer": "components",
+      "entry": "packages/ui/src/components/coss/sidebar.tsx",
+      "barrel": "packages/ui/src/components/index.ts",
+      "exportName": "SidebarMenuSkeleton",
+      "props": [
+        {
+          "name": "showIcon",
+          "type": "boolean",
+          "required": false
+        }
+      ],
+      "slots": [],
+      "examples": [
+        {
+          "name": "DefaultSidebar",
+          "file": "packages/ui/src/components/coss/sidebar.examples.tsx",
+          "exportName": "DefaultSidebar"
+        }
+      ]
+    },
+    {
+      "id": "components/SidebarMenuSub",
+      "name": "SidebarMenuSub",
+      "layer": "components",
+      "entry": "packages/ui/src/components/coss/sidebar.tsx",
+      "barrel": "packages/ui/src/components/index.ts",
+      "exportName": "SidebarMenuSub",
+      "props": [],
+      "slots": [],
+      "examples": [
+        {
+          "name": "DefaultSidebar",
+          "file": "packages/ui/src/components/coss/sidebar.examples.tsx",
+          "exportName": "DefaultSidebar"
+        }
+      ]
+    },
+    {
+      "id": "components/SidebarMenuSubButton",
+      "name": "SidebarMenuSubButton",
+      "layer": "components",
+      "entry": "packages/ui/src/components/coss/sidebar.tsx",
+      "barrel": "packages/ui/src/components/index.ts",
+      "exportName": "SidebarMenuSubButton",
+      "props": [
+        {
+          "name": "isActive",
+          "type": "boolean",
+          "required": false
+        },
+        {
+          "name": "size",
+          "type": "\"sm\" | \"md\"",
+          "required": false
+        }
+      ],
+      "slots": [],
+      "examples": [
+        {
+          "name": "DefaultSidebar",
+          "file": "packages/ui/src/components/coss/sidebar.examples.tsx",
+          "exportName": "DefaultSidebar"
+        }
+      ]
+    },
+    {
+      "id": "components/SidebarMenuSubItem",
+      "name": "SidebarMenuSubItem",
+      "layer": "components",
+      "entry": "packages/ui/src/components/coss/sidebar.tsx",
+      "barrel": "packages/ui/src/components/index.ts",
+      "exportName": "SidebarMenuSubItem",
+      "props": [],
+      "slots": [],
+      "examples": [
+        {
+          "name": "DefaultSidebar",
+          "file": "packages/ui/src/components/coss/sidebar.examples.tsx",
+          "exportName": "DefaultSidebar"
+        }
+      ]
+    },
+    {
+      "id": "components/SidebarProvider",
+      "name": "SidebarProvider",
+      "layer": "components",
+      "entry": "packages/ui/src/components/coss/sidebar.tsx",
+      "barrel": "packages/ui/src/components/index.ts",
+      "exportName": "SidebarProvider",
+      "props": [
+        {
+          "name": "contained",
+          "type": "boolean",
+          "required": false
+        },
+        {
+          "name": "defaultOpen",
+          "type": "boolean",
+          "required": false
+        },
+        {
+          "name": "enableShortcut",
+          "type": "boolean",
+          "required": false
+        },
+        {
+          "name": "onOpenChange",
+          "type": "(open: boolean) => void",
+          "required": false
+        },
+        {
+          "name": "open",
+          "type": "boolean",
+          "required": false
+        }
+      ],
+      "slots": [],
+      "examples": [
+        {
+          "name": "DefaultSidebar",
+          "file": "packages/ui/src/components/coss/sidebar.examples.tsx",
+          "exportName": "DefaultSidebar"
+        }
+      ]
+    },
+    {
+      "id": "components/SidebarRail",
+      "name": "SidebarRail",
+      "layer": "components",
+      "entry": "packages/ui/src/components/coss/sidebar.tsx",
+      "barrel": "packages/ui/src/components/index.ts",
+      "exportName": "SidebarRail",
+      "props": [],
+      "slots": [],
+      "examples": [
+        {
+          "name": "DefaultSidebar",
+          "file": "packages/ui/src/components/coss/sidebar.examples.tsx",
+          "exportName": "DefaultSidebar"
+        }
+      ]
+    },
+    {
+      "id": "components/SidebarSeparator",
+      "name": "SidebarSeparator",
+      "layer": "components",
+      "entry": "packages/ui/src/components/coss/sidebar.tsx",
+      "barrel": "packages/ui/src/components/index.ts",
+      "exportName": "SidebarSeparator",
+      "props": [],
+      "slots": [],
+      "examples": [
+        {
+          "name": "DefaultSidebar",
+          "file": "packages/ui/src/components/coss/sidebar.examples.tsx",
+          "exportName": "DefaultSidebar"
+        }
+      ]
+    },
+    {
+      "id": "components/SidebarTrigger",
+      "name": "SidebarTrigger",
+      "layer": "components",
+      "entry": "packages/ui/src/components/coss/sidebar.tsx",
+      "barrel": "packages/ui/src/components/index.ts",
+      "exportName": "SidebarTrigger",
+      "props": [],
+      "slots": [],
+      "examples": [
+        {
+          "name": "DefaultSidebar",
+          "file": "packages/ui/src/components/coss/sidebar.examples.tsx",
+          "exportName": "DefaultSidebar"
+        }
+      ]
+    },
+    {
       "id": "components/Skeleton",
       "name": "Skeleton",
       "layer": "components",
@@ -6479,6 +9802,40 @@
           "name": "DefaultSkeleton",
           "file": "packages/ui/src/components/coss/skeleton.examples.tsx",
           "exportName": "DefaultSkeleton"
+        }
+      ]
+    },
+    {
+      "id": "components/Slider",
+      "name": "Slider",
+      "layer": "components",
+      "entry": "packages/ui/src/components/coss/slider.tsx",
+      "barrel": "packages/ui/src/components/index.ts",
+      "exportName": "Slider",
+      "props": [],
+      "slots": [],
+      "examples": [
+        {
+          "name": "DefaultSlider",
+          "file": "packages/ui/src/components/coss/slider.examples.tsx",
+          "exportName": "DefaultSlider"
+        }
+      ]
+    },
+    {
+      "id": "components/SliderValue",
+      "name": "SliderValue",
+      "layer": "components",
+      "entry": "packages/ui/src/components/coss/slider.tsx",
+      "barrel": "packages/ui/src/components/index.ts",
+      "exportName": "SliderValue",
+      "props": [],
+      "slots": [],
+      "examples": [
+        {
+          "name": "DefaultSlider",
+          "file": "packages/ui/src/components/coss/slider.examples.tsx",
+          "exportName": "DefaultSlider"
         }
       ]
     },
@@ -7317,6 +10674,186 @@
       ]
     },
     {
+      "id": "components/Timeline",
+      "name": "Timeline",
+      "layer": "components",
+      "entry": "packages/ui/src/components/diceui/timeline.tsx",
+      "barrel": "packages/ui/src/components/index.ts",
+      "exportName": "Timeline",
+      "props": [
+        {
+          "name": "activeIndex",
+          "type": "number",
+          "required": false
+        },
+        {
+          "name": "dir",
+          "type": "Direction",
+          "required": false
+        },
+        {
+          "name": "orientation",
+          "type": "Orientation",
+          "required": false
+        },
+        {
+          "name": "variant",
+          "type": "Variant",
+          "required": false
+        }
+      ],
+      "slots": [],
+      "examples": [
+        {
+          "name": "DefaultTimeline",
+          "file": "packages/ui/src/components/diceui/timeline.examples.tsx",
+          "exportName": "DefaultTimeline"
+        }
+      ]
+    },
+    {
+      "id": "components/TimelineConnector",
+      "name": "TimelineConnector",
+      "layer": "components",
+      "entry": "packages/ui/src/components/diceui/timeline.tsx",
+      "barrel": "packages/ui/src/components/index.ts",
+      "exportName": "TimelineConnector",
+      "props": [
+        {
+          "name": "forceMount",
+          "type": "boolean",
+          "required": false
+        }
+      ],
+      "slots": [],
+      "examples": [
+        {
+          "name": "DefaultTimeline",
+          "file": "packages/ui/src/components/diceui/timeline.examples.tsx",
+          "exportName": "DefaultTimeline"
+        }
+      ]
+    },
+    {
+      "id": "components/TimelineContent",
+      "name": "TimelineContent",
+      "layer": "components",
+      "entry": "packages/ui/src/components/diceui/timeline.tsx",
+      "barrel": "packages/ui/src/components/index.ts",
+      "exportName": "TimelineContent",
+      "props": [],
+      "slots": [],
+      "examples": [
+        {
+          "name": "DefaultTimeline",
+          "file": "packages/ui/src/components/diceui/timeline.examples.tsx",
+          "exportName": "DefaultTimeline"
+        }
+      ]
+    },
+    {
+      "id": "components/TimelineDescription",
+      "name": "TimelineDescription",
+      "layer": "components",
+      "entry": "packages/ui/src/components/diceui/timeline.tsx",
+      "barrel": "packages/ui/src/components/index.ts",
+      "exportName": "TimelineDescription",
+      "props": [],
+      "slots": [],
+      "examples": [
+        {
+          "name": "DefaultTimeline",
+          "file": "packages/ui/src/components/diceui/timeline.examples.tsx",
+          "exportName": "DefaultTimeline"
+        }
+      ]
+    },
+    {
+      "id": "components/TimelineDot",
+      "name": "TimelineDot",
+      "layer": "components",
+      "entry": "packages/ui/src/components/diceui/timeline.tsx",
+      "barrel": "packages/ui/src/components/index.ts",
+      "exportName": "TimelineDot",
+      "props": [],
+      "slots": [],
+      "examples": [
+        {
+          "name": "DefaultTimeline",
+          "file": "packages/ui/src/components/diceui/timeline.examples.tsx",
+          "exportName": "DefaultTimeline"
+        }
+      ]
+    },
+    {
+      "id": "components/TimelineHeader",
+      "name": "TimelineHeader",
+      "layer": "components",
+      "entry": "packages/ui/src/components/diceui/timeline.tsx",
+      "barrel": "packages/ui/src/components/index.ts",
+      "exportName": "TimelineHeader",
+      "props": [],
+      "slots": [],
+      "examples": [
+        {
+          "name": "DefaultTimeline",
+          "file": "packages/ui/src/components/diceui/timeline.examples.tsx",
+          "exportName": "DefaultTimeline"
+        }
+      ]
+    },
+    {
+      "id": "components/TimelineItem",
+      "name": "TimelineItem",
+      "layer": "components",
+      "entry": "packages/ui/src/components/diceui/timeline.tsx",
+      "barrel": "packages/ui/src/components/index.ts",
+      "exportName": "TimelineItem",
+      "props": [],
+      "slots": [],
+      "examples": [
+        {
+          "name": "DefaultTimeline",
+          "file": "packages/ui/src/components/diceui/timeline.examples.tsx",
+          "exportName": "DefaultTimeline"
+        }
+      ]
+    },
+    {
+      "id": "components/TimelineTime",
+      "name": "TimelineTime",
+      "layer": "components",
+      "entry": "packages/ui/src/components/diceui/timeline.tsx",
+      "barrel": "packages/ui/src/components/index.ts",
+      "exportName": "TimelineTime",
+      "props": [],
+      "slots": [],
+      "examples": [
+        {
+          "name": "DefaultTimeline",
+          "file": "packages/ui/src/components/diceui/timeline.examples.tsx",
+          "exportName": "DefaultTimeline"
+        }
+      ]
+    },
+    {
+      "id": "components/TimelineTitle",
+      "name": "TimelineTitle",
+      "layer": "components",
+      "entry": "packages/ui/src/components/diceui/timeline.tsx",
+      "barrel": "packages/ui/src/components/index.ts",
+      "exportName": "TimelineTitle",
+      "props": [],
+      "slots": [],
+      "examples": [
+        {
+          "name": "DefaultTimeline",
+          "file": "packages/ui/src/components/diceui/timeline.examples.tsx",
+          "exportName": "DefaultTimeline"
+        }
+      ]
+    },
+    {
       "id": "components/ToastProvider",
       "name": "ToastProvider",
       "layer": "components",
@@ -7415,6 +10952,108 @@
           "name": "DefaultToggleGroup",
           "file": "packages/ui/src/components/coss/toggle-group.examples.tsx",
           "exportName": "DefaultToggleGroup"
+        }
+      ]
+    },
+    {
+      "id": "components/Toolbar",
+      "name": "Toolbar",
+      "layer": "components",
+      "entry": "packages/ui/src/components/coss/toolbar.tsx",
+      "barrel": "packages/ui/src/components/index.ts",
+      "exportName": "Toolbar",
+      "props": [],
+      "slots": [],
+      "examples": [
+        {
+          "name": "DefaultToolbar",
+          "file": "packages/ui/src/components/coss/toolbar.examples.tsx",
+          "exportName": "DefaultToolbar"
+        }
+      ]
+    },
+    {
+      "id": "components/ToolbarButton",
+      "name": "ToolbarButton",
+      "layer": "components",
+      "entry": "packages/ui/src/components/coss/toolbar.tsx",
+      "barrel": "packages/ui/src/components/index.ts",
+      "exportName": "ToolbarButton",
+      "props": [],
+      "slots": [],
+      "examples": [
+        {
+          "name": "DefaultToolbar",
+          "file": "packages/ui/src/components/coss/toolbar.examples.tsx",
+          "exportName": "DefaultToolbar"
+        }
+      ]
+    },
+    {
+      "id": "components/ToolbarGroup",
+      "name": "ToolbarGroup",
+      "layer": "components",
+      "entry": "packages/ui/src/components/coss/toolbar.tsx",
+      "barrel": "packages/ui/src/components/index.ts",
+      "exportName": "ToolbarGroup",
+      "props": [],
+      "slots": [],
+      "examples": [
+        {
+          "name": "DefaultToolbar",
+          "file": "packages/ui/src/components/coss/toolbar.examples.tsx",
+          "exportName": "DefaultToolbar"
+        }
+      ]
+    },
+    {
+      "id": "components/ToolbarInput",
+      "name": "ToolbarInput",
+      "layer": "components",
+      "entry": "packages/ui/src/components/coss/toolbar.tsx",
+      "barrel": "packages/ui/src/components/index.ts",
+      "exportName": "ToolbarInput",
+      "props": [],
+      "slots": [],
+      "examples": [
+        {
+          "name": "DefaultToolbar",
+          "file": "packages/ui/src/components/coss/toolbar.examples.tsx",
+          "exportName": "DefaultToolbar"
+        }
+      ]
+    },
+    {
+      "id": "components/ToolbarLink",
+      "name": "ToolbarLink",
+      "layer": "components",
+      "entry": "packages/ui/src/components/coss/toolbar.tsx",
+      "barrel": "packages/ui/src/components/index.ts",
+      "exportName": "ToolbarLink",
+      "props": [],
+      "slots": [],
+      "examples": [
+        {
+          "name": "DefaultToolbar",
+          "file": "packages/ui/src/components/coss/toolbar.examples.tsx",
+          "exportName": "DefaultToolbar"
+        }
+      ]
+    },
+    {
+      "id": "components/ToolbarSeparator",
+      "name": "ToolbarSeparator",
+      "layer": "components",
+      "entry": "packages/ui/src/components/coss/toolbar.tsx",
+      "barrel": "packages/ui/src/components/index.ts",
+      "exportName": "ToolbarSeparator",
+      "props": [],
+      "slots": [],
+      "examples": [
+        {
+          "name": "DefaultToolbar",
+          "file": "packages/ui/src/components/coss/toolbar.examples.tsx",
+          "exportName": "DefaultToolbar"
         }
       ]
     },

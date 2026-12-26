@@ -66,7 +66,7 @@ export function Switch({
     >
       <SwitchPrimitive.Thumb
         className={cn(
-          "pointer-events-none block rounded-full bg-background shadow-sm transition-transform duration-150",
+          "pointer-events-none block rounded-full bg-[var(--color-switch-thumb)] shadow-sm transition-transform duration-150 data-checked:bg-[var(--color-switch-thumb-on)]",
           size === "sm"
             ? "size-3.5 data-checked:translate-x-3.5"
             : "size-4 data-checked:translate-x-4",

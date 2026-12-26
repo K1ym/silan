@@ -112,6 +112,19 @@
   --specular: var(--color-border-specular);
 }
 
+/* Re-bind Tailwind semantic brand aliases on scoped [data-accent] containers (e.g. side-by-side theme lab) */
+[data-accent] {
+  --brand: var(--color-accent-solid);
+  --brand-hover: var(--color-accent-solid-hover);
+  --brand-foreground: var(--color-accent-on-solid);
+  --brand-soft: var(--color-accent-soft);
+  --brand-text: var(--color-accent-text);
+  --brand-border: var(--color-accent-border);
+  --info: var(--color-accent-solid);
+  --info-foreground: var(--color-accent-text);
+  --surface-bubble: var(--color-bg-user-bubble);
+}
+
 @theme inline {
   --font-heading: var(--font-display);
 
@@ -348,5 +361,36 @@
     color: var(--color-text-secondary);
     font-weight: var(--weight-medium);
     background-color: var(--color-table-header-bg);
+  }
+
+  /* ── Optical Color Picker Canvases (100% Token-Backed) ── */
+  .silan-cp-sat {
+    background: linear-gradient(to right, var(--color-cp-white), transparent);
+  }
+
+  .silan-cp-val {
+    background: linear-gradient(to bottom, transparent, var(--color-cp-black));
+  }
+
+  .silan-cp-hue {
+    background: var(--color-cp-hue-gradient);
+  }
+
+  .silan-cp-bg {
+    background-color: var(--tw-cp-bg, transparent);
+  }
+
+  .silan-cp-alpha {
+    background: linear-gradient(to right, transparent, var(--tw-cp-bg, transparent));
+  }
+
+  .silan-cp-checker {
+    background-image:
+      linear-gradient(45deg, var(--color-cp-checker) 25%, transparent 25%),
+      linear-gradient(-45deg, var(--color-cp-checker) 25%, transparent 25%),
+      linear-gradient(45deg, transparent 75%, var(--color-cp-checker) 75%),
+      linear-gradient(-45deg, transparent 75%, var(--color-cp-checker) 75%);
+    background-size: 8px 8px;
+    background-position: 0 0, 0 4px, 4px -4px, -4px 0;
   }
 }

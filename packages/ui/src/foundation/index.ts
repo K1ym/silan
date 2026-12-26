@@ -1,4 +1,86 @@
 export type ThemeMode = "light" | "dark";
+export type AccentPresetId =
+  | "apple-cobalt"
+  | "linear-indigo"
+  | "obsidian-ink"
+  | "nordic-teal"
+  | "editorial-amber"
+  | "silan-cerulean";
+
+export interface AccentPresetMeta {
+  readonly id: AccentPresetId;
+  readonly name: string;
+  readonly benchmark: string;
+  readonly lightHex: string;
+  readonly darkHex: string;
+  readonly lightContrast: string;
+  readonly darkContrast: string;
+  readonly summary: string;
+}
+
+export const SILAN_ACCENT_PRESETS: readonly AccentPresetMeta[] = [
+  {
+    id: "apple-cobalt",
+    name: "清透钴蓝",
+    benchmark: "Apple / Craft 基准",
+    lightHex: "#0066D6",
+    darkHex: "#409CFF",
+    lightContrast: "AA 5.4:1",
+    darkContrast: "AA 6.6:1",
+    summary: "清透准确的系统蓝，与冷润矿物灰纸面天然同频。",
+  },
+  {
+    id: "linear-indigo",
+    name: "冷雾靛蓝",
+    benchmark: "Linear / Raycast 基准",
+    lightHex: "#4F5BD5",
+    darkHex: "#7C86FF",
+    lightContrast: "AA 5.5:1",
+    darkContrast: "AA 6.0:1",
+    summary: "冷静克制的微紫调靛蓝，带有前沿工具软件的锐利质感。",
+  },
+  {
+    id: "obsidian-ink",
+    name: "石墨极简",
+    benchmark: "Notion / Claude 极客基准",
+    lightHex: "#18191D",
+    darkHex: "#F2F3F6",
+    lightContrast: "AAA 17.6:1",
+    darkContrast: "AAA 16.9:1",
+    summary: "极致黑白中性秩序，完全让位于内容与文档本身。",
+  },
+  {
+    id: "nordic-teal",
+    name: "北欧深青",
+    benchmark: "沉静生产力基准",
+    lightHex: "#0E7478",
+    darkHex: "#36B5B0",
+    lightContrast: "AA 5.5:1",
+    darkContrast: "AAA 7.0:1",
+    summary: "温和低噪的矿物青绿，长时间阅读与整理零视觉疲劳。",
+  },
+  {
+    id: "editorial-amber",
+    name: "温润陶土",
+    benchmark: "Claude / Craft 暖纸基准",
+    lightHex: "#B85A2B",
+    darkHex: "#E88B5A",
+    lightContrast: "AA 4.6:1",
+    darkContrast: "AAA 7.4:1",
+    summary: "带有书刊温度的陶土琥珀，为冷灰界面注入人性呼吸感。",
+  },
+  {
+    id: "silan-cerulean",
+    name: "原版霁青蓝",
+    benchmark: "Silan 初始基准对照",
+    lightHex: "#1D689E",
+    darkHex: "#226DA3",
+    lightContrast: "AA 6.0:1",
+    darkContrast: "AA 5.6:1",
+    summary: "初版霁青色基准，便于与其他五套候选色直接同屏比对。",
+  },
+];
+
 export type MotionMode = "full" | "reduced";
 export type ControlSize = "sm" | "md" | "lg";
 export type SemanticTone = "neutral" | "accent" | "success" | "warning" | "danger";

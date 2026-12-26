@@ -1,5 +1,9 @@
 import {
   BoldIcon,
+  ChevronDownIcon,
+  ChevronLeftIcon,
+  ChevronRightIcon,
+  ChevronUpIcon,
   CodeIcon,
   CornerDownLeftIcon,
   FileArchiveIcon,
@@ -19,6 +23,7 @@ import {
   ListTodoIcon,
   MinusIcon,
   PilcrowIcon,
+  PipetteIcon,
   Redo2Icon,
   SquareCodeIcon,
   StrikethroughIcon,
@@ -32,6 +37,10 @@ import {
 
 const LUCIDE_ICON_MAP = {
   BoldIcon,
+  ChevronDownIcon,
+  ChevronLeftIcon,
+  ChevronRightIcon,
+  ChevronUpIcon,
   CodeIcon,
   CornerDownLeftIcon,
   FileArchiveIcon,
@@ -51,6 +60,7 @@ const LUCIDE_ICON_MAP = {
   ListTodoIcon,
   MinusIcon,
   PilcrowIcon,
+  PipetteIcon,
   Redo2Icon,
   SquareCodeIcon,
   StrikethroughIcon,
