@@ -73,6 +73,7 @@ const BOOLEAN_FLAGS = new Set([
   "auto-start",
   "submit",
   "full-page",
+  "enable-detached-runs",
 ]);
 
 export class CliUsageError extends Error {

@@ -274,6 +274,11 @@ export interface RevokeWorkspaceGrantsBatchResult {
   readonly events: WorkspaceGrantEventDraft[];
 }
 
+export interface RevokeAllActiveGrantsOnModeRollbackResult {
+  readonly revokedCount: number;
+  readonly revokedGrantIds: string[];
+}
+
 export interface VerifyWorkspaceGrantVersionInput {
   readonly expectedRef: WorkspaceGrantRef;
   readonly expectedSpaceId: string;
@@ -637,6 +642,41 @@ export class WorkspaceGrantStore {
       }
       return { revokedGrants, revokedTrustCellIds: [...cellIds], events };
     }, params.inExistingTx);
+  }
+
+  /**
+   * Mode-rollback sweep: atomically revokes every `status = 'active'` grant when rolling back
+   * from `explicit_default_b` to `legacy_trust_cell` (no-op with zero DDL when schema is absent).
+   */
+  revokeAllActiveGrantsOnModeRollback(
+    reason: string,
+    nowMs?: number,
+  ): RevokeAllActiveGrantsOnModeRollbackResult {
+    if (!this.hasSchema()) return { revokedCount: 0, revokedGrantIds: [] };
+    const now = nowMs ?? this.nowMs();
+    this.assertValidClock(now);
+    const cleanReason = normalizeRevokeReason(reason || "authorization_mode_rollback");
+
+    return this.runInTx(() => {
+      const rows = this.db
+        .prepare(`SELECT id FROM workspace_grants WHERE status = 'active' ORDER BY id ASC`)
+        .all() as Array<{ id: string }>;
+      const revokedGrantIds = rows.map((r) => r.id);
+      if (revokedGrantIds.length === 0) return { revokedCount: 0, revokedGrantIds: [] };
+
+      const res = this.db
+        .prepare(
+          `UPDATE workspace_grants
+           SET status = 'revoked',
+               grant_version = grant_version + 1,
+               revoked_at_ms = MAX(?, created_at_ms),
+               revoked_reason = ?,
+               updated_at_ms = MAX(?, created_at_ms)
+           WHERE status = 'active'`,
+        )
+        .run(now, cleanReason, now);
+      return { revokedCount: Number(res.changes ?? revokedGrantIds.length), revokedGrantIds };
+    });
   }
 
   /** Partition Forget entry: physically deletes all grant rows in `compartmentId` (no-op with zero DDL when disabled). */

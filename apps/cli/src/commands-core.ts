@@ -17,7 +17,7 @@ import {
   validateHttpUrl,
 } from "./argv.ts";
 import type { DaemonClient } from "./client.ts";
-import type { Space } from "../../../packages/contracts/src/index.ts";
+import { S2AuthorizationModeSchema, type S2AuthorizationMode, type Space } from "../../../packages/contracts/src/index.ts";
 import { handleSpaceArchiveWake } from "./commands-bots.ts";
 import { formatJson, formatKeyValues, formatTable, formatUsd } from "./format.ts";
 import type {
@@ -62,11 +62,66 @@ function waitForProcessSignals(signal?: AbortSignal): Promise<void> {
   });
 }
 
+export interface DaemonPolicyFlags {
+  readonly authorizationMode?: S2AuthorizationMode;
+  readonly enableDetachedRuns?: boolean;
+}
+
+export function resolveDaemonPolicyFlags(
+  parsed: ParsedArgv,
+  env: Readonly<Record<string, string | undefined>>,
+): DaemonPolicyFlags {
+  const cliAuthMode = getStringFlag(parsed, "authorization-mode");
+  const envAuthMode = env.SILAN_AUTHORIZATION_MODE?.trim();
+  let authorizationMode: S2AuthorizationMode | undefined;
+  if (cliAuthMode !== undefined) {
+    const parsedMode = S2AuthorizationModeSchema.safeParse(cliAuthMode.trim());
+    if (!parsedMode.success) {
+      throw new CliUsageError(
+        `InvalidAuthorizationMode: --authorization-mode must be 'legacy_trust_cell' or 'explicit_default_b' (received '${cliAuthMode}')`,
+      );
+    }
+    authorizationMode = parsedMode.data;
+  } else if (envAuthMode && envAuthMode.length > 0) {
+    const parsedMode = S2AuthorizationModeSchema.safeParse(envAuthMode);
+    if (!parsedMode.success) {
+      throw new CliUsageError(
+        `InvalidAuthorizationMode: SILAN_AUTHORIZATION_MODE must be 'legacy_trust_cell' or 'explicit_default_b' (received '${envAuthMode}')`,
+      );
+    }
+    authorizationMode = parsedMode.data;
+  }
+
+  let enableDetachedRuns: boolean | undefined;
+  if (hasBoolFlag(parsed, "enable-detached-runs")) {
+    enableDetachedRuns = true;
+  } else {
+    const rawEnvDetached = env.SILAN_ENABLE_DETACHED_RUNS?.trim();
+    if (rawEnvDetached && rawEnvDetached.length > 0) {
+      const normalized = rawEnvDetached.toLowerCase();
+      if (normalized === "1" || normalized === "true") {
+        enableDetachedRuns = true;
+      } else if (normalized === "0" || normalized === "false") {
+        enableDetachedRuns = false;
+      } else {
+        throw new CliUsageError(
+          `InvalidEnableDetachedRuns: SILAN_ENABLE_DETACHED_RUNS must be '1', 'true', '0', or 'false' (received '${rawEnvDetached}')`,
+        );
+      }
+    }
+  }
+
+  return {
+    ...(authorizationMode !== undefined ? { authorizationMode } : {}),
+    ...(enableDetachedRuns !== undefined ? { enableDetachedRuns } : {}),
+  };
+}
+
 export async function handleDaemonCommand(ctx: CommandContext, rest: readonly string[]): Promise<CommandOutput> {
   const sub = rest[0];
   if (sub !== "start") {
     throw new CliUsageError(
-      "Usage: silan daemon start --data-dir <dir> [--port <p>] [--host <h>] [--web-dist <dir>] [--public-origin <url>] [--allowed-origin <url>...] [--trusted-proxy <ip>...] [--json]",
+      "Usage: silan daemon start --data-dir <dir> [--port <p>] [--host <h>] [--authorization-mode <legacy_trust_cell|explicit_default_b>] [--enable-detached-runs] [--web-dist <dir>] [--public-origin <url>] [--allowed-origin <url>...] [--trusted-proxy <ip>...] [--json]",
     );
   }
   const dataDir = ctx.globalOpts.dataDir;
@@ -80,6 +135,7 @@ export async function handleDaemonCommand(ctx: CommandContext, rest: readonly st
   const host = getStringFlag(ctx.parsed, "host") ?? "127.0.0.1";
   const allowNonLoopback = hasBoolFlag(ctx.parsed, "allow-non-loopback");
   const env = ctx.deps.env ?? process.env;
+  const policyFlags = resolveDaemonPolicyFlags(ctx.parsed, env);
   const defaultProvider = (getStringFlag(ctx.parsed, "default-provider") ?? env.SILAN_DEFAULT_PROVIDER)?.trim() || undefined;
   const defaultModelId = (getStringFlag(ctx.parsed, "default-model") ?? env.SILAN_DEFAULT_MODEL)?.trim() || undefined;
   if (Boolean(defaultProvider) !== Boolean(defaultModelId)) {
@@ -129,6 +185,8 @@ export async function handleDaemonCommand(ctx: CommandContext, rest: readonly st
     ...(publicOrigin ? { publicOrigin } : {}),
     ...(allowedOrigins.length > 0 ? { allowedOrigins } : {}),
     ...(trustedProxies !== undefined ? { trustedProxies } : {}),
+    ...(policyFlags.authorizationMode !== undefined ? { authorizationMode: policyFlags.authorizationMode } : {}),
+    ...(policyFlags.enableDetachedRuns !== undefined ? { enableDetachedRuns: policyFlags.enableDetachedRuns } : {}),
   });
 
   // Security invariant: NEVER print plaintext handle.authToken to stdout/stderr/logs!
@@ -136,6 +194,8 @@ export async function handleDaemonCommand(ctx: CommandContext, rest: readonly st
     ctx.redactor.register("DAEMON_TOKEN", handle.authToken);
   }
   const tokenFile = handle.authToken !== null ? path.join(resolvedDataDir, "secrets", "daemon.token") : null;
+  const effectiveAuthorizationMode: S2AuthorizationMode = policyFlags.authorizationMode ?? "legacy_trust_cell";
+  const effectiveEnableDetachedRuns = policyFlags.enableDetachedRuns ?? false;
   const info = {
     status: "running",
     host: handle.host,
@@ -144,6 +204,8 @@ export async function handleDaemonCommand(ctx: CommandContext, rest: readonly st
     wsUrl: handle.wsUrl,
     dataDir: resolvedDataDir,
     tokenFile,
+    authorizationMode: effectiveAuthorizationMode,
+    enableDetachedRuns: effectiveEnableDetachedRuns,
     defaultModel: defaultProvider && defaultModelId ? `${defaultProvider}/${defaultModelId}` : null,
     ...(webDistDir ? { webDistDir } : {}),
     ...(publicOrigin ? { publicOrigin } : {}),
@@ -161,6 +223,8 @@ export async function handleDaemonCommand(ctx: CommandContext, rest: readonly st
         ["WS URL", info.wsUrl],
         ["Data Dir", info.dataDir],
         ["Token File", info.tokenFile ?? "(custom authenticator; 0600 file unused)"],
+        ["Authorization Mode", info.authorizationMode],
+        ["Detached Runs", String(info.enableDetachedRuns)],
         ["Default Model", info.defaultModel ?? "(not set)"],
         ["Ring-0 Chain", `valid=${info.chainValid} records=${info.chainCount}`],
         ["Unlocked KEKs", info.unlockedKekCount],

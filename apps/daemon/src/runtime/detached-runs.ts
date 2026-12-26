@@ -1,3 +1,5 @@
+import crypto from "node:crypto";
+import type { DatabaseSync } from "node:sqlite";
 import { resolveTurnSpeaker } from "../../../../packages/cognition/src/index.ts";
 import {
   DetachedPublicRunStatusSchema,
@@ -18,6 +20,7 @@ import { isUnrestrictedHuman } from "../routes/helpers.ts";
 import { buildDetachedRunStatus, type RunStatusReadDeps } from "../s2/run-status.ts";
 import {
   computeDetachedRequestDigest,
+  DetachedAttemptCostStateSchema,
   type DetachedAttemptEffectSummary,
   type DetachedAttemptStopReason,
   type ReconciledOrphanedAttempt,
@@ -209,24 +212,121 @@ export async function drainDetachedDaemonRuns(
 }
 
 /**
- * Startup orphan reconciliation helper (call right after `recoverIncompleteS2BatchesOnStartup` when `enableDetachedRuns === true`).
- * No-op with ZERO SQL/DDL/writes when `enableDetachedRuns !== true`.
- * When detached runs are enabled and `kernel` is available, emits `s2.run_settled` (`interrupted`)
- * and enqueues reconciled orphans into `outboxDeliveryStore` so off-page clients receive honest receipts.
+ * Zero-DDL startup reconciliation for historical `status = 'running'` rows in `executor_attempts`
+ * when `enableDetachedRuns === false` (e.g. after rolling back from `enableDetachedRuns = true`).
+ * Never executes DDL (`CREATE TABLE` / `ALTER TABLE`), never creates indexes, and never starts timers.
+ */
+export function reconcileExistingRunningAttemptsWithoutDdl(
+  db: DatabaseSync,
+  nowMs: () => number = () => Date.now(),
+): ReconciledOrphanedAttempt[] {
+  const hasTable = db
+    .prepare(`SELECT 1 AS ok FROM sqlite_master WHERE type = 'table' AND name = 'executor_attempts'`)
+    .get() as { ok?: number } | undefined;
+  if (hasTable?.ok !== 1) return [];
+
+  const cols = new Set(
+    (db.prepare(`PRAGMA table_info(executor_attempts)`).all() as Array<{ name: string }>).map((c) => c.name),
+  );
+  const hasStopReason = cols.has("stop_reason");
+  const selectCols = [
+    "attempt_id",
+    "run_id",
+    "space_id",
+    "dispatched_effect_ids_json",
+    cols.has("turn_id") ? "turn_id" : "NULL AS turn_id",
+    cols.has("conversation_id") ? "conversation_id" : "NULL AS conversation_id",
+    cols.has("owner_actor_id") ? "owner_actor_id" : "NULL AS owner_actor_id",
+    hasStopReason ? "stop_reason" : "NULL AS stop_reason",
+    cols.has("cost_state") ? "cost_state" : "NULL AS cost_state",
+  ].join(", ");
+
+  const sp = `sp_reconcile_noddl_${crypto.randomBytes(4).toString("hex")}`;
+  db.exec(`SAVEPOINT ${sp}`);
+  try {
+    const rows = db
+      .prepare(`SELECT ${selectCols} FROM executor_attempts WHERE status = 'running'`)
+      .all() as Array<{
+      attempt_id: string;
+      run_id: string;
+      space_id: string | null;
+      dispatched_effect_ids_json: string;
+      turn_id: string | null;
+      conversation_id: string | null;
+      owner_actor_id: string | null;
+      stop_reason: string | null;
+      cost_state: string | null;
+    }>;
+    if (rows.length === 0) {
+      db.exec(`RELEASE SAVEPOINT ${sp}`);
+      return [];
+    }
+    const now = nowMs();
+    if (hasStopReason) {
+      db.prepare(
+        `UPDATE executor_attempts
+         SET status = 'interrupted', stop_reason = COALESCE(stop_reason, 'daemon_restart'), ended_at_ms = ?
+         WHERE status = 'running'`,
+      ).run(now);
+    } else {
+      db.prepare(
+        `UPDATE executor_attempts
+         SET status = 'interrupted', ended_at_ms = ?
+         WHERE status = 'running'`,
+      ).run(now);
+    }
+    db.exec(`RELEASE SAVEPOINT ${sp}`);
+    return rows.map((row) => {
+      let dispatchedEffectIds: string[] = [];
+      try {
+        const parsed = JSON.parse(row.dispatched_effect_ids_json);
+        if (Array.isArray(parsed)) dispatchedEffectIds = parsed.map(String);
+      } catch { /* ignore malformed legacy json */ }
+      const costParsed =
+        row.cost_state !== null ? DetachedAttemptCostStateSchema.safeParse(row.cost_state) : null;
+      return {
+        attemptId: row.attempt_id,
+        runId: row.run_id,
+        spaceId: row.space_id,
+        turnId: row.turn_id,
+        conversationId: row.conversation_id,
+        ownerActorId: row.owner_actor_id,
+        dispatchedEffectIds,
+        costState: costParsed?.success ? costParsed.data : null,
+        stopReason: row.stop_reason ?? "daemon_restart",
+        endedAtMs: now,
+      };
+    });
+  } catch (err) {
+    try {
+      db.exec(`ROLLBACK TO SAVEPOINT ${sp}; RELEASE SAVEPOINT ${sp}`);
+    } catch { /* ignore */ }
+    throw err;
+  }
+}
+
+/**
+ * Startup orphan reconciliation helper (called right after `recoverIncompleteS2BatchesOnStartup`).
+ * When `enableDetachedRuns !== true`, performs ZERO DDL and starts ZERO timers, while still settling any
+ * pre-existing historical `status = 'running'` rows in `executor_attempts` to `'interrupted'` (`ended_at_ms = now`).
+ * When detached runs are enabled and `kernel` is available, also publishes settlement & outbox receipts.
  */
 export function reconcileOrphanedS2AttemptsOnStartup(
-  deps: Pick<RouteSafeDaemonDeps, "store" | "enableDetachedRuns"> &
-    Partial<
+  deps: Pick<RouteSafeDaemonDeps, "store" | "enableDetachedRuns"> & {
+    readonly store: RouteSafeDaemonDeps["store"] & { getDatabase?: () => DatabaseSync };
+  } & Partial<
       Pick<
         RouteSafeDaemonDeps,
-        "kernel" | "memoryStore" | "outboxDeliveryStore" | "dataDir" | "envelopeStore" | "noteStore" | "getRedactorForSpace" | "redactor"
+        "kernel" | "memoryStore" | "outboxDeliveryStore" | "dataDir" | "envelopeStore" | "noteStore" | "getRedactorForSpace" | "redactor" | "nowMs"
       >
     >,
 ): ReconciledOrphanedAttempt[] {
-  if (deps.enableDetachedRuns !== true || !deps.store.attempts.isDetachedStorageEnabled()) {
-    return [];
-  }
-  const reconciled = deps.store.attempts.reconcileOrphanedRunningAttempts();
+  const detachedEnabled = deps.enableDetachedRuns === true && deps.store.attempts.isDetachedStorageEnabled();
+  const reconciled = detachedEnabled
+    ? deps.store.attempts.reconcileOrphanedRunningAttempts()
+    : typeof deps.store.getDatabase === "function"
+      ? reconcileExistingRunningAttemptsWithoutDdl(deps.store.getDatabase(), deps.nowMs)
+      : [];
   if (reconciled.length === 0 || !deps.kernel) return reconciled;
   const emitterDeps: DetachedRunEventEmitterDeps = {
     store: deps.store,
@@ -237,7 +337,7 @@ export function reconcileOrphanedS2AttemptsOnStartup(
     if (!r.spaceId) continue;
     const space = deps.store.getSpace(r.spaceId);
     if (!space) continue;
-    if (deps.dataDir && deps.envelopeStore && deps.noteStore && deps.getRedactorForSpace && deps.redactor) {
+    if (detachedEnabled && deps.dataDir && deps.envelopeStore && deps.noteStore && deps.getRedactorForSpace && deps.redactor) {
       publishDetachedRunSettlement(
         {
           dataDir: deps.dataDir,
@@ -266,7 +366,7 @@ export function reconcileOrphanedS2AttemptsOnStartup(
       suspendedFiberId: null,
       replayForbidden: true,
     });
-    if (deps.outboxDeliveryStore?.isEnabled() && r.conversationId) {
+    if (detachedEnabled && deps.outboxDeliveryStore?.isEnabled() && r.conversationId) {
       try {
         enqueueAndDispatchDetachedRunToOutbox({
           deps: emitterDeps,
