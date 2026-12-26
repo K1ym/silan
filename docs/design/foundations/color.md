@@ -108,17 +108,19 @@ Silan 已锁定唯一主品牌色为 **霁青蓝（Silan Cerulean，2026-12-25 �
 | `--color-control-primary-bg` | `#141414` | `#F4F4F5` | 常规主按钮底色（96% 无彩色墨黑秩序） |
 | `--color-control-primary-fg` | `#FFFFFF` | `#0F0F10` | 常规主按钮前景字 |
 
-### 4.3 品牌强调色与功能语义色 Token（克制且全线过 WCAG AA）
+### 4.3 默认微点缀色（纯墨极简 `obsidian-ink`）与功能语义色 Token（全线过 WCAG AA）
 
-| 语义 Token | 亮色值 | 暗色值 | 对比度实测（前景/背景） | 参考来源与严格限定用途 |
+> **默认真源锁死（2026-12-26 验收点 #1 收口）**：`:root` 与 `[data-theme="dark"]` 裸默认 `--color-accent-*` 均锁定为 **纯墨极简（`obsidian-ink`）**，确保应用零 `data-accent` 首帧启动即 100% 呈现 96% 无彩色墨黑秩序、零切换闪烁；其余 5 套旗舰微点缀预设（`apple-cobalt` / `linear-indigo` / `nordic-teal` / `editorial-amber` / `silan-cerulean`）全部通过 `[data-accent="..."]` 完整保留并可热切。
+
+| 语义 Token | 亮色值（默认 `obsidian-ink`） | 暗色值（默认 `obsidian-ink`） | 对比度实测（前景/背景） | 严格限定用途 |
 | :--- | :--- | :--- | :--- | :--- |
-| `--color-accent-solid` | `#1D689E` | `#226DA3` | 亮白字 `5.96:1` / 暗白字 `5.55:1` | **唯一品牌强调实底（已锁定决策 #2 = B、#3 = A）**：审批 / 确认卡片主确认按钮、关键托付确认、发送核心指令、空间标识徽章（融合 Dia `01` 与 Arc `15`） |
-| `--color-accent-solid-hover` | `#165583` | `#2B7BB4` | 亮 `7.89:1` / 暗 `4.57:1`（`ΔL=-0.065/+0.046`） | 品牌按钮悬停态（暗态悬停仍严守 `≥4.5:1` AA） |
-| `--color-accent-solid-active` | `#11466D` | `#1B5B8A` | 亮 `9.74:1` / 暗 `7.22:1` | 品牌按钮按压态 |
-| `--color-accent-on-solid` | `#FFFFFF` | `#FFFFFF` | 全态 `≥ 4.57:1` | 品牌实底上的文字与图标 |
-| `--color-accent-text` | `#175B8C` | `#6BB5EB` | 亮对白 `7.21:1` / 暗对画布 `7.98:1` | 可点击文件/成果链接（对齐 Codex `16` `SKILL.md`）、激活导航高亮字或图标 |
-| `--color-accent-soft` | `#EAF3FA` | `#182836` | 与 `accent-text`: 亮 `6.42:1` / 暗 `6.76:1` | 选中筛选标签、轻量焦点提示底（**严禁**作文档内容区的归属标注色块） |
-| `--color-accent-border` | `rgba(29, 104, 158, 0.30)` | `rgba(107, 181, 235, 0.32)` | — | 选中控件微边框；键盘焦点环（`outline-offset: 2px` 用 `--color-accent-solid` 实色） |
+| `--color-accent-solid` | `#141414` | `#F4F4F5` | 亮白字 `18.4:1` / 暗墨字 `17.6:1` | **默认单焦点实底**：审批 / 确认卡片主确认按钮、开关激活轨、复选框填充；切换 `[data-accent]` 预设时联动换色 |
+| `--color-accent-solid-hover` | `#262626` | `#FFFFFF` | 亮 `15.1:1` / 暗 `19.2:1` | 强调按钮悬停态 |
+| `--color-accent-solid-active` | `#0A0A0A` | `#D4D4D8` | 亮 `19.8:1` / 暗 `13.4:1` | 强调按钮按压态 |
+| `--color-accent-on-solid` | `#FFFFFF` | `#0F0F10` | 全态 `≥ 13.4:1` | 强调实底上的文字与图标 |
+| `--color-accent-text` | `#141414` | `#F4F4F5` | 亮对白 `18.4:1` / 暗对画布 `16.8:1` | 可点击文件/成果链接（配清晰下划线与微外链箭头，纯墨下同样一眼可辨） |
+| `--color-accent-soft` | `#EFEFF0` | `rgba(244, 244, 245, 0.12)` | 与 `accent-text` 全态 AAA | 选中筛选标签、轻量焦点提示底（**严禁**作文档内容区的归属标注色块） |
+| `--color-accent-border` | `rgba(20, 20, 20, 0.22)` | `rgba(244, 244, 245, 0.26)` | — | 选中控件微边框；键盘焦点环（`outline-offset: 2px` 用 `--color-accent-solid` 实色） |
 | `--color-success-solid` | `#1C7C4D` | `#238052` | 白字 亮 `5.20:1` / 暗 `4.91:1` | 已完成状态指示点、通过图标（常态静默，仅需回执时出现） |
 | `--color-success-text` | `#166840` | `#58CC8E` | 对画布 亮 `6.80:1` / 暗 `8.83:1` | 已完成状态文字（对 `soft` 底 亮 `6.13:1` / 暗 `7.53:1`） |
 | `--color-success-soft` | `#EAF6F0` | `#162A20` | — | 成功轻徽标底（无有色边框） |
@@ -130,7 +132,7 @@ Silan 已锁定唯一主品牌色为 **霁青蓝（Silan Cerulean，2026-12-25 �
 | `--color-danger-text` | `#B32B31` | `#F47E82` | 对画布 亮 `6.35:1` / 暗 `6.89:1` | 未完成 / 中断态与错误说明（对 `soft` 亮 `5.56:1` / 暗 `6.31:1`） |
 | `--color-danger-soft` | `#FCECEE` | `#301A1D` | — | 中断/错误轻提示底 |
 
-> **色域与渐进增强说明**：全部中性色严格落在 sRGB 色域内，主值以 sRGB Hex / RGBA 为跨平台确定性真源；在广色域屏（Mac Retina / iPhone Display P3）下仅对 `--color-accent-solid` 做克制 `@media (color-gamut: p3)` 渐进微调，不改变中性色温与对比度基线。
+> **色域与渐进增强说明**：全部中性色与默认 `obsidian-ink` 严格落在 sRGB 色域内，主值以 sRGB Hex / RGBA 为跨平台确定性真源；在广色域屏（Mac Retina / iPhone Display P3）下仅对显式启用 `[data-accent="silan-cerulean"]` 预设时的 `--color-accent-solid` 做克制 `@media (color-gamut: p3)` 渐进微调，不覆盖默认纯墨秩序，也不改变中性色温与对比度基线。
 
 ---
 
@@ -168,7 +170,7 @@ Silan 已锁定唯一主品牌色为 **霁青蓝（Silan Cerulean，2026-12-25 �
 | :--- | :--- | :--- | :--- |
 | **#1** | 对话流用户消息底色 | **纯中性浅灰（零描边，v2.2 升级）** | `--color-bg-user-bubble`：现行真源 亮 `#F2F2F3` / 暗 `#252528`（取代早期蓝底方案，确保 6 套微点缀色下均零色偏；以 `packages/ui/src/foundation/tokens.css` 为唯一真源） |
 | **#2** | 审批 / 确认卡片主确认按钮 | **单焦点微点缀色** | `--color-accent-solid`：随 6 选 1 预设切换（默认 `obsidian-ink` 纯墨极简；另含 `apple-cobalt` / `linear-indigo` / `nordic-teal` / `editorial-amber` / `silan-cerulean`；常规主钮恒为中性墨黑/珠白） |
-| **#3** | 微点缀色体系 | **96% 无彩色秩序 + 6 选 1 微点缀色** | Studio 默认 `obsidian-ink`；`silan-cerulean`（`#1D689E` / `#226DA3`）作为经典预设完整保留 |
+| **#3** | 微点缀色体系 | **96% 无彩色秩序 + 默认 `obsidian-ink` + 6 选 1 微点缀色** | `:root` 与暗态裸默认锁定为 `obsidian-ink`（`#141414` / `#F4F4F5`），零切换闪烁；`silan-cerulean`（`#1D689E` / `#226DA3`）等 5 套预设通过 `[data-accent]` 完整保留 |
 | **画布基底** | 亮/暗主画布与侧栏色温 | **纯中性架构白 + 碳墨黑（v2.2 零蓝偏升级）** | 亮画布 `#FFFFFF` / 侧栏 `#F4F4F5`；暗画布 `#151517` / 侧栏 `#0F0F10` / 纸面抬升 `#1C1C1F` |
 
 ### 剩余可选项（不阻塞阶段 `1b`，按默认值推进，需要时随时覆盖）

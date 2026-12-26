@@ -119,14 +119,14 @@
     --color-control-edge: #8E8E93;
     --color-control-edge-hover: #525252;
 
-    /* ── Single Brand Accent: Silan Cerulean (#1D689E / #226DA3) ── */
-    --color-accent-solid: #1D689E;
-    --color-accent-solid-hover: #165583;
-    --color-accent-solid-active: #11466D;
+    /* ── Default Micro-Accent: Obsidian Ink (#141414 / #F4F4F5, 96% Neutral Order) ── */
+    --color-accent-solid: #141414;
+    --color-accent-solid-hover: #262626;
+    --color-accent-solid-active: #0A0A0A;
     --color-accent-on-solid: #FFFFFF;
-    --color-accent-text: #175B8C;
-    --color-accent-soft: #EAF3FA;
-    --color-accent-border: rgba(29, 104, 158, 0.30);
+    --color-accent-text: #141414;
+    --color-accent-soft: #EFEFF0;
+    --color-accent-border: rgba(20, 20, 20, 0.22);
 
     /* ── Functional Semantic Colors (WCAG AA across light & dark) ── */
     --color-success-solid: #1C7C4D;
@@ -481,13 +481,13 @@
     --color-control-edge: #74747E;
     --color-control-edge-hover: #C8C8CE;
 
-    --color-accent-solid: #226DA3;
-    --color-accent-solid-hover: #2B7BB4;
-    --color-accent-solid-active: #1B5B8A;
-    --color-accent-on-solid: #FFFFFF;
-    --color-accent-text: #6BB5EB;
-    --color-accent-soft: #182836;
-    --color-accent-border: rgba(107, 181, 235, 0.32);
+    --color-accent-solid: #F4F4F5;
+    --color-accent-solid-hover: #FFFFFF;
+    --color-accent-solid-active: #D4D4D8;
+    --color-accent-on-solid: #0F0F10;
+    --color-accent-text: #F4F4F5;
+    --color-accent-soft: rgba(244, 244, 245, 0.12);
+    --color-accent-border: rgba(244, 244, 245, 0.26);
 
     --color-success-solid: #238052;
     --color-success-text: #58CC8E;
@@ -513,14 +513,14 @@
 
     --color-kbd-bg: rgba(255, 255, 255, 0.09);
     --color-kbd-fg: #A1A1AA;
-    --color-kbd-on-solid-bg: rgba(255, 255, 255, 0.13);
-    --color-kbd-on-solid-fg: rgba(255, 255, 255, 0.88);
+    --color-kbd-on-solid-bg: rgba(15, 15, 16, 0.14);
+    --color-kbd-on-solid-fg: #0F0F10;
     --color-kbd-on-primary-bg: rgba(15, 15, 16, 0.14);
     --color-kbd-on-primary-fg: #0F0F10;
 
     --color-switch-track: #2A2A2F;
     --color-switch-thumb: #F4F4F5;
-    --color-switch-thumb-on: #FFFFFF;
+    --color-switch-thumb-on: #0F0F10;
     --color-switch-disabled-on: #3A3A42;
     --color-switch-thumb-disabled: #56565F;
     --color-switch-thumb-disabled-on: rgba(255, 255, 255, 0.72);
@@ -678,13 +678,11 @@
       0 0 0 1px var(--color-accent-border);
   }
 
-  /* ── Display P3 Progressive Enhancement (default silan-cerulean only, color.md §4.3) ── */
+  /* ── Display P3 Progressive Enhancement (silan-cerulean preset only, color.md §4.3) ── */
   @media (color-gamut: p3) {
-    :root:not([data-accent]),
     [data-accent="silan-cerulean"] {
       --color-accent-solid: color(display-p3 0.155 0.405 0.605);
     }
-    [data-theme="dark"]:not([data-accent]),
     [data-theme="dark"][data-accent="silan-cerulean"],
     [data-theme="dark"] [data-accent="silan-cerulean"] {
       --color-accent-solid: color(display-p3 0.180 0.425 0.628);
@@ -710,7 +708,7 @@
     --color-accent-on-solid: #0F0F10;
     --color-accent-text: #F4F4F5;
     --color-accent-soft: rgba(244, 244, 245, 0.12);
-    --color-accent-border: rgba(244, 244, 245, 0.24);
+    --color-accent-border: rgba(244, 244, 245, 0.26);
     --color-switch-thumb-on: #0F0F10;
   }
 
@@ -814,13 +812,13 @@
   }
   [data-theme="dark"][data-accent="silan-cerulean"],
   [data-theme="dark"] [data-accent="silan-cerulean"] {
-    --color-accent-solid: #226DA3;
-    --color-accent-solid-hover: #2B7BB4;
-    --color-accent-solid-active: #1B5B8A;
-    --color-accent-on-solid: #FFFFFF;
-    --color-accent-text: #6BB5EB;
-    --color-accent-soft: #182836;
-    --color-accent-border: rgba(107, 181, 235, 0.32);
+    --color-accent-solid: #F4F4F5;
+    --color-accent-solid-hover: #FFFFFF;
+    --color-accent-solid-active: #D4D4D8;
+    --color-accent-on-solid: #0F0F10;
+    --color-accent-text: #F4F4F5;
+    --color-accent-soft: rgba(244, 244, 245, 0.12);
+    --color-accent-border: rgba(244, 244, 245, 0.26);
     --color-switch-thumb-on: #FFFFFF;
   }
 
