@@ -1,14 +1,17 @@
 import {
   Badge,
   Button,
+  Icon,
   MorphSurface,
   SegmentedControl,
+  Switch,
   TextMorph,
   TextShimmer,
   TransitionPanel,
 } from "@silan/ui/components";
+import { SILAN_ACCENT_PRESETS, type AccentPresetId } from "@silan/ui/foundation";
 import { useState } from "react";
-import type { StudioRouteId } from "../nav-catalog.ts";
+import type { FoundationRouteId } from "../nav-catalog.ts";
 
 interface ColorSwatch {
   readonly label: string;
@@ -38,15 +41,15 @@ const SURFACE_TOKENS: readonly ColorSwatch[] = [
   { label: "纯白阅读画布", token: "--color-bg-canvas", lightHex: "#FFFFFF", darkHex: "#17181B" },
   { label: "柔底嵌入式容器", token: "--color-bg-subtle", lightHex: "#F7F8FA", darkHex: "#1E2024" },
   { label: "浮层与弹窗表面", token: "--color-bg-elevated", lightHex: "#FFFFFF", darkHex: "#26282D" },
-  { label: "用户对话气泡", token: "--color-bg-user-bubble", lightHex: "#E6F2FC", darkHex: "#1B2E3D" },
+  { label: "用户对话气泡（随主题色）", token: "--color-bg-user-bubble", lightHex: "动态", darkHex: "动态" },
   { label: "主按钮墨色底", token: "--color-control-primary-bg", lightHex: "#141619", darkHex: "#E8EBF0", contrast: "AAA 18.1:1" },
 ];
 
-const BRAND_AND_SEMANTIC_TOKENS: readonly ColorSwatch[] = [
-  { label: "霁青蓝主色", token: "--color-accent-solid", lightHex: "#1D689E", darkHex: "#226DA3", contrast: "AA 6.0:1" },
-  { label: "霁青蓝悬停", token: "--color-accent-solid-hover", lightHex: "#165583", darkHex: "#2B7BB4", contrast: "AAA 7.9:1" },
-  { label: "霁青蓝文本", token: "--color-accent-text", lightHex: "#175B8C", darkHex: "#6BB5EB", contrast: "AAA 7.1:1" },
-  { label: "霁青柔底", token: "--color-accent-soft", lightHex: "#EAF3FA", darkHex: "#182836" },
+const SEMANTIC_TOKENS: readonly ColorSwatch[] = [
+  { label: "当前主题主色", token: "--color-accent-solid", lightHex: "动态", darkHex: "动态", contrast: "WCAG AA+" },
+  { label: "主题色悬停", token: "--color-accent-solid-hover", lightHex: "动态", darkHex: "动态" },
+  { label: "主题色文本", token: "--color-accent-text", lightHex: "动态", darkHex: "动态", contrast: "WCAG AA+" },
+  { label: "主题色柔底", token: "--color-accent-soft", lightHex: "动态", darkHex: "动态" },
   { label: "完成成功", token: "--color-success-solid", lightHex: "#1C7C4D", darkHex: "#238052", contrast: "AA 5.2:1" },
   { label: "提示预警", token: "--color-warning-solid", lightHex: "#A66000", darkHex: "#D8982E", contrast: "AA 5.1:1" },
   { label: "危险操作", token: "--color-danger-solid", lightHex: "#C9353B", darkHex: "#C2383E", contrast: "AA 5.1:1" },
@@ -74,7 +77,15 @@ const RADIUS_SCALE = [
   { label: "胶囊 full", token: "--radius-full", px: "9999px", cls: "rounded-full" },
 ] as const;
 
-function SwatchGrid({ title, subtitle, items }: { title: string; subtitle: string; items: readonly ColorSwatch[] }) {
+function SwatchGrid({
+  title,
+  subtitle,
+  items,
+}: {
+  title: string;
+  subtitle: string;
+  items: readonly ColorSwatch[];
+}) {
   return (
     <section className="flex flex-col gap-4">
       <div className="flex flex-col gap-1">
@@ -89,7 +100,7 @@ function SwatchGrid({ title, subtitle, items }: { title: string; subtitle: strin
             className="flex flex-col overflow-hidden rounded-xl border border-border bg-card shadow-xs/5"
           >
             <div
-              className="h-16 w-full border-b border-border"
+              className="h-14 w-full border-b border-border"
               style={{ backgroundColor: `var(${item.token})` }}
             />
             <div className="flex flex-col gap-1.5 p-3.5">
@@ -114,7 +125,13 @@ function SwatchGrid({ title, subtitle, items }: { title: string; subtitle: strin
   );
 }
 
-export function FoundationView({ route }: { route: StudioRouteId }) {
+export interface FoundationViewProps {
+  route: FoundationRouteId;
+  accent: AccentPresetId;
+  onAccentChange: (next: AccentPresetId) => void;
+}
+
+export function FoundationView({ route, accent, onAccentChange }: FoundationViewProps) {
   const [morphIndex, setMorphIndex] = useState(0);
   const [panelTab, setPanelTab] = useState("0");
   const [capturedNote, setCapturedNote] = useState<string | null>(null);
@@ -122,14 +139,129 @@ export function FoundationView({ route }: { route: StudioRouteId }) {
 
   if (route === "foundation-colors") {
     return (
-      <div className="mx-auto flex w-full max-w-5xl flex-col gap-12 px-8 py-10">
+      <div className="mx-auto flex w-full max-w-6xl flex-col gap-12 px-6 py-9 sm:px-8">
         <header className="flex flex-col gap-2">
-          <span className="text-xs font-medium text-brand-text">视觉基础 · 色彩系统</span>
-          <h1 className="m-0 text-3xl font-semibold tracking-tight text-foreground">色彩与对比度</h1>
-          <p className="m-0 max-w-2xl text-sm leading-relaxed text-muted-foreground">
-            冷润矿物灰建立沉静的纸面与外框层次，唯一品牌色霁青蓝仅承担确认、聚焦与选中高亮。所有文本与交互对比度均通过明暗双态校验。
+          <span className="text-xs font-medium text-brand-text">视觉基础 · 主题色重选实验室</span>
+          <h1 className="m-0 text-3xl font-semibold tracking-tight text-foreground">
+            色彩系统与 6 套候选主题色对比
+          </h1>
+          <p className="m-0 max-w-3xl text-sm leading-relaxed text-muted-foreground">
+            冷润矿物灰保持沉静底色；下方 6 套 2026 一线旗舰候选主题色均通过明暗双态 WCAG AA/AAA 对比度校验。点击任意卡片即可全站实时热切。
           </p>
         </header>
+
+        {/* 6-Theme Side-by-Side Live Comparison Board */}
+        <section data-accent-comparison-board="" className="flex flex-col gap-4">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h2 className="m-0 text-lg font-semibold tracking-tight text-foreground">
+              同机位 6 色实战对比展板
+            </h2>
+            <span className="text-xs text-muted-foreground">
+              每张展板独立预览：按钮 · 开关 · 侧栏激活态 · 对话气泡 · Today 标题 · 确认卡
+            </span>
+          </div>
+
+          <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
+            {SILAN_ACCENT_PRESETS.map((preset) => {
+              const selected = accent === preset.id;
+              return (
+                <article
+                  key={preset.id}
+                  data-accent={preset.id}
+                  data-selected={selected ? "true" : "false"}
+                  className={`flex flex-col justify-between gap-4 rounded-2xl border bg-card p-5 transition-all ${
+                    selected
+                      ? "border-brand-border ring-2 ring-brand/25 shadow-sm"
+                      : "border-border shadow-xs/5 hover:border-input"
+                  }`}
+                >
+                  {/* Top identity row */}
+                  <div className="flex items-start justify-between gap-3">
+                    <div className="flex items-center gap-2.5">
+                      <span
+                        className="size-7 shrink-0 rounded-full bg-brand shadow-xs"
+                        aria-hidden="true"
+                      />
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-1.5">
+                          <span className="text-sm font-semibold text-foreground">
+                            {preset.name}
+                          </span>
+                          {selected ? (
+                            <Badge variant="soft" tone="accent" size="sm">
+                              当前生效
+                            </Badge>
+                          ) : null}
+                        </div>
+                        <div className="text-[11px] text-muted-foreground">{preset.benchmark}</div>
+                      </div>
+                    </div>
+                    <Button
+                      size="sm"
+                      variant={selected ? "accent" : "secondary"}
+                      onClick={() => onAccentChange(preset.id)}
+                    >
+                      {selected ? "已应用" : "应用"}
+                    </Button>
+                  </div>
+
+                  {/* Mini Real-World Component Composition */}
+                  <div className="flex flex-col gap-3 rounded-xl bg-surface-app/75 p-3.5">
+                    {/* Craft Today heading + Active pill */}
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-base font-semibold tracking-tight text-brand-text">
+                        Today · 12 月 26 日
+                      </span>
+                      <Badge variant="soft" tone="accent" size="sm">
+                        3 项待办
+                      </Badge>
+                    </div>
+
+                    {/* Active Sidebar Item pill + Primary Accent Button + Switch */}
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="inline-flex items-center gap-1.5 rounded-lg bg-brand-soft px-2.5 py-1 text-xs font-medium text-brand-text">
+                        <Icon name="home" size="xs" />
+                        <span>今日工作台</span>
+                      </span>
+                      <div className="flex items-center gap-2.5">
+                        <Switch size="sm" defaultChecked aria-label={`${preset.name} 开关示例`} />
+                        <Button size="sm" variant="accent">
+                          主操作
+                        </Button>
+                      </div>
+                    </div>
+
+                    {/* User AI Message Bubble */}
+                    <div className="flex justify-end">
+                      <div className="rounded-xl bg-surface-bubble px-3 py-1.5 text-xs text-foreground">
+                        整理本周公开课摘录并生成复习清单
+                      </div>
+                    </div>
+
+                    {/* Compact Approval Strip */}
+                    <div className="flex items-center justify-between gap-2 rounded-lg bg-background px-2.5 py-1.5 text-[11px]">
+                      <span className="truncate text-muted-foreground">授权至今日 23:59</span>
+                      <span className="shrink-0 font-medium text-brand-text">确认授权 →</span>
+                    </div>
+                  </div>
+
+                  {/* Hex & contrast footer */}
+                  <div className="flex flex-col gap-1">
+                    <div className="flex items-center justify-between gap-2 whitespace-nowrap font-mono text-[10.5px] tabular-nums text-muted-foreground">
+                      <span>
+                        亮 {preset.lightHex} · {preset.lightContrast}
+                      </span>
+                      <span>
+                        暗 {preset.darkHex} · {preset.darkContrast}
+                      </span>
+                    </div>
+                    <p className="m-0 text-xs text-muted-foreground">{preset.summary}</p>
+                  </div>
+                </article>
+              );
+            })}
+          </div>
+        </section>
 
         <SwatchGrid
           title="冷润矿物中性色阶（0 – 11）"
@@ -139,14 +271,14 @@ export function FoundationView({ route }: { route: StudioRouteId }) {
 
         <SwatchGrid
           title="核心表面与容器层次"
-          subtitle="外围冷灰底面、中央纯白画布、柔底嵌入卡片与浮层表面。"
+          subtitle="外围冷灰底面、中央纯白画布、柔底嵌入卡片与动态主题气泡表面。"
           items={SURFACE_TOKENS}
         />
 
         <SwatchGrid
-          title="唯一品牌霁青蓝与功能语义色"
-          subtitle="霁青蓝作为全系统唯一强调色；功能色严格克制用于真实状态反馈。"
-          items={BRAND_AND_SEMANTIC_TOKENS}
+          title="动态主题色与功能语义色"
+          subtitle="上方切换任意候选主题色时，前四枚主题色槽位会即时联动更新。"
+          items={SEMANTIC_TOKENS}
         />
       </div>
     );

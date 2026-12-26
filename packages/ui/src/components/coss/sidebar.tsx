@@ -51,6 +51,7 @@ const sidebarMenuButtonVariants = cva(
 );
 
 export type SidebarContextProps = {
+  contained: boolean;
   state: "expanded" | "collapsed";
   open: boolean;
   setOpen: (open: boolean) => void;
@@ -136,6 +137,7 @@ export function SidebarProvider({
 
   const contextValue = React.useMemo<SidebarContextProps>(
     () => ({
+      contained,
       isMobile,
       open,
       openMobile,
@@ -144,7 +146,7 @@ export function SidebarProvider({
       state,
       toggleSidebar,
     }),
-    [state, open, setOpen, isMobile, openMobile, toggleSidebar],
+    [contained, state, open, setOpen, isMobile, openMobile, toggleSidebar],
   );
 
   return (
@@ -176,7 +178,7 @@ export function Sidebar({
   side = "left",
   variant = "sidebar",
   collapsible = "offcanvas",
-  contained = false,
+  contained: containedProp,
   className,
   children,
   ...props
@@ -186,7 +188,8 @@ export function Sidebar({
   collapsible?: "offcanvas" | "icon" | "none";
   contained?: boolean;
 }): React.ReactElement {
-  const { isMobile, state, openMobile, setOpenMobile } = useSidebar();
+  const { contained: ctxContained, isMobile, state, openMobile, setOpenMobile } = useSidebar();
+  const contained = containedProp ?? ctxContained;
 
   if (collapsible === "none") {
     return (
