@@ -44,6 +44,20 @@
     "tokenSourceAllowlist": [
       "packages/ui/src/foundation/tokens.css"
     ],
+    "themeMappingAllowlist": [
+      "packages/ui/src/foundation/tailwind-theme.css"
+    ],
+    "allowedExternalVarPrefixes": [
+      "--tw-",
+      "--spacing",
+      "--font-",
+      "--shiki-",
+      "--sonner-",
+      "--xy-",
+      "--rdp-",
+      "--tiptap-",
+      "--shadow-"
+    ],
     "forbidRawColors": true,
     "forbidRawBorderRadius": true,
     "allowedRawBorderRadiusValues": [

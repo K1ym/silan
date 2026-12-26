@@ -795,15 +795,17 @@ export function App() { return <Button label="Bypass" />; }
 
   assert7LayerFails(
     t,
-    "components bypassing primitives to import @base-ui/react directly",
+    "brand layer importing @base-ui/react directly",
     (d) => {
       writeFixtureFile(
         d,
-        "packages/ui/src/components/Button.tsx",
+        "packages/ui/src/brand/Mark.tsx",
         `import { Button as BaseButton } from "@base-ui/react/button";
-export function Button({ label }: { label: string }) { return <BaseButton>{label}</BaseButton>; }
+export function Mark() { return <BaseButton>Silan</BaseButton>; }
 `,
       );
+      writeFixtureFile(d, "packages/ui/src/brand/Mark.examples.tsx", `import { Mark } from "./Mark.tsx";\nexport function Default() { return <Mark />; }\n`);
+      writeFixtureFile(d, "packages/ui/src/brand/index.ts", `export { Mark } from "./Mark.tsx";\n`);
     },
     /directly imported primitives adapter package '@base-ui\/react\/button'/,
   );
@@ -1978,5 +1980,170 @@ export function Button({ label, icon, children, onPress }: ButtonProps) {
     "R3-m1 @silan/ui#frag hash spoofing",
     (d) => writeFixtureFile(d, "apps/web/src/App.tsx", `import x from "@silan/ui#frag";\nexport const App = () => x;\n`),
     /invalid or path-traversing '@silan\/ui\/' specifier '@silan\/ui#frag'/,
+  );
+});
+
+test("DESIGN-SYSTEM-V2 (Step 0 Plan A positive & negative): Allows MIT UI libs, tailwind-theme.css token mapping, lib/fonts/notices/components.json, safe UI APIs, and @/ aliases; blocks @radix-ui, raw colors in tailwind-theme.css, and bad woff2", (t) => {
+  const tmpRoot = createValid7LayerFixture(t);
+
+  // Whitelisted root files & lib/ & fonts/
+  writeFixtureFile(tmpRoot, "packages/ui/components.json", `${JSON.stringify({ style: "coss", aliases: { utils: "@/lib/utils" } }, null, 2)}\n`);
+  writeFixtureFile(tmpRoot, "packages/ui/THIRD_PARTY_NOTICES.md", "# Third-Party Notices\n- coss ui (MIT)\n");
+  writeFixtureFile(
+    tmpRoot,
+    "packages/ui/tsconfig.json",
+    `${JSON.stringify({ compilerOptions: { paths: { "@/*": ["./src/*"] } } }, null, 2)}\n`,
+  );
+  writeFixtureFile(
+    tmpRoot,
+    "packages/ui/src/lib/utils.ts",
+    `import { clsx, type ClassValue } from "clsx";
+import { twMerge } from "tailwind-merge";
+export function cn(...inputs: ClassValue[]) { return twMerge(clsx(inputs)); }
+`,
+  );
+  // Valid WOFF2 magic header ("wOF2")
+  const woff2Abs = path.join(tmpRoot, "packages/ui/src/foundation/fonts/inter-var.woff2");
+  fs.mkdirSync(path.dirname(woff2Abs), { recursive: true });
+  fs.writeFileSync(woff2Abs, Buffer.from([0x77, 0x4f, 0x46, 0x32, 0x00, 0x01, 0x00, 0x00]));
+
+  // Token-only Tailwind v4 theme mapping (ZERO raw hex/rgb colors)
+  writeFixtureFile(
+    tmpRoot,
+    "packages/ui/src/foundation/tailwind-theme.css",
+    `@custom-variant dark (&:where([data-theme="dark"], [data-theme="dark"] *));
+
+:root {
+  --background: var(--color-bg-canvas);
+  --foreground: var(--color-text-primary);
+  --radius: var(--radius-md);
+}
+
+@theme inline {
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --radius-md: var(--radius);
+}
+`,
+  );
+
+  // Registered third-party CSS variable prefixes pass while unknown Silan tokens still fail
+  writeFixtureFile(
+    tmpRoot,
+    "packages/ui/src/components/Button.module.css",
+    `.root {
+  background-color: var(--background);
+  color: var(--color-text-primary);
+  border-radius: var(--radius-md);
+  font-family: var(--font-sans);
+  box-shadow: var(--shadow-sm);
+  padding: var(--spacing);
+  --code-fg: var(--shiki-foreground);
+  --rdp-accent-color: var(--color-accent-solid);
+  --tw-shadow: var(--shadow-sm);
+}
+`,
+  );
+
+  // components/ consuming @base-ui/react, cva, @/lib/utils, navigator.clipboard, ResizeObserver, IntersectionObserver, setTimeout
+  writeFixtureFile(
+    tmpRoot,
+    "packages/ui/src/components/Button.tsx",
+    `import type { ReactNode } from "react";
+import { Button as BaseButton } from "@base-ui/react/button";
+import { cva } from "class-variance-authority";
+import { cn } from "@/lib/utils.ts";
+import styles from "./Button.module.css";
+
+const btnVariants = cva("inline-flex items-center");
+
+export interface ButtonProps {
+  label: string;
+  icon?: ReactNode;
+  children?: ReactNode;
+  onPress?: () => void;
+}
+
+export function Button({ label, icon, children, onPress }: ButtonProps) {
+  const copy = () => {
+    if (typeof navigator !== "undefined" && navigator.clipboard) {
+      void navigator.clipboard.writeText(label);
+    }
+    if (typeof window !== "undefined") {
+      const id = window.setTimeout(() => onPress?.(), 0);
+      window.clearTimeout(id);
+    }
+    void ResizeObserver;
+    void IntersectionObserver;
+  };
+  return (
+    <BaseButton className={cn(styles.root, btnVariants())} onClick={copy}>
+      {icon}
+      {label}
+      {children}
+    </BaseButton>
+  );
+}
+`,
+  );
+
+  regenerateManifestInFixture(tmpRoot);
+  const posRes = validateDesignSystem(tmpRoot);
+  assert.deepStrictEqual(posRes.errors, [], `Step 0 positive fixture failed:\n${posRes.errors.join("\n")}`);
+
+  // Negative checks: @radix-ui/*, ai-elements, animate-ui, raw colors in tailwind-theme.css, invalid woff2, lib I/O
+  for (const banned of [
+    "@radix-ui/react-dialog",
+    "@radix-ui/react-slot",
+    "@ai-elements/core",
+    "ai-elements",
+    "animate-ui",
+    "@kibo-ui/kanban",
+    "@tambo-ai/react",
+  ]) {
+    assert7LayerFails(
+      t,
+      `banned UI package '${banned}'`,
+      (d) => writeFixtureFile(d, "packages/ui/src/components/Button.tsx", `import x from "${banned}";\nexport function Button({ label }: { label: string }) { return <button>{label}{String(x)}</button>; }\n`),
+      /imported forbidden\/excluded package/,
+    );
+  }
+
+  assert7LayerFails(
+    t,
+    "tailwind-theme.css raw hex color forbidden",
+    (d) => writeFixtureFile(d, "packages/ui/src/foundation/tailwind-theme.css", `:root {\n  --background: #ffffff;\n}\n`),
+    /hardcoded color '#ffffff'/,
+  );
+
+  assert7LayerFails(
+    t,
+    "tailwind-theme.css backdrop-filter blur forbidden",
+    (d) => writeFixtureFile(d, "packages/ui/src/foundation/tailwind-theme.css", `.glass { backdrop-filter: blur(12px); }\n`),
+    /forbids 'backdrop-filter: blur\(12px\)'/,
+  );
+
+  assert7LayerFails(
+    t,
+    "invalid WOFF2 font header rejected",
+    (d) => writeFixtureFile(d, "packages/ui/src/foundation/fonts/fake.woff2", "not-a-woff2-font"),
+    /Invalid WOFF2 binary signature/,
+  );
+
+  assert7LayerFails(
+    t,
+    "packages/ui/src/lib calling fetch() rejected",
+    (d) => writeFixtureFile(d, "packages/ui/src/lib/net.ts", `export const bad = () => fetch("/api");\n`),
+    /forbids runtime network\/storage I\/O 'fetch'/,
+  );
+
+  assert7LayerFails(
+    t,
+    "apps/web importing packages/ui/src/lib rejected",
+    (d) => {
+      writeFixtureFile(d, "packages/ui/src/lib/utils.ts", `export const cn = (s: string) => s;\n`);
+      writeFixtureFile(d, "apps/web/src/App.tsx", `import { cn } from "../../../packages/ui/src/lib/utils.ts";\nexport const App = () => cn("x");\n`);
+    },
+    /cannot import internal packages\/ui helper/,
   );
 });

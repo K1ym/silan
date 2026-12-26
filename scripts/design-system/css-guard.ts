@@ -287,7 +287,13 @@ export function validateFontWeightValue(rawValue: string, forbiddenWeights: Read
 }
 
 // B2 & R2-M1: Balanced var() color validation (zero false positive on `var(--color-a, var(--color-b))`)
-export function validateColorDeclaration(prop: string, rawValue: string, isNonTokenCustomProp: boolean = false): string | null {
+export function validateColorDeclaration(
+  prop: string,
+  rawValue: string,
+  isNonTokenCustomProp: boolean = false,
+  allowedExternalVarPrefixes: readonly string[] = [],
+  allowedColorVars: ReadonlySet<string> = new Set(),
+): string | null {
   const clean = stripCssStringsAndUrls(stripCssComments(rawValue));
   if (RAW_COLOR_RX.test(clean)) {
     const match = clean.match(RAW_COLOR_RX)?.[0] ?? clean;
@@ -296,11 +302,16 @@ export function validateColorDeclaration(prop: string, rawValue: string, isNonTo
 
   const varCalls = extractTopLevelCssVarCalls(clean);
   for (const vc of varCalls) {
-    if (COLOR_ONLY_PROPS.has(prop) && !vc.varName.startsWith("--color-")) {
+    if (
+      COLOR_ONLY_PROPS.has(prop) &&
+      !vc.varName.startsWith("--color-") &&
+      !allowedColorVars.has(vc.varName) &&
+      !allowedExternalVarPrefixes.some((p) => vc.varName === p || vc.varName.startsWith(p))
+    ) {
       return `color property '${prop}' must reference var(--color-*) (found var(${vc.varName}))`;
     }
     if (vc.fallback !== null) {
-      const fbErr = validateColorDeclaration(prop, vc.fallback, isNonTokenCustomProp);
+      const fbErr = validateColorDeclaration(prop, vc.fallback, isNonTokenCustomProp, allowedExternalVarPrefixes, allowedColorVars);
       if (fbErr) return fbErr;
     }
   }
@@ -356,6 +367,7 @@ export function validateCssFile(
   declaredFoundationTokens: ReadonlySet<string>,
   checkCssImport: (spec: string, line: number) => void,
   errors: string[],
+  themeMappingTokens: ReadonlySet<string> = new Set(),
 ): void {
   const abs = path.join(rootDir, relPath);
   const css = fs.readFileSync(abs, "utf8");
@@ -368,9 +380,13 @@ export function validateCssFile(
   }
 
   const isTokenSource = policy.tokenSourceAllowlist.includes(relPath);
+  const isThemeMapping = policy.themeMappingAllowlist.includes(relPath);
   const allowedRadiusSet = new Set(policy.allowedRawBorderRadiusValues.map((v) => v.toLowerCase()));
   const vhRegex = buildViewportHeightRegex(policy.forbidViewportHeightUnits);
   const forbiddenWeights = new Set(policy.forbiddenFontWeights);
+  const externalVarPrefixes = policy.allowedExternalVarPrefixes;
+  const isAllowedExternalVar = (varName: string): boolean =>
+    externalVarPrefixes.some((prefix) => varName === prefix || varName.startsWith(prefix));
 
   const localCustomProps = new Set<string>();
   ast.walkDecls((decl) => {
@@ -448,14 +464,20 @@ export function validateCssFile(
     if (isTokenSource && isCustomProp) return;
     if (inPropertyAtRule && prop === "initial-value") return; // Already checked in @property walker
 
-    if (!isTokenSource && isCustomProp && RESERVED_DESIGN_TOKEN_PREFIXES.some((prefix) => prop.startsWith(prefix))) {
+    if (!isTokenSource && !isThemeMapping && isCustomProp && RESERVED_DESIGN_TOKEN_PREFIXES.some((prefix) => prop.startsWith(prefix))) {
       errors.push(
         `${relPath}:${line} cannot declare reserved design token '${decl.prop}' outside ${policy.tokenSourceAllowlist.join(", ")}`,
       );
     }
 
     if (policy.forbidRawColors) {
-      const colorErr = validateColorDeclaration(prop, cleanVal, isCustomProp && !isTokenSource);
+      const colorErr = validateColorDeclaration(
+        prop,
+        cleanVal,
+        isCustomProp && !isTokenSource,
+        externalVarPrefixes,
+        themeMappingTokens,
+      );
       if (colorErr) errors.push(`${relPath}:${line} ${colorErr}`);
     }
 
@@ -467,7 +489,12 @@ export function validateCssFile(
     if (!isTokenSource && declaredFoundationTokens.size > 0) {
       for (const m of cleanVal.matchAll(/var\(\s*(--[A-Za-z0-9_-]+)/gi)) {
         const ref = m[1]!;
-        if (!declaredFoundationTokens.has(ref) && !localCustomProps.has(ref)) {
+        if (
+          !declaredFoundationTokens.has(ref) &&
+          !themeMappingTokens.has(ref) &&
+          !localCustomProps.has(ref) &&
+          !isAllowedExternalVar(ref)
+        ) {
           errors.push(
             `${relPath}:${line} references undeclared CSS token '${ref}' (not found in ${policy.tokenSourceAllowlist.join(", ")})`,
           );

@@ -54,7 +54,7 @@ const FORBIDDEN_IO_GLOBALS = new Set([
 const GLOBAL_OBJECT_HANDLES = new Set(["window", "globalThis", "self", "top", "parent", "frames"]);
 const SENSITIVE_HOST_HANDLES = new Set(["document", "navigator"]);
 
-// Minimal read-only/animation static member allowlist on `window` inside non-example packages/ui files.
+// Minimal side-effect-free UI/DOM member allowlist on `window` inside pure UI and Studio files.
 const SAFE_WINDOW_UI_MEMBERS = new Set([
   "matchMedia",
   "requestAnimationFrame",
@@ -65,7 +65,17 @@ const SAFE_WINDOW_UI_MEMBERS = new Set([
   "innerHeight",
   "addEventListener",
   "removeEventListener",
+  "setTimeout",
+  "clearTimeout",
+  "ResizeObserver",
+  "IntersectionObserver",
+  "MutationObserver",
+  "getSelection",
+  "scrollTo",
+  "scrollBy",
 ]);
+
+const SAFE_TYPEOF_UI_HANDLES = new Set(["window", "document", "navigator"]);
 
 const FORBIDDEN_DOCUMENT_MEMBERS = new Set(["cookie", "defaultView"]);
 const FORBIDDEN_NAVIGATOR_MEMBERS = new Set(["sendBeacon"]);
@@ -820,6 +830,14 @@ export function scanForbiddenRuntimeIo(
     }
     if (type === "JSXAttribute") return visitExpr(rec.value, shadowed);
     if (type === "JSXOpeningElement") return visitExpr(rec.attributes, shadowed);
+
+    // Allow pure SSR/feature-detection guards like `typeof window !== "undefined"` / `typeof navigator !== "undefined"`
+    if (type === "UnaryExpression" && rec.operator === "typeof") {
+      const arg = unwrapTsExpr(rec.argument);
+      if (arg && arg.type === "Identifier" && typeof arg.name === "string" && SAFE_TYPEOF_UI_HANDLES.has(arg.name)) {
+        return;
+      }
+    }
 
     if (type === "MemberExpression") {
       const rawObj = rec.object;

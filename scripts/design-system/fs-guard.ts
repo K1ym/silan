@@ -30,11 +30,15 @@ const TEST_SPECIFIER_RX = /(?:^|\/)tests(?:\/|$)|\.test(?:\.[A-Za-z0-9]+)?$/;
 const UI_PACKAGE_ROOT_ALLOWED_FILES = new Set([
   "package.json",
   "package-lock.json",
+  "components.json",
+  "THIRD_PARTY_NOTICES.md",
   "vite.config.ts",
   "vitest.config.ts",
   "README.md",
   "AGENTS.md",
 ]);
+
+const WOFF2_MAGIC_HEX = "774f4632";
 
 const APP_ROOT_ALLOWED_FILES = new Set([
   "package.json",
@@ -135,9 +139,9 @@ export function scanFrontendRoots(
             errors.push(`Unauthorized directory under packages/ui: '${rel}' (only 'logo/', 'src/<layer>/', and 'tests/' are allowed)`);
             continue;
           }
-          if (segs[0] === "src" && segs.length === 2 && !isUiPackageLayer(segs[1]!)) {
+          if (segs[0] === "src" && segs.length === 2 && !isUiPackageLayer(segs[1]!) && segs[1] !== "lib") {
             errors.push(
-              `Unauthorized layer directory '${segs[1]}' under packages/ui/src: '${rel}' (allowed layers: ${UI_PACKAGE_LAYERS.join(", ")})`,
+              `Unauthorized layer directory '${segs[1]}' under packages/ui/src: '${rel}' (allowed layers: ${UI_PACKAGE_LAYERS.join(", ")}, lib)`,
             );
             continue;
           }
@@ -184,6 +188,13 @@ export function scanFrontendRoots(
               recordSourceFile(rel, inventory.uiSourceFiles);
             } else {
               errors.push(`Unauthorized file directly under packages/ui/src: '${rel}' (place source under a canonical layer directory, index.ts, or *.d.ts)`);
+            }
+          } else if (segs[1] === "lib") {
+            recordSourceFile(rel, inventory.uiSourceFiles);
+          } else if (segs[1] === "foundation" && segs[2] === "fonts" && path.posix.extname(rel).toLowerCase() === ".woff2") {
+            const head = fs.readFileSync(full).subarray(0, 4).toString("hex");
+            if (head !== WOFF2_MAGIC_HEX) {
+              errors.push(`Invalid WOFF2 binary signature for font asset: '${rel}'`);
             }
           } else if (!isUiPackageLayer(segs[1]!)) {
             errors.push(`Unauthorized layer path under packages/ui/src: '${rel}'`);

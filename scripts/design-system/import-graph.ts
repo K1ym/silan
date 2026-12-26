@@ -61,6 +61,7 @@ const FORBIDDEN_BACKEND_RINGS = new Set([
 
 export type SourceScope =
   | { kind: "ui"; layer: UiPackageLayer; isTest: boolean }
+  | { kind: "ui-lib"; isTest: boolean }
   | { kind: "ui-root"; isTest: boolean }
   | { kind: "ui-test"; isTest: true }
   | { kind: "application"; isTest: boolean }
@@ -68,6 +69,7 @@ export type SourceScope =
 
 export type ResolvedImportTarget =
   | { kind: "ui-layer"; layer: UiPackageLayer; isPublicBarrel: boolean; isTokenCss: boolean; isExample: boolean; targetRel: string }
+  | { kind: "ui-lib"; targetRel: string }
   | { kind: "ui-root" }
   | { kind: "retained-asset"; targetRel: string }
   | { kind: "application"; targetRel: string }
@@ -111,6 +113,7 @@ export function detectSourceScope(relPath: string, isTest: boolean = false): Sou
   }
   if (relPath.startsWith("packages/ui/src/")) {
     const layer = relPath.slice("packages/ui/src/".length).split("/")[0];
+    if (layer === "lib") return { kind: "ui-lib", isTest };
     if (layer && isUiPackageLayer(layer)) return { kind: "ui", layer, isTest };
     return null;
   }
@@ -243,10 +246,20 @@ function classifyWorkspacePath(relTarget: string, declaredAssets: ReadonlySet<st
     const rest = clean.slice("packages/ui/src/".length);
     const segs = rest.split("/");
     const layer = segs[0] ?? "";
+    if (layer === "lib") {
+      return { kind: "ui-lib", targetRel: clean };
+    }
     if (isUiPackageLayer(layer)) {
       const sub = segs.slice(1).join("/");
       const isPublicBarrel = sub === "" || sub === "index" || sub === "index.ts" || sub === "index.tsx";
-      const isTokenCss = layer === "foundation" && (sub === "tokens.css" || sub.endsWith("/tokens.css"));
+      const isTokenCss =
+        layer === "foundation" &&
+        (sub === "tokens.css" ||
+          sub === "tailwind-theme.css" ||
+          sub === "fonts.css" ||
+          sub.endsWith("/tokens.css") ||
+          sub.endsWith("/tailwind-theme.css") ||
+          sub.endsWith("/fonts.css"));
       const isExample = clean.endsWith(".examples.tsx") || clean.endsWith(".examples");
       return { kind: "ui-layer", layer, isPublicBarrel, isTokenCss, isExample, targetRel: clean };
     }
@@ -292,7 +305,8 @@ export function resolveImportTargets(
     if (isUiPackageLayer(layer)) {
       const tail = segs.slice(1).join("/");
       const isPublicBarrel = tail === "" || tail === "index" || tail === "index.ts" || tail === "index.tsx";
-      const isTokenCss = layer === "foundation" && tail === "tokens.css";
+      const isTokenCss =
+        layer === "foundation" && (tail === "tokens.css" || tail === "tailwind-theme.css" || tail === "fonts.css");
       const isExample = sub.endsWith(".examples.tsx") || sub.endsWith(".examples");
       return [{ kind: "ui-layer", layer, isPublicBarrel, isTokenCss, isExample, targetRel: `packages/ui/src/${sub}` }];
     }
@@ -445,17 +459,29 @@ export function validateImportEdge(
     return;
   }
 
+  const UI_ADAPTER_ALLOWED_LAYERS = new Set<UiPackageLayer>(["primitives", "components", "ai", "patterns"]);
   const matchedAdapter = primitivesAdapterPackages.find((pkg) => matchesPackage(bareSpec, pkg));
   if (matchedAdapter) {
-    if (scope.kind !== "ui" || scope.layer !== "primitives") {
+    const allowedInUi =
+      (scope.kind === "ui" && UI_ADAPTER_ALLOWED_LAYERS.has(scope.layer)) ||
+      scope.kind === "ui-lib" ||
+      scope.kind === "ui-test";
+    if (!allowedInUi) {
       errors.push(
-        `${fromRel}:${line} directly imported primitives adapter package '${spec}' (only packages/ui/src/primitives/** may import '${matchedAdapter}'; consume via public exports instead)`,
+        `${fromRel}:${line} directly imported primitives adapter package '${spec}' (only packages/ui/src/{primitives,components,ai,patterns,lib}/** may import '${matchedAdapter}'; consume via public exports instead)`,
       );
       return;
     }
   }
 
-  if (scope.kind === "ui" || scope.kind === "ui-root" || scope.kind === "ui-test" || scope.kind === "studio" || isExampleFile) {
+  if (
+    scope.kind === "ui" ||
+    scope.kind === "ui-lib" ||
+    scope.kind === "ui-root" ||
+    scope.kind === "ui-test" ||
+    scope.kind === "studio" ||
+    isExampleFile
+  ) {
     if (
       [...FORBIDDEN_UI_AND_STUDIO_PACKAGES].some((pkg) => matchesPackage(bareSpec, pkg)) ||
       FORBIDDEN_UI_AND_STUDIO_PATH_FRAGMENTS.some((frag) => bareSpec.includes(frag))
@@ -526,9 +552,9 @@ function validateResolvedTarget(
     return;
   }
 
-  if (scope.kind === "ui" || scope.kind === "ui-root" || scope.kind === "ui-test") {
+  if (scope.kind === "ui" || scope.kind === "ui-lib" || scope.kind === "ui-root" || scope.kind === "ui-test") {
     // R3-B1: Internal packages/ui layers & root barrel cannot import root barrel `@silan/ui` / `../index.ts`
-    if ((scope.kind === "ui" || scope.kind === "ui-root") && target.kind === "ui-root") {
+    if ((scope.kind === "ui" || scope.kind === "ui-lib" || scope.kind === "ui-root") && target.kind === "ui-root") {
       errors.push(
         `${fromRel}:${line} (packages/ui internal layer) cannot import root barrel '@silan/ui' via '${spec}' (would bypass 7-layer unidirectional DAG)`,
       );
@@ -548,6 +574,20 @@ function validateResolvedTarget(
     }
     if (target.kind === "manifest") {
       errors.push(`${fromRel}:${line} (packages/ui) cannot import docs/design/ui-manifest.json via '${spec}'`);
+      return;
+    }
+    if (target.kind === "ui-lib") {
+      if (scope.kind === "ui-root") {
+        errors.push(`${fromRel}:${line} root barrel '@silan/ui' cannot re-export internal helper '${target.targetRel}'`);
+      } else if (scope.kind === "ui" && scope.layer === "foundation") {
+        errors.push(`${fromRel}:${line} foundation layer cannot import helper '${target.targetRel}'`);
+      }
+      return;
+    }
+    if (scope.kind === "ui-lib" && target.kind === "ui-layer") {
+      if (target.layer !== "foundation") {
+        errors.push(`${fromRel}:${line} (packages/ui/src/lib) cannot import layer '${target.layer}' via '${spec}'`);
+      }
       return;
     }
     if (scope.kind === "ui-root" && target.kind === "ui-layer") {
@@ -578,6 +618,10 @@ function validateResolvedTarget(
       errors.push(`${fromRel}:${line} (application) cannot import Studio 'apps/ui-docs' via '${spec}'`);
       return;
     }
+    if (target.kind === "ui-lib") {
+      errors.push(`${fromRel}:${line} (application) cannot import internal packages/ui helper '${target.targetRel}' via '${spec}'`);
+      return;
+    }
     if (target.kind === "ui-layer") {
       const allowed = layerMatrix.application ?? [];
       if (!allowed.includes(target.layer)) {
@@ -602,6 +646,10 @@ function validateResolvedTarget(
   if (scope.kind === "studio") {
     if (target.kind === "application") {
       errors.push(`${fromRel}:${line} (apps/ui-docs Studio) cannot import application shell 'apps/web' via '${spec}'`);
+      return;
+    }
+    if (target.kind === "ui-lib") {
+      errors.push(`${fromRel}:${line} (apps/ui-docs Studio) cannot import internal packages/ui helper '${target.targetRel}' via '${spec}'`);
       return;
     }
     if (target.kind === "ui-layer") {

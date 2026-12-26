@@ -66,7 +66,34 @@ export const CANONICAL_PRIMITIVES_ADAPTER_PACKAGES = [
   "motion",
 ] as const;
 
-// Canonical excluded/forbidden workspace packages per TECH_STACK.md §3.2 (shared single source of truth).
+// Approved MIT / Apache-2.0 UI packages permitted inside packages/ui/src/{primitives,components,ai,patterns,lib}/**
+export const CANONICAL_UI_LIBRARY_PACKAGES = [
+  "@base-ui/react",
+  "@base-ui/utils",
+  "lucide-react",
+  "motion",
+  "class-variance-authority",
+  "clsx",
+  "tailwind-merge",
+  "streamdown",
+  "@streamdown/cjk",
+  "@streamdown/code",
+  "shiki",
+  "use-stick-to-bottom",
+  "@tiptap/",
+  "@floating-ui/react-dom",
+  "@floating-ui/dom",
+  "@daypicker/react",
+  "react-day-picker",
+  "date-fns",
+  "react-resizable-panels",
+  "@tanstack/react-table",
+  "@tanstack/react-virtual",
+  "tailwindcss",
+  "tw-animate-css",
+] as const;
+
+// Canonical excluded/forbidden workspace packages per TECH_STACK.md §3.2 & Frontend Plan A (shared single source of truth).
 export const FORBIDDEN_WORKSPACE_PACKAGE_EXACT: ReadonlySet<string> = new Set([
   "@anthropic-ai/claude-agent-sdk",
   "arctic",
@@ -81,9 +108,17 @@ export const FORBIDDEN_WORKSPACE_PACKAGE_EXACT: ReadonlySet<string> = new Set([
   "elkjs",
   "react-grid-layout",
   "sqlite-vec",
+  "ai-elements",
+  "animate-ui",
+  "tambo",
 ]);
 
 export const FORBIDDEN_WORKSPACE_PACKAGE_PREFIXES = [
+  "@radix-ui/",
+  "@ai-elements/",
+  "@animate-ui/",
+  "@kibo-ui/",
+  "@tambo-ai/",
   "@t3tools/",
   "@blocknote/",
   "@blocksuite/",
@@ -101,6 +136,9 @@ export const FORBIDDEN_WORKSPACE_PACKAGE_PREFIXES = [
   "elkjs/",
   "react-grid-layout/",
   "sqlite-vec/",
+  "ai-elements/",
+  "animate-ui/",
+  "tambo/",
 ] as const;
 
 export function isForbiddenWorkspacePackage(spec: string): boolean {
@@ -110,6 +148,8 @@ export function isForbiddenWorkspacePackage(spec: string): boolean {
 
 export interface UiCssPolicy {
   tokenSourceAllowlist: string[];
+  themeMappingAllowlist: string[];
+  allowedExternalVarPrefixes: string[];
   forbidRawColors: boolean;
   forbidRawBorderRadius: boolean;
   allowedRawBorderRadiusValues: string[];
@@ -121,6 +161,18 @@ export interface UiCssPolicy {
 
 export const CANONICAL_CSS_POLICY: UiCssPolicy = {
   tokenSourceAllowlist: ["packages/ui/src/foundation/tokens.css"],
+  themeMappingAllowlist: ["packages/ui/src/foundation/tailwind-theme.css"],
+  allowedExternalVarPrefixes: [
+    "--tw-",
+    "--spacing",
+    "--font-",
+    "--shiki-",
+    "--sonner-",
+    "--xy-",
+    "--rdp-",
+    "--tiptap-",
+    "--shadow-",
+  ],
   forbidRawColors: true,
   forbidRawBorderRadius: true,
   allowedRawBorderRadiusValues: ["0", "0px", "50%", "9999px"],
@@ -243,6 +295,8 @@ export function cloneCanonicalLayers(): Record<LayerName, LayerName[]> {
 export function cloneCanonicalCssPolicy(): UiCssPolicy {
   return {
     tokenSourceAllowlist: [...CANONICAL_CSS_POLICY.tokenSourceAllowlist],
+    themeMappingAllowlist: [...CANONICAL_CSS_POLICY.themeMappingAllowlist],
+    allowedExternalVarPrefixes: [...CANONICAL_CSS_POLICY.allowedExternalVarPrefixes],
     forbidRawColors: CANONICAL_CSS_POLICY.forbidRawColors,
     forbidRawBorderRadius: CANONICAL_CSS_POLICY.forbidRawBorderRadius,
     allowedRawBorderRadiusValues: [...CANONICAL_CSS_POLICY.allowedRawBorderRadiusValues],

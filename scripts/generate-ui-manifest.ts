@@ -380,6 +380,9 @@ export function validateDesignSystem(rootDir: string): DesignSystemValidationRes
   }
 
   const declaredFoundationTokens = new Set<string>(generated.manifest.tokens);
+  const themeMappingTokens = new Set<string>(
+    extractFoundationTokens(rootDir, cssPolicy.themeMappingAllowlist, errors),
+  );
 
   // Runtime source scripts
   for (const rel of inventory.scriptFiles) {
@@ -428,11 +431,11 @@ export function validateDesignSystem(rootDir: string): DesignSystemValidationRes
 
     const isExample = rel.endsWith(".examples.tsx");
     if (isExample) {
-      scanForbiddenRuntimeIo(entry, rel, "deterministic component example", false, errors);
-    } else if (scope.kind === "ui" || scope.kind === "ui-root") {
+      scanForbiddenRuntimeIo(entry, rel, "deterministic component example", true, errors);
+    } else if (scope.kind === "ui" || scope.kind === "ui-lib" || scope.kind === "ui-root") {
       scanForbiddenRuntimeIo(entry, rel, "packages/ui pure UI layer", true, errors);
     } else if (scope.kind === "studio") {
-      scanForbiddenRuntimeIo(entry, rel, "apps/ui-docs Studio", false, errors);
+      scanForbiddenRuntimeIo(entry, rel, "apps/ui-docs Studio", true, errors);
     }
 
     if (rel.endsWith(".tsx")) {
@@ -531,6 +534,7 @@ export function validateDesignSystem(rootDir: string): DesignSystemValidationRes
         }
       },
       errors,
+      themeMappingTokens,
     );
   }
 
