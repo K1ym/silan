@@ -1,5 +1,14 @@
 import { useCallback, useEffect, useState } from "react";
 import { Badge, Button, Icon, Input, SegmentedControl, Select, Switch } from "@silan/ui";
+import {
+  Frame,
+  FrameDescription,
+  FrameHeader,
+  FramePanel,
+  FrameTitle,
+  QuotaMeter,
+  SettingsRow,
+} from "@silan/ui/components";
 import { describeDaemonError } from "../../transport/live-actions.ts";
 import type { SilanW3aClient } from "../../transport/w3a-client.ts";
 import type {
@@ -40,13 +49,15 @@ function draftFromBudget(data: BackgroundBudgetResponseView): BudgetDraftState {
     runSchedule: data.policy.runSchedule,
     routeMode: data.policy.routeMode,
     billingSource: data.policy.billingSource,
-    exemptMeteredRatioCapForSubscriptionOrLocal: data.policy.exemptMeteredRatioCapForSubscriptionOrLocal,
+    exemptMeteredRatioCapForSubscriptionOrLocal:
+      data.policy.exemptMeteredRatioCapForSubscriptionOrLocal,
     dailyLimitText:
       data.policy.dailyReminderLimitUsd !== null && data.policy.dailyReminderLimitUsd !== undefined
         ? String(data.policy.dailyReminderLimitUsd)
         : "",
     monthlyLimitText:
-      data.policy.monthlyReminderLimitUsd !== null && data.policy.monthlyReminderLimitUsd !== undefined
+      data.policy.monthlyReminderLimitUsd !== null &&
+      data.policy.monthlyReminderLimitUsd !== undefined
         ? String(data.policy.monthlyReminderLimitUsd)
         : "",
   };
@@ -77,9 +88,8 @@ function parseOptionalPositiveLimit(
 }
 
 /**
- * D3③ Background Cognition Budget & Execution Governance Panel.
+ * D3③ Background Cognition Budget & Execution Governance Panel (Demo 06 Frame + QuotaMeter + SettingsRow).
  * 1:1 wired to GET/PATCH `/api/memory/background-budget`.
- * Note: Budget limits & usage are intentionally disclosed ONLY inside this governance panel and Settings.
  */
 export function BackgroundBudgetPanel({
   connectionMode,
@@ -141,7 +151,9 @@ export function BackgroundBudgetPanel({
           const nextPromptState =
             payload.action === "pause"
               ? "paused_by_user"
-              : payload.action === "confirm_enable" || payload.action === "resume" || payload.action === "acknowledge_threshold"
+              : payload.action === "confirm_enable" ||
+                  payload.action === "resume" ||
+                  payload.action === "acknowledge_threshold"
                 ? "confirmed_active"
                 : base.policy.promptState;
           const updated: BackgroundBudgetResponseView = {
@@ -189,12 +201,20 @@ export function BackgroundBudgetPanel({
   };
 
   const handleSavePolicy = async () => {
-    const dailyParsed = parseOptionalPositiveLimit(draft.dailyLimitText, "日度提醒上限", MAX_DAILY_LIMIT_USD);
+    const dailyParsed = parseOptionalPositiveLimit(
+      draft.dailyLimitText,
+      "日度提醒上限",
+      MAX_DAILY_LIMIT_USD,
+    );
     if (!dailyParsed.ok) {
       setErrorMsg(dailyParsed.message);
       return;
     }
-    const monthlyParsed = parseOptionalPositiveLimit(draft.monthlyLimitText, "月度提醒上限", MAX_MONTHLY_LIMIT_USD);
+    const monthlyParsed = parseOptionalPositiveLimit(
+      draft.monthlyLimitText,
+      "月度提醒上限",
+      MAX_MONTHLY_LIMIT_USD,
+    );
     if (!monthlyParsed.ok) {
       setErrorMsg(monthlyParsed.message);
       return;
@@ -222,7 +242,8 @@ export function BackgroundBudgetPanel({
         billingSource: draft.billingSource,
         dailyReminderLimitUsd: dailyParsed.value,
         monthlyReminderLimitUsd: monthlyParsed.value,
-        exemptMeteredRatioCapForSubscriptionOrLocal: draft.exemptMeteredRatioCapForSubscriptionOrLocal,
+        exemptMeteredRatioCapForSubscriptionOrLocal:
+          draft.exemptMeteredRatioCapForSubscriptionOrLocal,
         action: activating ? "confirm_enable" : "update",
       },
       "后台整理预算与执行策略已保存。",
@@ -241,20 +262,28 @@ export function BackgroundBudgetPanel({
         : { label: "未开启", tone: "neutral" as const }
     : { label: "读取中", tone: "neutral" as const };
 
+  const dailyPct =
+    data && data.policy.dailyReminderLimitUsd && data.policy.dailyReminderLimitUsd > 0
+      ? Math.min(100, Math.round((data.spend.dailySpentUsd / data.policy.dailyReminderLimitUsd) * 100))
+      : 0;
+  const monthlyPct =
+    data && data.policy.monthlyReminderLimitUsd && data.policy.monthlyReminderLimitUsd > 0
+      ? Math.min(
+          100,
+          Math.round((data.spend.monthlySpentUsd / data.policy.monthlyReminderLimitUsd) * 100),
+        )
+      : 0;
+
   return (
-    <section
-      className="wb-section-card"
-      aria-label="后台整理预算与执行策略"
-      data-d3-budget-panel=""
-    >
-      <div className="w3a-row">
+    <Frame aria-label="后台整理预算与执行策略" data-d3-budget-panel="">
+      <FrameHeader className="flex-row flex-wrap items-center justify-between gap-2">
         <div>
-          <h2 className="w3a-card-title">后台整理预算与执行策略</h2>
-          <p className="w3a-card-sub">
-            由你自主设定个人知识编译与空闲整理的提醒上限和运行方式，到达阈值自动停下询问，绝不静默超支。
-          </p>
+          <FrameTitle>自主认知预算与运行策略</FrameTitle>
+          <FrameDescription>
+            设定个人知识编译与空闲整理的提醒上限，到达阈值自动停下询问，绝不静默超支。
+          </FrameDescription>
         </div>
-        <div className="w3a-page-actions">
+        <div className="flex items-center gap-2">
           <Badge variant="soft" tone={statusMeta.tone} data-budget-status-badge="">
             {statusMeta.label}
           </Badge>
@@ -264,7 +293,9 @@ export function BackgroundBudgetPanel({
               variant="secondary"
               disabled={saving}
               data-budget-resume-btn=""
-              onClick={() => void applyMutation({ action: "resume", paused: false }, "已恢复后台整理。")}
+              onClick={() =>
+                void applyMutation({ action: "resume", paused: false }, "已恢复后台整理。")
+              }
             >
               恢复整理
             </Button>
@@ -274,205 +305,284 @@ export function BackgroundBudgetPanel({
               variant="secondary"
               disabled={saving || !data?.policy.enabled}
               data-budget-pause-btn=""
-              onClick={() => void applyMutation({ action: "pause", paused: true }, "已一键暂停后台整理。")}
+              onClick={() =>
+                void applyMutation({ action: "pause", paused: true }, "已一键暂停后台整理。")
+              }
             >
               一键暂停
             </Button>
           )}
         </div>
-      </div>
+      </FrameHeader>
 
       {errorMsg ? (
-        <div className="w3a-banner w3a-banner-danger" role="alert" data-budget-error="">
-          <div className="w3a-banner-left">
-            <Icon name="alert-circle" size="xs" />
-            <span>{errorMsg}</span>
+        <FramePanel className="bg-danger-bg px-4 py-2.5">
+          <div
+            role="alert"
+            data-budget-error=""
+            className="flex items-center justify-between gap-3 text-xs text-danger-text"
+          >
+            <div className="flex items-center gap-2">
+              <Icon name="alert-circle" size="xs" />
+              <span>{errorMsg}</span>
+            </div>
+            <Button size="sm" variant="ghost" onClick={() => void loadBudget()}>
+              重新读取
+            </Button>
           </div>
-          <Button size="sm" variant="ghost" onClick={() => void loadBudget()}>
-            重新读取
-          </Button>
-        </div>
+        </FramePanel>
       ) : null}
 
       {data?.policy.promptState === "awaiting_threshold_decision" ? (
-        <div className="w3a-banner w3a-banner-warn" role="status">
-          <div className="w3a-banner-left">
-            <Icon name="alert-triangle" size="xs" />
-            <span>后台整理已触达你设置的提醒上限并自动暂停，确认后方可继续运行。</span>
+        <FramePanel className="bg-warning-bg px-4 py-2.5">
+          <div role="status" className="flex flex-wrap items-center justify-between gap-2 text-xs text-warning-text">
+            <div className="flex items-center gap-2">
+              <Icon name="alert-triangle" size="xs" />
+              <span>后台整理已触达你设置的提醒上限并自动暂停，确认后方可继续运行。</span>
+            </div>
+            <Button
+              size="sm"
+              variant="secondary"
+              disabled={saving}
+              onClick={() =>
+                void applyMutation(
+                  { action: "acknowledge_threshold", paused: false },
+                  "已确认预算提醒并恢复后台整理。",
+                )
+              }
+            >
+              已知悉并继续
+            </Button>
           </div>
-          <Button
-            size="sm"
-            variant="secondary"
-            disabled={saving}
-            onClick={() =>
-              void applyMutation({ action: "acknowledge_threshold", paused: false }, "已确认预算提醒并恢复后台整理。")
-            }
-          >
-            已知悉并继续
-          </Button>
-        </div>
+        </FramePanel>
       ) : null}
 
       {loading && !data ? (
-        <p className="w3a-muted">正在读取后台整理预算与用量…</p>
+        <FramePanel className="p-4 text-xs text-muted-foreground">
+          正在读取后台整理预算与用量…
+        </FramePanel>
       ) : data ? (
         <>
-          <div className="w3a-grid-3" data-budget-metrics="">
-            <div className="w3a-metric-box">
-              <span className="w3a-metric-label">今日后台用量 / 日提醒上限</span>
-              <span className="w3a-metric-val">
-                {formatUsdAmount(data.spend.dailySpentUsd)} / {formatUsdAmount(data.policy.dailyReminderLimitUsd)}
-              </span>
-            </div>
-            <div className="w3a-metric-box">
-              <span className="w3a-metric-label">本月后台用量 / 月提醒上限</span>
-              <span className="w3a-metric-val">
-                {formatUsdAmount(data.spend.monthlySpentUsd)} / {formatUsdAmount(data.policy.monthlyReminderLimitUsd)}
-              </span>
-            </div>
-            <div className="w3a-metric-box">
-              <span className="w3a-metric-label">当前执行节奏与计费方式</span>
-              <span className="w3a-metric-val">
-                {SCHEDULE_LABELS[data.policy.runSchedule]}
-              </span>
-              <span className="w3a-muted">
-                {BILLING_SOURCE_OPTIONS.find((b) => b.value === data.policy.billingSource)?.label ?? "按量计费账号"}
-              </span>
-            </div>
-          </div>
-
-          <div className="w3a-divider" />
-
-          <div className="w3a-stack">
-            <Switch
-              checked={draft.enabled}
-              onCheckedChange={(checked) => setDraft((prev) => ({ ...prev, enabled: checked }))}
-              label="启用后台整理与个人知识编译"
-              description="开启后，Silan 可在你的预算与执行策略内提炼记忆、更新反向链接与整理随手记。"
-              data-budget-enabled-switch=""
+          {/* Three-tier lightness QuotaMeter bars */}
+          <FramePanel className="flex flex-col gap-4 p-4" data-budget-metrics="">
+            <QuotaMeter
+              label="今日自主整理用量"
+              usedLabel={formatUsdAmount(data.spend.dailySpentUsd)}
+              totalLabel={formatUsdAmount(data.policy.dailyReminderLimitUsd)}
+              percent={dailyPct}
+              segments={[
+                {
+                  id: "daily-used",
+                  label: "今日已用",
+                  percent: dailyPct,
+                  valueLabel: formatUsdAmount(data.spend.dailySpentUsd),
+                  tone: "primary",
+                },
+                {
+                  id: "daily-rem",
+                  label: "剩余缓冲",
+                  percent: Math.max(0, 100 - dailyPct),
+                  valueLabel: SCHEDULE_LABELS[data.policy.runSchedule],
+                  tone: "neutral",
+                },
+              ]}
             />
+            <div className="h-px bg-border-hairline" />
+            <QuotaMeter
+              label="本月累计认知预算"
+              usedLabel={formatUsdAmount(data.spend.monthlySpentUsd)}
+              totalLabel={formatUsdAmount(data.policy.monthlyReminderLimitUsd)}
+              percent={monthlyPct}
+              hint={`当前计费方式：${BILLING_SOURCE_OPTIONS.find((b) => b.value === data.policy.billingSource)?.label ?? "按量计费账号"} · 到达阈值自动停下询问。`}
+            />
+          </FramePanel>
 
-            <div className="w3a-field-grid">
-              <div className="w3a-field-col">
-                <span className="w3a-field-label">运行方式</span>
-                <SegmentedControl
-                  size="sm"
-                  value={draft.runSchedule}
-                  onValueChange={(val) =>
-                    setDraft((prev) => ({
-                      ...prev,
-                      runSchedule: val === "idle_auto" ? "idle_auto" : "on_demand_only",
-                    }))
-                  }
-                  aria-label="后台整理运行方式"
-                >
-                  <SegmentedControl.Item value="on_demand_only">按需手动运行</SegmentedControl.Item>
-                  <SegmentedControl.Item value="idle_auto">空闲自动整理</SegmentedControl.Item>
-                </SegmentedControl>
-              </div>
-
-              <div className="w3a-field-col">
-                <span className="w3a-field-label">模型与助手执行策略</span>
-                <Select.Root
-                  value={draft.routeMode}
-                  onValueChange={(val) =>
-                    setDraft((prev) => ({
-                      ...prev,
-                      routeMode: val as BackgroundCognitionRouteMode,
-                    }))
-                  }
-                  items={ROUTE_MODE_OPTIONS.map((o) => ({ value: o.value, label: o.label }))}
-                >
-                  <Select.Trigger size="sm" aria-label="模型与助手执行策略" data-budget-route-select="">
-                    <Select.Value />
-                  </Select.Trigger>
-                  <Select.Portal>
-                    <Select.Content>
-                      {ROUTE_MODE_OPTIONS.map((opt) => (
-                        <Select.Item key={opt.value} value={opt.value} description={opt.description}>
-                          {opt.label}
-                        </Select.Item>
-                      ))}
-                    </Select.Content>
-                  </Select.Portal>
-                </Select.Root>
-              </div>
-
-              <div className="w3a-field-col">
-                <label className="w3a-field-label" htmlFor="w3a-budget-daily">
-                  日度提醒上限（美元，留空不设限）
-                </label>
-                <Input
-                  id="w3a-budget-daily"
-                  size="sm"
-                  type="number"
-                  step="0.01"
-                  min="0.01"
-                  max={String(MAX_DAILY_LIMIT_USD)}
-                  value={draft.dailyLimitText}
-                  onValueChange={(val) => setDraft((prev) => ({ ...prev, dailyLimitText: val }))}
-                  placeholder="例如 1.50"
-                  data-budget-daily-input=""
-                />
-              </div>
-
-              <div className="w3a-field-col">
-                <label className="w3a-field-label" htmlFor="w3a-budget-monthly">
-                  月度提醒上限（美元，留空不设限）
-                </label>
-                <Input
-                  id="w3a-budget-monthly"
-                  size="sm"
-                  type="number"
-                  step="0.5"
-                  min="0.01"
-                  max={String(MAX_MONTHLY_LIMIT_USD)}
-                  value={draft.monthlyLimitText}
-                  onValueChange={(val) => setDraft((prev) => ({ ...prev, monthlyLimitText: val }))}
-                  placeholder="例如 15.00"
-                  data-budget-monthly-input=""
-                />
-              </div>
-
-              <div className="w3a-field-col">
-                <span className="w3a-field-label">账号计费方式</span>
-                <Select.Root
-                  value={draft.billingSource}
-                  onValueChange={(val) =>
-                    setDraft((prev) => ({
-                      ...prev,
-                      billingSource: val as BackgroundCognitionBillingSource,
-                    }))
-                  }
-                  items={BILLING_SOURCE_OPTIONS.map((o) => ({ value: o.value, label: o.label }))}
-                >
-                  <Select.Trigger size="sm" aria-label="账号计费方式">
-                    <Select.Value />
-                  </Select.Trigger>
-                  <Select.Portal>
-                    <Select.Content>
-                      {BILLING_SOURCE_OPTIONS.map((opt) => (
-                        <Select.Item key={opt.value} value={opt.value} description={opt.description}>
-                          {opt.label}
-                        </Select.Item>
-                      ))}
-                    </Select.Content>
-                  </Select.Portal>
-                </Select.Root>
-              </div>
+          <FramePanel className="divide-y divide-border-hairline p-0">
+            <div className="px-4">
+              <SettingsRow
+                title="启用后台整理与个人知识编译"
+                description="在预算策略内自动提炼记忆、更新双向关联与整理今日随手记。"
+                control={
+                  <Switch
+                    checked={draft.enabled}
+                    onCheckedChange={(checked) => setDraft((prev) => ({ ...prev, enabled: checked }))}
+                    aria-label="启用后台整理与个人知识编译"
+                    data-budget-enabled-switch=""
+                  />
+                }
+              />
             </div>
 
-            <Switch
-              checked={draft.exemptMeteredRatioCapForSubscriptionOrLocal}
-              onCheckedChange={(checked) =>
-                setDraft((prev) => ({ ...prev, exemptMeteredRatioCapForSubscriptionOrLocal: checked }))
-              }
-              label="订阅套餐或本机离线模型免受按量比例限制"
-              description="仅当使用已购订阅额度或本机模型时生效；按量计费账号始终严格执行提醒上限。"
-            />
+            <div className="px-4">
+              <SettingsRow
+                title="运行节奏"
+                description="空闲自动整理仅在设备空闲且未达提醒阈值时低噪执行。"
+                control={
+                  <SegmentedControl
+                    size="sm"
+                    value={draft.runSchedule}
+                    onValueChange={(val) =>
+                      setDraft((prev) => ({
+                        ...prev,
+                        runSchedule: val === "idle_auto" ? "idle_auto" : "on_demand_only",
+                      }))
+                    }
+                    aria-label="后台整理运行方式"
+                  >
+                    <SegmentedControl.Item value="on_demand_only">按需手动</SegmentedControl.Item>
+                    <SegmentedControl.Item value="idle_auto">空闲自动</SegmentedControl.Item>
+                  </SegmentedControl>
+                }
+              />
+            </div>
 
-            <div className="w3a-row">
-              <span className="w3a-muted">
+            <div className="px-4">
+              <SettingsRow
+                title="模型与助手执行策略"
+                description="选择后台认知任务路由的本地或低成本模型方案。"
+                control={
+                  <div className="w-56">
+                    <Select.Root
+                      value={draft.routeMode}
+                      onValueChange={(val) =>
+                        setDraft((prev) => ({
+                          ...prev,
+                          routeMode: val as BackgroundCognitionRouteMode,
+                        }))
+                      }
+                      items={ROUTE_MODE_OPTIONS.map((o) => ({ value: o.value, label: o.label }))}
+                    >
+                      <Select.Trigger
+                        size="sm"
+                        aria-label="模型与助手执行策略"
+                        data-budget-route-select=""
+                      >
+                        <Select.Value />
+                      </Select.Trigger>
+                      <Select.Portal>
+                        <Select.Content>
+                          {ROUTE_MODE_OPTIONS.map((opt) => (
+                            <Select.Item
+                              key={opt.value}
+                              value={opt.value}
+                              description={opt.description}
+                            >
+                              {opt.label}
+                            </Select.Item>
+                          ))}
+                        </Select.Content>
+                      </Select.Portal>
+                    </Select.Root>
+                  </div>
+                }
+              />
+            </div>
+
+            <div className="px-4">
+              <SettingsRow
+                title="日度 / 月度提醒上限（美元）"
+                description="留空表示不设限；月度上限不能低于日度上限。"
+                control={
+                  <div className="flex flex-wrap items-center gap-2">
+                    <div className="w-28">
+                      <Input
+                        id="w3a-budget-daily"
+                        size="sm"
+                        type="number"
+                        step="0.01"
+                        min="0.01"
+                        max={String(MAX_DAILY_LIMIT_USD)}
+                        value={draft.dailyLimitText}
+                        onValueChange={(val) =>
+                          setDraft((prev) => ({ ...prev, dailyLimitText: val }))
+                        }
+                        placeholder="日限 1.50"
+                        aria-label="日度提醒上限（美元，留空不设限）"
+                        data-budget-daily-input=""
+                      />
+                    </div>
+                    <span className="text-xs text-muted-foreground">/</span>
+                    <div className="w-28">
+                      <Input
+                        id="w3a-budget-monthly"
+                        size="sm"
+                        type="number"
+                        step="0.5"
+                        min="0.01"
+                        max={String(MAX_MONTHLY_LIMIT_USD)}
+                        value={draft.monthlyLimitText}
+                        onValueChange={(val) =>
+                          setDraft((prev) => ({ ...prev, monthlyLimitText: val }))
+                        }
+                        placeholder="月限 15.00"
+                        aria-label="月度提醒上限（美元，留空不设限）"
+                        data-budget-monthly-input=""
+                      />
+                    </div>
+                  </div>
+                }
+              />
+            </div>
+
+            <div className="px-4">
+              <SettingsRow
+                title="账号计费方式"
+                description="区分按量 API 计费、固定订阅或本机离线模型。"
+                control={
+                  <div className="w-56">
+                    <Select.Root
+                      value={draft.billingSource}
+                      onValueChange={(val) =>
+                        setDraft((prev) => ({
+                          ...prev,
+                          billingSource: val as BackgroundCognitionBillingSource,
+                        }))
+                      }
+                      items={BILLING_SOURCE_OPTIONS.map((o) => ({ value: o.value, label: o.label }))}
+                    >
+                      <Select.Trigger size="sm" aria-label="账号计费方式">
+                        <Select.Value />
+                      </Select.Trigger>
+                      <Select.Portal>
+                        <Select.Content>
+                          {BILLING_SOURCE_OPTIONS.map((opt) => (
+                            <Select.Item
+                              key={opt.value}
+                              value={opt.value}
+                              description={opt.description}
+                            >
+                              {opt.label}
+                            </Select.Item>
+                          ))}
+                        </Select.Content>
+                      </Select.Portal>
+                    </Select.Root>
+                  </div>
+                }
+              />
+            </div>
+
+            <div className="px-4">
+              <SettingsRow
+                title="订阅套餐或本机模型免受按量比例限制"
+                description="按量计费账号始终严格执行提醒上限。"
+                control={
+                  <Switch
+                    checked={draft.exemptMeteredRatioCapForSubscriptionOrLocal}
+                    onCheckedChange={(checked) =>
+                      setDraft((prev) => ({
+                        ...prev,
+                        exemptMeteredRatioCapForSubscriptionOrLocal: checked,
+                      }))
+                    }
+                    aria-label="订阅套餐或本机模型免受按量比例限制"
+                  />
+                }
+              />
+            </div>
+
+            <div className="flex flex-wrap items-center justify-between gap-2 bg-muted/25 px-4 py-3">
+              <span className="text-xs text-muted-foreground">
                 {data.customized ? "当前运行为你自定义的预算策略" : "当前为系统默认保底策略"}
               </span>
               <Button
@@ -485,9 +595,9 @@ export function BackgroundBudgetPanel({
                 保存预算策略
               </Button>
             </div>
-          </div>
+          </FramePanel>
         </>
       ) : null}
-    </section>
+    </Frame>
   );
 }

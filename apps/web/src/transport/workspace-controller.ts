@@ -531,6 +531,51 @@ export class WorkspaceController {
     this.patch(reduceAddRightTab(this.state, kind));
   }
 
+  async createQuickNote(title: string, spaceIdOverride?: string): Promise<string | null> {
+    const cleanTitle = title.trim() || "未命名文档";
+    const targetSpaceId = spaceIdOverride ?? this.state.activeSpaceId;
+    if (this.state.connectionMode === "live" && targetSpaceId) {
+      try {
+        const res = await this.client.createNote(targetSpaceId, {
+          title: cleanTitle,
+          blocks: [{ kind: "paragraph", content: "在这里直接书写内容，输入 / 插入结构块，划选文字调出格式条。" }],
+        });
+        const mapped = mapDaemonNote(res.note);
+        this.patch({ notes: { ...this.state.notes, [mapped.id]: mapped } });
+        this.showToast(`已新建文档「${cleanTitle}」。`);
+        return mapped.id;
+      } catch (err) {
+        if (err instanceof DaemonApiError && err.shredded410) {
+          this.ledger.reconcileShredded410(err.shredded410, { spaceId: targetSpaceId });
+        }
+        this.showToast(describeDaemonError(err, "新建文档失败"));
+        return null;
+      }
+    }
+    const id = `note_local_${Date.now().toString(36)}`;
+    const nextNote = {
+      id,
+      spaceId: targetSpaceId,
+      title: cleanTitle,
+      revision: 1,
+      updatedAtLabel: "刚刚",
+      activeTab: "body" as const,
+      syncState: { kind: "synced" as const, updatedLabel: "本机自动保存" },
+      blocks: [
+        {
+          id: `blk_${Date.now().toString(36)}`,
+          kind: "paragraph" as const,
+          content: "在这里开始记录。划选任意文字可浮现格式气泡，输入 / 可快速插入标题、待办或引用块。",
+        },
+      ],
+      conflict409: null,
+      history: [{ revision: 1, summary: "新建文档", atLabel: "刚刚", authorLabel: "我" }],
+    };
+    this.patch({ notes: { ...this.state.notes, [id]: nextNote } });
+    this.showToast(`已新建文档「${cleanTitle}」。`);
+    return id;
+  }
+
   closeRightTab(tabId: string): void {
     this.patch(reduceCloseRightTab(this.state, tabId));
   }

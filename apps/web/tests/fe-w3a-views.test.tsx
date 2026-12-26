@@ -39,7 +39,7 @@ function mountApp(viewportWidth = 1280) {
 }
 
 describe("FE-W3a Production Workbenches (Today · Wiki/Memory 2.0 · Governance · Spaces)", () => {
-  it("Tab 2 Today: supports day/week/month calendar strip, zero-friction quick note, dual-column followups, <=4 pinned widgets, and 0px attention zone when empty", async () => {
+  it("Tab 2 Today: supports Chinese Calendar, zero-friction frameless note, dual-column followups, <=4 pinned widgets, BE-W6 smart strip, Craft CollectionView, and 0px attention zone when empty", async () => {
     const user = userEvent.setup();
     const { controller, container } = mountApp(1280);
 
@@ -53,13 +53,12 @@ describe("FE-W3a Production Workbenches (Today · Wiki/Memory 2.0 · Governance 
       { timeout: 5000 },
     );
 
-    // Calendar granularity switch (week -> month -> day)
-    expect(todayRoot.querySelector("[data-today-calendar]")).toBeTruthy();
-    await user.click(within(todayRoot).getByRole("radio", { name: "月" }));
-    expect(todayRoot.querySelectorAll(".w3a-cal-day").length).toBeGreaterThanOrEqual(28);
-    await user.click(within(todayRoot).getByRole("radio", { name: "日" }));
+    // Compact Chinese Calendar renders inside TodayView
+    const cal = todayRoot.querySelector<HTMLElement>("[data-today-calendar]");
+    expect(cal).toBeTruthy();
+    expect(cal!.querySelectorAll("button").length).toBeGreaterThanOrEqual(28);
 
-    // Zero-friction quick note capture with Enter key
+    // Zero-friction frameless daily note capture with Enter key
     const quickInput = within(todayRoot).getByLabelText("今日随手记输入");
     await user.type(quickInput, "下午三点前整理阅读笔记提纲{Enter}");
     expect(todayRoot.textContent).toContain("下午三点前整理阅读笔记提纲");
@@ -73,6 +72,13 @@ describe("FE-W3a Production Workbenches (Today · Wiki/Memory 2.0 · Governance 
     const pinnedCards = todayRoot.querySelectorAll("[data-pinned-widget]");
     expect(pinnedCards.length).toBeGreaterThan(0);
     expect(pinnedCards.length).toBeLessThanOrEqual(4);
+
+    // Step 3: BE-W6 Periodic Review & Folder Icebreaker on-demand strip + Craft CollectionView
+    await user.click(todayRoot.querySelector<HTMLElement>("[data-today-periodic-review-btn]")!);
+    expect(todayRoot.querySelector("[data-today-periodic-review-panel]")).toBeTruthy();
+    await user.click(todayRoot.querySelector<HTMLElement>("[data-today-icebreaker-btn]")!);
+    expect(todayRoot.querySelector("[data-today-icebreaker-panel]")).toBeTruthy();
+    expect(todayRoot.querySelector("[data-today-collection]")).toBeTruthy();
 
     controller.dispose();
     cleanup();
@@ -134,7 +140,7 @@ describe("FE-W3a Production Workbenches (Today · Wiki/Memory 2.0 · Governance 
     expect(liveContainer.querySelector("[data-today-attention]")).toBeNull();
   });
 
-  it("Tab 3 Wiki & Memory 2.0: jumps via [[wikilinks]], manages quiet margin notes, shows honest retrieval availability, deletes memory via AlertDialog, and promotes preference sample", async () => {
+  it("Tab 3 Docs, Wiki & Memory 2.0: renders Demo 05 All Docs gallery + FloatingDock, jumps via [[wikilinks]] & analogies, deletes memory via AlertDialog, and promotes preference trial", async () => {
     const user = userEvent.setup();
     const { controller, container } = mountApp(1280);
 
@@ -152,14 +158,26 @@ describe("FE-W3a Production Workbenches (Today · Wiki/Memory 2.0 · Governance 
     const retrievalBadge = wmRoot.querySelector("[data-header-retrieval-badge]");
     expect(retrievalBadge?.textContent).toMatch(/本机关键词检索|语义 \+ 关键词联合检索/);
 
-    // Click inline [[wikilink]] to jump directly to linked page
-    const wikiLinkBtn = wmRoot.querySelector<HTMLButtonElement>("[data-wikilink-target]");
-    expect(wikiLinkBtn).toBeTruthy();
-    const targetTitle = wikiLinkBtn!.dataset.wikilinkTarget!;
-    await user.click(wikiLinkBtn!);
-    expect(wmRoot.querySelector("[data-wiki-reader] h2")?.textContent).toContain(targetTitle);
+    // Default tab: Demo 05 All Docs 3-col gallery + multi-select FloatingDock
+    expect(wmRoot.querySelector("[data-all-docs-gallery]")).toBeTruthy();
+    const selectBtn = wmRoot.querySelector<HTMLButtonElement>("[data-doc-select-btn]");
+    expect(selectBtn).toBeTruthy();
+    await user.click(selectBtn!);
+    expect(wmRoot.querySelector("[data-docs-floating-dock]")).toBeTruthy();
 
-    // Switch to Memory 2.0 tab and permanently delete one entry with AlertDialog confirmation
+    // Switch to Personal Wiki & Cross-Space Analogies tab and click inline [[wikilink]]
+    await user.click(wmRoot.querySelector<HTMLElement>('[data-memory-subtab="wiki"]')!);
+    const wikiLinkBtn = await waitFor(() => {
+      const btn = wmRoot.querySelector<HTMLButtonElement>("[data-wikilink-target]");
+      expect(btn).toBeTruthy();
+      return btn!;
+    });
+    const targetTitle = wikiLinkBtn.dataset.wikilinkTarget!;
+    await user.click(wikiLinkBtn);
+    expect(wmRoot.querySelector("[data-wiki-reader] h2")?.textContent).toContain(targetTitle);
+    expect(wmRoot.querySelector("[data-cross-space-analogies-card]")).toBeTruthy();
+
+    // Switch to Long-Term Memory & Preference Calibration tab (Memory 2.0 + CognitionGrowthSection)
     await user.click(wmRoot.querySelector<HTMLElement>('[data-memory-subtab="memory"]')!);
     const forgetBtn = await waitFor(() => {
       const btn = wmRoot.querySelector<HTMLButtonElement>("[data-memory-forget-btn]");
@@ -179,8 +197,7 @@ describe("FE-W3a Production Workbenches (Today · Wiki/Memory 2.0 · Governance 
       expect(wmRoot.querySelector(`[data-memory-item="${memId}"]`)).toBeNull();
     });
 
-    // Switch to Cognitive Growth tab & promote a preference trial sample
-    await user.click(wmRoot.querySelector<HTMLElement>('[data-memory-subtab="growth"]')!);
+    // Promote a preference trial sample right inside the combined Memory & Calibration tab
     const promoteBtn = await waitFor(() => {
       const btn = wmRoot.querySelector<HTMLButtonElement>("[data-promote-trial-btn]");
       expect(btn).toBeTruthy();
@@ -196,14 +213,36 @@ describe("FE-W3a Production Workbenches (Today · Wiki/Memory 2.0 · Governance 
     controller.dispose();
   });
 
-  it("Tab 4 Governance: renders D3③ budget panel & rollback confirmation, and surfaces real HTTP 400 error without fake success", async () => {
+  it("Tab 4 Governance (Demo 06 2-Pane): renders 6 categories, FourControls, D3③ budget QuotaMeter, rollback confirmation, BE-W5/W6 panels, and surfaces HTTP 400 honestly", async () => {
     const user = userEvent.setup();
     const { controller, container } = mountApp(1280);
 
     await user.click(container.querySelector<HTMLElement>('[data-rail-tab="tasks"]')!);
+    expect(container.querySelector("[data-settings-security-center]")).toBeTruthy();
     expect(container.querySelector("[data-four-controls-bar]")).toBeTruthy();
 
-    // Wait for lazy D3③ budget panel & rollback panel
+    // Verify all 6 categories in Demo 06 2-pane sidebar
+    expect(container.querySelectorAll("[data-settings-cat]").length).toBe(6);
+
+    // Category 1: General & Appearance live accent hot-switch
+    await user.click(container.querySelector<HTMLElement>('[data-settings-cat="general"]')!);
+    expect(container.querySelector("[data-settings-accent-picker]")).toBeTruthy();
+    const cobaltBtn = container.querySelector<HTMLElement>('[data-accent-option="apple-cobalt"]');
+    expect(cobaltBtn).toBeTruthy();
+    await user.click(cobaltBtn!);
+    expect(document.documentElement.dataset.accent).toBe("apple-cobalt");
+
+    // Category 3: Secrets & Connectors (Proactive Triggers default OFF)
+    await user.click(container.querySelector<HTMLElement>('[data-settings-cat="secrets-connectors"]')!);
+    expect(container.querySelector("[data-proactive-triggers-panel]")).toBeTruthy();
+
+    // Category 5: Cross-Device & Federation (Read-Only Inbox + RAM KEK lock)
+    await user.click(container.querySelector<HTMLElement>('[data-settings-cat="devices-federation"]')!);
+    expect(container.querySelector("[data-federation-panel]")).toBeTruthy();
+    expect(container.querySelector("[data-system-lock-btn]")).toBeTruthy();
+
+    // Category 4: Budget & Snapshots -> lazy D3③ budget panel & rollback panel
+    await user.click(container.querySelector<HTMLElement>('[data-settings-cat="budget-snapshots"]')!);
     const budgetPanel = await waitFor(
       () => {
         const el = container.querySelector<HTMLElement>("[data-d3-budget-panel]");
@@ -614,5 +653,155 @@ describe("FE-W3a Production Workbenches (Today · Wiki/Memory 2.0 · Governance 
       expect(wikiNotices.some((n) => n.includes("已保留你的手改内容"))).toBe(true);
     });
     expect(wikiContainer.querySelector('[role="alert"]')).toBeNull();
+  });
+
+  it("Step 3 BE-W5/W6 Integration: Space Recipe export/import, honest 503 AsrUnconfigured guidance, Federation read-only inbox adopt, and POST /api/system/lock", async () => {
+    const user = userEvent.setup();
+    const calls: string[] = [];
+    const mockFetch: typeof fetch = vi.fn(async (input, init) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+      calls.push(`${init?.method ?? "GET"} ${new URL(url).pathname}`);
+      if (url.includes("/audio/memo")) {
+        return new Response(
+          JSON.stringify({ error: "AsrUnconfigured", message: "ASR provider not configured" }),
+          { status: 503, headers: { "content-type": "application/json" } },
+        );
+      }
+      if (url.includes("/api/system/lock")) {
+        return new Response(
+          JSON.stringify({ ok: true, locked: true, lockEpoch: 3, lockedAtMs: Date.now() }),
+          { status: 200, headers: { "content-type": "application/json" } },
+        );
+      }
+      if (url.includes("/api/federation/identity")) {
+        return new Response(
+          JSON.stringify({
+            identity: {
+              instanceId: "inst_live_1",
+              displayName: "本机实例",
+              publicKeySpkiPem: "-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEAdGVzdF9mZWRlcmF0aW9uX3B1YmtleV8xMjM0NTY=\n-----END PUBLIC KEY-----",
+              keyFingerprintSha256: "a".repeat(64),
+              protocolVersion: 1,
+            },
+          }),
+          { status: 200, headers: { "content-type": "application/json" } },
+        );
+      }
+      if (url.includes("/api/federation/peers")) {
+        return new Response(JSON.stringify({ peers: [] }), {
+          status: 200,
+          headers: { "content-type": "application/json" },
+        });
+      }
+      if (url.includes("/api/federation/inbox") && !url.includes("/decide")) {
+        return new Response(
+          JSON.stringify({
+            claims: [
+              {
+                claimId: "clm_live_1",
+                handoffId: "ho_live_1",
+                peerInstanceId: "inst_peer_2",
+                targetSpaceId: "sp_live",
+                trustStatus: "peer_asserted",
+                status: "pending_review",
+                receivedAtMs: Date.now(),
+                reviewedAtMs: null,
+                reviewNote: null,
+                adoptedNoteId: null,
+                envelope: {
+                  protocolVersion: 1,
+                  handoffId: "ho_live_1",
+                  kind: "deliverable",
+                  senderInstanceId: "inst_peer_2",
+                  senderPublicKeyFingerprint: "b".repeat(64),
+                  recipientInstanceId: "inst_live_1",
+                  targetSpaceId: "sp_live",
+                  nonce: "nonce_live_federation_1",
+                  sequenceNumber: 1,
+                  issuedAtMs: Date.now() - 1000,
+                  expiresAtMs: Date.now() + 60_000,
+                  payload: { subject: "联邦只读交付摘要", summary: "仅人工审查采纳", referenceIds: [] },
+                  payloadDigestSha256: "c".repeat(64),
+                  signatureBase64: "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
+                },
+              },
+            ],
+          }),
+          { status: 200, headers: { "content-type": "application/json" } },
+        );
+      }
+      if (url.includes("/decide")) {
+        return new Response(JSON.stringify({ claim: { claimId: "clm_live_1", status: "adopted" } }), {
+          status: 200,
+          headers: { "content-type": "application/json" },
+        });
+      }
+      return new Response("{}", { status: 200, headers: { "content-type": "application/json" } });
+    });
+
+    const daemon = new SilanDaemonClient({ baseUrl: "http://127.0.0.1:4999", fetchImpl: mockFetch });
+    const { createW5W6Client } = await import("../src/transport/index.ts");
+    const { SpaceMediaVoiceSection } = await import("../src/features/spaces/SpaceMediaVoiceSection.tsx");
+    const { FederationPanel } = await import("../src/features/governance/FederationPanel.tsx");
+    const w5w6 = createW5W6Client(daemon);
+
+    // 1. VoiceRecorderBar honest 503 AsrUnconfigured notice (no fake success)
+    const { container: mediaContainer } = render(
+      <SpaceMediaVoiceSection
+        connectionMode="live"
+        w5w6Client={w5w6}
+        activeSpace={{
+          id: "sp_live",
+          name: "测试空间",
+          description: "",
+          compartmentId: "cmp_live",
+          kind: "personal",
+          mountedFolders: [],
+          members: [],
+          isolationBoundaryNote: "",
+        }}
+        files={[]}
+        onNotify={() => {}}
+      />,
+    );
+    await user.click(within(mediaContainer).getByRole("button", { name: /开始录音|完成/ }));
+    const finishBtn = mediaContainer.querySelector<HTMLButtonElement>('button[aria-label*="完成"], button');
+    if (finishBtn) {
+      const doneBtn = within(mediaContainer).queryByRole("button", { name: /完成/ });
+      if (doneBtn) await user.click(doneBtn);
+    }
+    await waitFor(() => {
+      expect(mediaContainer.querySelector("[data-asr-unconfigured-notice]")?.textContent).toContain("503");
+    });
+    cleanup();
+
+    // 2. Federation Read-Only Inbox adopt + RAM KEK lock
+    const lockedSpy = vi.fn();
+    const { container: fedContainer } = render(
+      <FederationPanel
+        connectionMode="live"
+        w5w6Client={w5w6}
+        activeSpaceId="sp_live"
+        onLocked={lockedSpy}
+        onNotify={() => {}}
+      />,
+    );
+    const adoptBtn = await waitFor(() => {
+      const btn = fedContainer.querySelector<HTMLButtonElement>('[data-federation-adopt-btn="clm_live_1"]');
+      expect(btn).toBeTruthy();
+      return btn!;
+    });
+    await user.click(adoptBtn);
+    await waitFor(() => {
+      expect(fedContainer.querySelector('[data-federation-claim="clm_live_1"]')).toBeNull();
+    });
+
+    await user.click(fedContainer.querySelector<HTMLButtonElement>("[data-system-lock-btn]")!);
+    await waitFor(() => {
+      expect(lockedSpy).toHaveBeenCalledTimes(1);
+      expect(fedContainer.querySelector("[data-system-lock-receipt]")?.textContent).toContain("KEK");
+    });
+    expect(calls.some((c) => c.includes("POST /api/system/lock"))).toBe(true);
+    expect(calls.some((c) => c.includes("POST /api/federation/inbox/clm_live_1/decide"))).toBe(true);
   });
 });

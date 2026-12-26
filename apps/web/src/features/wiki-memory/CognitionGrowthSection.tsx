@@ -1,6 +1,15 @@
 import { useCallback, useEffect, useState } from "react";
 import { Badge, Button, Icon, Input, SegmentedControl } from "@silan/ui";
+import {
+  Frame,
+  FrameDescription,
+  FrameHeader,
+  FramePanel,
+  FrameTitle,
+  SettingsRow,
+} from "@silan/ui/components";
 import type { SilanW3aClient } from "../../transport/w3a-client.ts";
+import type { SilanW5W6Client } from "../../transport/w5w6-client.ts";
 import { describeDaemonError } from "../../transport/live-actions.ts";
 import type {
   MemoryListEntryView,
@@ -8,16 +17,13 @@ import type {
   PreferenceSampleSet,
   ReflectionDigest,
   ReflectionWindowKind,
-  TensionCard,
-  TensionHitView,
 } from "../../transport/w3a-types.ts";
+import type { PreferenceCalibrationResponseView } from "../../transport/w5w6-types.ts";
 import {
   createDemoMemories,
   createDemoPreferenceSampleSet,
   createDemoReflection,
-  createDemoTensions,
   extractTrialPreferenceFromMemory,
-  formatTensionPredicateLabel,
   PREFERENCE_DIMENSION_LABELS,
   PREFERENCE_LEVEL_LABELS,
 } from "./wiki-memory-helpers.ts";
@@ -25,6 +31,7 @@ import {
 export interface CognitionGrowthSectionProps {
   isLive: boolean;
   w3a: SilanW3aClient;
+  w5w6?: SilanW5W6Client;
   activeSpaceId: string | null;
   onNotify: (message: string) => void;
 }
@@ -32,6 +39,7 @@ export interface CognitionGrowthSectionProps {
 export function CognitionGrowthSection({
   isLive,
   w3a,
+  w5w6,
   activeSpaceId,
   onNotify,
 }: CognitionGrowthSectionProps) {
@@ -40,60 +48,48 @@ export function CognitionGrowthSection({
   const [sampleSet, setSampleSet] = useState<PreferenceSampleSet | null>(() =>
     isLive ? null : createDemoPreferenceSampleSet(activeSpaceId ?? "sp_travel_kyoto"),
   );
+  const [calibrationPair, setCalibrationPair] = useState<PreferenceCalibrationResponseView | null>(
+    null,
+  );
   const [trialMemories, setTrialMemories] = useState<readonly MemoryListEntryView[]>(() =>
     isLive ? [] : createDemoMemories().filter((m) => extractTrialPreferenceFromMemory(m) !== null),
   );
   const [generatingSamples, setGeneratingSamples] = useState(false);
   const [promotingKey, setPromotingKey] = useState<string | null>(null);
-
-  const [tensionQuery, setTensionQuery] = useState("");
-  const [spaceTensions, setSpaceTensions] = useState<readonly TensionCard[]>(() =>
-    isLive ? [] : createDemoTensions(activeSpaceId ?? "sp_travel_kyoto"),
-  );
-  const [analogyHits, setAnalogyHits] = useState<readonly TensionHitView[] | null>(null);
-  const [searchingTensions, setSearchingTensions] = useState(false);
-
   const [reflectionKind, setReflectionKind] = useState<ReflectionWindowKind>("weekly");
   const [reflection, setReflection] = useState<ReflectionDigest | null>(() =>
     isLive ? null : createDemoReflection(activeSpaceId),
   );
   const [loadingGrowth, setLoadingGrowth] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
-  const [tensionsError, setTensionsError] = useState<string | null>(null);
 
   const loadGrowthData = useCallback(async () => {
     if (!isLive) {
-      setTrialMemories(createDemoMemories().filter((m) => extractTrialPreferenceFromMemory(m) !== null));
-      setSpaceTensions(createDemoTensions(activeSpaceId ?? "sp_travel_kyoto"));
+      setTrialMemories(
+        createDemoMemories().filter((m) => extractTrialPreferenceFromMemory(m) !== null),
+      );
       setReflection(createDemoReflection(activeSpaceId));
-      setTensionsError(null);
       setErrorMsg(null);
       return;
     }
     setLoadingGrowth(true);
     setErrorMsg(null);
-    setTensionsError(null);
     try {
-      const [memRes, refRes, tensionSettled] = await Promise.all([
-        w3a.listMemories({ spaceId: activeSpaceId ?? undefined, allowCrossSpace: !activeSpaceId, limit: 50 }),
-        w3a.getReflectionDigest({ spaceId: activeSpaceId ?? undefined, windowKind: reflectionKind }),
-        activeSpaceId
-          ? w3a.listSpaceTensions(activeSpaceId).then(
-              (value) => ({ ok: true as const, value }),
-              (reason: unknown) => ({ ok: false as const, reason }),
-            )
-          : Promise.resolve({ ok: true as const, value: { cards: [] as readonly TensionCard[] } }),
+      const [memRes, refRes] = await Promise.all([
+        w3a.listMemories({
+          spaceId: activeSpaceId ?? undefined,
+          allowCrossSpace: !activeSpaceId,
+          limit: 50,
+        }),
+        w3a.getReflectionDigest({
+          spaceId: activeSpaceId ?? undefined,
+          windowKind: reflectionKind,
+        }),
       ]);
       setTrialMemories(memRes.entries.filter((m) => extractTrialPreferenceFromMemory(m) !== null));
       setReflection(refRes.digest);
-      if (tensionSettled.ok) {
-        setSpaceTensions(tensionSettled.value.cards);
-      } else {
-        setSpaceTensions([]);
-        setTensionsError(describeDaemonError(tensionSettled.reason, "加载当前空间跨领域联想卡片失败"));
-      }
     } catch (err) {
-      setErrorMsg(describeDaemonError(err, "加载认知成长与复盘数据失败"));
+      setErrorMsg(describeDaemonError(err, "加载偏好与复盘数据失败"));
     } finally {
       setLoadingGrowth(false);
     }
@@ -106,7 +102,8 @@ export function CognitionGrowthSection({
   const handleGenerateSamples = async () => {
     if (!isLive) {
       setSampleSet(createDemoPreferenceSampleSet(activeSpaceId ?? "sp_travel_kyoto"));
-      onNotify("已生成单维偏好对比小样，选定后可试跑或一键晋升为长期偏好。");
+      setCalibrationPair(null);
+      onNotify("已生成 2 选 1 偏好对比小样，选定后可试跑或一键晋升。");
       return;
     }
     if (!activeSpaceId) {
@@ -116,6 +113,17 @@ export function CognitionGrowthSection({
     setGeneratingSamples(true);
     setErrorMsg(null);
     try {
+      if (w5w6) {
+        const cal = await w5w6.generatePreferenceCalibration(activeSpaceId, {
+          dimension: selectedDim,
+          topic: sampleTopic.trim() || "日常协作汇报与整理",
+          locale: "zh",
+        });
+        setCalibrationPair(cal);
+        setSampleSet(null);
+        onNotify("已生成 2 选 1 偏好小样，点选更合手的一版即可校准。");
+        return;
+      }
       const res = await w3a.createPreferenceSamples(activeSpaceId, {
         dimension: selectedDim,
         promptContext: sampleTopic.trim() || "日常协作汇报与整理",
@@ -130,6 +138,24 @@ export function CognitionGrowthSection({
       onNotify(msg);
     } finally {
       setGeneratingSamples(false);
+    }
+  };
+
+  const handleChooseCalibration = async (chosenId: string) => {
+    if (!calibrationPair || !activeSpaceId || !w5w6) return;
+    setErrorMsg(null);
+    try {
+      await w5w6.choosePreferenceCalibration(activeSpaceId, {
+        sampleSetId: calibrationPair.sampleSet.id,
+        chosenSampleId: chosenId,
+      });
+      setCalibrationPair(null);
+      await loadGrowthData();
+      onNotify("已记录你的 2 选 1 偏好校准选择。");
+    } catch (err) {
+      const msg = describeDaemonError(err, "提交 2 选 1 偏好校准失败");
+      setErrorMsg(msg);
+      onNotify(msg);
     }
   };
 
@@ -159,12 +185,17 @@ export function CognitionGrowthSection({
             decayScore: 1,
             lifecycleState: "active",
             archivedAtMs: null,
-            tags: ["preference:trial", `dimension:${sample.dimension}`, `level:${sample.level}`, "trial:count:1"],
+            tags: [
+              "preference:trial",
+              `dimension:${sample.dimension}`,
+              `level:${sample.level}`,
+              "trial:count:1",
+            ],
           },
           ...prev,
         ]);
       }
-      onNotify("已记录为试跑小样，可随时一键采纳晋升为长期偏好。");
+      onNotify("已记录为试跑小样，可随时一键采纳晋升或驳回。");
       return;
     }
     if (!activeSpaceId) return;
@@ -188,7 +219,6 @@ export function CognitionGrowthSection({
     dimension: PreferenceDimension,
     level: string,
     key: string,
-    remark?: string,
   ) => {
     setPromotingKey(key);
     setErrorMsg(null);
@@ -200,7 +230,9 @@ export function CognitionGrowthSection({
         }),
       );
       setPromotingKey(null);
-      onNotify(`已将「${PREFERENCE_DIMENSION_LABELS[dimension]} · ${PREFERENCE_LEVEL_LABELS[level] ?? level}」晋升为长期偏好。`);
+      onNotify(
+        `已将「${PREFERENCE_DIMENSION_LABELS[dimension]} · ${PREFERENCE_LEVEL_LABELS[level] ?? level}」晋升为长期偏好。`,
+      );
       return;
     }
     if (!activeSpaceId) {
@@ -212,7 +244,6 @@ export function CognitionGrowthSection({
         dimension,
         level,
         explicitPermanentConfirm: true,
-        ...(remark ? { userRemark: remark } : {}),
       });
       await loadGrowthData();
       onNotify(
@@ -229,47 +260,31 @@ export function CognitionGrowthSection({
     }
   };
 
-  const handleRetrieveTensions = async () => {
-    const text = tensionQuery.trim();
-    if (!text) {
-      setAnalogyHits(null);
-      return;
-    }
+  const handleRejectTrial = async (mem: MemoryListEntryView) => {
     if (!isLive) {
-      setAnalogyHits(
-        createDemoTensions(activeSpaceId ?? "sp_travel_kyoto").map((card) => ({
-          card,
-          score: 0.86,
-          sharedKeywords: ["成本", "隐性损耗"],
-          crossSpace: true,
-          sourceDisclosed: false,
-        })),
-      );
+      setTrialMemories((prev) => prev.filter((item) => item.id !== mem.id));
+      onNotify(`已驳回试跑偏好「${mem.title}」。`);
       return;
     }
-    setSearchingTensions(true);
-    setErrorMsg(null);
     try {
-      const res = await w3a.retrieveTensions({
-        text,
-        spaceId: activeSpaceId ?? undefined,
-        crossSpace: true,
-        discloseSourceAnchors: false,
-        limit: 5,
-      });
-      setAnalogyHits(res.hits);
+      await w3a.deleteMemoryPermanently(mem.id);
+      setTrialMemories((prev) => prev.filter((item) => item.id !== mem.id));
+      onNotify(`已驳回并移除试跑偏好「${mem.title}」。`);
     } catch (err) {
-      setErrorMsg(describeDaemonError(err, "跨领域结构联想查询失败"));
-    } finally {
-      setSearchingTensions(false);
+      const msg = describeDaemonError(err, "驳回试跑偏好失败");
+      setErrorMsg(msg);
+      onNotify(msg);
     }
   };
 
   return (
-    <div className="w3a-stack" data-cognition-growth-section="">
+    <div data-cognition-growth-section="" className="flex flex-col gap-5">
       {errorMsg ? (
-        <div className="w3a-banner w3a-banner-danger" role="alert">
-          <div className="w3a-banner-left">
+        <div
+          role="alert"
+          className="flex items-center justify-between gap-3 rounded-xl border border-danger-border bg-danger-bg px-4 py-2.5 text-xs text-danger-text"
+        >
+          <div className="flex items-center gap-2">
             <Icon name="alert-circle" size="xs" />
             <span>{errorMsg}</span>
           </div>
@@ -279,19 +294,22 @@ export function CognitionGrowthSection({
         </div>
       ) : null}
 
-      {/* 1. Preference Trial Samples & One-Click Promote */}
-      <section className="wb-section-card" aria-label="偏好小样与晋升" data-preference-samples-panel="">
-        <div className="w3a-row">
+      {/* BE-W6 F-01.09 2-Option Preference Calibration & Trial Promotion */}
+      <Frame data-preference-samples-panel="">
+        <FrameHeader className="flex-row flex-wrap items-center justify-between gap-2">
           <div>
-            <h2 className="w3a-card-title">单维偏好小样与采纳晋升</h2>
-            <p className="w3a-card-sub">先在局部对话试跑你的表达偏好，确认顺手后再一键晋升为长期习惯。</p>
+            <FrameTitle>偏好校准（2 选 1 小样）与试跑晋升</FrameTitle>
+            <FrameDescription>
+              每次只对比一个表达维度，选顺手后先试跑再由你决定晋升或驳回。
+            </FrameDescription>
           </div>
           <SegmentedControl
             size="sm"
-            variant="floating"
             value={selectedDim}
             onValueChange={(v) => {
-              if (v === "density" || v === "directness" || v === "tone" || v === "structure") setSelectedDim(v);
+              if (v === "density" || v === "directness" || v === "tone" || v === "structure") {
+                setSelectedDim(v);
+              }
             }}
             aria-label="选择偏好校准维度"
           >
@@ -300,229 +318,209 @@ export function CognitionGrowthSection({
             <SegmentedControl.Item value="tone">语气</SegmentedControl.Item>
             <SegmentedControl.Item value="structure">结构</SegmentedControl.Item>
           </SegmentedControl>
-        </div>
+        </FrameHeader>
 
-        <div className="w3a-inline-form">
-          <div className="w3a-inline-form-grow">
-            <Input
-              size="sm"
-              value={sampleTopic}
-              onValueChange={setSampleTopic}
-              placeholder="输入你想校准的场景，例如：周报总结、比价分析…"
-              aria-label="偏好对比场景"
-            />
-          </div>
-          <Button
-            size="sm"
-            variant="secondary"
-            loading={generatingSamples}
-            data-generate-pref-samples=""
-            onClick={() => void handleGenerateSamples()}
-          >
-            生成对比小样
-          </Button>
-        </div>
-
-        {sampleSet ? (
-          <div className="w3a-grid-2">
-            {sampleSet.samples.map((smp) => (
-              <article key={smp.id} className="w3a-timeline-item" data-pref-sample-card={smp.id}>
-                <div className="w3a-row">
-                  <span className="wb-surface-title">{smp.label}</span>
-                  <Badge variant="outline">{PREFERENCE_LEVEL_LABELS[smp.level] ?? smp.level}</Badge>
-                </div>
-                <p className="w3a-body-text">{smp.text}</p>
-                <span className="w3a-muted">{smp.dimensionSummary}</span>
-                <div className="w3a-page-actions">
-                  <Button size="sm" variant="secondary" onClick={() => void handleChooseSample(smp.id)}>
-                    选为试跑
-                  </Button>
-                  <Button
-                    size="sm"
-                    variant="primary"
-                    loading={promotingKey === `smp_${smp.id}`}
-                    data-promote-sample-btn={smp.id}
-                    onClick={() => void handlePromotePreference(smp.dimension, smp.level, `smp_${smp.id}`)}
-                  >
-                    一键采纳晋升
-                  </Button>
-                </div>
-              </article>
-            ))}
-          </div>
-        ) : null}
-
-        {trialMemories.length > 0 ? (
-          <div className="w3a-stack-sm">
-            <span className="wb-ctx-sec-head">待晋升的试跑偏好（{trialMemories.length}）</span>
-            {trialMemories.map((mem) => {
-              const info = extractTrialPreferenceFromMemory(mem);
-              if (!info) return null;
-              return (
-                <div key={mem.id} className="w3a-version-row" data-trial-pref-row={mem.id}>
-                  <div className="w3a-stack-sm" style={{ flex: 1 }}>
-                    <span className="wb-surface-title">{mem.title}</span>
-                    <span className="w3a-muted">{mem.content}</span>
-                  </div>
-                  <Button
-                    size="sm"
-                    variant="primary"
-                    loading={promotingKey === mem.id}
-                    data-promote-trial-btn={mem.id}
-                    onClick={() => void handlePromotePreference(info.dimension, info.level, mem.id)}
-                  >
-                    采纳为长期偏好
-                  </Button>
-                </div>
-              );
-            })}
-          </div>
-        ) : null}
-      </section>
-
-      {/* 2. Cross-Domain Structural Analogies */}
-      <section className="wb-section-card" aria-label="跨领域结构联想" data-tensions-panel="">
-        <div>
-          <h2 className="w3a-card-title">跨领域结构联想</h2>
-          <p className="w3a-card-sub">剥离私人细节后提取结构性经验，在保证空间隐私隔离的前提下为你提供跨场景参考。</p>
-        </div>
-
-        {tensionsError ? (
-          <div className="w3a-banner w3a-banner-danger" role="alert" data-tensions-error="">
-            <div className="w3a-banner-left">
-              <Icon name="alert-circle" size="xs" />
-              <span>{tensionsError}</span>
+        <FramePanel className="flex flex-col gap-4 p-4">
+          <div className="flex flex-wrap items-center gap-2">
+            <div className="min-w-[220px] flex-1">
+              <Input
+                size="sm"
+                value={sampleTopic}
+                onValueChange={setSampleTopic}
+                placeholder="输入你想校准的场景，例如：周报总结、比价分析…"
+                aria-label="偏好对比场景"
+              />
             </div>
-            <Button size="sm" variant="ghost" onClick={() => void loadGrowthData()}>
-              重试
+            <Button
+              size="sm"
+              variant="secondary"
+              loading={generatingSamples}
+              data-generate-pref-samples=""
+              onClick={() => void handleGenerateSamples()}
+            >
+              生成 2 选 1 小样
             </Button>
           </div>
-        ) : null}
 
-        <div className="w3a-inline-form">
-          <div className="w3a-inline-form-grow">
-            <Input
-              size="sm"
-              value={tensionQuery}
-              onValueChange={setTensionQuery}
-              placeholder="描述当前遇到的权衡难题，检索其他空间的抽象经验…"
-              aria-label="跨领域结构联想查询"
-              onKeyDown={(e) => {
-                if (e.key === "Enter") {
-                  e.preventDefault();
-                  void handleRetrieveTensions();
-                }
-              }}
-            />
-          </div>
-          <Button size="sm" variant="secondary" loading={searchingTensions} onClick={() => void handleRetrieveTensions()}>
-            检索联想
-          </Button>
-        </div>
-
-        {analogyHits !== null ? (
-          analogyHits.length === 0 ? (
-            <div className="w3a-empty-box">暂无高置信度的跨领域联想，Silan 保持静默不强行拼凑。</div>
-          ) : (
-            <div className="w3a-stack-sm">
-              {analogyHits.map((hit, idx) => (
-                <article key={`${hit.card.id}_${idx}`} className="w3a-timeline-item">
-                  <div className="w3a-row">
-                    <Badge variant="soft" tone="neutral">
-                      {formatTensionPredicateLabel(hit.card.predicate)}
+          {calibrationPair ? (
+            <div className="grid gap-3 sm:grid-cols-2" data-pref-calibration-pair="">
+              {calibrationPair.sampleSet.samples.map((opt) => (
+                <article
+                  key={opt.id}
+                  data-pref-calibration-option={opt.id}
+                  className="flex flex-col justify-between gap-2.5 rounded-xl border border-border-hairline bg-muted/35 p-4"
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-sm font-medium text-foreground">{opt.label}</span>
+                    <Badge variant="outline">
+                      {PREFERENCE_LEVEL_LABELS[opt.level] ?? opt.level}
                     </Badge>
-                    <span className="w3a-muted">
-                      {hit.crossSpace && !hit.sourceDisclosed ? "跨空间来源已脱敏保护" : "本空间记录"}
-                    </span>
                   </div>
-                  <p className="w3a-body-text">{hit.card.deNounedSkeleton}</p>
+                  <p className="m-0 text-xs leading-relaxed text-foreground/90">{opt.text}</p>
+                  <Button
+                    size="sm"
+                    variant="primary"
+                    className="self-start"
+                    onClick={() => void handleChooseCalibration(opt.id)}
+                  >
+                    更喜欢这一版
+                  </Button>
                 </article>
               ))}
             </div>
-          )
-        ) : spaceTensions.length === 0 ? (
-          <div className="w3a-empty-box">当前空间尚未沉淀结构性权衡卡片。</div>
-        ) : (
-          <div className="w3a-stack-sm">
-            {spaceTensions.map((card) => (
-              <article key={card.id} className="w3a-timeline-item">
-                <div className="w3a-row">
-                  <span className="wb-surface-title">{card.anchor}</span>
-                  <Badge variant="outline">{formatTensionPredicateLabel(card.predicate)}</Badge>
-                </div>
-                <p className="w3a-body-text">{card.deNounedSkeleton}</p>
-                <span className="w3a-muted">依据：{card.evidenceQuote}</span>
-              </article>
-            ))}
-          </div>
-        )}
-      </section>
+          ) : sampleSet ? (
+            <div className="grid gap-3 sm:grid-cols-2">
+              {sampleSet.samples.map((smp) => (
+                <article
+                  key={smp.id}
+                  data-pref-sample-card={smp.id}
+                  className="flex flex-col justify-between gap-2.5 rounded-xl border border-border-hairline bg-muted/35 p-4"
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-sm font-medium text-foreground">{smp.label}</span>
+                    <Badge variant="outline">
+                      {PREFERENCE_LEVEL_LABELS[smp.level] ?? smp.level}
+                    </Badge>
+                  </div>
+                  <p className="m-0 text-xs leading-relaxed text-foreground/90">{smp.text}</p>
+                  <span className="text-[11px] text-muted-foreground">{smp.dimensionSummary}</span>
+                  <div className="flex items-center gap-2 pt-1">
+                    <Button
+                      size="sm"
+                      variant="secondary"
+                      onClick={() => void handleChooseSample(smp.id)}
+                    >
+                      选为试跑
+                    </Button>
+                    <Button
+                      size="sm"
+                      variant="primary"
+                      loading={promotingKey === `smp_${smp.id}`}
+                      data-promote-sample-btn={smp.id}
+                      onClick={() =>
+                        void handlePromotePreference(smp.dimension, smp.level, `smp_${smp.id}`)
+                      }
+                    >
+                      一键采纳晋升
+                    </Button>
+                  </div>
+                </article>
+              ))}
+            </div>
+          ) : null}
 
-      {/* 3. Periodic Reflection Digest */}
-      <section className="wb-section-card" aria-label="周期复盘" data-reflection-panel="">
-        <div className="w3a-row">
+          {trialMemories.length > 0 ? (
+            <div className="flex flex-col divide-y divide-border-hairline rounded-xl border border-border-hairline bg-card">
+              <div className="px-4 py-2 text-[11px] font-medium text-muted-foreground">
+                待决策的试跑偏好（{trialMemories.length}）
+              </div>
+              {trialMemories.map((mem) => {
+                const info = extractTrialPreferenceFromMemory(mem);
+                if (!info) return null;
+                return (
+                  <div key={mem.id} data-trial-pref-row={mem.id} className="px-4">
+                    <SettingsRow
+                      title={mem.title}
+                      description={mem.content}
+                      control={
+                        <div className="flex shrink-0 items-center gap-1.5">
+                          <Button
+                            size="sm"
+                            variant="ghost"
+                            data-reject-trial-btn={mem.id}
+                            onClick={() => void handleRejectTrial(mem)}
+                          >
+                            驳回
+                          </Button>
+                          <Button
+                            size="sm"
+                            variant="primary"
+                            loading={promotingKey === mem.id}
+                            data-promote-trial-btn={mem.id}
+                            onClick={() =>
+                              void handlePromotePreference(info.dimension, info.level, mem.id)
+                            }
+                          >
+                            采纳为长期偏好
+                          </Button>
+                        </div>
+                      }
+                    />
+                  </div>
+                );
+              })}
+            </div>
+          ) : null}
+        </FramePanel>
+      </Frame>
+
+      {/* Compact Periodic Reflection Digest */}
+      <Frame data-reflection-panel="">
+        <FrameHeader className="flex-row flex-wrap items-center justify-between gap-2">
           <div>
-            <h2 className="w3a-card-title">周期复盘</h2>
-            <p className="w3a-card-sub">回看关键判断的前提验证情况与承诺履约节奏。</p>
+            <FrameTitle>认知复盘节奏</FrameTitle>
+            <FrameDescription>回看关键判断的前提验证情况与承诺履约率。</FrameDescription>
           </div>
           <SegmentedControl
             size="sm"
-            variant="floating"
             value={reflectionKind}
             onValueChange={(v) => {
               if (v === "weekly" || v === "project") setReflectionKind(v);
             }}
             aria-label="复盘周期"
           >
-            <SegmentedControl.Item value="weekly">本周复盘</SegmentedControl.Item>
-            <SegmentedControl.Item value="project">阶段复盘</SegmentedControl.Item>
+            <SegmentedControl.Item value="weekly">本周</SegmentedControl.Item>
+            <SegmentedControl.Item value="project">阶段</SegmentedControl.Item>
           </SegmentedControl>
-        </div>
-
-        {loadingGrowth ? (
-          <div className="w3a-empty-box">正在汇总周期复盘…</div>
-        ) : !reflection ? (
-          <div className="w3a-empty-box">当前周期暂无复盘数据。</div>
-        ) : (
-          <div className="w3a-stack">
-            <div className="w3a-grid-3">
-              <div className="w3a-metric-box">
-                <span className="w3a-metric-label">关键判断与前提验证</span>
-                <span className="w3a-metric-val">
-                  {Math.round(reflection.deliberations.validationRatio * 100)}%
-                </span>
-                <span className="w3a-muted">
-                  共 {reflection.deliberations.total} 项判断 · 修订 {reflection.deliberations.flipped} 项
-                </span>
+        </FrameHeader>
+        <FramePanel className="p-4">
+          {loadingGrowth ? (
+            <p className="m-0 text-xs text-muted-foreground">正在汇总周期复盘…</p>
+          ) : !reflection ? (
+            <p className="m-0 text-xs text-muted-foreground">当前周期暂无复盘数据。</p>
+          ) : (
+            <div className="flex flex-col gap-3">
+              <div className="grid gap-3 sm:grid-cols-3">
+                <div className="rounded-xl border border-border-hairline bg-muted/35 p-3">
+                  <div className="text-[11px] text-muted-foreground">前提验证通过率</div>
+                  <div className="mt-1 text-xl font-semibold text-foreground tabular-nums">
+                    {Math.round(reflection.deliberations.validationRatio * 100)}%
+                  </div>
+                  <div className="mt-0.5 text-[11px] text-muted-foreground">
+                    共 {reflection.deliberations.total} 项 · 修订 {reflection.deliberations.flipped} 项
+                  </div>
+                </div>
+                <div className="rounded-xl border border-border-hairline bg-muted/35 p-3">
+                  <div className="text-[11px] text-muted-foreground">承诺履约率</div>
+                  <div className="mt-1 text-xl font-semibold text-foreground tabular-nums">
+                    {Math.round(reflection.commitments.fulfillmentRate * 100)}%
+                  </div>
+                  <div className="mt-0.5 text-[11px] text-muted-foreground">
+                    完成 {reflection.commitments.fulfilled} / {reflection.commitments.total} · 超期{" "}
+                    {reflection.commitments.overdue}
+                  </div>
+                </div>
+                <div className="rounded-xl border border-border-hairline bg-muted/35 p-3">
+                  <div className="text-[11px] text-muted-foreground">反复出现的权衡模式</div>
+                  <div className="mt-1 text-xl font-semibold text-foreground tabular-nums">
+                    {reflection.recurringTensions.length}
+                  </div>
+                  <div className="mt-0.5 text-[11px] text-muted-foreground">跨周期结构记录</div>
+                </div>
               </div>
-              <div className="w3a-metric-box">
-                <span className="w3a-metric-label">承诺跟进履约率</span>
-                <span className="w3a-metric-val">
-                  {Math.round(reflection.commitments.fulfillmentRate * 100)}%
-                </span>
-                <span className="w3a-muted">
-                  已完成 {reflection.commitments.fulfilled} / {reflection.commitments.total} · 超期 {reflection.commitments.overdue}
-                </span>
-              </div>
-              <div className="w3a-metric-box">
-                <span className="w3a-metric-label">反复出现的权衡模式</span>
-                <span className="w3a-metric-val">{reflection.recurringTensions.length}</span>
-                <span className="w3a-muted">跨周期结构复盘</span>
-              </div>
+              {reflection.summaryLines.length > 0 ? (
+                <div className="flex flex-col gap-1 text-xs leading-relaxed text-muted-foreground">
+                  {reflection.summaryLines.map((line, i) => (
+                    <p key={i} className="m-0">
+                      · {line}
+                    </p>
+                  ))}
+                </div>
+              ) : null}
             </div>
-
-            {reflection.summaryLines.length > 0 ? (
-              <div className="w3a-stack-sm">
-                {reflection.summaryLines.map((line, i) => (
-                  <p key={i} className="w3a-body-text">
-                    · {line}
-                  </p>
-                ))}
-              </div>
-            ) : null}
-          </div>
-        )}
-      </section>
+          )}
+        </FramePanel>
+      </Frame>
     </div>
   );
 }

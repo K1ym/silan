@@ -1,8 +1,21 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { AlertDialog, Badge, Button, Icon, Input } from "@silan/ui";
+import {
+  Frame,
+  FrameDescription,
+  FrameHeader,
+  FramePanel,
+  FrameTitle,
+  SettingsRow,
+  Stepper,
+} from "@silan/ui/components";
 import type { SilanDaemonClient } from "../../transport/daemon-client.ts";
 import { describeDaemonError } from "../../transport/live-actions.ts";
-import { createW3bClient, type SilanW3bClient, type W3bShredded410Handler } from "../../transport/w3b-client.ts";
+import {
+  createW3bClient,
+  type SilanW3bClient,
+  type W3bShredded410Handler,
+} from "../../transport/w3b-client.ts";
 import type { UpgradeSnapshotSummaryView } from "../../transport/w3b-types.ts";
 import type { ConnectionMode } from "../../workbench/types.ts";
 import {
@@ -20,14 +33,8 @@ export interface UpgradeRollbackPanelProps {
 }
 
 /**
- * Atomic Pre-Upgrade Snapshot & Safe Rollback Panel:
- * 1:1 wired to BE-W3:
- * - GET `/api/system/upgrade-snapshots`
- * - POST `/api/system/upgrade-snapshots`
- * - POST `/api/system/upgrade-snapshots/:snapshotId/rollback`
- *
- * - Uses safe-focus AlertDialog (initial focus locked on Cancel) before rollback.
- * - Honestly renders `restartRequired: true` restart guidance after rollback completes.
+ * Stepper-Driven Atomic Pre-Upgrade Snapshot & Safe Offline Rollback Wizard:
+ * 1:1 wired to GET/POST `/api/system/upgrade-snapshots` & `POST /:snapshotId/rollback`.
  */
 export function UpgradeRollbackPanel({
   connectionMode,
@@ -57,6 +64,7 @@ export function UpgradeRollbackPanel({
   const [pendingRollback, setPendingRollback] = useState<UpgradeSnapshotSummaryView | null>(null);
   const [restartNotice, setRestartNotice] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [wizardStep, setWizardStep] = useState(0);
 
   const loadSnapshots = useCallback(async () => {
     if (!isLive) {
@@ -98,6 +106,7 @@ export function UpgradeRollbackPanel({
           summary: { sqliteCount: 4, secretCount: 3, totalBytes: 3_560_000 },
         };
         setSnapshots((prev) => [created, ...prev]);
+        setWizardStep(1);
         onNotify(`已创建升级前加密快照（${created.snapshotId}）。`);
         return;
       }
@@ -106,7 +115,11 @@ export function UpgradeRollbackPanel({
         fromVersion: "current",
         toVersion,
       });
-      setSnapshots((prev) => [res.snapshot, ...prev.filter((s) => s.snapshotId !== res.snapshot.snapshotId)]);
+      setSnapshots((prev) => [
+        res.snapshot,
+        ...prev.filter((s) => s.snapshotId !== res.snapshot.snapshotId),
+      ]);
+      setWizardStep(1);
       onNotify(`已创建升级前原子快照（校验文件 ${res.snapshot.entriesCount} 份）。`);
     } catch (err) {
       const msg = describeDaemonError(err, "创建升级前快照失败");
@@ -128,6 +141,7 @@ export function UpgradeRollbackPanel({
         setRestartNotice(
           `已按快照「${target.snapshotId}」完成本地数据与加密凭据恢复（校验 ${target.entriesCount} 份文件通过）。请重启本机 Silan 服务以重新加载恢复后的数据。`,
         );
+        setWizardStep(2);
         onNotify("快照回退完成，请重启本机服务以加载恢复状态。");
         return;
       }
@@ -136,6 +150,7 @@ export function UpgradeRollbackPanel({
       setRestartNotice(
         `已恢复快照「${res.rollback.snapshotId}」（还原 ${res.rollback.restoredEntries} 份文件，完整性核验 ${res.rollback.verifiedChecksums} 项全部通过）。需要立即重启本机 Silan 服务以重新加载恢复后的数据。`,
       );
+      setWizardStep(2);
       onNotify("本地数据已安全回退，请重启本机 Silan 服务。");
     } catch (err) {
       const msg = describeDaemonError(err, "执行升级快照回退失败");
@@ -146,114 +161,178 @@ export function UpgradeRollbackPanel({
     }
   };
 
+  const latestSnap = snapshots[0] ?? null;
+
   return (
-    <section
-      className="wb-section-card"
-      aria-label="数据保护与版本回退"
-      data-upgrade-rollback-panel=""
-    >
-      <div className="w3a-row">
+    <Frame aria-label="数据保护与版本回退" data-upgrade-rollback-panel="">
+      <FrameHeader className="flex-row flex-wrap items-center justify-between gap-2">
         <div>
-          <h2 className="w3a-card-title">数据保护与升级版本回退</h2>
-          <p className="w3a-card-sub">
-            升级前一键留存本地数据库与加密凭据原子快照；如新版本不满意，可校验后单步回退。
-          </p>
+          <FrameTitle>升级前原子快照与安全离线回滚</FrameTitle>
+          <FrameDescription>
+            升级前一键留存本地数据库与加密凭据原子快照，经 SHA-256 逐份核验后可单步回退。
+          </FrameDescription>
         </div>
         {isLive ? (
           <Button size="sm" variant="ghost" disabled={loading} onClick={() => void loadSnapshots()}>
             刷新快照
           </Button>
         ) : null}
-      </div>
+      </FrameHeader>
 
       {errorMsg ? (
-        <div className="w3a-banner w3a-banner-danger" role="alert" data-upgrade-rollback-error="">
-          <div className="w3a-banner-left">
+        <FramePanel className="bg-danger-bg px-4 py-2.5">
+          <div
+            role="alert"
+            data-upgrade-rollback-error=""
+            className="flex items-center gap-2 text-xs text-danger-text"
+          >
             <Icon name="alert-circle" size="xs" />
             <span>{errorMsg}</span>
           </div>
-        </div>
+        </FramePanel>
       ) : null}
 
       {restartNotice ? (
-        <div
-          className="w3a-banner w3a-banner-warn"
-          role="status"
-          data-upgrade-restart-required="true"
-        >
-          <div className="w3a-banner-left">
+        <FramePanel className="bg-warning-bg px-4 py-2.5">
+          <div
+            role="status"
+            data-upgrade-restart-required="true"
+            className="flex items-center gap-2 text-xs text-warning-text"
+          >
             <Icon name="alert-triangle" size="xs" />
             <span>{restartNotice}</span>
           </div>
-        </div>
+        </FramePanel>
       ) : null}
 
-      <div className="w3b-field-col">
-        <label className="w3b-field-label" htmlFor="w3b-upgrade-target-version">
-          拟升级目标版本
-        </label>
-        <div className="w3a-inline-form">
-          <div className="w3a-inline-form-grow">
-            <Input
-              id="w3b-upgrade-target-version"
-              size="sm"
-              value={targetVersionDraft}
-              onValueChange={setTargetVersionDraft}
-              placeholder="例如 0.5.7"
-              aria-label="拟升级目标版本号"
-              data-upgrade-target-version-input=""
-            />
-          </div>
-          <Button
-            size="sm"
-            variant="primary"
-            loading={creating}
-            data-create-upgrade-snapshot-btn=""
-            onClick={() => void handleCreateSnapshot()}
-          >
-            创建升级前快照
-          </Button>
-        </div>
-      </div>
-
-      {loading && snapshots.length === 0 ? (
-        <div className="w3a-empty-box">正在读取升级前安全快照…</div>
-      ) : snapshots.length === 0 ? (
-        <div className="w3a-empty-box" data-upgrade-snapshots-empty="">
-          <Icon name="shield" size="sm" />
-          <span>尚未留存升级前加密快照；点击上方按钮即可在本机创建一份可校验恢复点。</span>
-        </div>
-      ) : (
-        <div className="w3a-stack-sm">
-          {snapshots.map((snap) => (
-            <div key={snap.snapshotId} className="w3a-version-row" data-upgrade-snapshot={snap.snapshotId}>
-              <div className="w3a-stack-sm">
-                <div className="w3a-row-nowrap">
-                  <Badge variant="outline">
-                    {snap.fromVersion} → {snap.toVersion}
-                  </Badge>
-                  <span className="w3a-mono-chip">{snap.snapshotId}</span>
+      {/* Stepper Recovery Wizard */}
+      <FramePanel className="p-4">
+        <Stepper
+          activeIndex={wizardStep}
+          onStepChange={setWizardStep}
+          steps={[
+            {
+              id: "capture",
+              title: "留存原子快照",
+              description: `当前共 ${snapshots.length} 份`,
+              content: (
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex min-w-0 flex-1 items-center gap-2">
+                    <label
+                      className="shrink-0 text-xs text-muted-foreground"
+                      htmlFor="w3b-upgrade-target-version"
+                    >
+                      目标版本
+                    </label>
+                    <div className="w-36">
+                      <Input
+                        id="w3b-upgrade-target-version"
+                        size="sm"
+                        value={targetVersionDraft}
+                        onValueChange={setTargetVersionDraft}
+                        placeholder="例如 0.5.7"
+                        aria-label="拟升级目标版本号"
+                        data-upgrade-target-version-input=""
+                      />
+                    </div>
+                  </div>
+                  <Button
+                    size="sm"
+                    variant="primary"
+                    loading={creating}
+                    data-create-upgrade-snapshot-btn=""
+                    onClick={() => void handleCreateSnapshot()}
+                  >
+                    创建升级前快照
+                  </Button>
                 </div>
-                <span className="w3a-muted">
-                  保存于 {formatTimestampShort(snap.createdAtMs)} · {snap.entriesCount} 份受保护文件 ·{" "}
-                  {formatBytesCompact(snap.summary.totalBytes)}
-                </span>
-              </div>
-              <Button
-                size="sm"
-                variant="secondary"
-                loading={rollingBack}
-                data-upgrade-rollback-btn={snap.snapshotId}
-                onClick={() => setPendingRollback(snap)}
-              >
-                回退至此快照…
-              </Button>
-            </div>
-          ))}
-        </div>
-      )}
+              ),
+            },
+            {
+              id: "verify",
+              title: "校验与选定回退",
+              description: latestSnap ? latestSnap.snapshotId : "等待快照",
+              content: (
+                <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground">
+                  <span>
+                    {latestSnap
+                      ? `已核验 ${latestSnap.entriesCount} 份受保护文件（${formatBytesCompact(latestSnap.summary.totalBytes)}），可在下方列表中任选一份快照安全回退。`
+                      : "请先在第 1 步创建一份加密原子快照。"}
+                  </span>
+                  {latestSnap ? (
+                    <Button
+                      size="sm"
+                      variant="secondary"
+                      onClick={() => setPendingRollback(latestSnap)}
+                    >
+                      回退最新快照…
+                    </Button>
+                  ) : null}
+                </div>
+              ),
+            },
+            {
+              id: "restart",
+              title: "重启服务生效",
+              description: restartNotice ? "等待重启" : "待回退",
+              content: (
+                <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground">
+                  <span>
+                    {restartNotice
+                      ? "已完成原子回退并逐份核验通过；请重启本机 Silan 服务以加载恢复后的数据库。"
+                      : "回退完成后将在此显示逐份哈希核验回执与重启指引。"}
+                  </span>
+                  <Button size="sm" variant="ghost" onClick={() => setWizardStep(0)}>
+                    返回第 1 步
+                  </Button>
+                </div>
+              ),
+            },
+          ]}
+        />
+      </FramePanel>
 
-      {/* Safe-focus AlertDialog (initial focus locked on Cancel) */}
+      {/* Persisted Snapshot History Rows */}
+      <FramePanel className="divide-y divide-border-hairline p-0">
+        {loading && snapshots.length === 0 ? (
+          <div className="px-4 py-4 text-xs text-muted-foreground">正在读取升级前安全快照…</div>
+        ) : snapshots.length === 0 ? (
+          <div
+            data-upgrade-snapshots-empty=""
+            className="flex items-center gap-2 px-4 py-4 text-xs text-muted-foreground"
+          >
+            <Icon name="shield" size="xs" />
+            <span>尚未留存升级前加密快照；使用上方第 1 步即可创建一份可校验恢复点。</span>
+          </div>
+        ) : (
+          snapshots.map((snap) => (
+            <div key={snap.snapshotId} data-upgrade-snapshot={snap.snapshotId} className="px-4">
+              <SettingsRow
+                title={snap.snapshotId}
+                description={`${snap.fromVersion} → ${snap.toVersion} · 保存于 ${formatTimestampShort(snap.createdAtMs)} · ${snap.entriesCount} 份文件 · ${formatBytesCompact(snap.summary.totalBytes)}`}
+                control={
+                  <div className="flex items-center gap-2">
+                    <Badge variant="outline">
+                      {snap.fromVersion} → {snap.toVersion}
+                    </Badge>
+                    <Button
+                      size="sm"
+                      variant="secondary"
+                      loading={rollingBack}
+                      data-upgrade-rollback-btn={snap.snapshotId}
+                      onClick={() => setPendingRollback(snap)}
+                    >
+                      回退至此快照…
+                    </Button>
+                  </div>
+                }
+              />
+            </div>
+          ))
+        )}
+      </FramePanel>
+
+      {/* Safe-focus AlertDialog */}
       <AlertDialog.Root
         open={pendingRollback !== null}
         onOpenChange={(open) => {
@@ -290,7 +369,7 @@ export function UpgradeRollbackPanel({
           </AlertDialog.Content>
         </AlertDialog.Portal>
       </AlertDialog.Root>
-    </section>
+    </Frame>
   );
 }
 

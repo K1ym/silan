@@ -44,5 +44,12 @@ export {
   type W3bShredded410Handler,
 } from "./w3b-client.ts";
 export type * from "./w3b-types.ts";
+export {
+  createW5W6Client,
+  SilanW5W6Client,
+  type SilanW5W6ClientOptions,
+  type W5W6Shredded410Handler,
+} from "./w5w6-client.ts";
+export type * from "./w5w6-types.ts";
 export { DaemonWsClient } from "./ws-client.ts";
 export type { DaemonWsClientOptions, WsClientSocket } from "./ws-client.ts";

@@ -1,8 +1,6 @@
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import "./workbench/workbench.css";
-import "./features/w3a-features.css";
-import "./features/w3b-features.css";
 import { SILAN_ACCENT_PRESETS, type AccentPresetId } from "@silan/ui/foundation";
 import { makeThreadId } from "./state/index.ts";
 import { WorkspaceController } from "./transport/workspace-controller.ts";

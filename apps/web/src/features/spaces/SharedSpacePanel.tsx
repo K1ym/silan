@@ -1,5 +1,18 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { AlertDialog, Badge, Button, Dialog, Icon, Input, Select } from "@silan/ui";
+import {
+  Card,
+  CardHeader,
+  CardPanel,
+  CardTitle,
+  CopyField,
+  Frame,
+  FrameDescription,
+  FrameHeader,
+  FramePanel,
+  FrameTitle,
+  SettingsRow,
+} from "@silan/ui/components";
 import { describeDaemonError } from "../../transport/live-actions.ts";
 import { isShareWithdrawn409, type SilanW3aClient } from "../../transport/w3a-client.ts";
 import type {
@@ -32,8 +45,8 @@ export interface SharedSpacePanelProps {
 
 /**
  * 3–5 Person Shared Space Collaboration & Isolation Panel.
- * 1:1 wired to `/api/shared-spaces*`, `POST /:id/withdraw-share` (BE-W3), `POST /:id/forget`,
- * and `/api/spaces/:id/collaborations`.
+ * 1:1 wired to `/api/shared-spaces*`, `POST /:id/withdraw-share`, `POST /:id/forget`,
+ * and `/api/spaces/:id/collaborations` with Frame + SettingsRow + compartmented Card UI.
  */
 export function SharedSpacePanel({
   connectionMode,
@@ -65,15 +78,15 @@ export function SharedSpacePanel({
     const firstId = bundle.list.sharedSpaces[0]?.spaceId ?? "";
     return firstId ? (bundle.detailsById[firstId] ?? null) : null;
   });
-  const [collaborations, setCollaborations] = useState<readonly SpaceCollaborationSummaryItemView[]>([]);
+  const [collaborations, setCollaborations] = useState<
+    readonly SpaceCollaborationSummaryItemView[]
+  >([]);
 
-  // Create shared space modal state
   const [createOpen, setCreateOpen] = useState(false);
   const [newName, setNewName] = useState("");
   const [newDesc, setNewDesc] = useState("");
   const [newMaxMembers, setNewMaxMembers] = useState("5");
 
-  // Invite & honest receipts
   const [latestInvite, setLatestInvite] = useState<SharedSpaceInviteResponseView | null>(null);
   const [evictionDisclosure, setEvictionDisclosure] = useState<string | null>(null);
   const [withdrawReceipt, setWithdrawReceipt] = useState<SharedSpaceWithdrawalReceipt | null>(null);
@@ -219,7 +232,12 @@ export function SharedSpacePanel({
         };
         setSharedSpaces((prev) => [created, ...prev]);
         setSelectedSpaceId(created.spaceId);
-        setDetail({ sharedSpace: created, records: [], drafts: [], selfIdentity: { pubId: created.hostPubId } });
+        setDetail({
+          sharedSpace: created,
+          records: [],
+          drafts: [],
+          selfIdentity: { pubId: created.hostPubId },
+        });
         setCreateOpen(false);
         setNewName("");
         setNewDesc("");
@@ -264,7 +282,9 @@ export function SharedSpacePanel({
         onNotify("已生成 5 分钟有效的共享空间邀请口令（体验预览）。");
         return;
       }
-      const res = await client.createSharedSpaceInvite(detail.sharedSpace.spaceId, { ttlSeconds: 300 });
+      const res = await client.createSharedSpaceInvite(detail.sharedSpace.spaceId, {
+        ttlSeconds: 300,
+      });
       setLatestInvite(res);
       onNotify("已生成 5 分钟有效的共享空间邀请口令。");
     } catch (err) {
@@ -290,7 +310,9 @@ export function SharedSpacePanel({
           ...detail.sharedSpace,
           keyEpoch: detail.sharedSpace.keyEpoch + 1,
           members: detail.sharedSpace.members.map((m) =>
-            m.pubId === member.pubId ? { ...m, status: "evicted" as const, evictedAtMs: Date.now() } : m,
+            m.pubId === member.pubId
+              ? { ...m, status: "evicted" as const, evictedAtMs: Date.now() }
+              : m,
           ),
         };
         setDetail({ ...detail, sharedSpace: updatedSpace });
@@ -322,7 +344,6 @@ export function SharedSpacePanel({
     }
   };
 
-  /** BE-W3: Withdraw sharing — rotates key & blocks future sync while keeping local copy intact. */
   const handleConfirmWithdrawShare = async () => {
     if (!detail) return;
     const targetSpace = detail.sharedSpace;
@@ -375,7 +396,6 @@ export function SharedSpacePanel({
     }
   };
 
-  /** Physical local erasure of shared space compartment & key (`POST /api/shared-spaces/:id/forget`). */
   const handleConfirmForgetLocal = async () => {
     if (!detail) return;
     const targetSpace = detail.sharedSpace;
@@ -434,17 +454,13 @@ export function SharedSpacePanel({
   const isHost = Boolean(detail && selfPubId && detail.sharedSpace.hostPubId === selfPubId);
 
   return (
-    <section
-      className="wb-section-card"
-      aria-label="共享空间协作与隐私边界管理"
-      data-shared-space-panel=""
-    >
-      <div className="w3a-row">
+    <Frame aria-label="共享空间协作与隐私边界管理" data-shared-space-panel="">
+      <FrameHeader className="flex-row flex-wrap items-center justify-between gap-2">
         <div>
-          <h2 className="w3a-card-title">3–5 人共享空间与交付物边界</h2>
-          <p className="w3a-card-sub">{SHARED_ISOLATION_DISCLOSURE}</p>
+          <FrameTitle>共享空间成员与交付物边界</FrameTitle>
+          <FrameDescription>{SHARED_ISOLATION_DISCLOSURE}</FrameDescription>
         </div>
-        <div className="w3a-page-actions">
+        <div className="flex items-center gap-2">
           <Button
             size="sm"
             variant="secondary"
@@ -453,215 +469,259 @@ export function SharedSpacePanel({
           >
             新建共享空间
           </Button>
-          <Button size="sm" variant="ghost" disabled={loading || busy} onClick={() => void loadSharedSpaces()}>
+          <Button
+            size="sm"
+            variant="ghost"
+            disabled={loading || busy}
+            onClick={() => void loadSharedSpaces()}
+          >
             刷新
           </Button>
         </div>
-      </div>
+      </FrameHeader>
 
-      {errorMsg ? (
-        <div className="w3a-banner w3a-banner-danger" role="alert" data-shared-space-error="">
-          <div className="w3a-banner-left">
-            <Icon name="alert-circle" size="xs" />
-            <span>{errorMsg}</span>
+      <FramePanel className="flex flex-col gap-4 p-4">
+        {errorMsg ? (
+          <div
+            role="alert"
+            data-shared-space-error=""
+            className="flex items-center justify-between gap-3 rounded-xl border border-danger-border bg-danger-bg px-3.5 py-2.5 text-xs text-danger-text"
+          >
+            <div className="flex items-center gap-2">
+              <Icon name="alert-circle" size="xs" />
+              <span>{errorMsg}</span>
+            </div>
+            <Button size="sm" variant="ghost" onClick={() => void loadSharedSpaces()}>
+              重试
+            </Button>
           </div>
-          <Button size="sm" variant="ghost" onClick={() => void loadSharedSpaces()}>
-            重试
-          </Button>
-        </div>
-      ) : null}
+        ) : null}
 
-      {evictionDisclosure ? (
-        <div className="w3a-banner w3a-banner-warn" role="status" data-eviction-disclosure="">
-          <div className="w3a-banner-left">
+        {evictionDisclosure ? (
+          <div
+            role="status"
+            data-eviction-disclosure=""
+            className="flex items-center gap-2 rounded-xl border border-warning-border bg-warning-bg px-3.5 py-2.5 text-xs text-warning-text"
+          >
             <Icon name="info" size="xs" />
             <span>{evictionDisclosure}</span>
           </div>
-        </div>
-      ) : null}
+        ) : null}
 
-      {withdrawReceipt ? (
-        <div className="w3a-banner w3a-banner-warn" role="status" data-share-withdraw-receipt="">
-          <div className="w3a-banner-left">
+        {withdrawReceipt ? (
+          <div
+            role="status"
+            data-share-withdraw-receipt=""
+            className="flex items-center gap-2 rounded-xl border border-warning-border bg-warning-bg px-3.5 py-2.5 text-xs text-warning-text"
+          >
             <Icon name="shield" size="xs" />
             <span>
               共享已撤回（新密钥第 {withdrawReceipt.newKeyEpoch} 代 · 增量同步已阻断）：
               {withdrawReceipt.honestBoundaryNote}
             </span>
           </div>
-        </div>
-      ) : null}
+        ) : null}
 
-      {forgetReceipt ? (
-        <div className="w3a-banner w3a-banner-success" role="status" data-shared-forget-receipt="">
-          <div className="w3a-banner-left">
+        {forgetReceipt ? (
+          <div
+            role="status"
+            data-shared-forget-receipt=""
+            className="flex items-center gap-2 rounded-xl border border-success-border bg-success-bg px-3.5 py-2.5 text-xs text-success-text"
+          >
             <Icon name="check-circle" size="xs" />
             <span>{forgetReceipt.honestForgetDisclosure}</span>
           </div>
-        </div>
-      ) : null}
+        ) : null}
 
-      {loading && sharedSpaces.length === 0 ? (
-        <p className="w3a-muted">正在读取共享空间与成员状态…</p>
-      ) : sharedSpaces.length === 0 ? (
-        <div className="w3a-empty-box" data-shared-spaces-empty="">
-          <Icon name="layers" size="sm" />
-          <span>目前还没有建立 3–5 人共享空间。</span>
-          <span>需要和伙伴共写交付物时可随时新建，你的个人记忆与私密记录仍保持本机隔离。</span>
-        </div>
-      ) : (
-        <div className="w3a-stack">
-          <div className="w3a-chip-list" role="tablist" aria-label="选择要管理的共享空间">
-            {sharedSpaces.map((sp) => {
-              const selected = sp.spaceId === selectedSpaceId;
-              const activeCount = sp.members.filter((m) => m.status === "active").length;
-              return (
-                <Button
-                  key={sp.spaceId}
-                  size="sm"
-                  variant={selected ? "primary" : "secondary"}
-                  role="tab"
-                  aria-selected={selected}
-                  data-shared-space-tab={sp.spaceId}
-                  onClick={() => handleSelectSharedSpace(sp.spaceId)}
-                >
-                  {sp.name}（{activeCount}/{sp.maxMembers}）
-                </Button>
-              );
-            })}
+        {loading && sharedSpaces.length === 0 ? (
+          <p className="m-0 py-4 text-center text-xs text-muted-foreground">
+            正在读取共享空间与成员状态…
+          </p>
+        ) : sharedSpaces.length === 0 ? (
+          <div
+            data-shared-spaces-empty=""
+            className="flex flex-col items-center gap-1.5 rounded-xl border border-dashed border-border-hairline px-4 py-6 text-center text-xs text-muted-foreground"
+          >
+            <Icon name="layers" size="sm" />
+            <span>目前还没有建立 3–5 人共享空间；需要和伙伴共写交付物时可随时新建。</span>
           </div>
+        ) : (
+          <div className="flex flex-col gap-4">
+            <div className="flex flex-wrap items-center gap-1.5" role="tablist" aria-label="选择要管理的共享空间">
+              {sharedSpaces.map((sp) => {
+                const selected = sp.spaceId === selectedSpaceId;
+                const activeCount = sp.members.filter((m) => m.status === "active").length;
+                return (
+                  <Button
+                    key={sp.spaceId}
+                    size="sm"
+                    variant={selected ? "primary" : "secondary"}
+                    role="tab"
+                    aria-selected={selected}
+                    data-shared-space-tab={sp.spaceId}
+                    onClick={() => handleSelectSharedSpace(sp.spaceId)}
+                  >
+                    {sp.name}（{activeCount}/{sp.maxMembers}）
+                  </Button>
+                );
+              })}
+            </div>
 
-          {detail ? (
-            <div className="w3a-stack" data-shared-space-detail={detail.sharedSpace.spaceId}>
-              <div className="w3a-banner" data-shared-boundary-note="">
-                <div className="w3a-banner-left">
+            {detail ? (
+              <div
+                data-shared-space-detail={detail.sharedSpace.spaceId}
+                className="flex flex-col gap-4"
+              >
+                <div
+                  data-shared-boundary-note=""
+                  className="flex items-center gap-2 rounded-xl border border-border-hairline bg-muted/40 px-3.5 py-2.5 text-xs text-muted-foreground"
+                >
                   <Icon name="shield" size="xs" />
                   <span>
-                    隐私边界：{SHARED_ISOLATION_DISCLOSURE}（当前共享密钥第 {detail.sharedSpace.keyEpoch} 代 ·
-                    最多 {detail.sharedSpace.maxMembers} 人协作）
+                    隐私边界：{SHARED_ISOLATION_DISCLOSURE}（当前共享密钥第{" "}
+                    {detail.sharedSpace.keyEpoch} 代 · 上限 {detail.sharedSpace.maxMembers} 人）
                   </span>
                 </div>
-              </div>
 
-              <div className="w3a-grid-2">
-                {/* Member roster */}
-                <div className="w3a-stack-sm">
-                  <div className="w3a-row">
-                    <span className="w3a-field-label">
-                      成员名册（{activeMembers.length} / {detail.sharedSpace.maxMembers} 人）
-                    </span>
-                    <Button
-                      size="sm"
-                      variant="secondary"
-                      disabled={busy || activeMembers.length >= detail.sharedSpace.maxMembers}
-                      data-shared-invite-btn=""
-                      onClick={() => void handleGenerateInvite()}
-                    >
-                      生成邀请口令
-                    </Button>
-                  </div>
-
-                  {detail.sharedSpace.members.map((member) => (
-                    <div
-                      key={member.pubId}
-                      className="w3a-version-row"
-                      data-shared-member={member.pubId}
-                    >
-                      <div className="w3a-row-nowrap">
-                        <span className="w3a-body-text">{member.displayName}</span>
-                        <Badge variant="soft" tone={member.role === "host" ? "accent" : "neutral"}>
-                          {formatSharedMemberRole(member.role)}
-                        </Badge>
-                        <Badge variant="outline">{formatSharedMemberStatus(member.status)}</Badge>
-                      </div>
-                      {isHost && member.role !== "host" && member.status === "active" ? (
-                        <Button
-                          size="sm"
-                          variant="danger-ghost"
-                          disabled={busy}
-                          data-evict-member-btn={member.pubId}
-                          onClick={() => setPendingEvictMember(member)}
-                        >
-                          移出
-                        </Button>
-                      ) : null}
-                    </div>
-                  ))}
-
-                  {latestInvite && latestInvite.spaceId === detail.sharedSpace.spaceId ? (
-                    <div className="w3a-timeline-item" data-shared-invite-box="">
-                      <div className="w3a-row">
-                        <span className="w3a-field-label">一次性邀请口令</span>
-                        <span className="w3a-muted">{formatExpiryLabel(latestInvite.expiresAtMs)}</span>
-                      </div>
-                      <span className="w3a-mono-chip">{latestInvite.inviteToken}</span>
-                    </div>
-                  ) : null}
-                </div>
-
-                {/* Shared deliverables vs private drafts */}
-                <div className="w3a-stack-sm">
-                  <div className="w3a-row">
-                    <span className="w3a-field-label">已约定共享的交付物</span>
-                    <span className="w3a-muted">
-                      {detail.records.length} 份公开 · {detail.drafts.length} 份仅自己可见草稿
-                    </span>
-                  </div>
-
-                  {detail.records.length === 0 ? (
-                    <div className="w3a-empty-box">
-                      <span>尚未向此共享空间发布任何交付物摘录。</span>
-                      <span>你可以先在本机拟好草稿，再明确确认发布给协作者。</span>
-                    </div>
-                  ) : (
-                    detail.records.slice(0, 4).map((rec) => (
-                      <div key={rec.recordId} className="w3a-timeline-item">
-                        <div className="w3a-row">
-                          <span className="w3a-card-title">{rec.title}</span>
-                          <Badge variant="outline">{formatSyncRecordKind(rec.kind)}</Badge>
-                        </div>
-                        <p className="w3a-muted">{rec.body}</p>
-                      </div>
-                    ))
-                  )}
-
-                  <div className="w3a-divider" />
-
-                  <div className="w3a-row">
-                    <span className="w3a-muted">结束共享或物理清理</span>
-                    <div className="w3a-page-actions">
+                <div className="grid gap-4 lg:grid-cols-2">
+                  {/* Member Roster Compartmented Card */}
+                  <Card className="gap-3 rounded-xl border-border-hairline bg-card py-4 shadow-none">
+                    <CardHeader className="flex-row items-center justify-between gap-2 px-4 pb-0">
+                      <CardTitle className="text-xs font-semibold text-foreground">
+                        成员名册（{activeMembers.length} / {detail.sharedSpace.maxMembers} 人）
+                      </CardTitle>
                       <Button
                         size="sm"
                         variant="secondary"
-                        disabled={busy}
-                        data-withdraw-share-btn=""
-                        onClick={() => setWithdrawShareConfirmOpen(true)}
+                        disabled={busy || activeMembers.length >= detail.sharedSpace.maxMembers}
+                        data-shared-invite-btn=""
+                        onClick={() => void handleGenerateInvite()}
                       >
-                        撤回共享（保留本地副本）
+                        生成邀请口令
                       </Button>
-                      <Button
-                        size="sm"
-                        variant="danger-ghost"
-                        disabled={busy}
-                        data-forget-shared-local-btn=""
-                        onClick={() => setForgetLocalConfirmOpen(true)}
-                      >
-                        彻底清理本地副本…
-                      </Button>
-                    </div>
-                  </div>
+                    </CardHeader>
+                    <CardPanel className="flex flex-col divide-y divide-border-hairline px-4 py-0">
+                      {detail.sharedSpace.members.map((member) => (
+                        <div key={member.pubId} data-shared-member={member.pubId}>
+                          <SettingsRow
+                            title={member.displayName}
+                            description={formatSharedMemberStatus(member.status)}
+                            control={
+                              <div className="flex items-center gap-1.5">
+                                <Badge
+                                  variant="soft"
+                                  tone={member.role === "host" ? "accent" : "neutral"}
+                                >
+                                  {formatSharedMemberRole(member.role)}
+                                </Badge>
+                                {isHost && member.role !== "host" && member.status === "active" ? (
+                                  <Button
+                                    size="sm"
+                                    variant="danger-ghost"
+                                    disabled={busy}
+                                    data-evict-member-btn={member.pubId}
+                                    onClick={() => setPendingEvictMember(member)}
+                                  >
+                                    移出
+                                  </Button>
+                                ) : null}
+                              </div>
+                            }
+                          />
+                        </div>
+                      ))}
+
+                      {latestInvite && latestInvite.spaceId === detail.sharedSpace.spaceId ? (
+                        <div
+                          data-shared-invite-box=""
+                          className="flex flex-col gap-2 pt-3"
+                        >
+                          <div className="flex items-center justify-between text-xs">
+                            <span className="font-medium text-foreground">一次性邀请口令</span>
+                            <span className="text-muted-foreground">
+                              {formatExpiryLabel(latestInvite.expiresAtMs)}
+                            </span>
+                          </div>
+                          <CopyField value={latestInvite.inviteToken} />
+                        </div>
+                      ) : null}
+                    </CardPanel>
+                  </Card>
+
+                  {/* Deliverables & Withdrawal Compartmented Card */}
+                  <Card className="gap-3 rounded-xl border-border-hairline bg-card py-4 shadow-none">
+                    <CardHeader className="flex-row items-center justify-between gap-2 px-4 pb-0">
+                      <CardTitle className="text-xs font-semibold text-foreground">
+                        已约定共享的交付物
+                      </CardTitle>
+                      <span className="text-[11px] text-muted-foreground tabular-nums">
+                        {detail.records.length} 份公开 · {detail.drafts.length} 份私密草稿
+                      </span>
+                    </CardHeader>
+                    <CardPanel className="flex flex-col gap-3 px-4 py-0">
+                      {detail.records.length === 0 ? (
+                        <p className="m-0 rounded-lg border border-dashed border-border-hairline px-3 py-4 text-center text-xs text-muted-foreground">
+                          尚未发布任何共享交付物摘录；本机草稿不会自动共享。
+                        </p>
+                      ) : (
+                        <div className="flex flex-col gap-2">
+                          {detail.records.slice(0, 4).map((rec) => (
+                            <div
+                              key={rec.recordId}
+                              className="rounded-lg border border-border-hairline bg-muted/35 px-3 py-2"
+                            >
+                              <div className="flex items-center justify-between gap-2">
+                                <span className="text-xs font-medium text-foreground">
+                                  {rec.title}
+                                </span>
+                                <Badge variant="outline">{formatSyncRecordKind(rec.kind)}</Badge>
+                              </div>
+                              <p className="mt-1 m-0 line-clamp-2 text-[11px] text-muted-foreground">
+                                {rec.body}
+                              </p>
+                            </div>
+                          ))}
+                        </div>
+                      )}
+
+                      <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border-hairline pt-3">
+                        <span className="text-xs text-muted-foreground">结束共享或清理</span>
+                        <div className="flex flex-wrap items-center gap-2">
+                          <Button
+                            size="sm"
+                            variant="secondary"
+                            disabled={busy}
+                            data-withdraw-share-btn=""
+                            onClick={() => setWithdrawShareConfirmOpen(true)}
+                          >
+                            撤回共享（保留本地副本）
+                          </Button>
+                          <Button
+                            size="sm"
+                            variant="danger-ghost"
+                            disabled={busy}
+                            data-forget-shared-local-btn=""
+                            onClick={() => setForgetLocalConfirmOpen(true)}
+                          >
+                            彻底清理本地副本…
+                          </Button>
+                        </div>
+                      </div>
+                    </CardPanel>
+                  </Card>
                 </div>
               </div>
-            </div>
-          ) : null}
-        </div>
-      )}
+            ) : null}
+          </div>
+        )}
 
-      {collabError ? (
-        <>
-          <div className="w3a-divider" />
-          <div className="w3a-banner w3a-banner-danger" role="alert" data-collab-error="">
-            <div className="w3a-banner-left">
+        {collabError ? (
+          <div
+            role="alert"
+            data-collab-error=""
+            className="flex items-center justify-between gap-3 rounded-xl border border-danger-border bg-danger-bg px-3.5 py-2.5 text-xs text-danger-text"
+          >
+            <div className="flex items-center gap-2">
               <Icon name="alert-circle" size="xs" />
               <span>{collabError}</span>
             </div>
@@ -669,29 +729,29 @@ export function SharedSpacePanel({
               重试
             </Button>
           </div>
-        </>
-      ) : collaborations.length > 0 ? (
-        <>
-          <div className="w3a-divider" />
-          <div className="w3a-stack-sm">
-            <span className="w3a-field-label">当前空间的近期协作记录</span>
+        ) : collaborations.length > 0 ? (
+          <div className="flex flex-col divide-y divide-border-hairline rounded-xl border border-border-hairline bg-card px-4">
+            <div className="py-2.5 text-[11px] font-medium text-muted-foreground">
+              当前空间的近期协作记录
+            </div>
             {collaborations.slice(0, 4).map((item) => (
-              <div key={item.run.id} className="w3a-version-row">
-                <div className="w3a-stack-sm">
-                  <span className="w3a-body-text">{item.run.goal}</span>
-                  <span className="w3a-muted">
-                    参与角色：{item.participants.map((p) => p.roleLabel).join("、") || "本机助手"} · 第{" "}
-                    {item.run.currentRound}/{item.run.maxRounds} 轮
-                  </span>
-                </div>
-                <Badge variant="soft" tone={item.run.status === "completed" ? "success" : "neutral"}>
-                  {formatCollabStatus(item.run.status)}
-                </Badge>
-              </div>
+              <SettingsRow
+                key={item.run.id}
+                title={item.run.goal}
+                description={`参与角色：${item.participants.map((p) => p.roleLabel).join("、") || "本机助手"} · 第 ${item.run.currentRound}/${item.run.maxRounds} 轮`}
+                control={
+                  <Badge
+                    variant="soft"
+                    tone={item.run.status === "completed" ? "success" : "neutral"}
+                  >
+                    {formatCollabStatus(item.run.status)}
+                  </Badge>
+                }
+              />
             ))}
           </div>
-        </>
-      ) : null}
+        ) : null}
+      </FramePanel>
 
       {/* Create Shared Space Dialog */}
       <Dialog.Root open={createOpen} onOpenChange={setCreateOpen}>
@@ -704,9 +764,9 @@ export function SharedSpacePanel({
               </div>
             </Dialog.Header>
             <Dialog.Body>
-              <div className="w3a-stack">
-                <div className="w3a-field-col">
-                  <label className="w3a-field-label" htmlFor="w3a-shared-name">
+              <div className="flex flex-col gap-3.5">
+                <div className="flex flex-col gap-1.5">
+                  <label className="text-xs font-medium text-foreground" htmlFor="w3a-shared-name">
                     共享空间名称
                   </label>
                   <Input
@@ -714,11 +774,11 @@ export function SharedSpacePanel({
                     size="sm"
                     value={newName}
                     onValueChange={setNewName}
-                    placeholder="例如：周末市集筹备组"
+                    placeholder="例如：周末读书会筹备组"
                   />
                 </div>
-                <div className="w3a-field-col">
-                  <label className="w3a-field-label" htmlFor="w3a-shared-desc">
+                <div className="flex flex-col gap-1.5">
+                  <label className="text-xs font-medium text-foreground" htmlFor="w3a-shared-desc">
                     协作约定说明（选填）
                   </label>
                   <Input
@@ -729,8 +789,8 @@ export function SharedSpacePanel({
                     placeholder="说明大家共同维护哪些交付物"
                   />
                 </div>
-                <div className="w3a-field-col">
-                  <span className="w3a-field-label">人数上限（最多 5 人）</span>
+                <div className="flex flex-col gap-1.5">
+                  <span className="text-xs font-medium text-foreground">人数上限（最多 5 人）</span>
                   <Select.Root
                     value={newMaxMembers}
                     onValueChange={setNewMaxMembers}
@@ -801,7 +861,7 @@ export function SharedSpacePanel({
         </AlertDialog.Portal>
       </AlertDialog.Root>
 
-      {/* Withdraw Share Confirmation (Stops sync, preserves local copy) */}
+      {/* Withdraw Share Confirmation */}
       <AlertDialog.Root open={withdrawShareConfirmOpen} onOpenChange={setWithdrawShareConfirmOpen}>
         <AlertDialog.Portal>
           <AlertDialog.Content data-withdraw-share-dialog="">
@@ -815,7 +875,9 @@ export function SharedSpacePanel({
             <AlertDialog.Footer split>
               <AlertDialog.Cancel render={<Button variant="secondary" />}>取消</AlertDialog.Cancel>
               <AlertDialog.Action
-                render={<Button variant="primary" onClick={() => void handleConfirmWithdrawShare()} />}
+                render={
+                  <Button variant="primary" onClick={() => void handleConfirmWithdrawShare()} />
+                }
               >
                 确认撤回共享
               </AlertDialog.Action>
@@ -824,7 +886,7 @@ export function SharedSpacePanel({
         </AlertDialog.Portal>
       </AlertDialog.Root>
 
-      {/* Forget Local Shared Space Confirmation (Physical local erasure) */}
+      {/* Forget Local Shared Space Confirmation */}
       <AlertDialog.Root open={forgetLocalConfirmOpen} onOpenChange={setForgetLocalConfirmOpen}>
         <AlertDialog.Portal>
           <AlertDialog.Content data-forget-shared-local-dialog="">
@@ -846,6 +908,6 @@ export function SharedSpacePanel({
           </AlertDialog.Content>
         </AlertDialog.Portal>
       </AlertDialog.Root>
-    </section>
+    </Frame>
   );
 }

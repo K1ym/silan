@@ -420,11 +420,11 @@ export function PersonalSoftwareEvolutionPanel({
     >
       <Dialog.Portal>
         <Dialog.Content
-          className="w3b-c1-dialog"
+          className="flex max-h-[min(calc(100%-32px),760px)] w-[min(740px,calc(100%-32px))] max-w-[740px] flex-col overflow-hidden"
           aria-label="个人小工具三层分离与规则演进"
           data-personal-software-dialog=""
         >
-          <Dialog.Header className="w3b-c1-dialog-header">
+          <Dialog.Header className="shrink-0">
             <div>
               <Dialog.Title>个人小工具 · 三层分离与规则演进</Dialog.Title>
               <Dialog.Description>
@@ -436,30 +436,39 @@ export function PersonalSoftwareEvolutionPanel({
             </IconButton>
           </Dialog.Header>
 
-          <Dialog.Body className="w3b-c1-dialog-body">
-            <div className="w3b-panel-stack">
+          <Dialog.Body className="min-h-0 flex-1 overflow-y-auto pr-1">
+            <div className="flex flex-col gap-3.5">
               {errorMsg ? (
-                <div className="w3a-banner w3a-banner-danger" role="alert" data-c1-error="">
-                  <div className="w3a-banner-left">
-                    <Icon name="alert-circle" size="xs" />
-                    <span>{errorMsg}</span>
-                  </div>
+                <div
+                  role="alert"
+                  data-c1-error=""
+                  className="flex items-center gap-2 rounded-xl border border-danger-border bg-danger-bg px-3.5 py-2.5 text-xs text-danger-text"
+                >
+                  <Icon name="alert-circle" size="xs" />
+                  <span>{errorMsg}</span>
                 </div>
               ) : null}
 
               {lastDecisionNote ? (
-                <div className="w3a-banner w3a-banner-success" role="status" data-c1-decision-note="">
-                  <div className="w3a-banner-left">
-                    <Icon name="check-circle" size="xs" />
-                    <span>{lastDecisionNote}</span>
-                  </div>
+                <div
+                  role="status"
+                  data-c1-decision-note=""
+                  className="flex items-center gap-2 rounded-xl border border-success-border bg-success-bg px-3.5 py-2.5 text-xs text-success-text"
+                >
+                  <Icon name="check-circle" size="xs" />
+                  <span>{lastDecisionNote}</span>
                 </div>
               ) : null}
 
               {loading ? (
-                <div className="w3a-empty-box">正在读取当前空间的小工具规则与历史记录…</div>
+                <div className="rounded-xl border border-dashed border-border-hairline px-4 py-6 text-center text-xs text-muted-foreground">
+                  正在读取当前空间的小工具规则与历史记录…
+                </div>
               ) : !layers || !spec ? (
-                <div className="w3a-empty-box" data-c1-empty-state="">
+                <div
+                  data-c1-empty-state=""
+                  className="flex flex-col items-center gap-2 rounded-xl border border-dashed border-border-hairline px-4 py-6 text-center text-xs text-muted-foreground"
+                >
                   <Icon name="sliders" size="md" />
                   <span>「{spaceName}」还没有可演进的个人小工具画布节点。</span>
                   {isLive ? (
@@ -477,58 +486,87 @@ export function PersonalSoftwareEvolutionPanel({
               ) : (
                 <>
                   {/* Three-Layer Separation Summary */}
-                  <div className="w3b-layer-grid" data-c1-three-layers="">
-                    <section className="w3b-subcard" aria-label="规则层">
-                      <div className="w3a-row">
-                        <span className="w3a-card-title">① 规则层</span>
+                  <div className="grid gap-2.5 md:grid-cols-3" data-c1-three-layers="">
+                    <section
+                      aria-label="规则层"
+                      className="flex flex-col gap-2 rounded-xl border border-border-hairline bg-muted/35 p-3"
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-xs font-semibold text-foreground">① 规则层</span>
                         <Badge variant="soft" tone="accent" data-c1-rule-version="">
                           v{layers.ruleLayer.ruleVersion}
                         </Badge>
                       </div>
-                      <p className="w3a-muted">声明式安全公式 · 零权限增量</p>
-                      <div className="w3b-kv-list">
+                      <p className="m-0 text-[11px] text-muted-foreground">声明式安全公式 · 零权限增量</p>
+                      <div className="flex flex-col gap-1.5">
                         {layers.ruleLayer.derivedFormulas.map((der) => (
-                          <div key={der.id} className="w3b-formula-row">
-                            <span className="w3b-kv-key">{der.label}</span>
-                            <code className="w3b-formula-code">{der.formula}</code>
+                          <div key={der.id} className="flex flex-col gap-0.5">
+                            <span className="text-[11px] text-muted-foreground">{der.label}</span>
+                            <code className="break-all rounded border border-border-hairline bg-card px-1.5 py-0.5 font-mono text-[10.5px] text-foreground">
+                              {der.formula}
+                            </code>
                           </div>
                         ))}
                       </div>
                     </section>
 
-                    <section className="w3b-subcard" aria-label="人工覆盖层" data-c1-overrides-layer="">
-                      <div className="w3a-row">
-                        <span className="w3a-card-title">② 人工覆盖层</span>
+                    <section
+                      aria-label="人工覆盖层"
+                      data-c1-overrides-layer=""
+                      className="flex flex-col gap-2 rounded-xl border border-border-hairline bg-muted/35 p-3"
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-xs font-semibold text-foreground">② 人工覆盖层</span>
                         <Badge variant="outline">手改恒优先</Badge>
                       </div>
-                      <p className="w3a-muted">你锁定的参数在规则升级后依然优先生效。</p>
+                      <p className="m-0 text-[11px] text-muted-foreground">
+                        你锁定的参数在规则升级后依然优先生效。
+                      </p>
                       {manualEntries.length === 0 ? (
-                        <span className="w3a-muted">尚未锁定手改参数。</span>
+                        <span className="text-[11px] text-muted-foreground">尚未锁定手改参数。</span>
                       ) : (
-                        <div className="w3b-kv-list">
+                        <div className="flex flex-col gap-1">
                           {manualEntries.map(([k, v]) => (
-                            <div key={k} className="w3b-kv-row" data-c1-override-item={k}>
-                              <span className="w3b-kv-key">{formatFormulaParamLabel(k, spec)}</span>
-                              <span className="w3b-kv-val-accent">{String(v)}</span>
+                            <div
+                              key={k}
+                              data-c1-override-item={k}
+                              className="flex items-center justify-between gap-2 text-xs"
+                            >
+                              <span className="truncate text-muted-foreground">
+                                {formatFormulaParamLabel(k, spec)}
+                              </span>
+                              <span className="font-mono font-medium text-foreground tabular-nums">
+                                {String(v)}
+                              </span>
                             </div>
                           ))}
                         </div>
                       )}
                     </section>
 
-                    <section className="w3b-subcard" aria-label="历史留存记录层" data-c1-records-layer="">
-                      <div className="w3a-row">
-                        <span className="w3a-card-title">③ 历史记录层</span>
+                    <section
+                      aria-label="历史留存记录层"
+                      data-c1-records-layer=""
+                      className="flex flex-col gap-2 rounded-xl border border-border-hairline bg-muted/35 p-3"
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-xs font-semibold text-foreground">③ 历史记录层</span>
                         <Badge variant="outline">{records.length} 条已冻结</Badge>
                       </div>
-                      <p className="w3a-muted">历史账单按当时版本永久封存，绝不被新规则回写。</p>
-                      <div className="w3b-kv-list">
+                      <p className="m-0 text-[11px] text-muted-foreground">
+                        历史账单按当时版本永久封存，绝不被新规则回写。
+                      </p>
+                      <div className="flex flex-col gap-1">
                         {records.slice(-3).map((rec) => (
-                          <div key={rec.recordId} className="w3b-kv-row" data-c1-history-record={rec.recordId}>
-                            <span className="w3b-kv-key" title={rec.label}>
+                          <div
+                            key={rec.recordId}
+                            data-c1-history-record={rec.recordId}
+                            className="flex items-center justify-between gap-2 text-xs"
+                          >
+                            <span className="truncate text-muted-foreground" title={rec.label}>
                               {rec.label} (v{rec.ruleVersionUsed})
                             </span>
-                            <span className="w3b-kv-val">
+                            <span className="shrink-0 font-mono text-foreground tabular-nums">
                               {Object.values(rec.derivedOutputs)[0] ?? "—"}
                             </span>
                           </div>
@@ -537,39 +575,59 @@ export function PersonalSoftwareEvolutionPanel({
                     </section>
                   </div>
 
-                  {/* Lock a Human Override & Freeze Record (Dynamic over spec.primitive.inputs) */}
+                  {/* Lock a Human Override & Freeze Record */}
                   {activeInput ? (
-                    <div className="w3b-subcard" data-c1-lock-form="">
-                      <div className="w3a-row">
-                        <span className="w3a-card-title">锁定人工覆盖参数并留存一条冻结记录</span>
-                        <span className="w3a-muted">验证手改参数在规则演进中不被冲掉</span>
+                    <div
+                      data-c1-lock-form=""
+                      className="flex flex-col gap-2.5 rounded-xl border border-border-hairline bg-muted/30 p-3.5"
+                    >
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <span className="text-xs font-semibold text-foreground">
+                          锁定人工覆盖参数并留存一条冻结记录
+                        </span>
+                        <span className="text-[11px] text-muted-foreground">
+                          验证手改参数在规则演进中不被冲掉
+                        </span>
                       </div>
                       {tunerInputs.length > 1 ? (
-                        <div className="w3b-pill-strip" role="radiogroup" aria-label="选择要锁定的人工覆盖参数">
+                        <div
+                          className="flex flex-wrap gap-1.5"
+                          role="radiogroup"
+                          aria-label="选择要锁定的人工覆盖参数"
+                        >
                           {tunerInputs.map((inp) => (
                             <button
                               key={inp.id}
                               type="button"
                               role="radio"
                               aria-checked={activeInput.id === inp.id}
-                              className={`w3b-param-chip${activeInput.id === inp.id ? " is-active" : ""}`}
                               data-c1-param-choice={inp.id}
                               onClick={() => {
                                 setSelectedInputId(inp.id);
-                                const existingOverride = layers.humanOverrideLayer.manualOverrides[inp.id];
+                                const existingOverride =
+                                  layers.humanOverrideLayer.manualOverrides[inp.id];
                                 setManualValueDraft(
-                                  String(typeof existingOverride === "number" ? existingOverride : inp.value),
+                                  String(
+                                    typeof existingOverride === "number"
+                                      ? existingOverride
+                                      : inp.value,
+                                  ),
                                 );
                               }}
+                              className={`cursor-pointer rounded-full border px-2.5 py-0.5 text-xs transition-colors ${
+                                activeInput.id === inp.id
+                                  ? "border-foreground/35 bg-fill-active font-medium text-foreground"
+                                  : "border-border-hairline bg-card text-muted-foreground hover:text-foreground"
+                              }`}
                             >
                               {inp.label}
                             </button>
                           ))}
                         </div>
                       ) : null}
-                      <div className="w3b-form-grid">
-                        <div className="w3b-field-col">
-                          <label className="w3b-field-label" htmlFor="c1-manual-value">
+                      <div className="grid gap-2.5 sm:grid-cols-2">
+                        <div className="flex flex-col gap-1">
+                          <label className="text-xs font-medium text-foreground" htmlFor="c1-manual-value">
                             手改{activeInput.label}
                             {activeInput.unit ? `（${activeInput.unit}）` : ""}
                           </label>
@@ -582,8 +640,8 @@ export function PersonalSoftwareEvolutionPanel({
                             data-c1-manual-value-input=""
                           />
                         </div>
-                        <div className="w3b-field-col">
-                          <label className="w3b-field-label" htmlFor="c1-record-label">
+                        <div className="flex flex-col gap-1">
+                          <label className="text-xs font-medium text-foreground" htmlFor="c1-record-label">
                             留存记录标题
                           </label>
                           <Input
@@ -596,7 +654,7 @@ export function PersonalSoftwareEvolutionPanel({
                           />
                         </div>
                       </div>
-                      <div className="w3b-action-group">
+                      <div className="flex items-center gap-2">
                         <Button
                           size="sm"
                           variant="secondary"
@@ -611,11 +669,16 @@ export function PersonalSoftwareEvolutionPanel({
                   ) : null}
 
                   {/* Rule Evolution Preview & Adopt/Reject */}
-                  <div className="w3b-elevated-card" data-c1-evolution-card="">
-                    <div className="w3a-row">
+                  <div
+                    data-c1-evolution-card=""
+                    className="flex flex-col gap-3 rounded-xl border border-border-hairline bg-card p-3.5 shadow-xs"
+                  >
+                    <div className="flex flex-wrap items-center justify-between gap-2">
                       <div>
-                        <div className="w3a-card-title">规则演进提案 · 新增附加费用公式</div>
-                        <div className="w3a-card-sub">
+                        <div className="text-xs font-semibold text-foreground">
+                          规则演进提案 · 新增附加费用公式
+                        </div>
+                        <div className="text-[11px] text-muted-foreground">
                           仅升级纯声明式公式；不请求新增目录授权、不请求外部网络外发、不执行脚本。
                         </div>
                       </div>
@@ -624,12 +687,12 @@ export function PersonalSoftwareEvolutionPanel({
                       </Badge>
                     </div>
 
-                    <div className="w3b-field-col">
-                      <label className="w3b-field-label" htmlFor="c1-extra-fee-input">
+                    <div className="flex flex-col gap-1.5">
+                      <label className="text-xs font-medium text-foreground" htmlFor="c1-extra-fee-input">
                         新增附加费用默认值（元）
                       </label>
-                      <div className="w3a-inline-form">
-                        <div className="w3a-inline-form-grow">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <div className="min-w-[160px] flex-1">
                           <Input
                             id="c1-extra-fee-input"
                             size="sm"
@@ -653,38 +716,47 @@ export function PersonalSoftwareEvolutionPanel({
                     </div>
 
                     {preview ? (
-                      <div className="w3b-panel-stack" data-c1-evolution-preview="">
-                        <div className="w3b-diff-grid">
-                          <div className="w3b-subcard">
-                            <span className="w3a-card-title">原规则 v{preview.currentRuleVersion} 测算</span>
-                            <div className="w3b-kv-list">
-                              {Object.entries(preview.activeBeforeOutputs).map(([k, v]) => (
-                                <div key={k} className="w3b-kv-row">
-                                  <span className="w3b-kv-key">{formatFormulaParamLabel(k, spec)}</span>
-                                  <span className="w3b-kv-val">{v === null ? "—" : `¥${v}`}</span>
-                                </div>
-                              ))}
-                            </div>
+                      <div className="flex flex-col gap-2.5" data-c1-evolution-preview="">
+                        <div className="grid gap-2.5 sm:grid-cols-2">
+                          <div className="flex flex-col gap-1.5 rounded-xl border border-border-hairline bg-muted/35 p-3">
+                            <span className="text-xs font-semibold text-foreground">
+                              原规则 v{preview.currentRuleVersion} 测算
+                            </span>
+                            {Object.entries(preview.activeBeforeOutputs).map(([k, v]) => (
+                              <div key={k} className="flex items-center justify-between gap-2 text-xs">
+                                <span className="text-muted-foreground">
+                                  {formatFormulaParamLabel(k, spec)}
+                                </span>
+                                <span className="font-mono text-foreground tabular-nums">
+                                  {v === null ? "—" : `¥${v}`}
+                                </span>
+                              </div>
+                            ))}
                           </div>
 
-                          <div className="w3b-subcard">
-                            <span className="w3a-card-title">新规则 v{preview.proposedRuleVersion} 预览</span>
-                            <div className="w3b-kv-list">
-                              {Object.entries(preview.activeAfterOutputs).map(([k, v]) => (
-                                <div key={k} className="w3b-kv-row">
-                                  <span className="w3b-kv-key">{formatFormulaParamLabel(k, preview.previewSpec)}</span>
-                                  <span className="w3b-kv-val-accent">{v === null ? "—" : `¥${v}`}</span>
-                                </div>
-                              ))}
-                            </div>
+                          <div className="flex flex-col gap-1.5 rounded-xl border border-border-hairline bg-muted/35 p-3">
+                            <span className="text-xs font-semibold text-foreground">
+                              新规则 v{preview.proposedRuleVersion} 预览
+                            </span>
+                            {Object.entries(preview.activeAfterOutputs).map(([k, v]) => (
+                              <div key={k} className="flex items-center justify-between gap-2 text-xs">
+                                <span className="text-muted-foreground">
+                                  {formatFormulaParamLabel(k, preview.previewSpec)}
+                                </span>
+                                <span className="font-mono font-semibold text-foreground tabular-nums">
+                                  {v === null ? "—" : `¥${v}`}
+                                </span>
+                              </div>
+                            ))}
                           </div>
                         </div>
 
-                        <div className="w3b-boundary-note">
+                        <div className="flex items-center gap-2 rounded-xl border border-border-hairline bg-muted/35 px-3 py-2 text-xs text-muted-foreground">
                           <Icon name="shield-check" size="xs" />
                           <span>
-                            预览未落盘；采纳后将原样保留 {preview.untouchedHistoricalRecordIds.length} 条历史记录与{" "}
-                            {Object.keys(preview.preservedHumanOverrides).length} 项手改覆盖，权限增量：无。
+                            预览未落盘；采纳后将原样保留 {preview.untouchedHistoricalRecordIds.length}{" "}
+                            条历史记录与 {Object.keys(preview.preservedHumanOverrides).length}{" "}
+                            项手改覆盖，权限增量：无。
                           </span>
                         </div>
                       </div>
@@ -695,12 +767,16 @@ export function PersonalSoftwareEvolutionPanel({
             </div>
           </Dialog.Body>
 
-          <Dialog.Footer split className="w3b-c1-dialog-footer" data-c1-sticky-footer="">
+          <Dialog.Footer
+            split
+            className="shrink-0 border-t border-border-hairline pt-3"
+            data-c1-sticky-footer=""
+          >
             <Button variant="secondary" onClick={onClose}>
               关闭
             </Button>
             {preview ? (
-              <div className="w3b-action-group">
+              <div className="flex flex-wrap items-center gap-2">
                 <Button
                   size="sm"
                   variant="secondary"
@@ -712,7 +788,7 @@ export function PersonalSoftwareEvolutionPanel({
                 </Button>
                 <Button
                   size="sm"
-                  variant="accent"
+                  variant="primary"
                   loading={busy}
                   data-c1-adopt-btn=""
                   onClick={() => void handleResolveEvolution("adopt")}

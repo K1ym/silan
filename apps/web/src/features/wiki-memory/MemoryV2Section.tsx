@@ -1,5 +1,13 @@
 import { useCallback, useEffect, useState } from "react";
 import { AlertDialog, Badge, Button, Icon, Input, SegmentedControl } from "@silan/ui";
+import {
+  Frame,
+  FrameDescription,
+  FrameHeader,
+  FramePanel,
+  FrameTitle,
+  SettingsRow,
+} from "@silan/ui/components";
 import type { SilanW3aClient } from "../../transport/w3a-client.ts";
 import { describeDaemonError } from "../../transport/live-actions.ts";
 import type {
@@ -29,6 +37,8 @@ export interface MemoryV2SectionProps {
   onNotify: (message: string) => void;
 }
 
+type FiveScopeFilter = "all" | "L0" | "L1" | "L2" | "current_space";
+
 export function MemoryV2Section({
   isLive,
   w3a,
@@ -40,10 +50,11 @@ export function MemoryV2Section({
   onRetryAvailability,
   onNotify,
 }: MemoryV2SectionProps) {
-  const [layerFilter, setLayerFilter] = useState<"all" | MemoryLayer>("all");
-  const [scopeFilter, setScopeFilter] = useState<"all_personal" | "current_space">("all_personal");
+  const [scopeTab, setScopeTab] = useState<FiveScopeFilter>("all");
   const [searchQuery, setSearchQuery] = useState("");
-  const [memories, setMemories] = useState<readonly MemoryListEntryView[]>(() => (isLive ? [] : createDemoMemories()));
+  const [memories, setMemories] = useState<readonly MemoryListEntryView[]>(() =>
+    isLive ? [] : createDemoMemories(),
+  );
   const [searchHits, setSearchHits] = useState<readonly HybridMemorySearchHit[] | null>(null);
   const [searchModeUsed, setSearchModeUsed] = useState<"hybrid" | "lexical_only" | null>(null);
   const [loading, setLoading] = useState(false);
@@ -53,11 +64,15 @@ export function MemoryV2Section({
   const [deleting, setDeleting] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
+  const resolvedLayer: MemoryLayer | undefined =
+    scopeTab === "L0" || scopeTab === "L1" || scopeTab === "L2" ? scopeTab : undefined;
+  const onlyCurrentSpace = scopeTab === "current_space";
+
   const loadMemories = useCallback(async () => {
     if (!isLive) {
       const demo = createDemoMemories().filter((m) => {
-        if (layerFilter !== "all" && m.layer !== layerFilter) return false;
-        if (scopeFilter === "current_space" && activeSpaceId && m.spaceId !== activeSpaceId) return false;
+        if (resolvedLayer && m.layer !== resolvedLayer) return false;
+        if (onlyCurrentSpace && activeSpaceId && m.spaceId !== activeSpaceId) return false;
         return true;
       });
       setMemories(demo);
@@ -67,9 +82,9 @@ export function MemoryV2Section({
     setErrorMsg(null);
     try {
       const res = await w3a.listMemories({
-        spaceId: scopeFilter === "current_space" && activeSpaceId ? activeSpaceId : undefined,
-        allowCrossSpace: scopeFilter === "all_personal",
-        layer: layerFilter === "all" ? undefined : [layerFilter],
+        spaceId: onlyCurrentSpace && activeSpaceId ? activeSpaceId : undefined,
+        allowCrossSpace: !onlyCurrentSpace,
+        layer: resolvedLayer ? [resolvedLayer] : undefined,
         limit: 50,
       });
       setMemories(res.entries);
@@ -78,7 +93,7 @@ export function MemoryV2Section({
     } finally {
       setLoading(false);
     }
-  }, [activeSpaceId, isLive, layerFilter, scopeFilter, w3a]);
+  }, [activeSpaceId, isLive, onlyCurrentSpace, resolvedLayer, w3a]);
 
   useEffect(() => {
     void loadMemories();
@@ -94,7 +109,9 @@ export function MemoryV2Section({
     if (!isLive) {
       const lowered = q.toLowerCase();
       const matched = createDemoMemories()
-        .filter((m) => m.title.toLowerCase().includes(lowered) || m.content.toLowerCase().includes(lowered))
+        .filter(
+          (m) => m.title.toLowerCase().includes(lowered) || m.content.toLowerCase().includes(lowered),
+        )
         .map((m) => ({
           memoryId: m.id,
           compartmentId: m.compartmentId,
@@ -128,9 +145,9 @@ export function MemoryV2Section({
     try {
       const res = await w3a.hybridSearchMemories({
         query: q,
-        spaceId: scopeFilter === "current_space" && activeSpaceId ? activeSpaceId : undefined,
-        allowCrossSpace: scopeFilter === "all_personal",
-        layers: layerFilter === "all" ? undefined : [layerFilter],
+        spaceId: onlyCurrentSpace && activeSpaceId ? activeSpaceId : undefined,
+        allowCrossSpace: !onlyCurrentSpace,
+        layers: resolvedLayer ? [resolvedLayer] : undefined,
         limit: 20,
       });
       setSearchHits(res.hits);
@@ -183,7 +200,9 @@ export function MemoryV2Section({
       } else if (res.batch) {
         setLastConsolidateBatchId(res.batch.batchId);
         await loadMemories();
-        onNotify(`已整理 ${res.batch.processedItems} 条记忆（归并 ${res.batch.mergedClusterCount} 组），支持一键撤销。`);
+        onNotify(
+          `已整理 ${res.batch.processedItems} 条记忆（归并 ${res.batch.mergedClusterCount} 组），支持一键撤销。`,
+        );
       }
     } catch (err) {
       const msg = describeDaemonError(err, "运行记忆整理失败");
@@ -214,15 +233,23 @@ export function MemoryV2Section({
   };
 
   return (
-    <div className="w3a-stack" data-memory-v2-section="">
-      {/* Honest Retrieval Availability Card */}
-      <section className="wb-section-card" aria-label="记忆检索能力状态" data-retrieval-availability-card="">
-        <div className="w3a-row">
-          <div className="w3a-row-nowrap">
-            <Icon name="search" size="xs" />
-            <span className="w3a-card-title">当前检索模式</span>
+    <div data-memory-v2-section="" className="flex flex-col gap-5">
+      {/* Retrieval Status + 5-Scope Filter Frame */}
+      <Frame data-retrieval-availability-card="">
+        <FrameHeader className="flex-row flex-wrap items-center justify-between gap-2">
+          <div>
+            <FrameTitle>长期记忆库（Memory 2.0）</FrameTitle>
+            <FrameDescription>
+              {availabilityError ? (
+                <span role="alert" data-availability-error="" className="text-warning-text">
+                  {availabilityError}
+                </span>
+              ) : (
+                formatRetrievalExplanation(availability, bestEmbedding)
+              )}
+            </FrameDescription>
           </div>
-          <div className="w3a-page-actions">
+          <div className="flex items-center gap-2">
             <Badge
               variant="soft"
               tone={
@@ -232,7 +259,9 @@ export function MemoryV2Section({
                     ? "success"
                     : "neutral"
               }
-              data-retrieval-mode={availability?.retrievalMode ?? (availabilityError ? "error" : "checking")}
+              data-retrieval-mode={
+                availability?.retrievalMode ?? (availabilityError ? "error" : "checking")
+              }
             >
               {availability
                 ? formatRetrievalModeLabel(availability.retrievalMode)
@@ -248,76 +277,36 @@ export function MemoryV2Section({
               </Button>
             ) : null}
           </div>
-        </div>
-        {availabilityError ? (
-          <p className="w3a-muted" role="alert" data-availability-error="">
-            {availabilityError}
-          </p>
-        ) : (
-          <p className="w3a-muted">{formatRetrievalExplanation(availability, bestEmbedding)}</p>
-        )}
-      </section>
+        </FrameHeader>
 
-      {/* Search & Filters */}
-      <section className="wb-section-card" aria-label="记忆搜索与筛选">
-        <div className="w3a-inline-form">
-          <div className="w3a-inline-form-grow">
-            <Input
-              size="sm"
-              value={searchQuery}
-              onValueChange={(v) => {
-                setSearchQuery(v);
-                if (!v.trim()) {
-                  setSearchHits(null);
-                  setSearchModeUsed(null);
-                }
-              }}
-              placeholder="输入关键词或自然说法找回历史依据与习惯…"
-              leading={<Icon name="search" size="xs" />}
-              clearable
-              aria-label="搜索个人记忆"
-              onKeyDown={(e) => {
-                if (e.key === "Enter") {
-                  e.preventDefault();
-                  void handleHybridSearch();
-                }
-              }}
-            />
-          </div>
-          <Button size="sm" variant="primary" onClick={() => void handleHybridSearch()}>
-            找回记忆
-          </Button>
-        </div>
-
-        <div className="w3a-row">
-          <SegmentedControl
-            size="sm"
-            variant="floating"
-            value={layerFilter}
-            onValueChange={(v) => {
-              if (v === "all" || v === "L0" || v === "L1" || v === "L2") setLayerFilter(v);
-            }}
-            aria-label="按记忆层级筛选"
-          >
-            <SegmentedControl.Item value="all">全部</SegmentedControl.Item>
-            <SegmentedControl.Item value="L0">核心偏好</SegmentedControl.Item>
-            <SegmentedControl.Item value="L1">空间经验</SegmentedControl.Item>
-            <SegmentedControl.Item value="L2">历史归档</SegmentedControl.Item>
-          </SegmentedControl>
-
-          <div className="w3a-page-actions">
-            <SegmentedControl
-              size="sm"
-              variant="floating"
-              value={scopeFilter}
-              onValueChange={(v) => {
-                if (v === "all_personal" || v === "current_space") setScopeFilter(v);
-              }}
-              aria-label="按空间范围筛选"
-            >
-              <SegmentedControl.Item value="all_personal">全部个人空间</SegmentedControl.Item>
-              <SegmentedControl.Item value="current_space">仅当前空间</SegmentedControl.Item>
-            </SegmentedControl>
+        <FramePanel className="flex flex-col gap-3 p-4">
+          <div className="flex flex-wrap items-center gap-2">
+            <div className="min-w-[220px] flex-1">
+              <Input
+                size="sm"
+                value={searchQuery}
+                onValueChange={(v) => {
+                  setSearchQuery(v);
+                  if (!v.trim()) {
+                    setSearchHits(null);
+                    setSearchModeUsed(null);
+                  }
+                }}
+                placeholder="输入关键词或自然说法找回历史依据与习惯…"
+                leading={<Icon name="search" size="xs" />}
+                clearable
+                aria-label="搜索个人记忆"
+                onKeyDown={(e) => {
+                  if (e.key === "Enter") {
+                    e.preventDefault();
+                    void handleHybridSearch();
+                  }
+                }}
+              />
+            </div>
+            <Button size="sm" variant="primary" onClick={() => void handleHybridSearch()}>
+              找回记忆
+            </Button>
             <Button
               size="sm"
               variant="secondary"
@@ -332,12 +321,43 @@ export function MemoryV2Section({
               </Button>
             ) : null}
           </div>
-        </div>
-      </section>
+
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <SegmentedControl
+              size="sm"
+              value={scopeTab}
+              onValueChange={(v) => {
+                if (
+                  v === "all" ||
+                  v === "L0" ||
+                  v === "L1" ||
+                  v === "L2" ||
+                  v === "current_space"
+                ) {
+                  setScopeTab(v);
+                }
+              }}
+              aria-label="按五类作用域筛选记忆"
+            >
+              <SegmentedControl.Item value="all">全部个人</SegmentedControl.Item>
+              <SegmentedControl.Item value="L0">核心偏好</SegmentedControl.Item>
+              <SegmentedControl.Item value="L1">空间经验</SegmentedControl.Item>
+              <SegmentedControl.Item value="current_space">仅当前空间</SegmentedControl.Item>
+              <SegmentedControl.Item value="L2">历史归档</SegmentedControl.Item>
+            </SegmentedControl>
+            <span className="text-xs text-muted-foreground tabular-nums">
+              {searchHits !== null ? `检索命中 ${searchHits.length} 条` : `共 ${memories.length} 条`}
+            </span>
+          </div>
+        </FramePanel>
+      </Frame>
 
       {errorMsg ? (
-        <div className="w3a-banner w3a-banner-danger" role="alert">
-          <div className="w3a-banner-left">
+        <div
+          role="alert"
+          className="flex items-center justify-between gap-3 rounded-xl border border-danger-border bg-danger-bg px-4 py-2.5 text-xs text-danger-text"
+        >
+          <div className="flex items-center gap-2">
             <Icon name="alert-circle" size="xs" />
             <span>{errorMsg}</span>
           </div>
@@ -347,120 +367,136 @@ export function MemoryV2Section({
         </div>
       ) : null}
 
-      {/* Search Results or Memory List */}
-      {searchHits !== null ? (
-        <div className="w3a-stack" data-memory-search-results="">
-          <div className="w3a-row">
-            <span className="w3a-muted">
-              找到 {searchHits.length} 条相关记忆（本次使用：
-              {searchModeUsed ? formatRetrievalModeLabel(searchModeUsed) : "关键词检索"}）
-            </span>
-            <Button
-              size="sm"
-              variant="ghost"
-              onClick={() => {
-                setSearchQuery("");
-                setSearchHits(null);
-                setSearchModeUsed(null);
-              }}
-            >
-              返回全部列表
-            </Button>
-          </div>
-          {searchHits.length === 0 ? (
-            <div className="w3a-empty-box">未找到匹配的记忆，可以换个更简短的关键词试试。</div>
-          ) : (
-            searchHits.map((hit) => (
-              <article key={hit.memoryId} className="wb-section-card" data-memory-hit={hit.memoryId}>
-                <div className="w3a-row">
-                  <span className="wb-surface-title">{hit.title}</span>
-                  <div className="w3a-page-actions">
-                    <Badge variant="soft" tone="neutral">
-                      {formatMemoryLayerLabel(hit.layer)}
-                    </Badge>
-                    <Badge variant="outline">{formatProvenanceLabel(hit.provenance)}</Badge>
-                  </div>
-                </div>
-                <p className="w3a-body-text">{hit.content}</p>
-                <div className="wb-ctx-grant-foot">
-                  <span>依据：{hit.evidenceQuote}</span>
-                  <Button
-                    size="sm"
-                    variant="danger-ghost"
-                    data-memory-forget-btn={hit.memoryId}
-                    onClick={() =>
-                      setForgetTarget({
-                        id: hit.memoryId,
-                        compartmentId: hit.compartmentId,
-                        scope: hit.scope,
-                        spaceId: hit.spaceId,
-                        layer: hit.layer,
-                        title: hit.title,
-                        content: hit.content,
-                        validFromMs: hit.recordedAtMs,
-                        validToMs: null,
-                        recordedAtMs: hit.recordedAtMs,
-                        supersededAtMs: null,
-                        provenance: hit.provenance,
-                        worldScope: "real",
-                        evidenceQuote: hit.evidenceQuote,
-                        confidence: hit.confidence,
-                        pinned: hit.pinned,
-                        decayScore: hit.decayScore,
-                        lifecycleState: "active",
-                        archivedAtMs: null,
-                        tags: hit.tags,
-                      })
-                    }
-                  >
-                    彻底遗忘
-                  </Button>
-                </div>
-              </article>
-            ))
-          )}
-        </div>
-      ) : loading ? (
-        <div className="w3a-empty-box">正在同步本机记忆…</div>
-      ) : memories.length === 0 ? (
-        <div className="w3a-empty-box" data-memory-empty="">
-          <Icon name="star" size="md" />
-          <span>当前筛选范围内暂无个人记忆。</span>
-        </div>
-      ) : (
-        <div className="w3a-stack">
-          {memories.map((mem) => (
-            <article key={mem.id} className="wb-section-card" data-memory-item={mem.id}>
-              <div className="w3a-row">
-                <span className="wb-surface-title">{mem.title}</span>
-                <div className="w3a-page-actions">
-                  <Badge variant="soft" tone={mem.pinned ? "accent" : "neutral"}>
-                    {formatMemoryLayerLabel(mem.layer)}
-                  </Badge>
-                  <Badge variant="outline">{formatProvenanceLabel(mem.provenance)}</Badge>
-                </div>
-              </div>
-              <p className="w3a-body-text">{mem.content}</p>
-              <div className="wb-ctx-grant-foot">
+      {/* Low-noise SettingsRow List of Memories / Search Hits */}
+      <Frame>
+        <FramePanel className="divide-y divide-border-hairline p-0">
+          {searchHits !== null ? (
+            <div data-memory-search-results="" className="divide-y divide-border-hairline">
+              <div className="flex items-center justify-between gap-2 bg-muted/30 px-4 py-2.5 text-xs text-muted-foreground">
                 <span>
-                  依据：{mem.evidenceQuote} ·{" "}
-                  {new Date(mem.recordedAtMs).toLocaleDateString("zh-CN")}
+                  找到 {searchHits.length} 条相关记忆（
+                  {searchModeUsed ? formatRetrievalModeLabel(searchModeUsed) : "关键词检索"}）
                 </span>
                 <Button
                   size="sm"
-                  variant="danger-ghost"
-                  data-memory-forget-btn={mem.id}
-                  onClick={() => setForgetTarget(mem)}
+                  variant="ghost"
+                  onClick={() => {
+                    setSearchQuery("");
+                    setSearchHits(null);
+                    setSearchModeUsed(null);
+                  }}
                 >
-                  彻底遗忘
+                  返回全部
                 </Button>
               </div>
-            </article>
-          ))}
-        </div>
-      )}
+              {searchHits.length === 0 ? (
+                <div className="px-4 py-8 text-center text-xs text-muted-foreground">
+                  未找到匹配的记忆，可以换个更简短的关键词试试。
+                </div>
+              ) : (
+                searchHits.map((hit) => (
+                  <div key={hit.memoryId} data-memory-hit={hit.memoryId} className="px-4">
+                    <SettingsRow
+                      title={hit.title}
+                      description={`${hit.content} · 依据：${hit.evidenceQuote}`}
+                      control={
+                        <div className="flex shrink-0 items-center gap-1.5">
+                          <Badge variant="soft" tone="neutral">
+                            {formatMemoryLayerLabel(hit.layer)}
+                          </Badge>
+                          <Badge variant="outline">{formatProvenanceLabel(hit.provenance)}</Badge>
+                          <Button
+                            size="sm"
+                            variant="danger-ghost"
+                            data-memory-forget-btn={hit.memoryId}
+                            onClick={() =>
+                              setForgetTarget({
+                                id: hit.memoryId,
+                                compartmentId: hit.compartmentId,
+                                scope: hit.scope,
+                                spaceId: hit.spaceId,
+                                layer: hit.layer,
+                                title: hit.title,
+                                content: hit.content,
+                                validFromMs: hit.recordedAtMs,
+                                validToMs: null,
+                                recordedAtMs: hit.recordedAtMs,
+                                supersededAtMs: null,
+                                provenance: hit.provenance,
+                                worldScope: "real",
+                                evidenceQuote: hit.evidenceQuote,
+                                confidence: hit.confidence,
+                                pinned: hit.pinned,
+                                decayScore: hit.decayScore,
+                                lifecycleState: "active",
+                                archivedAtMs: null,
+                                tags: hit.tags,
+                              })
+                            }
+                          >
+                            彻底遗忘
+                          </Button>
+                        </div>
+                      }
+                    />
+                  </div>
+                ))
+              )}
+            </div>
+          ) : loading ? (
+            <div className="px-4 py-8 text-center text-xs text-muted-foreground">正在同步本机记忆…</div>
+          ) : memories.length === 0 ? (
+            <div
+              data-memory-empty=""
+              className="flex flex-col items-center gap-1.5 px-4 py-8 text-center text-xs text-muted-foreground"
+            >
+              <Icon name="star" size="sm" />
+              <span>当前筛选范围内暂无个人记忆。</span>
+            </div>
+          ) : (
+            memories.map((mem) => {
+              const hasTimeLimit = mem.validToMs !== null;
+              const isException = (mem.tags ?? []).some((t) => t.includes("exception"));
+              return (
+                <div key={mem.id} data-memory-item={mem.id} className="px-4">
+                  <SettingsRow
+                    title={mem.title}
+                    description={`${mem.content} · 依据：${mem.evidenceQuote}（${new Date(mem.recordedAtMs).toLocaleDateString("zh-CN")}）`}
+                    control={
+                      <div className="flex flex-wrap items-center justify-end gap-1.5">
+                        <Badge variant="soft" tone={mem.pinned ? "accent" : "neutral"}>
+                          {formatMemoryLayerLabel(mem.layer)}
+                        </Badge>
+                        <Badge variant="outline">{formatProvenanceLabel(mem.provenance)}</Badge>
+                        {hasTimeLimit ? (
+                          <Badge variant="soft" tone="warning">
+                            有时效
+                          </Badge>
+                        ) : null}
+                        {isException ? (
+                          <Badge variant="soft" tone="warning">
+                            例外规则
+                          </Badge>
+                        ) : null}
+                        <Button
+                          size="sm"
+                          variant="danger-ghost"
+                          data-memory-forget-btn={mem.id}
+                          onClick={() => setForgetTarget(mem)}
+                        >
+                          彻底遗忘
+                        </Button>
+                      </div>
+                    }
+                  />
+                </div>
+              );
+            })
+          )}
+        </FramePanel>
+      </Frame>
 
-      {/* Single-Memory Physical Permanent Forget Confirmation (Focus locked on Cancel) */}
+      {/* Single-Memory Physical Permanent Forget Confirmation */}
       <AlertDialog.Root
         open={forgetTarget !== null}
         onOpenChange={(open) => {
