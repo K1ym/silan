@@ -23,9 +23,9 @@ import {
   TooltipTrigger,
 } from "./tooltip.tsx";
 
-const SIDEBAR_WIDTH: string = "15.5rem";
-const SIDEBAR_WIDTH_MOBILE: string = "18rem";
-const SIDEBAR_WIDTH_ICON: string = "3.375rem";
+const SIDEBAR_WIDTH: string = "248px";
+const SIDEBAR_WIDTH_MOBILE: string = "288px";
+const SIDEBAR_WIDTH_ICON: string = "54px";
 const SIDEBAR_KEYBOARD_SHORTCUT: string = "b";
 
 const sidebarMenuButtonVariants = cva(

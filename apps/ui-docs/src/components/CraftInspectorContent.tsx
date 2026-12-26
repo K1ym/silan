@@ -255,8 +255,8 @@ export function CraftInspectorPanel({
                   paperFont === "mono"
                     ? "等宽专注 · 矿物底"
                     : paperFont === "serif"
-                      ? "舒缓阅读 · 柔纸感"
-                      : "冷润无衬线 · 矿物底"
+                      ? "阅读衬线 · 纸面"
+                      : "无衬线 · 矿物底"
                 }
               />
             </RightInspectorSection>

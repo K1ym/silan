@@ -348,7 +348,7 @@ export function RightInspectorStylePreview({
       )}
       {...rest}
     >
-      <div className="flex h-full w-24 flex-col justify-between rounded-lg bg-background p-2.5 shadow-md">
+      <div className="flex h-full w-32 flex-col justify-between rounded-lg bg-background p-2.5 shadow-md">
         <div className="flex flex-col gap-1">
           <span className="text-[11px] font-semibold leading-tight text-foreground">{title}</span>
           <span className="text-[9px] text-muted-foreground">{subtitle}</span>

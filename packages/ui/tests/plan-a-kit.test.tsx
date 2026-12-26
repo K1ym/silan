@@ -357,10 +357,12 @@ describe("Plan A upstream MIT kits (coss ui + Dice UI + prompt-kit + Streamdown 
             <Timeline activeIndex={0}>
               <TimelineItem>
                 <TimelineDot />
-                <TimelineHeader>
-                  <TimelineTitle>提交行程草案</TimelineTitle>
-                </TimelineHeader>
-                <TimelineContent>已确认车次与住宿</TimelineContent>
+                <TimelineContent className="flex flex-col gap-1">
+                  <TimelineHeader>
+                    <TimelineTitle>提交行程草案</TimelineTitle>
+                  </TimelineHeader>
+                  <span>已确认车次与住宿</span>
+                </TimelineContent>
               </TimelineItem>
             </Timeline>
             <ColorPicker defaultValue="#0066D6" inline>

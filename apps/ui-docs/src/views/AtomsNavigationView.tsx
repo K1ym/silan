@@ -308,7 +308,7 @@ export function AtomsNavigationView({ route, theme }: Props) {
                 <div
                   className={`mx-auto flex w-full flex-1 flex-col gap-3 rounded-2xl bg-background p-6 shadow-md transition-all ${
                     paperWidth === "wide" ? "max-w-full" : "max-w-md"
-                  } ${paperFont === "mono" ? "font-mono" : ""}`}
+                  } ${paperFont === "mono" ? "font-mono" : paperFont === "serif" ? "font-serif" : ""}`}
                 >
                   {showOutline ? (
                     <div className="flex items-center gap-1.5 text-[11px] text-muted-foreground">

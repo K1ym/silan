@@ -212,6 +212,7 @@
     "--focus-ring-width",
     "--font-display",
     "--font-mono",
+    "--font-reading-serif",
     "--font-sans",
     "--gap-inline-icon",
     "--gap-inline-tight",

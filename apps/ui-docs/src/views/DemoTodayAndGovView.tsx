@@ -26,6 +26,16 @@ import {
 import { useState } from "react";
 import { findNavItem, type ComposedDemoRouteId } from "../nav-catalog.ts";
 
+const WEEKDAYS_ZH = [
+  "星期日",
+  "星期一",
+  "星期二",
+  "星期三",
+  "星期四",
+  "星期五",
+  "星期六",
+] as const;
+
 const COLLECTIONS = [
   {
     id: "c1",
@@ -104,7 +114,8 @@ export function DemoTodayAndGovView({
                   Today
                 </h2>
                 <span className="font-mono text-sm text-muted-foreground">
-                  {formatCalendarDate(todayDate) || "2026-12-26"} · 星期六
+                  {formatCalendarDate(todayDate) || "2026-12-26"} ·{" "}
+                  {WEEKDAYS_ZH[(todayDate ?? new Date(2026, 11, 26)).getDay()]}
                 </span>
               </div>
               <Badge variant="soft" tone="accent">

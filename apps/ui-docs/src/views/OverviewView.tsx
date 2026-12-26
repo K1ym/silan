@@ -34,6 +34,7 @@ import { SILAN_EDITOR_LABELS } from "../editor-labels.ts";
 import type { StudioRouteId } from "../nav-catalog.ts";
 
 interface OverviewViewProps {
+  theme: "light" | "dark";
   accent: AccentPresetId;
   onAccentChange: (next: AccentPresetId) => void;
   onNavigate: (route: StudioRouteId) => void;
@@ -50,6 +51,7 @@ const CRAFT_SAMPLE_MD = `# 周度阅读摘录与思考
 - [ ] 整理 3 条可落地的书房收纳改进点`;
 
 export function OverviewView({
+  theme,
   accent,
   onAccentChange,
   onNavigate,
@@ -135,7 +137,7 @@ export function OverviewView({
             </div>
           </div>
           <span className="font-mono text-[11px] text-muted-foreground">
-            当前：{activePreset.name} ({activePreset.lightHex})
+            当前：{activePreset.name} ({theme === "dark" ? activePreset.darkHex : activePreset.lightHex})
           </span>
         </div>
       </section>

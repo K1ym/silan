@@ -35,14 +35,26 @@ export function ButtonExample() {
   "atom-input": {
     importPath: 'import { Field, Input, InputGroup, InputGroupAddon, InputGroupInput, InputGroupText } from "@silan/ui/components";',
     sourceTag: "coss ui · Base UI",
-    code: `import { Field, Icon, Input, InputGroup, InputGroupAddon, InputGroupInput, InputGroupText } from "@silan/ui/components";
+    code: `import {
+  Field,
+  Icon,
+  Input,
+  InputGroup,
+  InputGroupAddon,
+  InputGroupInput,
+  InputGroupText,
+} from "@silan/ui/components";
 
 export function InputExample() {
   return (
     <div className="flex flex-col gap-4">
       <Field.Root>
         <Field.Label optionalLabel="必填">空间名称</Field.Label>
-        <Input clearable leading={<Icon name="folder" size="xs" />} placeholder="输入空间名称…" />
+        <Input
+          clearable
+          leading={<Icon name="folder" size="xs" />}
+          placeholder="输入空间名称…"
+        />
         <Field.Footer>
           <Field.Helper>仅存于本机加密空间，可随时重命名。</Field.Helper>
           <Field.Counter current={6} max={24} />
@@ -68,7 +80,13 @@ export function InputExample() {
   "atom-textarea": {
     importPath: 'import { Editable, EditableArea, EditableInput, EditablePreview, Textarea } from "@silan/ui/components";',
     sourceTag: "coss ui + Dice UI",
-    code: `import { Editable, EditableArea, EditableInput, EditablePreview, Textarea } from "@silan/ui/components";
+    code: `import {
+  Editable,
+  EditableArea,
+  EditableInput,
+  EditablePreview,
+  Textarea,
+} from "@silan/ui/components";
 
 export function TextareaEditableExample() {
   return (
@@ -94,7 +112,11 @@ export function TextareaEditableExample() {
     sourceTag: "coss ui · Base UI",
     code: `import { Select } from "@silan/ui/components";
 
-const TERM_ITEMS = { once: "仅限本次", today: "今天内有效", "7d": "7 天内有效" };
+const TERM_ITEMS = {
+  once: "仅限本次",
+  today: "今天内有效",
+  "7d": "7 天内有效",
+};
 
 export function SelectExample() {
   return (
@@ -105,8 +127,12 @@ export function SelectExample() {
       <Select.Portal>
         <Select.Content>
           <Select.Item value="once">仅限本次</Select.Item>
-          <Select.Item value="today" description="今日 23:59 失效">今天内有效</Select.Item>
-          <Select.Item value="7d" description="推荐范围">7 天内有效</Select.Item>
+          <Select.Item value="today" description="今日 23:59 失效">
+            今天内有效
+          </Select.Item>
+          <Select.Item value="7d" description="推荐范围">
+            7 天内有效
+          </Select.Item>
         </Select.Content>
       </Select.Portal>
     </Select.Root>
@@ -126,7 +152,11 @@ export function SelectExample() {
 export function SwitchExample() {
   return (
     <div className="flex flex-col gap-4">
-      <Switch defaultChecked label="离页自动继续" description="切换页面后后台继续整理当前任务" />
+      <Switch
+        defaultChecked
+        label="离页自动继续"
+        description="切换页面后后台继续整理当前任务"
+      />
       <Switch size="sm" label="本机自动快照" />
     </div>
   );
@@ -145,7 +175,10 @@ export function SwitchExample() {
 export function CheckboxRadioExample() {
   return (
     <div className="grid gap-6 sm:grid-cols-2">
-      <Checkbox.Group defaultValue={["notes"]} allValues={["notes", "files"]}>
+      <Checkbox.Group
+        defaultValue={["notes"]}
+        allValues={["notes", "files"]}
+      >
         <Checkbox parent label="全部本地来源" />
         <Checkbox value="notes" indent label="动态笔记" />
         <Checkbox value="files" indent label="授权文件" />
@@ -170,7 +203,15 @@ export function CheckboxRadioExample() {
   "atom-slider-progress": {
     importPath: 'import { Meter, Progress, Slider, SliderValue } from "@silan/ui/components";',
     sourceTag: "coss ui · Base UI",
-    code: `import { Meter, MeterIndicator, MeterLabel, MeterTrack, Progress, Slider, SliderValue } from "@silan/ui/components";
+    code: `import {
+  Meter,
+  MeterIndicator,
+  MeterLabel,
+  MeterTrack,
+  Progress,
+  Slider,
+  SliderValue,
+} from "@silan/ui/components";
 
 export function SliderProgressExample() {
   return (
@@ -184,7 +225,9 @@ export function SliderProgressExample() {
       <Progress value={72} />
       <Meter value={48}>
         <MeterLabel>本地加密空间占用（48%）</MeterLabel>
-        <MeterTrack><MeterIndicator /></MeterTrack>
+        <MeterTrack>
+          <MeterIndicator />
+        </MeterTrack>
       </Meter>
     </div>
   );
@@ -199,8 +242,15 @@ export function SliderProgressExample() {
     importPath: 'import { InputOTP, InputOTPGroup, InputOTPSeparator, InputOTPSlot, NumberField } from "@silan/ui/components";',
     sourceTag: "coss ui · Base UI",
     code: `import {
-  InputOTP, InputOTPGroup, InputOTPSeparator, InputOTPSlot,
-  NumberField, NumberFieldDecrement, NumberFieldGroup, NumberFieldIncrement, NumberFieldInput,
+  InputOTP,
+  InputOTPGroup,
+  InputOTPSeparator,
+  InputOTPSlot,
+  NumberField,
+  NumberFieldDecrement,
+  NumberFieldGroup,
+  NumberFieldIncrement,
+  NumberFieldInput,
 } from "@silan/ui/components";
 
 export function NumberOtpExample() {
@@ -244,30 +294,42 @@ export function DialogExample() {
   return (
     <div className="flex gap-3">
       <Dialog.Root>
-        <Dialog.Trigger render={<Button variant="primary">打开对话框</Button>} />
+        <Dialog.Trigger
+          render={<Button variant="primary">打开对话框</Button>}
+        />
         <Dialog.Portal>
           <Dialog.Content>
             <Dialog.Header>
               <Dialog.Title>新建协作空间</Dialog.Title>
-              <Dialog.Description>独立管理该主题的笔记与权限边界。</Dialog.Description>
+              <Dialog.Description>
+                独立管理该主题的笔记与权限边界。
+              </Dialog.Description>
             </Dialog.Header>
             <Dialog.Footer>
-              <Dialog.Close render={<Button variant="secondary">取消</Button>} />
-              <Dialog.Close render={<Button variant="accent">创建</Button>} />
+              <Dialog.Close render={<Button>取消</Button>} />
+              <Dialog.Close
+                render={<Button variant="accent">创建</Button>}
+              />
             </Dialog.Footer>
           </Dialog.Content>
         </Dialog.Portal>
       </Dialog.Root>
 
       <AlertDialog.Root>
-        <AlertDialog.Trigger render={<Button variant="danger-ghost">危险确认</Button>} />
+        <AlertDialog.Trigger
+          render={<Button variant="danger-ghost">危险确认</Button>}
+        />
         <AlertDialog.Portal>
           <AlertDialog.Content>
-            <AlertDialog.Eyebrow tone="danger">不可撤回</AlertDialog.Eyebrow>
+            <AlertDialog.Eyebrow tone="danger">
+              不可撤回
+            </AlertDialog.Eyebrow>
             <AlertDialog.Title>彻底清除本条记录？</AlertDialog.Title>
             <AlertDialog.Footer>
-              <AlertDialog.Cancel render={<Button variant="secondary">取消</Button>} />
-              <AlertDialog.Action render={<Button variant="danger">确认清除</Button>} />
+              <AlertDialog.Cancel render={<Button>取消</Button>} />
+              <AlertDialog.Action
+                render={<Button variant="danger">确认清除</Button>}
+              />
             </AlertDialog.Footer>
           </AlertDialog.Content>
         </AlertDialog.Portal>
@@ -283,16 +345,29 @@ export function DialogExample() {
   "atom-sheet-drawer": {
     importPath: 'import { Drawer, Sheet, SheetPopup, SheetTrigger } from "@silan/ui/components";',
     sourceTag: "coss ui · Base UI",
-    code: `import { Button, Sheet, SheetDescription, SheetHeader, SheetPanel, SheetPopup, SheetTitle, SheetTrigger } from "@silan/ui/components";
+    code: `import {
+  Button,
+  Sheet,
+  SheetDescription,
+  SheetHeader,
+  SheetPanel,
+  SheetPopup,
+  SheetTitle,
+  SheetTrigger,
+} from "@silan/ui/components";
 
 export function SheetExample() {
   return (
     <Sheet>
-      <SheetTrigger render={<Button variant="secondary">打开侧滑抽屉</Button>} />
+      <SheetTrigger
+        render={<Button variant="secondary">打开侧滑抽屉</Button>}
+      />
       <SheetPopup side="right">
         <SheetHeader>
           <SheetTitle>空间权限详情</SheetTitle>
-          <SheetDescription>查看当前目录的读写边界与最近访问记录。</SheetDescription>
+          <SheetDescription>
+            查看当前目录的读写边界与最近访问记录。
+          </SheetDescription>
         </SheetHeader>
         <SheetPanel>正文内容区</SheetPanel>
       </SheetPopup>
@@ -307,24 +382,39 @@ export function SheetExample() {
   "atom-popover-hover": {
     importPath: 'import { HoverCard, HoverCardContent, HoverCardTrigger, Popover } from "@silan/ui/components";',
     sourceTag: "coss ui · Base UI",
-    code: `import { Button, HoverCard, HoverCardContent, HoverCardTrigger, Popover } from "@silan/ui/components";
+    code: `import {
+  Button,
+  HoverCard,
+  HoverCardContent,
+  HoverCardTrigger,
+  Popover,
+} from "@silan/ui/components";
 
 export function PopoverHoverExample() {
   return (
     <div className="flex gap-3">
       <Popover.Root>
-        <Popover.Trigger render={<Button variant="secondary">打开 Popover</Button>} />
+        <Popover.Trigger
+          render={<Button variant="secondary">打开浮层</Button>}
+        />
         <Popover.Portal>
           <Popover.Content size="sm">
             <Popover.Title>引用原文</Popover.Title>
-            <Popover.Description>仅在本机打开，不发起任何外部请求。</Popover.Description>
+            <Popover.Description>
+              仅在本机打开，不发起任何外部请求。
+            </Popover.Description>
           </Popover.Content>
         </Popover.Portal>
       </Popover.Root>
 
       <HoverCard>
-        <HoverCardTrigger delay={150} render={<Button variant="ghost">悬停预览文档</Button>} />
-        <HoverCardContent className="w-72 p-4">京都秋季 5 日行程清单摘要</HoverCardContent>
+        <HoverCardTrigger
+          delay={150}
+          render={<Button variant="ghost">悬停预览文档</Button>}
+        />
+        <HoverCardContent className="w-72 p-4">
+          京都秋季 5 日行程清单摘要
+        </HoverCardContent>
       </HoverCard>
     </div>
   );
@@ -342,16 +432,30 @@ export function PopoverHoverExample() {
 export function MenuExample() {
   return (
     <Menu.Root>
-      <Menu.Trigger render={<Button variant="secondary">文档操作</Button>} />
+      <Menu.Trigger
+        render={<Button variant="secondary">文档操作</Button>}
+      />
       <Menu.Portal>
         <Menu.Content>
           <Menu.Group>
             <Menu.GroupLabel>常用动作</Menu.GroupLabel>
-            <Menu.Item leading={<Icon name="copy" size="xs" />} shortcut="⌘C">复制 Markdown</Menu.Item>
-            <Menu.CheckboxItem defaultChecked>置顶到侧栏</Menu.CheckboxItem>
+            <Menu.Item
+              leading={<Icon name="copy" size="xs" />}
+              shortcut="⌘C"
+            >
+              复制 Markdown
+            </Menu.Item>
+            <Menu.CheckboxItem defaultChecked>
+              置顶到侧栏
+            </Menu.CheckboxItem>
           </Menu.Group>
           <Menu.Separator />
-          <Menu.Item tone="danger" leading={<Icon name="trash-2" size="xs" />}>移至废纸篓</Menu.Item>
+          <Menu.Item
+            tone="danger"
+            leading={<Icon name="trash-2" size="xs" />}
+          >
+            移至废纸篓
+          </Menu.Item>
         </Menu.Content>
       </Menu.Portal>
     </Menu.Root>
@@ -417,7 +521,17 @@ export function TabsExample() {
   "atom-card-frame": {
     importPath: 'import { Card, Frame, Group, GroupSeparator } from "@silan/ui/components";',
     sourceTag: "coss ui · Base UI",
-    code: `import { Button, Card, CardDescription, CardHeader, CardPanel, CardTitle, Frame, FrameHeader, FramePanel, FrameTitle } from "@silan/ui/components";
+    code: `import {
+  Card,
+  CardDescription,
+  CardHeader,
+  CardPanel,
+  CardTitle,
+  Frame,
+  FrameHeader,
+  FramePanel,
+  FrameTitle,
+} from "@silan/ui/components";
 
 export function CardFrameExample() {
   return (
@@ -430,7 +544,9 @@ export function CardFrameExample() {
         <CardPanel>简洁承载摘要信息，避免盒套盒。</CardPanel>
       </Card>
       <Frame>
-        <FrameHeader><FrameTitle>柔底分组外框 Frame</FrameTitle></FrameHeader>
+        <FrameHeader>
+          <FrameTitle>柔底分组外框 Frame</FrameTitle>
+        </FrameHeader>
         <FramePanel>外层冷矿物底与内层纯白形成温和对比。</FramePanel>
       </Frame>
     </div>
@@ -445,7 +561,12 @@ export function CardFrameExample() {
   "atom-badge-avatar": {
     importPath: 'import { Avatar, AvatarFallback, Badge, Spinner, StatusDot } from "@silan/ui/components";',
     sourceTag: "coss ui + Silan",
-    code: `import { Avatar, AvatarFallback, Badge, StatusDot } from "@silan/ui/components";
+    code: `import {
+  Avatar,
+  AvatarFallback,
+  Badge,
+  StatusDot,
+} from "@silan/ui/components";
 
 export function BadgeAvatarExample() {
   return (
@@ -453,7 +574,9 @@ export function BadgeAvatarExample() {
       <Badge variant="soft" tone="accent">7 天内有效</Badge>
       <Badge variant="soft" tone="success">已校验</Badge>
       <StatusDot status="working" />
-      <Avatar><AvatarFallback>SL</AvatarFallback></Avatar>
+      <Avatar>
+        <AvatarFallback>SL</AvatarFallback>
+      </Avatar>
     </div>
   );
 }`,
@@ -466,18 +589,28 @@ export function BadgeAvatarExample() {
   "atom-alert-toast": {
     importPath: 'import { Alert, AlertDescription, AlertTitle, toastManager } from "@silan/ui/components";',
     sourceTag: "coss ui · Base UI",
-    code: `import { Alert, AlertDescription, AlertTitle, Button, toastManager } from "@silan/ui/components";
+    code: `import {
+  Alert,
+  AlertDescription,
+  AlertTitle,
+  Button,
+  toastManager,
+} from "@silan/ui/components";
 
 export function AlertToastExample() {
   return (
     <div className="flex flex-col gap-4">
       <Alert variant="info">
         <AlertTitle>本地索引校验通过</AlertTitle>
-        <AlertDescription>14 篇动态笔记已完成离线加密校验。</AlertDescription>
+        <AlertDescription>
+          14 篇动态笔记已完成离线加密校验。
+        </AlertDescription>
       </Alert>
       <Button
         variant="accent"
-        onClick={() => toastManager.add({ title: "已保存快照", type: "success" })}
+        onClick={() =>
+          toastManager.add({ title: "已保存快照", type: "success" })
+        }
       >
         弹出轻通知
       </Button>
@@ -492,18 +625,27 @@ export function AlertToastExample() {
   "atom-accordion": {
     importPath: 'import { Accordion, AccordionItem, AccordionPanel, AccordionTrigger, Collapsible } from "@silan/ui/components";',
     sourceTag: "coss ui · Base UI",
-    code: `import { Accordion, AccordionItem, AccordionPanel, AccordionTrigger } from "@silan/ui/components";
+    code: `import {
+  Accordion,
+  AccordionItem,
+  AccordionPanel,
+  AccordionTrigger,
+} from "@silan/ui/components";
 
 export function AccordionExample() {
   return (
     <Accordion defaultValue={["q1"]}>
       <AccordionItem value="q1">
         <AccordionTrigger>什么是本机优先存储？</AccordionTrigger>
-        <AccordionPanel>你的笔记与历史均保存在本机，断网也能完整阅读和编辑。</AccordionPanel>
+        <AccordionPanel>
+          笔记与历史均保存在本机，断网也能完整阅读与编辑。
+        </AccordionPanel>
       </AccordionItem>
       <AccordionItem value="q2">
         <AccordionTrigger>权限到期后会怎样？</AccordionTrigger>
-        <AccordionPanel>限时授权到期自动失效，所有外部动作都需要你重新确认。</AccordionPanel>
+        <AccordionPanel>
+          限时授权到期自动失效，外部动作需重新确认。
+        </AccordionPanel>
       </AccordionItem>
     </Accordion>
   );
@@ -516,23 +658,46 @@ export function AccordionExample() {
   "atom-table-pagination": {
     importPath: 'import { Pagination, Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@silan/ui/components";',
     sourceTag: "coss ui · Base UI",
-    code: `import { Pagination, PaginationContent, PaginationItem, PaginationLink, Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@silan/ui/components";
+    code: `import {
+  Pagination,
+  PaginationContent,
+  PaginationItem,
+  PaginationLink,
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from "@silan/ui/components";
 
 export function TablePaginationExample() {
   return (
     <div className="flex flex-col gap-4">
       <Table>
         <TableHeader>
-          <TableRow><TableHead>名称</TableHead><TableHead>空间</TableHead><TableHead>更新时间</TableHead></TableRow>
+          <TableRow>
+            <TableHead>名称</TableHead>
+            <TableHead>空间</TableHead>
+            <TableHead>更新时间</TableHead>
+          </TableRow>
         </TableHeader>
         <TableBody>
-          <TableRow><TableCell>京都 5 日行程清单</TableCell><TableCell>旅行规划</TableCell><TableCell>5 分钟前</TableCell></TableRow>
+          <TableRow>
+            <TableCell>京都 5 日行程清单</TableCell>
+            <TableCell>旅行规划</TableCell>
+            <TableCell>5 分钟前</TableCell>
+          </TableRow>
         </TableBody>
       </Table>
       <Pagination>
         <PaginationContent>
-          <PaginationItem><PaginationLink isActive href="#1">1</PaginationLink></PaginationItem>
-          <PaginationItem><PaginationLink href="#2">2</PaginationLink></PaginationItem>
+          <PaginationItem>
+            <PaginationLink isActive href="#1">1</PaginationLink>
+          </PaginationItem>
+          <PaginationItem>
+            <PaginationLink href="#2">2</PaginationLink>
+          </PaginationItem>
         </PaginationContent>
       </Pagination>
     </div>
@@ -546,22 +711,39 @@ export function TablePaginationExample() {
   "atom-breadcrumb-empty": {
     importPath: 'import { Breadcrumb, Empty, Skeleton } from "@silan/ui/components";',
     sourceTag: "coss ui · Base UI",
-    code: `import { Breadcrumb, BreadcrumbItem, BreadcrumbLink, BreadcrumbList, BreadcrumbPage, BreadcrumbSeparator, Empty, EmptyDescription, EmptyHeader, EmptyTitle } from "@silan/ui/components";
+    code: `import {
+  Breadcrumb,
+  BreadcrumbItem,
+  BreadcrumbLink,
+  BreadcrumbList,
+  BreadcrumbPage,
+  BreadcrumbSeparator,
+  Empty,
+  EmptyDescription,
+  EmptyHeader,
+  EmptyTitle,
+} from "@silan/ui/components";
 
 export function BreadcrumbEmptyExample() {
   return (
     <div className="flex flex-col gap-6">
       <Breadcrumb>
         <BreadcrumbList>
-          <BreadcrumbItem><BreadcrumbLink href="#spaces">全部空间</BreadcrumbLink></BreadcrumbItem>
+          <BreadcrumbItem>
+            <BreadcrumbLink href="#spaces">全部空间</BreadcrumbLink>
+          </BreadcrumbItem>
           <BreadcrumbSeparator />
-          <BreadcrumbItem><BreadcrumbPage>京都秋季行程</BreadcrumbPage></BreadcrumbItem>
+          <BreadcrumbItem>
+            <BreadcrumbPage>京都秋季行程</BreadcrumbPage>
+          </BreadcrumbItem>
         </BreadcrumbList>
       </Breadcrumb>
       <Empty>
         <EmptyHeader>
           <EmptyTitle>还没有置顶文档</EmptyTitle>
-          <EmptyDescription>把常用页面置顶到侧栏，随时一键直达。</EmptyDescription>
+          <EmptyDescription>
+            把常用页面置顶到侧栏，随时一键直达。
+          </EmptyDescription>
         </EmptyHeader>
       </Empty>
     </div>
@@ -580,7 +762,9 @@ export function BreadcrumbEmptyExample() {
 import { useState } from "react";
 
 export function CalendarExample() {
-  const [date, setDate] = useState<Date | undefined>(new Date(2026, 11, 26));
+  const [date, setDate] = useState<Date | undefined>(
+    new Date(2026, 11, 26),
+  );
   return (
     <div>
       <Calendar mode="single" selected={date} onSelect={setDate} />
@@ -596,10 +780,22 @@ export function CalendarExample() {
   "atom-command-toolbar": {
     importPath: 'import { Command, Toolbar, ToolbarButton, ToolbarGroup, ToolbarSeparator } from "@silan/ui/components";',
     sourceTag: "coss ui · Base UI",
-    code: `import { Command, CommandInput, CommandItem, CommandList, CommandPanel, Toolbar, ToolbarButton, ToolbarGroup } from "@silan/ui/components";
+    code: `import {
+  Command,
+  CommandInput,
+  CommandItem,
+  CommandList,
+  CommandPanel,
+  Toolbar,
+  ToolbarButton,
+  ToolbarGroup,
+} from "@silan/ui/components";
 
 export function CommandToolbarExample() {
-  const items = [{ value: "today", label: "打开今日计划" }, { value: "note", label: "新建动态笔记" }];
+  const items = [
+    { value: "today", label: "打开今日计划" },
+    { value: "note", label: "新建动态笔记" },
+  ];
   return (
     <div className="flex flex-col gap-5">
       <Toolbar>
@@ -612,7 +808,13 @@ export function CommandToolbarExample() {
       <Command items={items}>
         <CommandInput placeholder="搜索文档或指令…" />
         <CommandPanel>
-          <CommandList>{(item) => <CommandItem key={item.value} value={item.label}>{item.label}</CommandItem>}</CommandList>
+          <CommandList>
+            {(item) => (
+              <CommandItem key={item.value} value={item.label}>
+                {item.label}
+              </CommandItem>
+            )}
+          </CommandList>
         </CommandPanel>
       </Command>
     </div>
@@ -626,7 +828,19 @@ export function CommandToolbarExample() {
   "atom-sidebar": {
     importPath: 'import { Sidebar, SidebarContent, SidebarFooter, SidebarGroup, SidebarHeader, SidebarInset, SidebarMenu, SidebarMenuButton, SidebarProvider, SidebarTrigger } from "@silan/ui/components";',
     sourceTag: "coss ui · Base UI",
-    code: `import { Icon, Sidebar, SidebarContent, SidebarGroup, SidebarGroupLabel, SidebarInset, SidebarMenu, SidebarMenuButton, SidebarMenuItem, SidebarProvider, SidebarTrigger } from "@silan/ui/components";
+    code: `import {
+  Icon,
+  Sidebar,
+  SidebarContent,
+  SidebarGroup,
+  SidebarGroupLabel,
+  SidebarInset,
+  SidebarMenu,
+  SidebarMenuButton,
+  SidebarMenuItem,
+  SidebarProvider,
+  SidebarTrigger,
+} from "@silan/ui/components";
 
 export function SidebarExample() {
   return (
@@ -649,7 +863,9 @@ export function SidebarExample() {
       <SidebarInset>
         <header className="flex h-12 items-center gap-2 border-b px-4">
           <SidebarTrigger />
-          <span className="text-sm font-medium">按 ⌘B 或点击按钮收起为极细图标轨</span>
+          <span className="text-sm font-medium">
+            按 ⌘B 收起为 54px 图标轨
+          </span>
         </header>
       </SidebarInset>
     </SidebarProvider>
@@ -665,11 +881,21 @@ export function SidebarExample() {
   "atom-right-inspector": {
     importPath: 'import { RightInspector, RightInspectorAction, RightInspectorBody, RightInspectorHeader, RightInspectorInsertCard, RightInspectorRow, RightInspectorSection, RightInspectorStylePreview, RightInspectorTabs } from "@silan/ui/components";',
     sourceTag: "Silan Craft Inspector",
-    code: `import { Icon, RightInspector, RightInspectorBody, RightInspectorHeader, RightInspectorInsertCard, RightInspectorSection, RightInspectorTabs } from "@silan/ui/components";
+    code: `import {
+  Icon,
+  RightInspector,
+  RightInspectorBody,
+  RightInspectorHeader,
+  RightInspectorInsertCard,
+  RightInspectorSection,
+  RightInspectorTabs,
+} from "@silan/ui/components";
 import { useState } from "react";
 
+type TabId = "insert" | "format" | "style" | "info";
+
 export function RightInspectorExample() {
-  const [tab, setTab] = useState<"insert" | "format" | "style" | "info">("insert");
+  const [tab, setTab] = useState<TabId>("insert");
   return (
     <RightInspector open>
       <RightInspectorHeader onClose={() => {}}>
@@ -686,8 +912,14 @@ export function RightInspectorExample() {
       </RightInspectorHeader>
       <RightInspectorBody>
         <RightInspectorSection title="常用内容块">
-          <RightInspectorInsertCard icon={<Icon name="file-text" size="xs" />} label="子页面" />
-          <RightInspectorInsertCard icon={<Icon name="check-circle" size="xs" />} label="待办清单" />
+          <RightInspectorInsertCard
+            icon={<Icon name="file-text" size="xs" />}
+            label="子页面"
+          />
+          <RightInspectorInsertCard
+            icon={<Icon name="check-circle" size="xs" />}
+            label="待办清单"
+          />
         </RightInspectorSection>
       </RightInspectorBody>
     </RightInspector>
@@ -703,16 +935,29 @@ export function RightInspectorExample() {
   "atom-resizable": {
     importPath: 'import { ResizableHandle, ResizablePanel, ResizablePanelGroup } from "@silan/ui/components";',
     sourceTag: "react-resizable-panels",
-    code: `import { ResizableHandle, ResizablePanel, ResizablePanelGroup } from "@silan/ui/components";
+    code: `import {
+  ResizableHandle,
+  ResizablePanel,
+  ResizablePanelGroup,
+} from "@silan/ui/components";
 
 export function ResizableExample() {
   return (
-    <ResizablePanelGroup orientation="horizontal" className="h-64 rounded-2xl border">
-      <ResizablePanel defaultSize="26%" minSize="18%">左侧导航</ResizablePanel>
+    <ResizablePanelGroup
+      orientation="horizontal"
+      className="h-64 rounded-2xl border"
+    >
+      <ResizablePanel defaultSize="26%" minSize="18%">
+        左侧导航
+      </ResizablePanel>
       <ResizableHandle withHandle />
-      <ResizablePanel defaultSize="48%" minSize="30%">主纸面画布</ResizablePanel>
+      <ResizablePanel defaultSize="48%" minSize="30%">
+        主纸面画布
+      </ResizablePanel>
       <ResizableHandle withHandle />
-      <ResizablePanel defaultSize="26%" minSize="18%">右侧检查器</ResizablePanel>
+      <ResizablePanel defaultSize="26%" minSize="18%">
+        右侧检查器
+      </ResizablePanel>
     </ResizablePanelGroup>
   );
 }`,

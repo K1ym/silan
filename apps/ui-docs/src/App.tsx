@@ -361,6 +361,7 @@ export function App() {
             >
               {route === "overview" ? (
                 <OverviewView
+                  theme={theme}
                   accent={accent}
                   onAccentChange={setAccent}
                   onNavigate={navigateTo}

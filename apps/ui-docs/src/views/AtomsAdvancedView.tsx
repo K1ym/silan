@@ -396,32 +396,32 @@ export function AtomsAdvancedView({ route, theme }: Props) {
             <TimelineItem>
               <TimelineDot />
               <TimelineConnector />
-              <TimelineHeader>
-                <TimelineTime>09:15</TimelineTime>
-                <TimelineTitle>整理本周公开课摘录</TimelineTitle>
-              </TimelineHeader>
-              <TimelineContent>
+              <TimelineContent className="flex flex-col gap-1">
+                <TimelineHeader>
+                  <TimelineTime>09:15</TimelineTime>
+                  <TimelineTitle>整理本周公开课摘录</TimelineTitle>
+                </TimelineHeader>
                 <TimelineDescription>已完成 4 篇课堂笔记归类并生成增量快照。</TimelineDescription>
               </TimelineContent>
             </TimelineItem>
             <TimelineItem>
               <TimelineDot />
               <TimelineConnector />
-              <TimelineHeader>
-                <TimelineTime>10:30</TimelineTime>
-                <TimelineTitle>核对京都 5 日行程与预算</TimelineTitle>
-              </TimelineHeader>
-              <TimelineContent>
+              <TimelineContent className="flex flex-col gap-1">
+                <TimelineHeader>
+                  <TimelineTime>10:30</TimelineTime>
+                  <TimelineTitle>核对京都 5 日行程与预算</TimelineTitle>
+                </TimelineHeader>
                 <TimelineDescription>正在等待你确认第 3 天宇治行程安排。</TimelineDescription>
               </TimelineContent>
             </TimelineItem>
             <TimelineItem>
               <TimelineDot />
-              <TimelineHeader>
-                <TimelineTime>16:00</TimelineTime>
-                <TimelineTitle>导出周末纸面复盘手册</TimelineTitle>
-              </TimelineHeader>
-              <TimelineContent>
+              <TimelineContent className="flex flex-col gap-1">
+                <TimelineHeader>
+                  <TimelineTime>16:00</TimelineTime>
+                  <TimelineTitle>导出周末纸面复盘手册</TimelineTitle>
+                </TimelineHeader>
                 <TimelineDescription>按本周阅读与计划自动排版归档。</TimelineDescription>
               </TimelineContent>
             </TimelineItem>
@@ -446,7 +446,7 @@ export function AtomsAdvancedView({ route, theme }: Props) {
             value={pickedColor}
             onValueChange={setPickedColor}
             inline
-            className="w-72 rounded-2xl border border-border bg-background p-4 shadow-xs/5"
+            className="w-80 rounded-2xl border border-border bg-background p-4 shadow-xs/5"
           >
             <ColorPickerArea className="h-36" />
             <div className="mt-3 flex flex-col gap-2.5">
@@ -455,7 +455,7 @@ export function AtomsAdvancedView({ route, theme }: Props) {
             </div>
             <div className="mt-3 flex items-center gap-2">
               <ColorPickerSwatch />
-              <ColorPickerFormatSelect className="w-20" />
+              <ColorPickerFormatSelect />
               <ColorPickerInput />
             </div>
           </ColorPicker>

@@ -60,6 +60,13 @@ export function ColorPickerEyeDropper({
   );
 }
 
+const COLOR_FORMAT_LABELS: Record<ColorFormat, string> = {
+  hex: "HEX",
+  rgb: "RGB",
+  hsl: "HSL",
+  hsb: "HSB",
+};
+
 export interface ColorPickerFormatSelectProps
   extends Omit<React.ComponentProps<typeof Select>, "value" | "onValueChange">,
     Pick<React.ComponentProps<typeof SelectTrigger>, "size" | "className"> {
@@ -94,6 +101,7 @@ export function ColorPickerFormatSelect({
   return (
     <Select
       data-slot="color-picker-format-select"
+      items={COLOR_FORMAT_LABELS}
       {...props}
       value={format}
       onValueChange={onFormatChange}
@@ -103,7 +111,7 @@ export function ColorPickerFormatSelect({
         aria-label={ariaLabel}
         data-slot="color-picker-format-select-trigger"
         size={size ?? "sm"}
-        className={cn(className)}
+        className={cn("min-w-0 w-18 shrink-0 uppercase", className)}
       >
         <SelectValue />
       </SelectTrigger>
@@ -290,14 +298,14 @@ function HexInput({
   return (
     <div
       data-slot="color-picker-input-wrapper"
-      className={cn("flex items-center", className)}
+      className={cn("flex min-w-0 flex-1 items-center", className)}
     >
       <InputGroupItem
         aria-label="Hex color value"
         position="first"
         {...props}
         placeholder="#000000"
-        className="flex-1 font-mono"
+        className="min-w-0 flex-1 font-mono"
         value={hexValue}
         onChange={onHexChange}
         disabled={context.disabled}
@@ -311,7 +319,7 @@ function HexInput({
         pattern="[0-9]*"
         min="0"
         max="100"
-        className="w-14"
+        className="w-13 shrink-0"
         value={alphaValue}
         onChange={onAlphaChange}
         disabled={context.disabled}
@@ -348,7 +356,7 @@ function RgbInput({
   return (
     <div
       data-slot="color-picker-input-wrapper"
-      className={cn("flex items-center", className)}
+      className={cn("flex min-w-0 flex-1 items-center", className)}
     >
       <InputGroupItem
         aria-label="Red color component (0-255)"
@@ -359,7 +367,7 @@ function RgbInput({
         pattern="[0-9]*"
         min="0"
         max="255"
-        className="w-14"
+        className="min-w-0 flex-1"
         value={rValue}
         onChange={onChannelChange("r", 255)}
         disabled={context.disabled}
@@ -373,7 +381,7 @@ function RgbInput({
         pattern="[0-9]*"
         min="0"
         max="255"
-        className="w-14"
+        className="min-w-0 flex-1"
         value={gValue}
         onChange={onChannelChange("g", 255)}
         disabled={context.disabled}
@@ -387,7 +395,7 @@ function RgbInput({
         pattern="[0-9]*"
         min="0"
         max="255"
-        className="w-14"
+        className="min-w-0 flex-1"
         value={bValue}
         onChange={onChannelChange("b", 255)}
         disabled={context.disabled}
@@ -402,7 +410,7 @@ function RgbInput({
           pattern="[0-9]*"
           min="0"
           max="100"
-          className="w-14"
+          className="min-w-0 flex-1"
           value={alphaValue}
           onChange={onChannelChange("a", 100, true)}
           disabled={context.disabled}
@@ -449,7 +457,7 @@ function HslInput({
   return (
     <div
       data-slot="color-picker-input-wrapper"
-      className={cn("flex items-center", className)}
+      className={cn("flex min-w-0 flex-1 items-center", className)}
     >
       <InputGroupItem
         aria-label="Hue degree (0-360)"
@@ -460,7 +468,7 @@ function HslInput({
         pattern="[0-9]*"
         min="0"
         max="360"
-        className="w-14"
+        className="min-w-0 flex-1"
         value={hsl.h}
         onChange={onHslChannelChange("h", 360)}
         disabled={context.disabled}
@@ -474,7 +482,7 @@ function HslInput({
         pattern="[0-9]*"
         min="0"
         max="100"
-        className="w-14"
+        className="min-w-0 flex-1"
         value={hsl.s}
         onChange={onHslChannelChange("s", 100)}
         disabled={context.disabled}
@@ -488,7 +496,7 @@ function HslInput({
         pattern="[0-9]*"
         min="0"
         max="100"
-        className="w-14"
+        className="min-w-0 flex-1"
         value={hsl.l}
         onChange={onHslChannelChange("l", 100)}
         disabled={context.disabled}
@@ -503,7 +511,7 @@ function HslInput({
           pattern="[0-9]*"
           min="0"
           max="100"
-          className="w-14"
+          className="min-w-0 flex-1"
           value={alphaValue}
           onChange={onAlphaChange}
           disabled={context.disabled}
@@ -553,7 +561,7 @@ function HsbInput({
   return (
     <div
       data-slot="color-picker-input-wrapper"
-      className={cn("flex items-center", className)}
+      className={cn("flex min-w-0 flex-1 items-center", className)}
     >
       <InputGroupItem
         aria-label="Hue degree (0-360)"
@@ -564,7 +572,7 @@ function HsbInput({
         pattern="[0-9]*"
         min="0"
         max="360"
-        className="w-14"
+        className="min-w-0 flex-1"
         value={hsv?.h ?? 0}
         onChange={onHsvChannelChange("h", 360)}
         disabled={context.disabled}
@@ -578,7 +586,7 @@ function HsbInput({
         pattern="[0-9]*"
         min="0"
         max="100"
-        className="w-14"
+        className="min-w-0 flex-1"
         value={hsv?.s ?? 0}
         onChange={onHsvChannelChange("s", 100)}
         disabled={context.disabled}
@@ -592,7 +600,7 @@ function HsbInput({
         pattern="[0-9]*"
         min="0"
         max="100"
-        className="w-14"
+        className="min-w-0 flex-1"
         value={hsv?.v ?? 0}
         onChange={onHsvChannelChange("v", 100)}
         disabled={context.disabled}
@@ -607,7 +615,7 @@ function HsbInput({
           pattern="[0-9]*"
           min="0"
           max="100"
-          className="w-14"
+          className="min-w-0 flex-1"
           value={alphaValue}
           onChange={onAlphaChange}
           disabled={context.disabled}

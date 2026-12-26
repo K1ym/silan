@@ -8,22 +8,43 @@ export const AI_AND_ADVANCED_ATOM_DOCS: Record<
   "atom-promptbar": {
     importPath: 'import { Composer, ComposerActions, ComposerInput, ComposerSubmit, PromptBar } from "@silan/ui/ai";',
     sourceTag: "coss Composer + Silan PromptBar",
-    code: `import { Composer, ComposerActions, ComposerInput, ComposerSubmit, ContextWindowRing } from "@silan/ui/ai";
+    code: `import {
+  Composer,
+  ComposerActions,
+  ComposerInput,
+  ComposerSubmit,
+  ContextWindowRing,
+} from "@silan/ui/ai";
 import { Icon, IconButton } from "@silan/ui/components";
 
 export function PromptBarExample() {
   return (
     <Composer
       triggers={[
-        { character: "@", items: [{ id: "d1", label: "京都红叶季行程.md", type: "mention" }] },
-        { character: "/", items: [{ id: "c1", label: "提炼今日待办", type: "action" }] },
+        {
+          character: "@",
+          items: [{ id: "d1", label: "京都红叶季行程.md", type: "mention" }],
+        },
+        {
+          character: "/",
+          items: [{ id: "c1", label: "提炼今日待办", type: "action" }],
+        },
       ]}
     >
-      <ComposerInput placeholder="输入 @ 引用本地文档，输入 / 唤起快捷指令…" />
+      <ComposerInput placeholder="输入 @ 引用文档，输入 / 唤起快捷指令…" />
       <ComposerActions>
         <ContextWindowRing percent={34} usageLabel="43k / 128k" />
         <ComposerSubmit
-          render={<IconButton size="sm" variant="primary" shape="circle" aria-label="发送"><Icon name="arrow-up" size="xs" /></IconButton>}
+          render={
+            <IconButton
+              size="sm"
+              variant="primary"
+              shape="circle"
+              aria-label="发送"
+            >
+              <Icon name="arrow-up" size="xs" />
+            </IconButton>
+          }
         />
       </ComposerActions>
     </Composer>
@@ -45,7 +66,9 @@ export function PromptSuggestionExample() {
     <div className="flex flex-wrap gap-2">
       <PromptSuggestion>帮我整理本周公开课摘录</PromptSuggestion>
       <PromptSuggestion>按顺路度排好京都 5 日行程</PromptSuggestion>
-      <PromptSuggestion highlight="预算">汇总 12 月家庭预算与固定开支</PromptSuggestion>
+      <PromptSuggestion highlight="预算">
+        汇总 12 月家庭预算与固定开支
+      </PromptSuggestion>
     </div>
   );
 }`,
@@ -57,7 +80,12 @@ export function PromptSuggestionExample() {
   "atom-chat-container": {
     importPath: 'import { ChatContainerContent, ChatContainerRoot, ChatContainerScrollAnchor, ScrollButton } from "@silan/ui/ai";',
     sourceTag: "prompt-kit + use-stick-to-bottom",
-    code: `import { ChatContainerContent, ChatContainerRoot, ChatContainerScrollAnchor, ScrollButton } from "@silan/ui/ai";
+    code: `import {
+  ChatContainerContent,
+  ChatContainerRoot,
+  ChatContainerScrollAnchor,
+  ScrollButton,
+} from "@silan/ui/ai";
 
 export function ChatContainerExample() {
   return (
@@ -82,7 +110,13 @@ export function ChatContainerExample() {
   "atom-message": {
     importPath: 'import { Message, MessageAction, MessageActions, MessageAvatar, MessageContent } from "@silan/ui/ai";',
     sourceTag: "prompt-kit · MIT",
-    code: `import { Message, MessageAction, MessageActions, MessageAvatar, MessageContent } from "@silan/ui/ai";
+    code: `import {
+  Message,
+  MessageAction,
+  MessageActions,
+  MessageAvatar,
+  MessageContent,
+} from "@silan/ui/ai";
 import { Icon, IconButton } from "@silan/ui/components";
 
 export function MessageExample() {
@@ -90,10 +124,14 @@ export function MessageExample() {
     <Message>
       <MessageAvatar src="" alt="Silan" fallback="SL" />
       <div className="flex flex-col gap-2">
-        <MessageContent markdown>已按时间顺序汇总 **3 份本周阅读笔记**。</MessageContent>
+        <MessageContent markdown>
+          已按时间顺序汇总 **3 份本周阅读笔记**。
+        </MessageContent>
         <MessageActions>
           <MessageAction tooltip="复制内容">
-            <IconButton size="sm" variant="ghost" aria-label="复制"><Icon name="copy" size="xs" /></IconButton>
+            <IconButton size="sm" variant="ghost" aria-label="复制">
+              <Icon name="copy" size="xs" />
+            </IconButton>
           </MessageAction>
         </MessageActions>
       </div>
@@ -110,7 +148,12 @@ export function MessageExample() {
     sourceTag: "Streamdown + Shiki",
     code: `import { Markdown } from "@silan/ui/ai";
 
-export function MarkdownExample({ text, streaming }: { text: string; streaming: boolean }) {
+interface Props {
+  text: string;
+  streaming: boolean;
+}
+
+export function MarkdownExample({ text, streaming }: Props) {
   return <Markdown isAnimating={streaming}>{text}</Markdown>;
 }`,
     props: [
@@ -121,7 +164,11 @@ export function MarkdownExample({ text, streaming }: { text: string; streaming: 
   "atom-codeblock": {
     importPath: 'import { CodeBlock, CodeBlockCode, CodeBlockGroup } from "@silan/ui/ai";',
     sourceTag: "prompt-kit + Shiki",
-    code: `import { CodeBlock, CodeBlockCode, CodeBlockGroup } from "@silan/ui/ai";
+    code: `import {
+  CodeBlock,
+  CodeBlockCode,
+  CodeBlockGroup,
+} from "@silan/ui/ai";
 
 export function CodeBlockExample() {
   return (
@@ -129,7 +176,7 @@ export function CodeBlockExample() {
       <CodeBlockGroup className="border-b px-4 py-2 text-xs">
         <span>kyoto-plan.ts</span>
       </CodeBlockGroup>
-      <CodeBlockCode language="ts" code={'export const days = 5;'} />
+      <CodeBlockCode language="ts" code={"export const days = 5;"} />
     </CodeBlock>
   );
 }`,
@@ -142,16 +189,26 @@ export function CodeBlockExample() {
   "atom-cot": {
     importPath: 'import { ChainOfThought, ChainOfThoughtContent, ChainOfThoughtItem, ChainOfThoughtStep, ChainOfThoughtTrigger } from "@silan/ui/ai";',
     sourceTag: "prompt-kit · Base UI",
-    code: `import { ChainOfThought, ChainOfThoughtContent, ChainOfThoughtItem, ChainOfThoughtStep, ChainOfThoughtTrigger } from "@silan/ui/ai";
+    code: `import {
+  ChainOfThought,
+  ChainOfThoughtContent,
+  ChainOfThoughtItem,
+  ChainOfThoughtStep,
+  ChainOfThoughtTrigger,
+} from "@silan/ui/ai";
 
 export function ChainOfThoughtExample() {
   return (
     <ChainOfThought>
       <ChainOfThoughtStep defaultOpen>
-        <ChainOfThoughtTrigger>核对本机 3 篇行程攻略与预算表</ChainOfThoughtTrigger>
+        <ChainOfThoughtTrigger>
+          核对本机 3 篇行程攻略与预算表
+        </ChainOfThoughtTrigger>
         <ChainOfThoughtContent>
           <ChainOfThoughtItem>读取「京都红叶季行程.md」</ChainOfThoughtItem>
-          <ChainOfThoughtItem>按片区合并步行路线，避开早高峰</ChainOfThoughtItem>
+          <ChainOfThoughtItem>
+            按片区合并步行路线，避开早高峰
+          </ChainOfThoughtItem>
         </ChainOfThoughtContent>
       </ChainOfThoughtStep>
     </ChainOfThought>
@@ -165,7 +222,11 @@ export function ChainOfThoughtExample() {
   "atom-reasoning": {
     importPath: 'import { Reasoning, ReasoningContent, ReasoningTrigger } from "@silan/ui/ai";',
     sourceTag: "prompt-kit · MIT",
-    code: `import { Reasoning, ReasoningContent, ReasoningTrigger } from "@silan/ui/ai";
+    code: `import {
+  Reasoning,
+  ReasoningContent,
+  ReasoningTrigger,
+} from "@silan/ui/ai";
 
 export function ReasoningExample({ streaming }: { streaming: boolean }) {
   return (
@@ -185,7 +246,12 @@ export function ReasoningExample({ streaming }: { streaming: boolean }) {
   "atom-steps": {
     importPath: 'import { Steps, StepsContent, StepsItem, StepsTrigger } from "@silan/ui/ai";',
     sourceTag: "prompt-kit · Base UI",
-    code: `import { Steps, StepsContent, StepsItem, StepsTrigger } from "@silan/ui/ai";
+    code: `import {
+  Steps,
+  StepsContent,
+  StepsItem,
+  StepsTrigger,
+} from "@silan/ui/ai";
 
 export function StepsExample() {
   return (
@@ -297,7 +363,11 @@ export function LoaderExample() {
 export function SystemMessageExample() {
   return (
     <div className="flex flex-col gap-3">
-      <SystemMessage variant="action" fill cta={{ label: "查看摘要", variant: "outline" }}>
+      <SystemMessage
+        variant="action"
+        fill
+        cta={{ label: "查看摘要", variant: "outline" }}
+      >
         已自动压缩较早的 12 轮历史消息，核心结论完整保留。
       </SystemMessage>
       <SystemMessage variant="warning" fill>
@@ -403,11 +473,21 @@ export function LiveActivityExample() {
   "atom-editor": {
     importPath: 'import { Editor, EditorBubbleMenu, EditorContent, EditorMark, EditorSlashMenu } from "@silan/ui/components";',
     sourceTag: "Dice UI + Tiptap v3",
-    code: `import { Editor, EditorBubbleMenu, EditorContent, EditorMark, EditorSlashMenu } from "@silan/ui/components";
+    code: `import {
+  Editor,
+  EditorBubbleMenu,
+  EditorContent,
+  EditorMark,
+  EditorSlashMenu,
+} from "@silan/ui/components";
 
 export function EditorExample() {
   return (
-    <Editor format="markdown" defaultValue={"# 今日思考\\n\\n输入 / 唤起斜杠菜单。"} className="border-0 bg-transparent shadow-none">
+    <Editor
+      format="markdown"
+      defaultValue={"# 今日思考\\n\\n输入 / 唤起斜杠菜单。"}
+      className="border-0 bg-transparent shadow-none"
+    >
       <EditorContent className="silan-editor-prose min-h-48" />
       <EditorBubbleMenu>
         <EditorMark mark="bold" />
@@ -436,7 +516,9 @@ export function DataTableExample() {
         { accessorKey: "space", header: "空间" },
         { accessorKey: "updated", header: "更新时间" },
       ]}
-      data={[{ name: "京都 5 日行程清单", space: "旅行规划", updated: "5 分钟前" }]}
+      data={[
+        { name: "京都 5 日行程", space: "旅行规划", updated: "5 分钟前" },
+      ]}
     />
   );
 }`,
@@ -448,7 +530,12 @@ export function DataTableExample() {
   "atom-kanban": {
     importPath: 'import { Kanban, KanbanBoard, KanbanColumn, KanbanItem, KanbanOverlay } from "@silan/ui/components";',
     sourceTag: "Dice UI · Base UI + dnd-kit",
-    code: `import { Kanban, KanbanBoard, KanbanColumn, KanbanItem } from "@silan/ui/components";
+    code: `import {
+  Kanban,
+  KanbanBoard,
+  KanbanColumn,
+  KanbanItem,
+} from "@silan/ui/components";
 import { useState } from "react";
 
 export function KanbanExample() {
@@ -457,12 +544,25 @@ export function KanbanExample() {
     done: [{ id: "2", title: "整理京都 5 日攻略" }],
   });
   return (
-    <Kanban value={cols} onValueChange={setCols} getItemValue={(item) => item.id}>
+    <Kanban
+      value={cols}
+      onValueChange={setCols}
+      getItemValue={(item) => item.id}
+    >
       <KanbanBoard>
         {Object.entries(cols).map(([col, items]) => (
-          <KanbanColumn key={col} value={col} className="w-60 rounded-xl bg-muted/60 p-3">
+          <KanbanColumn
+            key={col}
+            value={col}
+            className="w-60 rounded-xl bg-muted/60 p-3"
+          >
             {items.map((item) => (
-              <KanbanItem key={item.id} value={item.id} asHandle className="rounded-lg bg-background p-3 shadow-xs">
+              <KanbanItem
+                key={item.id}
+                value={item.id}
+                asHandle
+                className="rounded-lg bg-background p-3 shadow-xs"
+              >
                 {item.title}
               </KanbanItem>
             ))}
@@ -480,7 +580,13 @@ export function KanbanExample() {
   "atom-fileupload": {
     importPath: 'import { FileUpload, FileUploadDropzone, FileUploadItem, FileUploadList, FileUploadTrigger } from "@silan/ui/components";',
     sourceTag: "Dice UI · Base UI",
-    code: `import { Button, FileUpload, FileUploadDropzone, FileUploadList, FileUploadTrigger } from "@silan/ui/components";
+    code: `import {
+  Button,
+  FileUpload,
+  FileUploadDropzone,
+  FileUploadList,
+  FileUploadTrigger,
+} from "@silan/ui/components";
 import { useState } from "react";
 
 export function FileUploadExample() {
@@ -488,7 +594,13 @@ export function FileUploadExample() {
   return (
     <FileUpload value={files} onValueChange={setFiles} maxFiles={3}>
       <FileUploadDropzone>
-        <FileUploadTrigger render={<Button size="sm" variant="secondary">选择本地文件</Button>} />
+        <FileUploadTrigger
+          render={
+            <Button size="sm" variant="secondary">
+              选择本地文件
+            </Button>
+          }
+        />
       </FileUploadDropzone>
       <FileUploadList />
     </FileUpload>
@@ -502,7 +614,12 @@ export function FileUploadExample() {
   "atom-tags-input": {
     importPath: 'import { TagsInput, TagsInputInput, TagsInputItem, TagsInputList } from "@silan/ui/components";',
     sourceTag: "Dice UI · Base UI",
-    code: `import { TagsInput, TagsInputInput, TagsInputItem, TagsInputList } from "@silan/ui/components";
+    code: `import {
+  TagsInput,
+  TagsInputInput,
+  TagsInputItem,
+  TagsInputList,
+} from "@silan/ui/components";
 import { useState } from "react";
 
 export function TagsInputExample() {
@@ -510,7 +627,11 @@ export function TagsInputExample() {
   return (
     <TagsInput value={tags} onValueChange={setTags}>
       <TagsInputList>
-        {tags.map((t) => <TagsInputItem key={t} value={t}>{t}</TagsInputItem>)}
+        {tags.map((t) => (
+          <TagsInputItem key={t} value={t}>
+            {t}
+          </TagsInputItem>
+        ))}
         <TagsInputInput placeholder="输入标签后回车…" />
       </TagsInputList>
     </TagsInput>
@@ -524,14 +645,21 @@ export function TagsInputExample() {
   "atom-mention": {
     importPath: 'import { Mention, MentionContent, MentionInput, MentionItem } from "@silan/ui/components";',
     sourceTag: "Dice UI · Base UI",
-    code: `import { Mention, MentionContent, MentionInput, MentionItem } from "@silan/ui/components";
+    code: `import {
+  Mention,
+  MentionContent,
+  MentionInput,
+  MentionItem,
+} from "@silan/ui/components";
 
 export function MentionExample() {
   return (
     <Mention>
       <MentionInput placeholder="输入 @ 提及空间文档…" />
       <MentionContent>
-        <MentionItem value="京都秋季行程清单">京都秋季行程清单</MentionItem>
+        <MentionItem value="京都秋季行程清单">
+          京都秋季行程清单
+        </MentionItem>
         <MentionItem value="12 月家庭预算">12 月家庭预算</MentionItem>
       </MentionContent>
     </Mention>
@@ -545,16 +673,32 @@ export function MentionExample() {
   "atom-sortable": {
     importPath: 'import { Sortable, SortableContent, SortableItem, SortableItemHandle } from "@silan/ui/components";',
     sourceTag: "Dice UI · dnd-kit",
-    code: `import { Sortable, SortableContent, SortableItem, SortableItemHandle } from "@silan/ui/components";
+    code: `import {
+  Sortable,
+  SortableContent,
+  SortableItem,
+  SortableItemHandle,
+} from "@silan/ui/components";
 import { useState } from "react";
 
 export function SortableExample() {
-  const [items, setItems] = useState([{ id: "1", title: "确认往返航班" }, { id: "2", title: "整理复习要点" }]);
+  const [items, setItems] = useState([
+    { id: "1", title: "确认往返航班" },
+    { id: "2", title: "整理复习要点" },
+  ]);
   return (
-    <Sortable value={items} onValueChange={setItems} getItemValue={(i) => i.id}>
+    <Sortable
+      value={items}
+      onValueChange={setItems}
+      getItemValue={(i) => i.id}
+    >
       <SortableContent className="flex flex-col gap-2">
         {items.map((item) => (
-          <SortableItem key={item.id} value={item.id} className="flex items-center justify-between rounded-xl border bg-background px-3.5 py-2.5">
+          <SortableItem
+            key={item.id}
+            value={item.id}
+            className="flex justify-between rounded-xl border px-3 py-2"
+          >
             <span>{item.title}</span>
             <SortableItemHandle>⋮</SortableItemHandle>
           </SortableItem>
@@ -569,9 +713,19 @@ export function SortableExample() {
     ],
   },
   "atom-timeline": {
-    importPath: 'import { Timeline, TimelineConnector, TimelineContent, TimelineDot, TimelineHeader, TimelineItem, TimelineTime, TimelineTitle } from "@silan/ui/components";',
+    importPath: 'import { Timeline, TimelineConnector, TimelineContent, TimelineDescription, TimelineDot, TimelineHeader, TimelineItem, TimelineTime, TimelineTitle } from "@silan/ui/components";',
     sourceTag: "Dice UI · Base UI",
-    code: `import { Timeline, TimelineConnector, TimelineContent, TimelineDot, TimelineHeader, TimelineItem, TimelineTime, TimelineTitle } from "@silan/ui/components";
+    code: `import {
+  Timeline,
+  TimelineConnector,
+  TimelineContent,
+  TimelineDescription,
+  TimelineDot,
+  TimelineHeader,
+  TimelineItem,
+  TimelineTime,
+  TimelineTitle,
+} from "@silan/ui/components";
 
 export function TimelineExample() {
   return (
@@ -579,18 +733,27 @@ export function TimelineExample() {
       <TimelineItem>
         <TimelineDot />
         <TimelineConnector />
-        <TimelineHeader>
-          <TimelineTime>09:15</TimelineTime>
-          <TimelineTitle>整理旅行预算初稿</TimelineTitle>
-        </TimelineHeader>
-        <TimelineContent>已核对交通卡与住宿明细。</TimelineContent>
+        <TimelineContent className="flex flex-col gap-1">
+          <TimelineHeader>
+            <TimelineTime>09:15</TimelineTime>
+            <TimelineTitle>整理旅行预算初稿</TimelineTitle>
+          </TimelineHeader>
+          <TimelineDescription>
+            已核对交通卡与住宿明细。
+          </TimelineDescription>
+        </TimelineContent>
       </TimelineItem>
       <TimelineItem>
         <TimelineDot />
-        <TimelineHeader>
-          <TimelineTime>10:30</TimelineTime>
-          <TimelineTitle>等待人工确认最终行程</TimelineTitle>
-        </TimelineHeader>
+        <TimelineContent className="flex flex-col gap-1">
+          <TimelineHeader>
+            <TimelineTime>10:30</TimelineTime>
+            <TimelineTitle>等待人工确认最终行程</TimelineTitle>
+          </TimelineHeader>
+          <TimelineDescription>
+            确认第 3 天宇治行程安排。
+          </TimelineDescription>
+        </TimelineContent>
       </TimelineItem>
     </Timeline>
   );
@@ -603,13 +766,25 @@ export function TimelineExample() {
   "atom-color-picker": {
     importPath: 'import { ColorPicker, ColorPickerAlphaSlider, ColorPickerArea, ColorPickerFormatSelect, ColorPickerHueSlider, ColorPickerInput, ColorPickerSwatch } from "@silan/ui/components";',
     sourceTag: "Dice UI · Base UI",
-    code: `import { ColorPicker, ColorPickerArea, ColorPickerFormatSelect, ColorPickerHueSlider, ColorPickerInput, ColorPickerSwatch } from "@silan/ui/components";
+    code: `import {
+  ColorPicker,
+  ColorPickerArea,
+  ColorPickerFormatSelect,
+  ColorPickerHueSlider,
+  ColorPickerInput,
+  ColorPickerSwatch,
+} from "@silan/ui/components";
 import { useState } from "react";
 
 export function ColorPickerExample() {
   const [color, setColor] = useState("#0066D6");
   return (
-    <ColorPicker value={color} onValueChange={setColor} inline className="w-72">
+    <ColorPicker
+      value={color}
+      onValueChange={setColor}
+      inline
+      className="w-80"
+    >
       <ColorPickerArea />
       <ColorPickerHueSlider />
       <div className="flex items-center gap-2">
@@ -631,13 +806,18 @@ export function ColorPickerExample() {
     code: `import { VirtualList } from "@silan/ui/components";
 
 export function VirtualListExample() {
-  const rows = Array.from({ length: 500 }, (_, i) => ({ id: i, title: \`本地历史快照 #\${i + 1}\` }));
+  const rows = Array.from({ length: 500 }, (_, i) => ({
+    id: i,
+    title: \`本地历史快照 #\${i + 1}\`,
+  }));
   return (
     <VirtualList
       items={rows}
       estimateSize={44}
       className="h-64 w-full rounded-xl border bg-background"
-      renderItem={(row) => <div className="border-b px-4 py-2.5 text-sm">{row.title}</div>}
+      renderItem={(row) => (
+        <div className="border-b px-4 py-2.5 text-sm">{row.title}</div>
+      )}
     />
   );
 }`,

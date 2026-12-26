@@ -31,6 +31,8 @@
       "Segoe UI Variable", "Segoe UI", "Microsoft YaHei", system-ui, sans-serif;
     --font-mono: "JetBrains Mono Variable", "JetBrains Mono", "SF Mono",
       ui-monospace, "Cascadia Mono", "Menlo", "Consolas", monospace;
+    --font-reading-serif: Georgia, "Songti SC", "STSong", "Noto Serif CJK SC",
+      "Noto Serif SC", "Source Han Serif SC", serif;
 
     /* ── Weight Discipline (400 / 500 / 600 + large-title 700) ── */
     --weight-regular: 400;

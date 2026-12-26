@@ -494,8 +494,8 @@ function WorkbenchAndCraftView({
             <div className="flex h-full flex-col overflow-y-auto bg-surface-app p-5 sm:p-7">
               <article
                 className={`mx-auto flex w-full flex-1 flex-col rounded-2xl bg-background px-7 py-7 shadow-md transition-all sm:px-10 sm:py-8 ${
-                  docWidth === "wide" ? "max-w-3xl" : "max-w-2xl"
-                } ${docFont === "mono" ? "font-mono" : ""}`}
+                  docWidth === "wide" ? "max-w-3xl" : "max-w-xl"
+                } ${docFont === "mono" ? "font-mono" : docFont === "serif" ? "font-serif" : ""}`}
               >
                 {docShowOutline ? (
                   <div className="mb-5 flex items-center justify-between text-xs text-muted-foreground">

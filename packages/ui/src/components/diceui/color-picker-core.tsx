@@ -559,10 +559,10 @@ export function ColorPickerArea({
                 <div className="silan-cp-val absolute inset-0" />
               </div>
               <div
-                className="absolute size-3 -translate-1/2 rounded-full border-2 border-white shadow-sm"
+                className="pointer-events-none absolute size-3 -translate-1/2 rounded-full border-2 border-white shadow-sm"
                 style={{
-                  left: `${hsv?.s ?? 0}%`,
-                  top: `${100 - (hsv?.v ?? 0)}%`,
+                  left: `clamp(6px, ${hsv?.s ?? 0}%, calc(100% - 6px))`,
+                  top: `clamp(6px, ${100 - (hsv?.v ?? 0)}%, calc(100% - 6px))`,
                 }}
               />
             </>
@@ -703,8 +703,7 @@ export function ColorPickerSwatch({ className, render, ...props }: DivProps) {
         role: "img",
         "aria-label": ariaLabel,
         className: cn(
-          "silan-cp-checker relative box-border size-8 overflow-hidden rounded-sm border shadow-sm",
-          "after:absolute after:inset-0 after:silan-cp-bg",
+          "silan-cp-checker relative box-border size-8 shrink-0 overflow-hidden rounded-sm border shadow-sm",
           context.disabled && "opacity-50",
           className,
         ),
@@ -712,6 +711,12 @@ export function ColorPickerSwatch({ className, render, ...props }: DivProps) {
           "--tw-cp-bg": swatchCssVar,
           forcedColorAdjust: "none",
         } as React.CSSProperties,
+        children: (
+          <span
+            aria-hidden="true"
+            className="silan-cp-bg pointer-events-none absolute inset-0"
+          />
+        ),
       },
       props,
     ),
