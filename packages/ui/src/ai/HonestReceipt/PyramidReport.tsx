@@ -47,16 +47,17 @@ export function PyramidReport({
       aria-label={rest["aria-label"] ?? eyebrowLabel}
       data-pyramid-report=""
       className={cn(
-        "flex flex-col gap-3 rounded-[14px] border border-border bg-card p-5 text-card-foreground shadow-xs",
+        "flex flex-col overflow-hidden rounded-[14px] border border-border/80 bg-card text-card-foreground shadow-card",
         className,
       )}
       {...rest}
     >
-      <div className="flex items-center justify-between gap-2 text-xs text-muted-foreground">
-        <span className="font-medium">{eyebrowLabel}</span>
-        {eyebrowMeta?.elapsedLabel ? <span className="tabular-nums">{eyebrowMeta.elapsedLabel}</span> : null}
+      <div className="flex items-center justify-between gap-2 border-b border-border/60 bg-card-footer/85 px-5 py-2.5 text-xs text-muted-foreground">
+        <span className="font-medium text-foreground/85">{eyebrowLabel}</span>
+        {eyebrowMeta?.elapsedLabel ? <span className="font-mono text-[11px] tabular-nums">{eyebrowMeta.elapsedLabel}</span> : null}
       </div>
 
+      <div className="flex flex-1 flex-col gap-3 p-5">
       <p data-pyramid-layer="headline" className="m-0 text-[15px] font-semibold leading-relaxed text-foreground">
         {headline}
       </p>
@@ -103,6 +104,7 @@ export function PyramidReport({
           ) : null}
         </div>
       ) : null}
+      </div>
     </section>
   );
 }

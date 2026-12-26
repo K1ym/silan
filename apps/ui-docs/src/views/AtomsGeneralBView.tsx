@@ -32,6 +32,7 @@ import {
   CommandItem,
   CommandList,
   CommandPanel,
+  ContentCard,
   ContextMenu,
   Empty,
   EmptyDescription,
@@ -253,36 +254,119 @@ export function AtomsGeneralBView({ route, theme, onOpenCommand }: Props) {
         summary={meta.summary}
         doc={doc}
         theme={theme}
+        surface="tray"
       >
-        <div className="flex w-full max-w-2xl flex-col gap-6">
-          <div className="grid gap-4 sm:grid-cols-2">
+        <div className="flex w-full max-w-3xl flex-col gap-5">
+          <div className="grid gap-4 md:grid-cols-2">
+            {/* 1. Compartmentalized Elevated Card (Linear / Apple precision) */}
             <Card>
               <CardHeader>
-                <CardTitle>标准内容卡片 Card</CardTitle>
-                <CardDescription>纯白表面、发丝边框与暗态 0.5px 顶高光。</CardDescription>
+                <div className="flex items-center justify-between gap-2">
+                  <CardTitle>空间同步与保护</CardTitle>
+                  <Badge variant="soft" tone="success" size="sm">
+                    已开启
+                  </Badge>
+                </div>
+                <CardDescription>
+                  本地加密存储与增量快照策略，确保所有整理记录随时可回退。
+                </CardDescription>
               </CardHeader>
-              <CardPanel className="text-sm text-muted-foreground">
-                独立承载摘要或配置项，克制保持单层卡片。
+              <CardPanel className="flex flex-col gap-2 text-xs">
+                <div className="flex items-center justify-between border-t border-border/55 pt-2.5">
+                  <span className="text-muted-foreground">本地密钥校验</span>
+                  <span className="font-medium text-foreground">仅存于本机设备</span>
+                </div>
+                <div className="flex items-center justify-between border-t border-border/55 pt-2.5">
+                  <span className="text-muted-foreground">增量回滚频率</span>
+                  <span className="font-mono tabular-nums text-foreground">每 15 分钟</span>
+                </div>
               </CardPanel>
-              <CardFooter className="justify-end">
-                <Button size="sm" variant="secondary">
-                  打开详情
+              <CardFooter surface="tinted" className="mt-auto justify-end">
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  onClick={() => toastManager.add({ title: "已恢复默认策略", type: "info" })}
+                >
+                  重置
+                </Button>
+                <Button
+                  size="sm"
+                  variant="primary"
+                  onClick={() => toastManager.add({ title: "已保存空间配置", type: "success" })}
+                >
+                  保存配置
                 </Button>
               </CardFooter>
             </Card>
 
-            <Frame>
-              <FrameHeader>
-                <FrameTitle>柔底分组外框 Frame</FrameTitle>
-                <FrameDescription>适合列表与多块摘要面板</FrameDescription>
-              </FrameHeader>
-              <FramePanel className="text-sm text-muted-foreground">
-                外层冷矿物底与内层纯白形成自然层级。
-              </FramePanel>
-            </Frame>
+            {/* 2. Craft Physical ContentCard (Atmospheric Rim + Inner Paper Preview) */}
+            <ContentCard
+              tone="mist"
+              title="京都秋季 5 日慢逛手册"
+              meta="京都秋季旅行 · 刚刚更新"
+              icon={<Icon name="book-open" size="xs" />}
+              onClick={() => toastManager.add({ title: "打开文档：京都秋季 5 日慢逛手册", type: "info" })}
+              preview={
+                <div className="flex flex-col gap-2">
+                  <p className="m-0 line-clamp-2 text-[12px] leading-relaxed text-muted-foreground">
+                    清晨 07:30 走岚山竹林与渡月桥，避开高峰客流；第 3 天安排宇治抹茶体验与平等院慢逛。
+                  </p>
+                  <div className="flex flex-col gap-1 rounded-[8px] bg-surface-subtle/90 px-2.5 py-2 text-[11px] text-foreground/85">
+                    <span className="inline-flex items-center gap-1.5">
+                      <Icon name="check" size="xs" className="text-muted-foreground" />
+                      <span>往返航班与关西机场快线</span>
+                    </span>
+                    <span className="inline-flex items-center gap-1.5">
+                      <Icon name="check" size="xs" className="text-muted-foreground" />
+                      <span>岚山与东山清晨步行路线</span>
+                    </span>
+                  </div>
+                </div>
+              }
+              footer={
+                <>
+                  <span>6 篇子文档 · 仅存本机</span>
+                  <span className="font-mono tabular-nums">¥8,600</span>
+                </>
+              }
+            />
           </div>
 
-          <div className="flex items-center justify-center">
+          {/* 3. Tight Multi-Panel Frame (Zero Dead Whitespace) */}
+          <Frame>
+            <FrameHeader>
+              <FrameTitle>本机备份与权限分组（Frame）</FrameTitle>
+              <FrameDescription>
+                柔和承托底框承载多条高密度实体面板，适合设置项与状态列表
+              </FrameDescription>
+            </FrameHeader>
+            <FramePanel className="flex items-center justify-between gap-3">
+              <div className="flex min-w-0 flex-col gap-0.5">
+                <span className="text-[13px] font-medium text-foreground">增量回滚快照</span>
+                <span className="text-xs text-muted-foreground">
+                  每次 AI 整理写入前自动生成独立版本点，支持一键还原。
+                </span>
+              </div>
+              <Badge variant="soft" tone="neutral" size="sm">
+                已启用
+              </Badge>
+            </FramePanel>
+            <FramePanel className="flex items-center justify-between gap-3">
+              <div className="flex min-w-0 flex-col gap-0.5">
+                <span className="text-[13px] font-medium text-foreground">外部投递审批护栏</span>
+                <span className="text-xs text-muted-foreground">
+                  凡涉及发送邮件、外链同步或删除操作，均先征求明确授权。
+                </span>
+              </div>
+              <Badge variant="soft" tone="neutral" size="sm">
+                默认拦截
+              </Badge>
+            </FramePanel>
+          </Frame>
+
+          {/* 4. Seamless Control Group */}
+          <div className="flex items-center justify-between gap-3 pt-0.5">
+            <span className="text-xs text-muted-foreground">无缝拼接控制组（Group）</span>
             <Group>
               <Button variant="secondary" size="sm">
                 昨日

@@ -26,6 +26,8 @@ export interface AtomicDocStageProps {
   controls?: ReactNode;
   /** Keep layout primitives (Sidebar, RightInspector, Resizable) single-framed with zero double border. */
   flush?: boolean;
+  /** Receding tray backdrop so elevated white cards float with physical figure-ground separation. */
+  surface?: "canvas" | "tray";
   children: ReactNode;
 }
 
@@ -38,6 +40,7 @@ export function AtomicDocStage({
   theme,
   controls,
   flush = false,
+  surface = "canvas",
   children,
 }: AtomicDocStageProps) {
   const [tab, setTab] = useState<"preview" | "code">("preview");
@@ -140,10 +143,13 @@ export function AtomicDocStage({
         {tab === "preview" ? (
           <section
             data-atomic-preview=""
+            data-stage-surface={surface}
             className={
               flush
                 ? "w-full"
-                : "flex min-h-[340px] w-full flex-col items-center justify-center rounded-xl border border-border bg-background p-8 sm:p-10"
+                : surface === "tray"
+                  ? "flex min-h-[340px] w-full flex-col items-center justify-center rounded-2xl border border-border/60 bg-card-tray p-6 sm:p-8"
+                  : "flex min-h-[340px] w-full flex-col items-center justify-center rounded-xl border border-border bg-background p-8 sm:p-10"
             }
           >
             {children}

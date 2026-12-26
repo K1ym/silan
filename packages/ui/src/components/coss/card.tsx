@@ -3,17 +3,37 @@ import { useRender } from "@base-ui/react/use-render";
 import type React from "react";
 import { cn } from "../../lib/utils.ts";
 
+export type CardVariant = "elevated" | "subtle" | "outlined" | "interactive";
+
+export interface CardProps extends useRender.ComponentProps<"div"> {
+  variant?: CardVariant;
+}
+
+const CARD_VARIANT_CLASSES: Readonly<Record<CardVariant, string>> = {
+  elevated:
+    "border border-border/80 bg-card text-card-foreground shadow-card",
+  subtle:
+    "border border-border/55 bg-surface-subtle text-card-foreground shadow-none",
+  outlined:
+    "border border-border bg-card text-card-foreground shadow-none",
+  interactive:
+    "cursor-pointer border border-border/80 bg-card text-card-foreground shadow-card transition-[transform,box-shadow,border-color] duration-200 hover:-translate-y-0.5 hover:border-border-strong hover:shadow-card-lifted active:translate-y-0",
+};
+
 export function Card({
+  variant = "elevated",
   className,
   render,
   ...props
-}: useRender.ComponentProps<"div">): React.ReactElement {
+}: CardProps): React.ReactElement {
   const defaultProps = {
     className: cn(
-      "relative flex flex-col rounded-[14px] border bg-card not-dark:bg-clip-padding text-card-foreground shadow-xs before:pointer-events-none before:absolute before:inset-0 before:rounded-[13px] before:shadow-[0_1px_--theme(--color-black/4%)] dark:before:shadow-[0_-1px_--theme(--color-white/6%)]",
+      "relative flex flex-col overflow-hidden rounded-[14px] not-dark:bg-clip-padding",
+      CARD_VARIANT_CLASSES[variant],
       className,
     ),
     "data-slot": "card",
+    "data-variant": variant,
   };
 
   return useRender({
@@ -141,7 +161,7 @@ export function CardHeader({
 }: useRender.ComponentProps<"div">): React.ReactElement {
   const defaultProps = {
     className: cn(
-      "grid auto-rows-min grid-rows-[auto_auto] items-start gap-1.5 p-6 in-[[data-slot=card]:has(>[data-slot=card-panel])]:pb-4 has-data-[slot=card-action]:grid-cols-[1fr_auto]",
+      "grid auto-rows-min grid-rows-[auto_auto] items-start gap-1 px-5 pt-5 pb-3.5 has-data-[slot=card-action]:grid-cols-[1fr_auto] [&.border-b]:py-3.5",
       className,
     ),
     "data-slot": "card-header",
@@ -160,7 +180,10 @@ export function CardTitle({
   ...props
 }: useRender.ComponentProps<"div">): React.ReactElement {
   const defaultProps = {
-    className: cn("font-heading font-semibold text-lg leading-none", className),
+    className: cn(
+      "font-heading text-[15px] font-semibold leading-snug tracking-[-0.01em] text-foreground",
+      className,
+    ),
     "data-slot": "card-title",
   };
 
@@ -177,7 +200,7 @@ export function CardDescription({
   ...props
 }: useRender.ComponentProps<"div">): React.ReactElement {
   const defaultProps = {
-    className: cn("text-muted-foreground text-sm", className),
+    className: cn("text-[13px] leading-relaxed text-muted-foreground", className),
     "data-slot": "card-description",
   };
 
@@ -215,7 +238,7 @@ export function CardPanel({
 }: useRender.ComponentProps<"div">): React.ReactElement {
   const defaultProps = {
     className: cn(
-      "flex-1 p-6 in-[[data-slot=card]:has(>[data-slot=card-header]:not(.border-b))]:pt-0 in-[[data-slot=card]:has(>[data-slot=card-footer]:not(.border-t))]:pb-0",
+      "flex-1 px-5 py-4 in-[[data-slot=card]:has(>[data-slot=card-header]:not(.border-b))]:pt-0 in-[[data-slot=card]:has(>[data-slot=card-footer]:not(.border-t))]:pb-0",
       className,
     ),
     "data-slot": "card-panel",
@@ -228,17 +251,28 @@ export function CardPanel({
   });
 }
 
+export type CardFooterSurface = "plain" | "tinted";
+
+export interface CardFooterProps extends useRender.ComponentProps<"div"> {
+  surface?: CardFooterSurface;
+}
+
 export function CardFooter({
+  surface = "plain",
   className,
   render,
   ...props
-}: useRender.ComponentProps<"div">): React.ReactElement {
+}: CardFooterProps): React.ReactElement {
   const defaultProps = {
     className: cn(
-      "flex items-center p-6 in-[[data-slot=card]:has(>[data-slot=card-panel])]:pt-4",
+      "flex items-center gap-2",
+      surface === "tinted"
+        ? "border-t border-border/70 bg-card-footer px-5 py-3"
+        : "px-5 pt-3 pb-4.5",
       className,
     ),
     "data-slot": "card-footer",
+    "data-surface": surface,
   };
 
   return useRender({
@@ -246,6 +280,92 @@ export function CardFooter({
     props: mergeProps<"div">(defaultProps, props),
     render,
   });
+}
+
+export type ContentCardTone = "mist" | "warm" | "sage" | "stone" | "none";
+
+export interface ContentCardProps
+  extends Omit<React.ButtonHTMLAttributes<HTMLButtonElement>, "title"> {
+  tone?: ContentCardTone;
+  icon?: React.ReactNode;
+  title: React.ReactNode;
+  meta?: React.ReactNode;
+  preview?: React.ReactNode;
+  footer?: React.ReactNode;
+  badge?: React.ReactNode;
+}
+
+const CONTENT_CARD_TONE_CLASS: Readonly<Record<ContentCardTone, string>> = {
+  mist: "silan-cover-mist",
+  warm: "silan-cover-warm",
+  sage: "silan-cover-sage",
+  stone: "silan-cover-stone",
+  none: "bg-card-tray",
+};
+
+/**
+ * Craft-grade physical paper / document preview card.
+ * Subtle atmospheric outer rim cradles an elevated inner paper sheet with miniature content hierarchy.
+ */
+export function ContentCard({
+  tone = "mist",
+  icon,
+  title,
+  meta,
+  preview,
+  footer,
+  badge,
+  className,
+  type = "button",
+  ...props
+}: ContentCardProps): React.ReactElement {
+  return (
+    <button
+      type={type}
+      data-slot="content-card"
+      data-tone={tone}
+      className={cn(
+        "group relative flex w-full cursor-pointer flex-col overflow-hidden rounded-[16px] border border-border/65 p-[6px] text-left shadow-card transition-[transform,box-shadow,border-color] duration-200 hover:-translate-y-0.5 hover:border-border-strong hover:shadow-card-lifted active:translate-y-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+        CONTENT_CARD_TONE_CLASS[tone],
+        className,
+      )}
+      {...props}
+    >
+      <div className="flex flex-1 flex-col overflow-hidden rounded-[11px] border border-border/55 bg-card dark:border-white/8">
+        <div className="flex flex-col gap-1 px-3.5 pt-3.5 pb-2.5">
+          <div className="flex items-start justify-between gap-2">
+            <span className="truncate text-[14px] font-semibold leading-snug tracking-[-0.01em] text-foreground">
+              {title}
+            </span>
+            {badge ? (
+              <span className="shrink-0">{badge}</span>
+            ) : icon ? (
+              <span className="mt-0.5 inline-flex shrink-0 text-muted-foreground/80 transition-colors group-hover:text-foreground">
+                {icon}
+              </span>
+            ) : null}
+          </div>
+          {meta ? (
+            <span className="truncate text-[11px] leading-tight text-muted-foreground">
+              {meta}
+            </span>
+          ) : null}
+        </div>
+
+        {preview ? (
+          <div className="flex-1 border-t border-border/50 px-3.5 py-2.5 text-[12px] leading-[1.6] text-muted-foreground">
+            {preview}
+          </div>
+        ) : null}
+
+        {footer ? (
+          <div className="mt-auto flex items-center justify-between gap-2 border-t border-border/55 bg-card-footer/90 px-3.5 py-2 text-[11px] text-muted-foreground">
+            {footer}
+          </div>
+        ) : null}
+      </div>
+    </button>
+  );
 }
 
 export { CardPanel as CardContent };

@@ -162,7 +162,7 @@ export function FoundationView({ route, accent, onAccentChange }: FoundationView
             </span>
           </div>
 
-          <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
+          <div className="grid gap-4 rounded-[18px] border border-border/55 bg-card-tray p-4 sm:p-5 md:grid-cols-2 xl:grid-cols-3">
             {SILAN_ACCENT_PRESETS.map((preset) => {
               const selected = accent === preset.id;
               return (
@@ -170,10 +170,10 @@ export function FoundationView({ route, accent, onAccentChange }: FoundationView
                   key={preset.id}
                   data-accent={preset.id}
                   data-selected={selected ? "true" : "false"}
-                  className={`flex flex-col justify-between gap-4 rounded-xl border bg-background p-5 transition-colors ${
+                  className={`flex flex-col justify-between gap-4 rounded-[14px] border bg-card p-5 shadow-card transition-all ${
                     selected
-                      ? "border-foreground/45 shadow-sm"
-                      : "border-border hover:border-input"
+                      ? "border-foreground/50 ring-1 ring-foreground/15"
+                      : "border-border/80 hover:border-border-strong hover:shadow-card-lifted"
                   }`}
                 >
                   {/* Top identity row */}

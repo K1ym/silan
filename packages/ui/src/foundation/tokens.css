@@ -88,6 +88,8 @@
     --color-bg-input: #FFFFFF;
     --color-composer-bg: #FFFFFF;
     --color-bg-embedded-card: #FAFAFA;
+    --color-card-tray: #F5F5F6;
+    --color-card-footer-bg: #FAFAFB;
     --color-table-header-bg: rgba(0, 0, 0, 0.02);
 
     --color-fill-hover: rgba(0, 0, 0, 0.04);
@@ -184,6 +186,12 @@
     --color-paper-backdrop-warm: linear-gradient(155deg, #EEE9E2 0%, #F6F4EF 50%, #E7E1D8 100%);
     --color-paper-backdrop-slate: linear-gradient(155deg, #D9E3EB 0%, #E8EEF3 50%, #CEDAE4 100%);
 
+    /* ── Craft ContentCard Subtle Rim / Cover Tones (Light, Ultra-Low Chroma) ── */
+    --color-cover-mist: linear-gradient(145deg, #DCE8F4 0%, #EBF2F8 52%, #D4E3F0 100%);
+    --color-cover-warm: linear-gradient(145deg, #EFE6DA 0%, #F6F1E9 52%, #E7DCCE 100%);
+    --color-cover-sage: linear-gradient(145deg, #DFEAE3 0%, #ECF3EE 52%, #D4E3DA 100%);
+    --color-cover-stone: linear-gradient(145deg, #E9E7E2 0%, #F2F1ED 52%, #E0DDD7 100%);
+
     /* ── Optical Color Picker Surface Primitives (theme-invariant) ── */
     --color-cp-white: #FFFFFF;
     --color-cp-black: #000000;
@@ -248,6 +256,12 @@
     /* ── 4-Level Pure Solid Elevation Shadows (Zero Fake Blur, shape-elevation.md §3) ── */
     --shadow-none: none;
     --shadow-xs-drop: 0 1px 2px rgba(0, 0, 0, 0.04);
+    --shadow-card:
+      0 1px 2px rgba(0, 0, 0, 0.04),
+      0 4px 12px -2px rgba(0, 0, 0, 0.045);
+    --shadow-card-lifted:
+      0 2px 4px rgba(0, 0, 0, 0.05),
+      0 12px 24px -6px rgba(0, 0, 0, 0.08);
     --shadow-composer: 0 1px 3px rgba(0, 0, 0, 0.04);
     --shadow-live-expanded:
       inset 0 0 0 var(--hairline) var(--color-border-hairline),
@@ -408,6 +422,8 @@
     --color-bg-input: #19191C;
     --color-composer-bg: #1C1C1F;
     --color-bg-embedded-card: #1C1C1F;
+    --color-card-tray: #111113;
+    --color-card-footer-bg: rgba(255, 255, 255, 0.025);
     --color-table-header-bg: rgba(255, 255, 255, 0.025);
 
     --color-fill-hover: rgba(255, 255, 255, 0.055);
@@ -500,7 +516,20 @@
     --color-paper-backdrop-warm: linear-gradient(155deg, #171513 0%, #12110F 50%, #0E0D0C 100%);
     --color-paper-backdrop-slate: linear-gradient(155deg, #12171D 0%, #0F1318 50%, #0B0E12 100%);
 
+    --color-cover-mist: linear-gradient(145deg, #1B2734 0%, #16202B 52%, #131B24 100%);
+    --color-cover-warm: linear-gradient(145deg, #29221B 0%, #211C16 52%, #1B1712 100%);
+    --color-cover-sage: linear-gradient(145deg, #192720 0%, #15201A 52%, #121A15 100%);
+    --color-cover-stone: linear-gradient(145deg, #252422 0%, #1F1E1C 52%, #191817 100%);
+
     --shadow-xs-drop: 0 1px 2px rgba(0, 0, 0, 0.24);
+    --shadow-card:
+      inset 0 1px 0 rgba(255, 255, 255, 0.07),
+      0 2px 6px rgba(0, 0, 0, 0.32),
+      0 8px 20px -4px rgba(0, 0, 0, 0.36);
+    --shadow-card-lifted:
+      inset 0 1px 0 rgba(255, 255, 255, 0.10),
+      0 4px 10px rgba(0, 0, 0, 0.40),
+      0 14px 28px -6px rgba(0, 0, 0, 0.48);
     --shadow-composer: 0 1px 3px rgba(0, 0, 0, 0.24);
     --shadow-live-expanded:
       inset 0 var(--hairline) 0 0 var(--color-border-specular),

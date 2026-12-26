@@ -117,10 +117,10 @@ export function OverviewView({
         </div>
       </header>
 
-      {/* Full-Width Single-Layer Architectural Specimen Stage */}
+      {/* Full-Width Single-Layer Elevated Architectural Specimen Stage */}
       <section
         data-overview-specimen=""
-        className="grid overflow-hidden rounded-xl border border-border bg-background lg:grid-cols-[1.25fr_0.75fr] lg:divide-x lg:divide-border"
+        className="grid overflow-hidden rounded-[16px] border border-border/80 bg-card shadow-card lg:grid-cols-[1.25fr_0.75fr] lg:divide-x lg:divide-border/80"
       >
         {/* Left: Interactive Live Controls + Micro-Accent Switcher + PromptBar */}
         <div className="flex flex-col gap-5 p-6 sm:p-7">
@@ -289,8 +289,8 @@ export function OverviewView({
           </div>
         </div>
 
-        {/* Right: Architectural Component Directory Index (Zero Bento Cards) */}
-        <div className="flex flex-col bg-surface-subtle/35">
+        {/* Right: Architectural Component Directory Index (Tinted Receding Compartment) */}
+        <div className="flex flex-col bg-card-tray/75">
           <div className="flex items-center justify-between border-b border-border px-5 py-3.5">
             <span className="text-xs font-medium text-foreground">组件架构索引</span>
             <button

@@ -33,11 +33,13 @@ import {
   Calendar,
   Card,
   CardDescription,
+  CardFooter,
   CardHeader,
   CardPanel,
   CardTitle,
   ColorPicker,
   ColorPickerSwatch,
+  ContentCard,
   DataTable,
   Editable,
   EditableArea,
@@ -396,5 +398,40 @@ describe("Plan A upstream MIT kits (coss ui + Dice UI + prompt-kit + Streamdown 
 
     fireEvent.click(screen.getByRole("tab", { name: "样式" }));
     expect(onTabChange).toHaveBeenCalledWith("style");
+  });
+
+  it("renders elevated Card variants, tinted CardFooter, and Craft ContentCard", () => {
+    const onOpenDoc = vi.fn();
+    render(
+      <div>
+        <Card variant="elevated">
+          <CardHeader>
+            <CardTitle>空间同步与保护</CardTitle>
+            <CardDescription>本地加密存储与增量快照</CardDescription>
+          </CardHeader>
+          <CardPanel>自动留存可回滚版本点</CardPanel>
+          <CardFooter surface="tinted">
+            <span>底栏分舱</span>
+          </CardFooter>
+        </Card>
+        <ContentCard
+          tone="mist"
+          title="京都秋季 5 日慢逛手册"
+          meta="京都秋季旅行 · 刚刚更新"
+          preview="清晨 07:30 走岚山竹林与渡月桥。"
+          footer={<span>6 篇文档</span>}
+          onClick={onOpenDoc}
+        />
+      </div>,
+    );
+
+    const card = screen.getByText("空间同步与保护").closest('[data-slot="card"]');
+    const footer = screen.getByText("底栏分舱").closest('[data-slot="card-footer"]');
+    const contentCard = screen.getByRole("button", { name: /京都秋季 5 日慢逛手册/ });
+    expect(card?.getAttribute("data-variant")).toBe("elevated");
+    expect(footer?.getAttribute("data-surface")).toBe("tinted");
+    expect(contentCard.getAttribute("data-tone")).toBe("mist");
+    fireEvent.click(contentCard);
+    expect(onOpenDoc).toHaveBeenCalledTimes(1);
   });
 });

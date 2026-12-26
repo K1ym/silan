@@ -495,13 +495,13 @@ export function ApprovalCard({
       data-decision-state={isInFlight ? "in_flight" : decisionState}
       data-term-edited={isEdited ? "true" : undefined}
       className={cn(
-        "relative flex flex-col gap-3 rounded-[14px] border border-border bg-card p-5 text-card-foreground shadow-xs",
-        "before:pointer-events-none before:absolute before:inset-0 before:rounded-[13px] before:shadow-[0_1px_--theme(--color-black/4%)] dark:before:shadow-[0_-1px_--theme(--color-white/6%)]",
+        "relative flex flex-col overflow-hidden rounded-[14px] border border-border/80 bg-card text-card-foreground shadow-card",
         className,
       )}
       onKeyDown={handleCardKeyDown}
       {...rest}
     >
+      <div className="flex flex-1 flex-col gap-3 p-5">
       {/* Row 1: Pure-text semantic time-horizon eyebrow or inline-ghost 6-preset selector */}
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex flex-wrap items-center gap-2">
@@ -721,8 +721,9 @@ export function ApprovalCard({
           {detailsSlot}
         </div>
       ) : null}
+      </div>
 
-      {/* Row 4: Action bar or settled / stale / rejected footer */}
+      {/* Row 4: Tinted precision action bar or settled / stale / rejected footer */}
       {decisionState === "pending" || decisionState === "in_flight" ? (
         (() => {
           const approveLoading =
@@ -731,7 +732,7 @@ export function ApprovalCard({
           const onceLoading = pendingAction === "once_fallback";
 
           return (
-            <div className="mt-1 flex flex-wrap items-center justify-between gap-2 border-t border-border pt-3.5">
+            <div className="mt-auto flex flex-wrap items-center justify-between gap-2 border-t border-border/70 bg-card-footer px-5 py-3">
               {showOnceFallback ? (
                 <Button
                   variant="secondary"
@@ -776,7 +777,7 @@ export function ApprovalCard({
           );
         })()
       ) : (
-        <div className="mt-1 flex items-center border-t border-border pt-3 text-xs text-muted-foreground" data-approval-settled="">
+        <div className="mt-auto flex items-center border-t border-border/70 bg-card-footer px-5 py-2.5 text-xs text-muted-foreground" data-approval-settled="">
           <span className="inline-flex items-center gap-1.5">
             <span
               className={cn(

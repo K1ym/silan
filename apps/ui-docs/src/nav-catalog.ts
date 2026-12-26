@@ -316,9 +316,9 @@ export const STUDIO_NAV_GROUPS: readonly StudioNavGroup[] = [
         groupLabel: "原子组件 · 通用原语",
         title: "Card & Frame & Group",
         subtitle: "卡片、外框与组合条",
-        summary: "单层实体卡片 Card、柔底嵌套容器 Frame 与拼接按钮组 Group",
+        summary: "分舱实体卡 Card、Craft 实物文档卡 ContentCard、柔底容器 Frame 与按钮组 Group",
         icon: "layers",
-        keywords: ["card", "frame", "group", "fieldset", "卡片", "容器"],
+        keywords: ["card", "contentcard", "frame", "group", "fieldset", "卡片", "容器"],
       },
       {
         id: "atom-badge-avatar",

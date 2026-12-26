@@ -13,7 +13,7 @@ import { useFieldContext } from "./Field.tsx";
 export interface TextareaProps extends TextareaHTMLAttributes<HTMLTextAreaElement> {
   ref?: Ref<HTMLTextAreaElement>;
   size?: "md" | "lg";
-  variant?: "outline" | "subtle";
+  variant?: "outline" | "subtle" | "plain";
   invalid?: boolean;
   autoResize?: boolean;
   maxRows?: number;
@@ -124,12 +124,14 @@ export function Textarea({
       onFocusCapture={handleFocusCapture}
       onBlurCapture={handleBlurCapture}
       className={cn(
-        "relative inline-flex w-full rounded-lg border text-sm text-foreground transition-shadow",
-        "before:pointer-events-none before:absolute before:inset-0 before:rounded-[calc(var(--radius-lg)-1px)]",
+        "relative inline-flex w-full text-sm text-foreground transition-shadow",
+        variant !== "plain" &&
+          "rounded-lg border before:pointer-events-none before:absolute before:inset-0 before:rounded-[calc(var(--radius-lg)-1px)] has-focus-visible:border-ring has-focus-visible:ring-[3px] has-focus-visible:ring-ring/20",
         variant === "outline"
           ? "border-input bg-background not-dark:bg-clip-padding shadow-xs/5 before:shadow-[0_1px_--theme(--color-black/4%)] dark:bg-input/32 dark:before:shadow-[0_-1px_--theme(--color-white/6%)]"
-          : "border-transparent bg-muted/75 hover:bg-muted",
-        "has-focus-visible:border-ring has-focus-visible:ring-[3px] has-focus-visible:ring-ring/20",
+          : variant === "subtle"
+            ? "border-transparent bg-muted/75 hover:bg-muted"
+            : "border-0 bg-transparent shadow-none",
         invalid && "border-destructive/60 has-focus-visible:border-destructive has-focus-visible:ring-destructive/20",
         disabled && "opacity-60 pointer-events-none",
         className,
@@ -145,8 +147,9 @@ export function Textarea({
         aria-invalid={invalid || undefined}
         aria-describedby={ariaDescribedBy}
         className={cn(
-          "min-h-16 w-full rounded-[inherit] bg-transparent px-3 py-2 text-sm leading-relaxed text-foreground outline-none placeholder:text-muted-foreground/70",
-          size === "lg" && "min-h-24 px-3.5 py-2.5",
+          "min-h-16 w-full rounded-[inherit] bg-transparent text-sm leading-relaxed text-foreground outline-none placeholder:text-muted-foreground/70",
+          variant === "plain" ? "px-0 py-1" : "px-3 py-2",
+          size === "lg" && (variant === "plain" ? "min-h-24 px-0 py-1.5" : "min-h-24 px-3.5 py-2.5"),
           autoResize && "resize-none overflow-y-auto",
         )}
         onChange={handleChange}

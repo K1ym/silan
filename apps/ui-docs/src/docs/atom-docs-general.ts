@@ -519,14 +519,17 @@ export function TabsExample() {
     ],
   },
   "atom-card-frame": {
-    importPath: 'import { Card, Frame, Group, GroupSeparator } from "@silan/ui/components";',
-    sourceTag: "coss ui · Base UI",
+    importPath: 'import { Card, CardFooter, ContentCard, Frame, FramePanel, Group } from "@silan/ui/components";',
+    sourceTag: "coss ui + Craft Card",
     code: `import {
+  Button,
   Card,
   CardDescription,
+  CardFooter,
   CardHeader,
   CardPanel,
   CardTitle,
+  ContentCard,
   Frame,
   FrameHeader,
   FramePanel,
@@ -535,27 +538,41 @@ export function TabsExample() {
 
 export function CardFrameExample() {
   return (
-    <div className="grid gap-4 sm:grid-cols-2">
+    <div className="grid gap-4 rounded-2xl bg-card-tray p-5 sm:grid-cols-2">
       <Card>
         <CardHeader>
-          <CardTitle>标准内容卡片</CardTitle>
-          <CardDescription>单层纯白表面与发丝边框。</CardDescription>
+          <CardTitle>空间同步与保护</CardTitle>
+          <CardDescription>本地加密存储，自动留存快照。</CardDescription>
         </CardHeader>
-        <CardPanel>简洁承载摘要信息，避免盒套盒。</CardPanel>
+        <CardPanel>每次整理前自动生成可还原回滚点。</CardPanel>
+        <CardFooter surface="tinted" className="justify-end">
+          <Button size="sm" variant="primary">保存配置</Button>
+        </CardFooter>
       </Card>
-      <Frame>
+
+      <ContentCard
+        tone="mist"
+        title="京都秋季 5 日慢逛手册"
+        meta="京都秋季旅行 · 刚刚更新"
+        preview="清晨 07:30 走岚山竹林与渡月桥，总预算 ¥8,600。"
+        footer={<span>6 篇文档 · 仅存本机</span>}
+      />
+
+      <Frame className="sm:col-span-2">
         <FrameHeader>
-          <FrameTitle>柔底分组外框 Frame</FrameTitle>
+          <FrameTitle>本机备份与权限</FrameTitle>
         </FrameHeader>
-        <FramePanel>外层冷矿物底与内层纯白形成温和对比。</FramePanel>
+        <FramePanel>增量回滚快照 · 已开启</FramePanel>
+        <FramePanel>外部访问策略 · 未确认前默认拦截</FramePanel>
       </Frame>
     </div>
   );
 }`,
     props: [
-      { name: "Card / CardPanel", type: "Compound", description: "独立内容实体卡片，暗态自动叠加 0.5px 顶高光" },
-      { name: "Frame / FramePanel", type: "Compound", description: "双层柔底分组容器，适合列表与设置项成组展示" },
-      { name: "Group", type: "Container", description: "无缝拼接多个 Button / Input 为单一控制条" },
+      { name: "Card[variant]", type: '"elevated" | "subtle" | "outlined" | "interactive"', defaultValue: '"elevated"', description: "双层物理投影实体卡、柔底嵌卡、发丝线框或悬停微抬交互卡" },
+      { name: "CardFooter[surface]", type: '"plain" | "tinted"', defaultValue: '"plain"', description: "tinted 模式自动呈现微灰分舱底栏与顶部发丝分隔线" },
+      { name: "ContentCard[tone]", type: '"mist" | "warm" | "sage" | "stone" | "none"', defaultValue: '"mist"', description: "Craft 风格低饱和氛围纸面边衬 + 纯白内容预览卡" },
+      { name: "Frame / FramePanel", type: "Compound", description: "柔和托盘底框与严格同心内嵌面板，适合高密度配置与分组" },
     ],
   },
   "atom-badge-avatar": {

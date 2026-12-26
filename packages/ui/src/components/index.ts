@@ -141,6 +141,15 @@ export {
   CardHeader,
   CardPanel,
   CardTitle,
+  ContentCard,
+} from "./coss/card.tsx";
+export type {
+  CardFooterProps,
+  CardFooterSurface,
+  CardProps,
+  CardVariant,
+  ContentCardProps,
+  ContentCardTone,
 } from "./coss/card.tsx";
 export { CheckboxGroup } from "./coss/checkbox-group.tsx";
 export { Collapsible, CollapsibleContent, CollapsiblePanel, CollapsibleTrigger } from "./coss/collapsible.tsx";

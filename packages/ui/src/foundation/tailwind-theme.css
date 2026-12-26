@@ -40,6 +40,7 @@
   --warning: var(--color-warning-solid);
   --warning-foreground: var(--color-warning-text);
   --border: var(--color-border-hairline);
+  --border-strong: var(--color-border-strong);
   --input: var(--color-border-strong);
   --ring: var(--color-control-border-focus);
   --code: var(--color-bg-subtle);
@@ -57,6 +58,8 @@
   --surface-subtle: var(--color-bg-subtle);
   --surface-embedded: var(--color-bg-embedded-card);
   --surface-bubble: var(--color-bg-user-bubble);
+  --card-tray: var(--color-card-tray);
+  --card-footer: var(--color-card-footer-bg);
   --scrim: var(--color-scrim);
   --specular: var(--color-border-specular);
   --radius: var(--radius-md);
@@ -93,6 +96,7 @@
   --warning: var(--color-warning-solid);
   --warning-foreground: var(--color-warning-text);
   --border: var(--color-border-hairline);
+  --border-strong: var(--color-border-strong);
   --input: var(--color-border-strong);
   --ring: var(--color-control-border-focus);
   --code: var(--color-bg-subtle);
@@ -110,6 +114,8 @@
   --surface-subtle: var(--color-bg-subtle);
   --surface-embedded: var(--color-bg-embedded-card);
   --surface-bubble: var(--color-bg-user-bubble);
+  --card-tray: var(--color-card-tray);
+  --card-footer: var(--color-card-footer-bg);
   --scrim: var(--color-scrim);
   --specular: var(--color-border-specular);
 }
@@ -161,6 +167,7 @@
   --color-warning: var(--warning);
   --color-warning-foreground: var(--warning-foreground);
   --color-border: var(--border);
+  --color-border-strong: var(--border-strong);
   --color-input: var(--input);
   --color-ring: var(--ring);
   --color-code: var(--code);
@@ -178,6 +185,8 @@
   --color-surface-subtle: var(--surface-subtle);
   --color-surface-embedded: var(--surface-embedded);
   --color-surface-bubble: var(--surface-bubble);
+  --color-card-tray: var(--card-tray);
+  --color-card-footer: var(--card-footer);
   --color-scrim: var(--scrim);
 
   --shadow-xs: var(--shadow-xs-drop);
@@ -185,6 +194,14 @@
 
 @utility shadow-none {
   box-shadow: none;
+}
+
+@utility shadow-card {
+  box-shadow: var(--shadow-card);
+}
+
+@utility shadow-card-lifted {
+  box-shadow: var(--shadow-card-lifted);
 }
 
 @utility shadow-insert-card {
@@ -410,6 +427,23 @@
 
   .silan-paper-backdrop-slate {
     background: var(--color-paper-backdrop-slate);
+  }
+
+  /* ── Craft ContentCard Subtle Rim / Cover Tones (100% Token-Backed) ── */
+  .silan-cover-mist {
+    background: var(--color-cover-mist);
+  }
+
+  .silan-cover-warm {
+    background: var(--color-cover-warm);
+  }
+
+  .silan-cover-sage {
+    background: var(--color-cover-sage);
+  }
+
+  .silan-cover-stone {
+    background: var(--color-cover-stone);
   }
 
   /* ── Optical Color Picker Canvases (100% Token-Backed) ── */

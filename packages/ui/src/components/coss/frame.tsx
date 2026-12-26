@@ -8,7 +8,7 @@ export function Frame({
   return (
     <div
       className={cn(
-        "relative flex flex-col rounded-[16px] bg-muted/85 p-1.5",
+        "relative flex flex-col rounded-[16px] border border-border/60 bg-card-tray p-1.5",
         "*:[[data-slot=frame-panel]+[data-slot=frame-panel]]:mt-1.5",
         className,
       )}
@@ -25,7 +25,7 @@ export function FramePanel({
   return (
     <div
       className={cn(
-        "relative rounded-[10px] border bg-background bg-clip-padding p-5 shadow-xs before:pointer-events-none before:absolute before:inset-0 before:rounded-[9px] before:shadow-[0_1px_--theme(--color-black/4%)] dark:before:shadow-[0_-1px_--theme(--color-white/6%)]",
+        "relative rounded-[10px] border border-border/80 bg-card bg-clip-padding p-4 shadow-xs",
         className,
       )}
       data-slot="frame-panel"
@@ -40,7 +40,7 @@ export function FrameHeader({
 }: React.ComponentProps<"header">): React.ReactElement {
   return (
     <header
-      className={cn("flex flex-col px-5 py-4", className)}
+      className={cn("flex flex-col gap-0.5 px-3.5 pt-2.5 pb-2", className)}
       data-slot="frame-panel-header"
       {...props}
     />
@@ -53,7 +53,7 @@ export function FrameTitle({
 }: React.ComponentProps<"div">): React.ReactElement {
   return (
     <div
-      className={cn("font-semibold text-sm", className)}
+      className={cn("text-[13px] font-semibold leading-snug text-foreground", className)}
       data-slot="frame-panel-title"
       {...props}
     />
@@ -66,7 +66,7 @@ export function FrameDescription({
 }: React.ComponentProps<"div">): React.ReactElement {
   return (
     <div
-      className={cn("text-muted-foreground text-sm", className)}
+      className={cn("text-xs leading-relaxed text-muted-foreground", className)}
       data-slot="frame-panel-description"
       {...props}
     />
@@ -79,7 +79,7 @@ export function FrameFooter({
 }: React.ComponentProps<"footer">): React.ReactElement {
   return (
     <footer
-      className={cn("px-5 py-4", className)}
+      className={cn("px-3.5 pt-2 pb-1.5 text-xs text-muted-foreground", className)}
       data-slot="frame-panel-footer"
       {...props}
     />

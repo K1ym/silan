@@ -116,6 +116,8 @@
     "--color-border-specular",
     "--color-border-specular-strong",
     "--color-border-strong",
+    "--color-card-footer-bg",
+    "--color-card-tray",
     "--color-composer-bg",
     "--color-control-border-focus",
     "--color-control-border-hover",
@@ -128,6 +130,10 @@
     "--color-control-secondary-bg",
     "--color-control-secondary-border",
     "--color-control-secondary-hover",
+    "--color-cover-mist",
+    "--color-cover-sage",
+    "--color-cover-stone",
+    "--color-cover-warm",
     "--color-cp-black",
     "--color-cp-checker",
     "--color-cp-hue-gradient",
@@ -257,7 +263,9 @@
     "--radius-xs",
     "--shadow-active-row",
     "--shadow-button-solid",
+    "--shadow-card",
     "--shadow-card-hover",
+    "--shadow-card-lifted",
     "--shadow-composer",
     "--shadow-control-secondary",
     "--shadow-control-secondary-hover",
@@ -3732,7 +3740,13 @@
       "entry": "packages/ui/src/components/coss/card.tsx",
       "barrel": "packages/ui/src/components/index.ts",
       "exportName": "Card",
-      "props": [],
+      "props": [
+        {
+          "name": "variant",
+          "type": "CardVariant",
+          "required": false
+        }
+      ],
       "slots": [],
       "examples": [
         {
@@ -3783,7 +3797,13 @@
       "entry": "packages/ui/src/components/coss/card.tsx",
       "barrel": "packages/ui/src/components/index.ts",
       "exportName": "CardFooter",
-      "props": [],
+      "props": [
+        {
+          "name": "surface",
+          "type": "CardFooterSurface",
+          "required": false
+        }
+      ],
       "slots": [],
       "examples": [
         {
@@ -4967,6 +4987,66 @@
           "name": "DefaultCommand",
           "file": "packages/ui/src/components/coss/command.examples.tsx",
           "exportName": "DefaultCommand"
+        }
+      ]
+    },
+    {
+      "id": "components/ContentCard",
+      "name": "ContentCard",
+      "layer": "components",
+      "entry": "packages/ui/src/components/coss/card.tsx",
+      "barrel": "packages/ui/src/components/index.ts",
+      "exportName": "ContentCard",
+      "props": [
+        {
+          "name": "badge",
+          "type": "React.ReactNode",
+          "required": false
+        },
+        {
+          "name": "footer",
+          "type": "React.ReactNode",
+          "required": false
+        },
+        {
+          "name": "icon",
+          "type": "React.ReactNode",
+          "required": false
+        },
+        {
+          "name": "meta",
+          "type": "React.ReactNode",
+          "required": false
+        },
+        {
+          "name": "preview",
+          "type": "React.ReactNode",
+          "required": false
+        },
+        {
+          "name": "title",
+          "type": "React.ReactNode",
+          "required": true
+        },
+        {
+          "name": "tone",
+          "type": "ContentCardTone",
+          "required": false
+        }
+      ],
+      "slots": [
+        "badge",
+        "footer",
+        "icon",
+        "meta",
+        "preview",
+        "title"
+      ],
+      "examples": [
+        {
+          "name": "DefaultCard",
+          "file": "packages/ui/src/components/coss/card.examples.tsx",
+          "exportName": "DefaultCard"
         }
       ]
     },
@@ -10625,7 +10705,7 @@
         },
         {
           "name": "variant",
-          "type": "\"outline\" | \"subtle\"",
+          "type": "\"outline\" | \"subtle\" | \"plain\"",
           "required": false
         }
       ],

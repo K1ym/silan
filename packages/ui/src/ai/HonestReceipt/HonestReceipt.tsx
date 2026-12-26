@@ -75,7 +75,7 @@ export function HonestReceipt({
       data-receipt-kind={receiptKind}
       data-replay-forbidden={replayForbidden ? "true" : "false"}
       className={cn(
-        "overflow-hidden rounded-[14px] border border-border bg-card text-card-foreground shadow-xs",
+        "flex flex-col overflow-hidden rounded-[14px] border border-border/80 bg-card text-card-foreground shadow-card",
         className,
       )}
       {...rest}
@@ -83,7 +83,7 @@ export function HonestReceipt({
       {/* Row 1: Committed truth + right-aligned unmistakable artifact action */}
       <div
         data-receipt-row="committed"
-        className="flex items-start justify-between gap-3 px-4 py-3 text-sm leading-snug"
+        className="flex items-start justify-between gap-3 px-5 py-3.5 text-sm leading-snug"
       >
         <div className="flex min-w-0 flex-1 items-start gap-2.5">
           <span className="mt-0.5 inline-flex shrink-0 text-success-foreground" aria-hidden="true">
@@ -117,7 +117,7 @@ export function HonestReceipt({
       {/* Row 2: Remaining / rejected / unknown / interrupted truth */}
       <div
         data-receipt-row="remaining"
-        className="flex items-start gap-2.5 border-t border-border bg-surface-subtle/65 px-4 py-3 text-sm leading-snug"
+        className="flex flex-1 items-start gap-2.5 border-t border-border/65 bg-surface-subtle/50 px-5 py-3.5 text-sm leading-snug"
       >
         <span className={cn("mt-0.5 inline-flex shrink-0", secondMeta.toneClass)} aria-hidden="true">
           <Icon name={secondMeta.icon} size="xs" />
@@ -129,7 +129,7 @@ export function HonestReceipt({
       </div>
 
       {hasRecoveryButtons ? (
-        <div className="flex flex-wrap items-center gap-2 border-t border-border px-4 py-2.5">
+        <div className="mt-auto flex flex-wrap items-center gap-2 border-t border-border/70 bg-card-footer px-5 py-3">
           {showDefaultReplayLock ? (
             <span
               data-replay-lock="true"
@@ -170,7 +170,7 @@ export function HonestReceipt({
       {mergeSilentLockFooter ? (
         <div
           data-replay-lock="true"
-          className="flex items-center gap-1.5 border-t border-border bg-surface-subtle/75 px-4 py-2 text-xs text-muted-foreground"
+          className="mt-auto flex items-center gap-1.5 border-t border-border/70 bg-card-footer px-5 py-2.5 text-xs text-muted-foreground"
         >
           <Icon name="lock" size="xs" className="shrink-0 text-muted-foreground/80" />
           <span>
@@ -179,7 +179,7 @@ export function HonestReceipt({
           </span>
         </div>
       ) : replayForbidden && replayForbiddenReason ? (
-        <div className="border-t border-border bg-surface-subtle/75 px-4 py-2 text-xs text-muted-foreground">
+        <div className="mt-auto border-t border-border/70 bg-card-footer px-5 py-2.5 text-xs text-muted-foreground">
           {replayForbiddenReason}
         </div>
       ) : null}
