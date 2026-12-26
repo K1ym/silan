@@ -27,6 +27,7 @@ import {
   type ExecutorStepRequest,
   type ExecutorStepResult,
 } from "../../../../packages/ports/src/executor/index.ts";
+import { buildNativeSessionHistoryWatermark } from "../../../../packages/ports/src/executor/s2-adapter-helpers.ts";
 import {
   resolveContextWindow,
   type ModelStreamEvent,
@@ -46,10 +47,12 @@ import { deriveActorId } from "../routes/helpers.ts";
 import { inspectExecutorOutputPayload, resolveSensitiveWriteFirewall } from "../security/sensitive-write-guard.ts";
 import {
   buildBrainSessionSlotKey,
+  normalizeBrainExecutorHarness,
   type BrainExecutorHarness,
   type BrainExecutorSessionKey,
   type BrainExecutorSessionSlot,
 } from "../stores/brain-executor-sessions.ts";
+import type { ActiveWorkTouchedTarget } from "../s2/active-work-store.ts";
 import type {
   DetachedAttemptEffectSummary,
   DetachedAttemptStopReason,
@@ -105,7 +108,16 @@ function redactFallbackError(err: unknown, fallbackKeyRedactor: OutputRedactor |
   return new Error(fallbackKeyRedactor.redactText(String(err ?? "")));
 }
 
-export const EXTERNAL_CLI_HARNESSES = new Set(["codex", "claude", "pi", "acp", "antigravity"]);
+export const EXTERNAL_CLI_HARNESSES = new Set(["codex", "claude", "claude_cli", "pi", "acp", "antigravity"]);
+
+function resolveBrainSlotHarness(harness: string): BrainExecutorHarness | null {
+  if (!EXTERNAL_CLI_HARNESSES.has(harness)) return null;
+  try {
+    return normalizeBrainExecutorHarness(harness);
+  } catch {
+    return null;
+  }
+}
 
 export type UnifiedExecutionBasis =
   | { kind: "space"; basis: RunBasisSnapshot }
@@ -333,7 +345,8 @@ export async function executeStepWithSafeFailover(params: SafeFailoverRunParams)
     if (isExternal && deps.disableExternalHarnesses) {
       throw new Error(`ExternalHarnessDisabled: harness '${cand.harness}' is disabled`);
     }
-    const adapter = deps.executorRegistry.getExact(cand.harness) ?? deps.executorRegistry.resolve(cand.harness);
+    const lookupHarness = cand.harness === "claude_cli" ? "claude" : cand.harness;
+    const adapter = deps.executorRegistry.getExact(lookupHarness) ?? deps.executorRegistry.resolve(lookupHarness);
     if (!adapter) {
       throw new Error(`ExecutorNotRegistered: '${cand.harness}'`);
     }
@@ -401,8 +414,9 @@ export async function executeStepWithSafeFailover(params: SafeFailoverRunParams)
     let sockDir: { dir: string; cleanup: () => void } | null = null;
     let bridgeHandle: Awaited<ReturnType<typeof startEphemeralMcpBridge>> | null = null;
     let worktreeHandle: ReturnType<typeof createEphemeralWorktree> | null = null;
+    const brainHarness = resolveBrainSlotHarness(cand.harness);
     const isBrainSlotHarness =
-      (cand.harness === "pi" || cand.harness === "codex") &&
+      brainHarness !== null &&
       space !== null &&
       Boolean(deps.brainExecutorSessions) &&
       typeof params.baseStepReq.conversationId === "string" &&
@@ -412,7 +426,7 @@ export async function executeStepWithSafeFailover(params: SafeFailoverRunParams)
       ? {
           spaceId: space!.id,
           conversationId: params.baseStepReq.conversationId!,
-          harness: cand.harness as BrainExecutorHarness,
+          harness: brainHarness!,
           actorScope: brainActorScope,
         }
       : null;
@@ -476,14 +490,20 @@ export async function executeStepWithSafeFailover(params: SafeFailoverRunParams)
 
       const egress = isExternal ? resolveProviderEgressOrigins(deps, cand.provider) : null;
       const customGateway = isExternal ? resolveCustomGatewayForProvider(deps, cand.provider) : undefined;
+      const resolvedActiveWorkBlock =
+        params.baseStepReq.activeWorkContextBlock ??
+        (space && deps.activeWorkStore && params.baseStepReq.conversationId
+          ? deps.activeWorkStore.formatActiveWorkTailBlock(space.id, params.baseStepReq.conversationId) || undefined
+          : undefined);
       const effectiveDynamicContext =
         !isExternal &&
-        params.baseStepReq.activeWorkContextBlock &&
-        !currentDynamicContext.includes(params.baseStepReq.activeWorkContextBlock)
-          ? [currentDynamicContext, params.baseStepReq.activeWorkContextBlock].filter(Boolean).join("\n\n")
+        resolvedActiveWorkBlock &&
+        !currentDynamicContext.includes(resolvedActiveWorkBlock)
+          ? [currentDynamicContext, resolvedActiveWorkBlock].filter(Boolean).join("\n\n")
           : currentDynamicContext;
       const stepReq: ExecutorStepRequest = {
         ...params.baseStepReq,
+        ...(resolvedActiveWorkBlock ? { activeWorkContextBlock: resolvedActiveWorkBlock } : {}),
         provider: cand.provider,
         modelId: cand.modelId,
         dynamicContext: effectiveDynamicContext,
@@ -550,6 +570,12 @@ export async function executeStepWithSafeFailover(params: SafeFailoverRunParams)
           (typeof stepRes.sessionId === "string" && stepRes.sessionId.trim().length > 0 ? stepRes.sessionId.trim() : null) ??
           existingBrainSlot?.nativeSessionId ??
           `sess_${params.baseStepReq.runId}`;
+        const historyWatermark = buildNativeSessionHistoryWatermark({
+          history: params.baseStepReq.history,
+          prompt: params.baseStepReq.prompt,
+          assistantReply: stepRes.text,
+          nowMs: deps.nowMs(),
+        });
         try {
           deps.brainExecutorSessions.upsertSessionSlot({
             ...brainSessionKey,
@@ -558,6 +584,7 @@ export async function executeStepWithSafeFailover(params: SafeFailoverRunParams)
             slotKey: brainSlotKey,
             runId: params.baseStepReq.runId,
             status: "settled",
+            historyWatermark,
           });
         } catch { /* best-effort session slot persistence */ }
       }
@@ -601,6 +628,32 @@ export async function executeStepWithSafeFailover(params: SafeFailoverRunParams)
           stepRes.batchIds = [...(stepRes.batchIds ?? []), batchRes.batchId];
           if (batchRes.fiberId) stepRes.suspendedFiberId = batchRes.fiberId;
         }
+      }
+
+      if (
+        space &&
+        deps.activeWorkStore &&
+        params.baseStepReq.conversationId &&
+        (brainHarness === "claude_cli" || brainHarness === "acp" || brainHarness === "antigravity") &&
+        params.validateRunBasis().ok
+      ) {
+        try {
+          const awFw = resolveSensitiveWriteFirewall(deps, auth, space);
+          const goalCand = attemptRedactor ? attemptRedactor.redactText(params.baseStepReq.prompt) : params.baseStepReq.prompt;
+          const goalCheck = inspectExecutorOutputPayload({ firewall: awFw, scanner: params.scanner, texts: [goalCand] });
+          const safeGoal = (goalCheck.action !== "allow" ? goalCheck.scrubbedText : goalCand).slice(0, 1000);
+          const addTouchedTargets: ActiveWorkTouchedTarget[] = (stepRes.batchIds ?? []).map((bid) => ({
+            kind: "artifact",
+            ref: `batch:${bid}`,
+          }));
+          deps.activeWorkStore.mergeActiveWorkDelta({
+            spaceId: space.id,
+            conversationId: params.baseStepReq.conversationId,
+            compartmentId: space.compartmentId,
+            ...(safeGoal.trim().length > 0 ? { currentGoal: safeGoal } : {}),
+            ...(addTouchedTargets.length > 0 ? { addTouchedTargets } : {}),
+          });
+        } catch { /* best-effort active-work persistence */ }
       }
 
       if (!params.deferCompletedSettlement) {

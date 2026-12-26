@@ -7,11 +7,16 @@ import { runSandboxedScriptAsync } from "../../../../packages/sandbox/src/index.
 import { getPatternOnlyLeakFirewall } from "../../../../packages/secrets/src/index.ts";
 import { isUnrestrictedHuman, parseJsonBody, resolveAuthorizedSpaceId } from "./helpers.ts";
 import { isSpaceCompartmentShredded } from "../runtime/basis.ts";
-import type { AuthSecurityDeps, DaemonVariables, RouteMemoryWikiDeps, RouteStorageCoreDeps } from "../types.ts";
+import {
+  executeRecipeFastForwardMerge,
+  RecipeMergeBodySchema,
+  RemoteGateRunBodySchema,
+  runRemoteComputeGate,
+  type RemoteGateServiceDeps,
+} from "../services/remote-gate-merge.ts";
+import type { DaemonVariables } from "../types.ts";
 
-type RecipeRouteDeps = Pick<RouteStorageCoreDeps, "dataDir" | "store"> &
-  Pick<AuthSecurityDeps, "getRedactorForAuth" | "leakFirewall"> &
-  Pick<RouteMemoryWikiDeps, "memoryStore">;
+type RecipeRouteDeps = RemoteGateServiceDeps;
 
 const RunVerificationRecipeBodySchema = z
   .object({
@@ -133,5 +138,45 @@ export function registerSpaceRecipeRoutes(app: Hono<{ Variables: DaemonVariables
       passed: true,
       note: "Declarative verification recipe acknowledged",
     });
+  });
+
+  app.post("/api/spaces/:spaceId/recipes/remote-gate", async (c) => {
+    const auth = c.get("auth");
+    const spaceId = c.req.param("spaceId");
+    const scope = resolveAuthorizedSpaceId(auth, spaceId);
+    if (!scope.ok) return c.json({ error: scope.error }, scope.status);
+    const space = deps.store.getSpace(spaceId);
+    if (!space) return c.json({ error: "SpaceNotFound" }, 404);
+    if (isSpaceCompartmentShredded(deps, space)) {
+      return c.json({ error: `CompartmentShredded: space '${space.id}' was crypto-shredded` }, 410);
+    }
+    if (space.lifecycleState === "archived") return c.json({ error: "SpaceArchived" }, 409);
+
+    const parsed = await parseJsonBody(c.req.raw, RemoteGateRunBodySchema);
+    if (!parsed.ok) return c.json({ error: parsed.error }, 400);
+
+    const res = await runRemoteComputeGate({ deps, auth, space, body: parsed.data });
+    if (!res.ok) return c.json({ error: res.error, ...(res.details ?? {}) }, res.status);
+    return c.json({ ok: true, receipt: res.receipt, delivery: res.delivery });
+  });
+
+  app.post("/api/spaces/:spaceId/recipes/merge", async (c) => {
+    const auth = c.get("auth");
+    const spaceId = c.req.param("spaceId");
+    const scope = resolveAuthorizedSpaceId(auth, spaceId);
+    if (!scope.ok) return c.json({ error: scope.error }, scope.status);
+    const space = deps.store.getSpace(spaceId);
+    if (!space) return c.json({ error: "SpaceNotFound" }, 404);
+    if (isSpaceCompartmentShredded(deps, space)) {
+      return c.json({ error: `CompartmentShredded: space '${space.id}' was crypto-shredded` }, 410);
+    }
+    if (space.lifecycleState === "archived") return c.json({ error: "SpaceArchived" }, 409);
+
+    const parsed = await parseJsonBody(c.req.raw, RecipeMergeBodySchema);
+    if (!parsed.ok) return c.json({ error: parsed.error }, 400);
+
+    const res = await executeRecipeFastForwardMerge({ deps, auth, space, body: parsed.data });
+    if (!res.ok) return c.json({ error: res.error, ...(res.details ?? {}) }, res.status);
+    return c.json(res);
   });
 }

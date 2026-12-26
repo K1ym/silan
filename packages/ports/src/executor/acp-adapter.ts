@@ -16,7 +16,17 @@ import type { CapToken, Microkernel } from "../../../kernel/src/index.ts";
 import type { OutputRedactor, PreSendSecretScanner } from "../../../secrets/src/index.ts";
 import type { CompartmentEnvelopeStore } from "../effects/envelope-store.ts";
 import { checkAcpPermissionAgainstCapCeiling } from "./acp-permission-guard.ts";
-import { sanitizeExternalExecutorStepRequest } from "./s2-adapter-helpers.ts";
+import {
+  buildNativeSessionHistoryWatermark,
+  formatExternalActiveWorkTailBlock,
+  formatExternalExecutorHistory,
+  formatResumedInterveningHistory,
+  normalizeNativeSessionSlotKey,
+  resolveNativeSessionStorageTarget,
+  sanitizeExternalExecutorStepRequest,
+  type NativeSessionHistoryWatermark,
+  type ResolvedNativeSessionTarget,
+} from "./s2-adapter-helpers.ts";
 import {
   buildWhitelistedEnv,
   createExecutorStreamRedactors,
@@ -46,6 +56,39 @@ interface InflightAcpCompletion {
   effectId: string;
   witnessSha256: string;
   settle: (outcome: { ok: boolean; witness?: Record<string, unknown> }) => void;
+}
+
+interface StoredAcpSession {
+  ownership?: {
+    ownerSpaceId?: string | null;
+    ownerBotId?: string | null;
+    runId?: string | null;
+    slotKey?: string;
+  };
+  harness: string;
+  sessionId: string;
+  historyWatermark?: NativeSessionHistoryWatermark;
+}
+
+function sanitizeAcpSessionId(raw: unknown): string | undefined {
+  if (typeof raw !== "string") return undefined;
+  const clean = raw.replace(/[\u0000-\u001f\u007f]/g, "").trim();
+  if (clean.length === 0 || clean.length > 256) return undefined;
+  return clean;
+}
+
+export function buildAcpSessionArtifactId(
+  harness: string,
+  sessionId: string,
+  normalizedSlotKey?: string,
+): string {
+  const prefix = harness === "antigravity" ? "antigravity" : "acp";
+  const sessionDigest = sha256Text(sessionId);
+  if (normalizedSlotKey !== undefined) {
+    const cleanSlot = normalizeNativeSessionSlotKey(normalizedSlotKey);
+    return `${prefix}_slot_${sha256Text(cleanSlot).slice(0, 16)}_${sessionDigest.slice(0, 16)}`;
+  }
+  return `${prefix}_${sessionDigest.slice(0, 24)}`;
 }
 
 export interface AcpExecutorAdapterOptions {
@@ -101,11 +144,87 @@ export class AcpExecutorAdapter implements ExecutorPort {
     this.capabilities = {
       harness: opts.harness ?? "acp",
       supportsStreaming: true,
-      supportsResume: false,
+      supportsResume: Boolean(opts.envelopeStore),
       supportsToolCalls: true,
       supportsStructuredOutput: true,
       requiresExternalBinary: true,
     };
+  }
+
+  private loadVerifiedResumeSession(
+    req: ExecutorStepRequest,
+    sessionTarget: ResolvedNativeSessionTarget | null,
+  ): { sessionId: string; historyWatermark?: NativeSessionHistoryWatermark } | undefined {
+    if (!this.opts.envelopeStore || !sessionTarget || !req.resumeSessionId) return undefined;
+    const artifactId = buildAcpSessionArtifactId(
+      this.capabilities.harness,
+      req.resumeSessionId,
+      sessionTarget.normalizedSlotKey,
+    );
+    const saved = this.opts.envelopeStore.loadCompartmentArtifact<StoredAcpSession>(
+      sessionTarget.compartmentId,
+      "sessions",
+      artifactId,
+    );
+    const expectedSpaceId = req.spaceId ?? null;
+    const expectedOwnerBotId = req.botId ?? "brain";
+    const own = saved?.ownership;
+    const slotMatches =
+      sessionTarget.normalizedSlotKey !== undefined
+        ? own?.slotKey === sessionTarget.normalizedSlotKey
+        : own?.slotKey === undefined;
+    const ownershipValid =
+      slotMatches &&
+      (own && typeof own === "object"
+        ? (own.ownerBotId ?? "brain") === expectedOwnerBotId && (own.ownerSpaceId ?? null) === expectedSpaceId
+        : expectedSpaceId === null);
+    const harnessMatches = !saved?.harness || saved.harness === this.capabilities.harness;
+    const sid = sanitizeAcpSessionId(saved?.sessionId ?? req.resumeSessionId);
+    if (saved && ownershipValid && harnessMatches && sid) {
+      return {
+        sessionId: sid,
+        ...(saved.historyWatermark ? { historyWatermark: saved.historyWatermark } : {}),
+      };
+    }
+    return undefined;
+  }
+
+  private saveSessionSnapshot(
+    req: ExecutorStepRequest,
+    sessionTarget: ResolvedNativeSessionTarget | null,
+    sessionId: string,
+    assistantReply: string,
+  ): void {
+    if (!this.opts.envelopeStore || !sessionTarget || !sessionId) return;
+    const now = this.nowMs();
+    const historyWatermark = buildNativeSessionHistoryWatermark({
+      history: req.history,
+      prompt: req.prompt,
+      assistantReply,
+      nowMs: now,
+    });
+    const artifactId = buildAcpSessionArtifactId(
+      this.capabilities.harness,
+      sessionId,
+      sessionTarget.normalizedSlotKey,
+    );
+    this.opts.envelopeStore.saveCompartmentArtifact(
+      sessionTarget.compartmentId,
+      "sessions",
+      artifactId,
+      {
+        ownership: {
+          ownerSpaceId: req.spaceId ?? null,
+          ownerBotId: req.botId ?? "brain",
+          runId: req.runId ?? null,
+          ...(sessionTarget.normalizedSlotKey !== undefined ? { slotKey: sessionTarget.normalizedSlotKey } : {}),
+        },
+        harness: this.capabilities.harness,
+        sessionId,
+        historyWatermark,
+      },
+      now,
+    );
   }
 
   async isAvailable(): Promise<{ available: boolean; reason?: string }> {
@@ -122,6 +241,8 @@ export class AcpExecutorAdapter implements ExecutorPort {
     const activeScanner = req.scanner ?? this.opts.scanner;
     req = sanitizeExternalExecutorStepRequest(req, activeScanner, activeRedactor);
     if (req.signal.aborted) throw new Error("ExecutorAborted: signal already aborted before ACP dispatch");
+    const sessionTarget = resolveNativeSessionStorageTarget(req);
+    const resumeSession = this.loadVerifiedResumeSession(req, sessionTarget);
 
     const startMs = this.nowMs();
     const startEpoch = this.opts.kernel.getAuthorityEpoch();
@@ -143,6 +264,8 @@ export class AcpExecutorAdapter implements ExecutorPort {
     let outputTokens = 0;
     let costUsd = 0;
     let hasReportedUsage = false;
+    let activeSessionId: string | undefined;
+    let suppressingReplayUpdates = false;
     let stderrRing = Buffer.alloc(0);
     let child: ChildProcess | null = null;
     let spawnError: Error | null = null;
@@ -258,6 +381,7 @@ export class AcpExecutorAdapter implements ExecutorPort {
           );
         })
         .onNotification(CLIENT_METHODS.session_update, ({ params }) => {
+          if (suppressingReplayUpdates) return;
           const u = params.update;
           if (u.sessionUpdate === "agent_message_chunk" && u.content.type === "text") {
             const safe = streamRedactors.pushDelta(u.content.text);
@@ -302,17 +426,70 @@ export class AcpExecutorAdapter implements ExecutorPort {
           }
         });
 
-      const fullPrompt = [
-        req.staticSystemPrefix,
-        req.dynamicContext ? `\n[Context Manifest]\n${req.dynamicContext}` : "",
-        `\n[Task]\n${req.prompt}`,
-      ].join("\n");
+      const activeWorkTailBlock = formatExternalActiveWorkTailBlock(req.activeWorkContextBlock, {
+        scanner: activeScanner,
+        redactor: activeRedactor,
+        outboundRedactor: req.outboundRedactor,
+      });
+      const buildPrompt = (historyBlock: string): string =>
+        [
+          req.staticSystemPrefix,
+          req.dynamicContext ? `\n[Context Manifest]\n${req.dynamicContext}` : "",
+          ...(historyBlock ? [`\n${historyBlock}`] : []),
+          `\n[Task]\n${req.prompt}`,
+          ...(activeWorkTailBlock ? [`\n${activeWorkTailBlock}`] : []),
+        ].join("\n");
+      const freshPrompt = buildPrompt(formatExternalExecutorHistory(req.history, { currentPrompt: req.prompt }));
+      const resumedPrompt = resumeSession
+        ? buildPrompt(formatResumedInterveningHistory(req.history, resumeSession.historyWatermark, req.prompt))
+        : freshPrompt;
 
       const connectPromise = app.connectWith(target, async (ctx) => {
-        await ctx.request(AGENT_METHODS.initialize, { protocolVersion: PROTOCOL_VERSION });
-        await ctx.buildSession({ cwd: isolatedCwd.cwd, mcpServers: [] }).withSession(async (session) => {
-          await session.prompt(fullPrompt, { cancellationSignal: req.signal, stopWaitingOnCancel: true });
-        });
+        const initRes = await ctx.request(AGENT_METHODS.initialize, { protocolVersion: PROTOCOL_VERSION });
+        let resumedOk = false;
+        if (resumeSession) {
+          const caps = initRes?.agentCapabilities;
+          if (caps?.sessionCapabilities?.resume) {
+            try {
+              await ctx.request(AGENT_METHODS.session_resume, {
+                sessionId: resumeSession.sessionId,
+                cwd: isolatedCwd.cwd,
+                mcpServers: [],
+              });
+              resumedOk = true;
+            } catch {
+              resumedOk = false;
+            }
+          }
+          if (!resumedOk && caps?.loadSession) {
+            suppressingReplayUpdates = true;
+            try {
+              await ctx.request(AGENT_METHODS.session_load, {
+                sessionId: resumeSession.sessionId,
+                cwd: isolatedCwd.cwd,
+                mcpServers: [],
+              });
+              resumedOk = true;
+            } catch {
+              resumedOk = false;
+            } finally {
+              suppressingReplayUpdates = false;
+            }
+          }
+        }
+        if (resumedOk && resumeSession) {
+          activeSessionId = resumeSession.sessionId;
+          await ctx.request(
+            AGENT_METHODS.session_prompt,
+            { sessionId: resumeSession.sessionId, prompt: [{ type: "text", text: resumedPrompt }] },
+            { cancellationSignal: req.signal, stopWaitingOnCancel: true },
+          );
+        } else {
+          await ctx.buildSession({ cwd: isolatedCwd.cwd, mcpServers: [] }).withSession(async (session) => {
+            activeSessionId = sanitizeAcpSessionId(session.sessionId);
+            await session.prompt(freshPrompt, { cancellationSignal: req.signal, stopWaitingOnCancel: true });
+          });
+        }
       });
       await (child ? Promise.race([connectPromise, spawnErrorPromise]) : connectPromise);
       if (spawnError) {
@@ -328,6 +505,9 @@ export class AcpExecutorAdapter implements ExecutorPort {
       if (tail.deltaTail) chunks.push(tail.deltaTail);
       if (req.signal.aborted) throw new Error("ExecutorAborted: ACP session aborted");
       const finalText = scrubText(chunks.join("").trim());
+      if (sessionTarget && activeSessionId) {
+        this.saveSessionSnapshot(req, sessionTarget, activeSessionId, finalText);
+      }
       const structuredPayload = parseStructuredPayload(finalText);
       const actualCost = Number(Math.max(0, costUsd).toFixed(6));
       req.onUsageObserved?.({ inputTokens, outputTokens, costUsd: actualCost, usageOrigin: hasReportedUsage ? "reported" : "unavailable" });
@@ -336,6 +516,7 @@ export class AcpExecutorAdapter implements ExecutorPort {
       return {
         text: finalText,
         ...(structuredPayload ? { structuredPayload } : {}),
+        ...(activeSessionId ? { sessionId: activeSessionId } : {}),
         toolTranscripts,
         usage: { inputTokens, outputTokens, costUsd: actualCost, durationMs: Math.max(0, this.nowMs() - startMs) },
         usageOrigin: hasReportedUsage ? "reported" : "unavailable",

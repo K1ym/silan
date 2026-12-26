@@ -3,7 +3,18 @@ import fs from "node:fs";
 import path from "node:path";
 import readline from "node:readline";
 import { zeroBuffer, type OutputRedactor, type PreSendSecretScanner } from "../../../secrets/src/index.ts";
-import { sanitizeExternalExecutorStepRequest } from "./s2-adapter-helpers.ts";
+import type { CompartmentEnvelopeStore } from "../effects/envelope-store.ts";
+import {
+  buildNativeSessionHistoryWatermark,
+  formatExternalActiveWorkTailBlock,
+  formatExternalExecutorHistory,
+  formatResumedInterveningHistory,
+  normalizeNativeSessionSlotKey,
+  resolveNativeSessionStorageTarget,
+  sanitizeExternalExecutorStepRequest,
+  type NativeSessionHistoryWatermark,
+  type ResolvedNativeSessionTarget,
+} from "./s2-adapter-helpers.ts";
 import {
   buildWhitelistedEnv,
   createExecutorStreamRedactors,
@@ -28,15 +39,85 @@ import {
 export interface ClaudeCliExecutorAdapterOptions {
   binaryPath?: string;
   mcpConfigPath?: string;
+  envelopeStore?: CompartmentEnvelopeStore;
   redactor?: OutputRedactor;
   scanner?: PreSendSecretScanner;
   nowMs?: () => number;
 }
 
+interface StoredClaudeCliSession {
+  ownership?: {
+    ownerSpaceId?: string | null;
+    ownerBotId?: string | null;
+    runId?: string | null;
+    slotKey?: string;
+  };
+  sessionId: string;
+  files?: Record<string, string>;
+  historyWatermark?: NativeSessionHistoryWatermark;
+}
+
+function sanitizeClaudeSessionId(raw: unknown): string | undefined {
+  if (typeof raw !== "string") return undefined;
+  const clean = raw.replace(/[\u0000-\u001f\u007f]/g, "").trim();
+  if (clean.length === 0 || clean.length > 256) return undefined;
+  return clean;
+}
+
+export function buildClaudeSessionArtifactId(sessionId: string, normalizedSlotKey?: string): string {
+  const sessionDigest = sha256Text(sessionId);
+  if (normalizedSlotKey !== undefined) {
+    const cleanSlot = normalizeNativeSessionSlotKey(normalizedSlotKey);
+    return `claude_cli_slot_${sha256Text(cleanSlot).slice(0, 16)}_${sessionDigest.slice(0, 16)}`;
+  }
+  return `claude_cli_${sessionDigest.slice(0, 24)}`;
+}
+
+function collectClaudeSessionFiles(claudeDir: string): Record<string, string> {
+  if (!fs.existsSync(claudeDir)) return {};
+  const files: Record<string, string> = {};
+  let count = 0;
+  const walk = (dir: string, relBase: string) => {
+    if (count >= 64) return;
+    for (const name of fs.readdirSync(dir).sort()) {
+      if (count >= 64) return;
+      const full = path.join(dir, name);
+      const rel = relBase ? `${relBase}/${name}` : name;
+      const st = fs.lstatSync(full);
+      if (st.isSymbolicLink()) continue;
+      if (st.isDirectory()) walk(full, rel);
+      else if (st.isFile() && st.size <= 4 * 1024 * 1024) {
+        files[rel] = fs.readFileSync(full, "utf8");
+        count += 1;
+      }
+    }
+  };
+  walk(claudeDir, "");
+  return files;
+}
+
+function restoreClaudeSessionFiles(claudeDir: string, files: Record<string, string>): void {
+  fs.mkdirSync(claudeDir, { recursive: true, mode: 0o700 });
+  for (const [rel, content] of Object.entries(files)) {
+    if (!rel || rel.includes("..") || rel.includes("\0") || path.isAbsolute(rel)) continue;
+    const target = path.resolve(claudeDir, rel);
+    if (!target.startsWith(`${claudeDir}${path.sep}`)) continue;
+    fs.mkdirSync(path.dirname(target), { recursive: true, mode: 0o700 });
+    fs.writeFileSync(target, content, { mode: 0o600 });
+  }
+}
+
 /** Builds mandatory zero-SDK isolation flags for `claude` CLI (zero built-in tools, zero ambient config/session). */
 export function buildClaudeCliArgs(
   maxCostUsd: number,
-  opts?: { modelId?: string; mcpConfigPath?: string; appendSystemPrompt?: string; jsonSchema?: Record<string, unknown> },
+  opts?: {
+    modelId?: string;
+    mcpConfigPath?: string;
+    appendSystemPrompt?: string;
+    jsonSchema?: Record<string, unknown>;
+    resumeSessionId?: string;
+    allowSessionPersistence?: boolean;
+  },
 ): string[] {
   const clamped = Math.max(0.01, Math.min(100, Number.isFinite(maxCostUsd) ? maxCostUsd : 0.5));
   const args = [
@@ -47,11 +128,12 @@ export function buildClaudeCliArgs(
     "--input-format", "stream-json",
     "--permission-mode", "dontAsk",
     "--tools", "",
-    "--no-session-persistence",
+    ...(opts?.allowSessionPersistence === true ? [] : ["--no-session-persistence"]),
     "--strict-mcp-config",
     "--setting-sources", "",
     "--max-budget-usd", clamped.toFixed(4),
   ];
+  if (opts?.resumeSessionId) args.push("--resume", opts.resumeSessionId);
   if (opts?.modelId) args.push("--model", opts.modelId);
   if (opts?.appendSystemPrompt) args.push("--append-system-prompt", opts.appendSystemPrompt);
   if (opts?.jsonSchema) args.push("--json-schema", JSON.stringify(opts.jsonSchema));
@@ -60,24 +142,19 @@ export function buildClaudeCliArgs(
 }
 
 /**
- * Compliant zero-SDK subprocess bridge for `claude` CLI (`harness: "claude"`, Wave E2 `--unshare-all` parity).
+ * Compliant zero-SDK subprocess bridge for `claude` CLI (`harness: "claude"`, Wave E2 `--unshare-all` + B1 continuity).
  * Zero `@anthropic-ai/claude-agent-sdk` dependency (`BOUNDARY-2`); enforces `--tools ""`, `--setting-sources ""`,
- * `--no-session-persistence`, `--strict-mcp-config`, ephemeral `0600` `--mcp-config` -> `/run/silan/mcp.sock`,
- * Rank-8 `ExecutorIsolationLauncher`, RAM-only API key lease zeroed immediately, and OutputRedactor scrubbing.
+ * `--strict-mcp-config`, ephemeral `0600` `--mcp-config` -> `/run/silan/mcp.sock`, Rank-8 `ExecutorIsolationLauncher`,
+ * Space/Bot-KEK encrypted session slots with `historyWatermark`, active-work tail context, RAM-only API key lease
+ * zeroed immediately, and dual-layer OutputRedactor scrubbing.
  */
 export class ClaudeCliExecutorAdapter implements ExecutorPort {
   readonly recordsSpendDirectly = false;
-  readonly capabilities: ExecutorCapabilities = {
-    harness: "claude",
-    supportsStreaming: true,
-    supportsResume: false,
-    supportsToolCalls: true,
-    supportsStructuredOutput: true,
-    requiresExternalBinary: true,
-  };
+  readonly capabilities: ExecutorCapabilities;
 
   private readonly binaryPath: string;
   private readonly mcpConfigPath?: string;
+  private readonly envelopeStore?: CompartmentEnvelopeStore;
   private readonly redactor?: OutputRedactor;
   private readonly scanner?: PreSendSecretScanner;
   private readonly nowMs: () => number;
@@ -85,9 +162,87 @@ export class ClaudeCliExecutorAdapter implements ExecutorPort {
   constructor(opts: ClaudeCliExecutorAdapterOptions = {}) {
     this.binaryPath = opts.binaryPath ?? "claude";
     this.mcpConfigPath = opts.mcpConfigPath;
+    this.envelopeStore = opts.envelopeStore;
     this.redactor = opts.redactor;
     this.scanner = opts.scanner;
     this.nowMs = opts.nowMs ?? (() => Date.now());
+    this.capabilities = {
+      harness: "claude",
+      supportsStreaming: true,
+      supportsResume: Boolean(opts.envelopeStore),
+      supportsToolCalls: true,
+      supportsStructuredOutput: true,
+      requiresExternalBinary: true,
+    };
+  }
+
+  private loadVerifiedResumeSession(
+    req: ExecutorStepRequest,
+    sessionTarget: ResolvedNativeSessionTarget | null,
+  ): { sessionId: string; files?: Record<string, string>; historyWatermark?: NativeSessionHistoryWatermark } | undefined {
+    if (!this.envelopeStore || !sessionTarget || !req.resumeSessionId) return undefined;
+    const artifactId = buildClaudeSessionArtifactId(req.resumeSessionId, sessionTarget.normalizedSlotKey);
+    const saved = this.envelopeStore.loadCompartmentArtifact<StoredClaudeCliSession>(
+      sessionTarget.compartmentId,
+      "sessions",
+      artifactId,
+    );
+    const expectedSpaceId = req.spaceId ?? null;
+    const expectedOwnerBotId = req.botId ?? "brain";
+    const own = saved?.ownership;
+    const slotMatches =
+      sessionTarget.normalizedSlotKey !== undefined
+        ? own?.slotKey === sessionTarget.normalizedSlotKey
+        : own?.slotKey === undefined;
+    const ownershipValid =
+      slotMatches &&
+      (own && typeof own === "object"
+        ? (own.ownerBotId ?? "brain") === expectedOwnerBotId && (own.ownerSpaceId ?? null) === expectedSpaceId
+        : expectedSpaceId === null);
+    const sid = sanitizeClaudeSessionId(saved?.sessionId ?? req.resumeSessionId);
+    if (saved && ownershipValid && sid) {
+      return {
+        sessionId: sid,
+        ...(saved.files ? { files: saved.files } : {}),
+        ...(saved.historyWatermark ? { historyWatermark: saved.historyWatermark } : {}),
+      };
+    }
+    return undefined;
+  }
+
+  private saveSessionSnapshot(
+    req: ExecutorStepRequest,
+    sessionTarget: ResolvedNativeSessionTarget | null,
+    sessionId: string,
+    files: Record<string, string>,
+    assistantReply: string,
+  ): void {
+    if (!this.envelopeStore || !sessionTarget || !sessionId) return;
+    const now = this.nowMs();
+    const historyWatermark = buildNativeSessionHistoryWatermark({
+      history: req.history,
+      prompt: req.prompt,
+      assistantReply,
+      nowMs: now,
+    });
+    const artifactId = buildClaudeSessionArtifactId(sessionId, sessionTarget.normalizedSlotKey);
+    this.envelopeStore.saveCompartmentArtifact(
+      sessionTarget.compartmentId,
+      "sessions",
+      artifactId,
+      {
+        ownership: {
+          ownerSpaceId: req.spaceId ?? null,
+          ownerBotId: req.botId ?? "brain",
+          runId: req.runId ?? null,
+          ...(sessionTarget.normalizedSlotKey !== undefined ? { slotKey: sessionTarget.normalizedSlotKey } : {}),
+        },
+        sessionId,
+        files,
+        historyWatermark,
+      },
+      now,
+    );
   }
 
   async isAvailable(): Promise<{ available: boolean; reason?: string }> {
@@ -102,6 +257,10 @@ export class ClaudeCliExecutorAdapter implements ExecutorPort {
     const activeScanner = req.scanner ?? this.scanner;
     req = sanitizeExternalExecutorStepRequest(req, activeScanner, activeRedactor);
     if (req.signal.aborted) throw new Error("ExecutorAborted: signal already aborted before claude CLI");
+    const sessionTarget = resolveNativeSessionStorageTarget(req);
+    const canPersistSession = Boolean(this.envelopeStore && sessionTarget);
+    const resumeSession = this.loadVerifiedResumeSession(req, sessionTarget);
+    const isResumingSession = Boolean(resumeSession);
 
     const startMs = this.nowMs();
     const useWorktree = Boolean(req.worktreeDir && req.capCeiling.allowFileWrite);
@@ -111,6 +270,11 @@ export class ClaudeCliExecutorAdapter implements ExecutorPort {
         ? { cwd: req.scratchCwd, isTemp: false, cleanup: () => {} }
         : prepareIsolatedCwd(req.mountedFolders, { forceScratchCwd: true });
     const isolatedHome = createIsolatedExecHome("silan-exec-home-");
+    const claudeStateDir = path.join(isolatedHome.dir, ".claude");
+    if (canPersistSession) {
+      fs.mkdirSync(claudeStateDir, { recursive: true, mode: 0o700 });
+      if (resumeSession?.files) restoreClaudeSessionFiles(claudeStateDir, resumeSession.files);
+    }
     const keyBuf = resolveStepApiKeyBuffer(req);
 
     let launch: ExecutorIsolationLaunchResult | null = null;
@@ -149,6 +313,8 @@ export class ClaudeCliExecutorAdapter implements ExecutorPort {
         mcpConfigPath: effectiveMcpConfig,
         appendSystemPrompt: req.staticSystemPrefix || undefined,
         jsonSchema: req.outputSchema,
+        ...(isResumingSession ? { resumeSessionId: resumeSession!.sessionId } : {}),
+        ...(canPersistSession ? { allowSessionPersistence: true } : {}),
       });
 
       emitRedactedExecutorEvent(req.onEvent, activeRedactor, { type: "status", state: "thinking" }, outRed);
@@ -163,6 +329,7 @@ export class ClaudeCliExecutorAdapter implements ExecutorPort {
           scratchCwd: isolatedCwd.cwd,
           env: launchEnv,
           roBindPaths: roBinds,
+          ...(canPersistSession ? { rwBindPaths: [{ hostPath: claudeStateDir, sandboxPath: "/home/sandbox/.claude" }] } : {}),
           mcpSocketPath: req.mcpBridge?.socketPath,
           allowedEgressOrigins: req.allowedEgressOrigins,
           allowLocalGatewayOrigins: req.allowLocalGatewayOrigins,
@@ -218,6 +385,7 @@ export class ClaudeCliExecutorAdapter implements ExecutorPort {
     const toolTranscripts: ExecutorToolTranscript[] = [];
     const activeToolNames = new Map<string, string>();
     let finalResultText = "";
+    let capturedSessionId: string | undefined;
     let inputTokens = 0;
     let outputTokens = 0;
     let cacheReadTokens = 0;
@@ -255,7 +423,20 @@ export class ClaudeCliExecutorAdapter implements ExecutorPort {
           stderrRing = merged.byteLength > 16_384 ? Buffer.from(merged.subarray(merged.byteLength - 16_384)) : merged;
         }
       });
-      const fullPrompt = [req.dynamicContext ? `[Context Manifest]\n${req.dynamicContext}` : "", `[Task]\n${req.prompt}`].filter(Boolean).join("\n\n");
+      const historyBlock = isResumingSession
+        ? formatResumedInterveningHistory(req.history, resumeSession!.historyWatermark, req.prompt)
+        : formatExternalExecutorHistory(req.history, { currentPrompt: req.prompt });
+      const activeWorkTailBlock = formatExternalActiveWorkTailBlock(req.activeWorkContextBlock, {
+        scanner: activeScanner,
+        redactor: activeRedactor,
+        outboundRedactor: req.outboundRedactor,
+      });
+      const fullPrompt = [
+        req.dynamicContext ? `[Context Manifest]\n${req.dynamicContext}` : "",
+        historyBlock,
+        `[Task]\n${req.prompt}`,
+        activeWorkTailBlock,
+      ].filter(Boolean).join("\n\n");
       child.stdin!.write(`${JSON.stringify({ type: "user", message: { role: "user", content: [{ type: "text", text: fullPrompt }] } })}\n`);
       child.stdin!.end();
 
@@ -264,6 +445,8 @@ export class ClaudeCliExecutorAdapter implements ExecutorPort {
         if (!line.trim()) continue;
         let obj: Record<string, unknown>;
         try { obj = JSON.parse(line) as Record<string, unknown>; } catch { continue; }
+        const sidCandidate = sanitizeClaudeSessionId(obj.session_id ?? obj.sessionId);
+        if (sidCandidate) capturedSessionId = sidCandidate;
         const evType = String(obj.type ?? "");
         if (evType === "stream_event") {
           const inner = obj.event as { type?: string; delta?: { type?: string; text?: string; thinking?: string } } | undefined;
@@ -330,6 +513,15 @@ export class ClaudeCliExecutorAdapter implements ExecutorPort {
       }
 
       const finalText = scrubText((finalResultText || chunks.join("")).trim());
+      const resolvedSessionId =
+        capturedSessionId ??
+        resumeSession?.sessionId ??
+        (canPersistSession
+          ? `claude_${sha256Text(`${req.runId}:${sessionTarget!.normalizedSlotKey ?? ""}`).slice(0, 16)}`
+          : undefined);
+      if (canPersistSession && resolvedSessionId) {
+        this.saveSessionSnapshot(req, sessionTarget, resolvedSessionId, collectClaudeSessionFiles(claudeStateDir), finalText);
+      }
       const structuredPayload = parseStructuredPayload(finalText);
       const actualCost = Number(Math.max(0, costUsd).toFixed(6));
       if (!hasReportedUsage) notifyUsage();
@@ -339,6 +531,7 @@ export class ClaudeCliExecutorAdapter implements ExecutorPort {
       return {
         text: finalText,
         ...(structuredPayload ? { structuredPayload } : {}),
+        ...(resolvedSessionId ? { sessionId: resolvedSessionId } : {}),
         toolTranscripts,
         usage: { inputTokens, outputTokens, cacheReadTokens, cacheWriteTokens, costUsd: actualCost, durationMs: Math.max(0, this.nowMs() - startMs) },
         usageOrigin: hasReportedUsage ? "reported" : "unavailable",
