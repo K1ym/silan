@@ -6,7 +6,7 @@ Lev 决定愿景与体验，工程团队负责结构、速度、长期维护和�
 
 从人要完成的事反推交互、状态和工程边界。拿同一份产物核对数据、契约、组件与真实操作中的名称、错误和恢复行为。优化系统总改动成本，由团队承担复杂度。保持通用能力和产品规模，避免把行业流程写入核心。
 
-- **界面**　七层[设计系统](design/DESIGN_SYSTEM.md)门禁 v2（`docs/design/ui-manifest.json` `schemaVersion: 2`，`oxc-parser` + `postcss` AST）已覆盖全 7 层真实代码库（**`origin/main @ ef6eecf`：设计 5/5 + 后端全四波 `BE-W3 @ 2185432` CI `#51795043456` 绿 + Web 核心前端 100% `FE-W1..W3b @ ef6eecf` R2 独立对抗终审 `APPROVE` 0/0/0 全部合入，合并 worktree 已清零**）：5/5 全阶段规范与前端选型 `AAAAA` 均已定稿锁定；`packages/ui` 全 6 层（`232` Tokens / `50` 公开组件 `65/65`）、`apps/ui-docs` 零业务 Studio（`0 chunk warnings`）与 **`apps/web` 全功能 Web 客户端**（含已批懒加载 `@xyflow/react@13.1.0` MIT 无边画布、`80/80` PASS〔`46+24+2+4+4`〕+ `test:e2e:g2` PASS，构建隔离输出 `.silan/dist-next/` 首屏 `282.51 kB`、`xyflow-canvas-vendor` `246.44 kB` 独立分包、非画布首屏 `0 KB`、`manifest.webmanifest`、`0 chunk warnings`，零改动 `apps/web/dist/`）均已合入 `main` 且 CI `verify-frontend` 三端自动执行、根目录 `npm test` `532/532` 全绿；下一步待单次真云模型冒烟与 Lev 正式切流及可选 `v0.6` Electron `<= 300 LOC` 桌面薄壳 `FE-W3c`（线上 staging `:4731`、`apps/web/dist/`、`/home/ubuntu/.silan-data` 与生产默认开关原样保留）。通用工程原则继续有效：界面原语不耦合应用状态或 I/O，运动按 `requestAnimationFrame` 和真实时间计算并覆盖 60–240 Hz，生产视觉须原型评审与 Lev 批准；未完成真模型冒烟/Lev 放行的线上切流与已退役的 `fd0f6d0` 旧 Web 不得冒绿。
+- **界面**　七层[设计系统](design/DESIGN_SYSTEM.md)门禁 v2（`docs/design/ui-manifest.json` `schemaVersion: 2`，`oxc-parser` + `postcss` AST）已覆盖主干全 7 层基线代码库（**`origin/main @ 3639d55`：后端五波 `BE-W4 @ 3639d55` CI `#51904012312` 全绿 `540/540` PASS + Web 基线 `FE-W1..W3b @ ef6eecf` `packages/ui` `65/65`、`apps/web` `80/80` + `test:e2e:g2` PASS、`apps/ui-docs` `0 chunk warnings`**）。经 Lev 亲测反馈，原纯手搓 CSS Modules 未达一线视觉水准，已批准在独立分支 **`feat/fe-v2-coss-studio`** 启动**方案 A 外部成熟免费 MIT/Apache-2.0 组件重装**（`Tailwind CSS v4` + `coss ui` + `shadcn Base` + `Dice UI` 原生 Base UI + `Tiptap v3` + `prompt-kit` + `Streamdown/Shiki` + `SmoothUI / Motion Primitives`，明确不用 `Vercel AI Elements`、零 `@radix-ui/*`，多页面深度参考 Craft 3.x 实机交互；Step 0 + Step 1 已过 R2 评审，正进行 Step 1 v2.1 精修待 Lev 验收后进入 Step 2 主工作台精雕，**尚未合入 `main`**），同步启动后端 `BE-W5`；`v0.6` 桌面薄壳评估 `Tauri v2`（Rust 高性能薄壳复用 `apps/web`）替代 Electron（GPUI 仅作未来极速全局呼出条候选；可选交互式 `silan tui`）；线上 staging `:4731`、`apps/web/dist/`、`/home/ubuntu/.silan-data` 与生产默认开关原样保留。通用工程原则继续有效：界面原语不耦合应用状态或 I/O，运动按 `requestAnimationFrame` 和真实时间计算并覆盖 60–240 Hz，生产视觉须 Lev 验收批准；未合入分支与已退役的 `fd0f6d0` 旧 Web 不得冒绿。
 - **后端**　领域包不接 HTTP、文件系统和 UI。SQL 归存储层，`apps/daemon/src/routes` 禁止原始 SQL。简单操作直连 Store，多存储、两阶段提交或流式编排才引入 Service。按领域聚合。
 - **可维护性**　遵守[分层和依赖门禁](../tests/boundary.test.ts)。文件超过 1,000 行按职责复核，确属单一概念时在 `COHESIVE_FILE_ALLOWLIST` 写明理由。保留更严格的局部门禁，禁止为行数机械拆文件。
 
@@ -58,7 +58,7 @@ Ring-0/1 保持零外部依赖。其他层优先用 MIT、Apache-2.0、BSD、ISC
 | L2 · 内核、VM、安全、遗忘、两阶段提交 | 完整 `npm test`，含故障注入、物理边界、十万次属性验证与 SQLite 模糊测试，独立双签。冻结内核另需上层失败复现 |
 | L3 · 冻结与打标 | 完整测试、三层端到端验收、独立评审与 QA、真实试用、[内核限制](architecture/KERNEL_LIMITS.md)核对 |
 
-评审阻塞项包括无批准例外的百行以上自制通用基础设施、核心封闭枚举或通用界面固化单一职业与工具、模拟掉待验证不变量、静默降级和空跑门禁。自动检查与独立签字分别记录。
+评审阻塞项包括无批准例外的百行以上自制通用基础设施、核心封闭枚举或通用界面固化单一职业与工具、模拟掉待验证不变量、静默降级和空跑门禁。**务实测试与反过度防御准则（`BE-W4 @ 3639d55` 经 `Carbon (High)` 评审确立 5 条）**：测试聚焦真实主线行为、故障恢复与安全不变量，避免脱离真实调用链的合成边界堆砌、实现细节脆耦合断言、掩盖主线缺陷的过度防卫包装、脆弱定时/假并行导致的 2-vCPU CI 抖动以及重复空转测试。自动检查与独立签字分别记录。
 
 ### 6 · 交付证据
 
