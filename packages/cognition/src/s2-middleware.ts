@@ -1,12 +1,12 @@
 import { capAllows, type ActionDescriptor, type Right } from "../../kernel/src/index.ts";
 import { invoke, type Program } from "../../vm/src/index.ts";
-import { IdSchema, type S2FilesPatchBatchInput, type S2NoteEditOp, type S2SoftHarnessPolicy, type S2TaintState, type S2ToolName } from "../../contracts/src/index.ts";
+import { IdSchema, type S2FilesPatchBatchInput, type S2NoteEditOp, type S2SoftHarnessPolicy, type S2TaintState } from "../../contracts/src/index.ts";
 import {
   getS2ToolDescriptors, validateS2ToolArgs,
-  type S2ActivateToolsArgs, type S2DocCatalogArgs, type S2DocReadWindowArgs, type S2DocSearchArgs,
-  type S2NotePatchBlocksArgs, type S2RecallEvidenceArgs, type S2RequestConfirmationArgs,
-  type S2SandboxComputeArgs, type S2ToolBackend, type S2ToolDescriptor, type S2ToolDescriptorModeOptions,
-  type S2ToolEffectClass, type S2ToolInvocationContext, type S2VerifyRecipeArgs,
+  type S2ActivateToolsArgs, type S2BuiltinToolName, type S2DocCatalogArgs, type S2DocReadWindowArgs,
+  type S2DocSearchArgs, type S2NotePatchBlocksArgs, type S2RecallEvidenceArgs, type S2RequestConfirmationArgs,
+  type S2SandboxComputeArgs, type S2SpreadsheetWriteArgs, type S2ToolBackend, type S2ToolDescriptor,
+  type S2ToolDescriptorModeOptions, type S2ToolEffectClass, type S2ToolInvocationContext, type S2VerifyRecipeArgs,
 } from "./s2-aci.ts";
 import type { S2ChunkFolder } from "./s2-folding.ts";
 import {
@@ -117,7 +117,7 @@ export class S2ToolRegistry {
 
 type BuiltinExecutor = (args: unknown, invCtx: S2ToolInvocationContext, env: S2ToolRuntimeEnv) => Promise<S2ExecutableToolOutcome>;
 
-const BUILTIN_TOOL_EXECUTORS: Record<S2ToolName, BuiltinExecutor> = {
+const BUILTIN_TOOL_EXECUTORS: Record<S2BuiltinToolName, BuiltinExecutor> = {
   doc_catalog: async (a, c, e) => ({ ok: true, output: await e.backend.docCatalog(a as S2DocCatalogArgs, c) }),
   doc_read_window: async (a, c, e) => ({ ok: true, output: await e.backend.docReadWindow(a as S2DocReadWindowArgs, c) }),
   doc_search: async (a, c, e) => ({ ok: true, output: await e.backend.docSearch(a as S2DocSearchArgs, c) }),
@@ -143,6 +143,13 @@ const BUILTIN_TOOL_EXECUTORS: Record<S2ToolName, BuiltinExecutor> = {
     const r = await e.backend.filesPatchBatch(a as S2FilesPatchBatchInput, c);
     return { ok: true, output: r, batchId: r.batchId, suspendedFiberId: r.status === "suspended" && r.fiberId ? r.fiberId : null };
   },
+  spreadsheet_write: async (a, c, e) => {
+    if (!e.backend.spreadsheetWrite) {
+      return { ok: false, deniedError: "SpreadsheetWriteUnavailable: backend does not support spreadsheet_write" };
+    }
+    const r = await e.backend.spreadsheetWrite(a as S2SpreadsheetWriteArgs, c);
+    return { ok: true, output: r, batchId: r.batchId, suspendedFiberId: r.status === "suspended" && r.fiberId ? r.fiberId : null };
+  },
   verify_recipe: async (a, c, e) => ({ ok: true, output: await e.backend.verifyRecipe(a as S2VerifyRecipeArgs, c) }),
   request_confirmation: async (a, c, e) => {
     const r = await e.backend.requestConfirmation(a as S2RequestConfirmationArgs, c);
@@ -153,7 +160,7 @@ const BUILTIN_TOOL_EXECUTORS: Record<S2ToolName, BuiltinExecutor> = {
 export function createBuiltinS2ToolRegistry(opts?: S2ToolDescriptorModeOptions): S2ToolRegistry {
   const registry = new S2ToolRegistry();
   for (const descriptor of getS2ToolDescriptors(opts)) {
-    const name = descriptor.name as S2ToolName;
+    const name = descriptor.name as S2BuiltinToolName;
     registry.register({ descriptor, validateArgs: (raw, pt) => validateS2ToolArgs(name, raw, pt), execute: BUILTIN_TOOL_EXECUTORS[name] });
   }
   return registry;

@@ -48,6 +48,12 @@ import {
   isSpaceCompartmentShredded,
 } from "../runtime/basis.ts";
 import { emitS2NoteUpdatedEvents } from "./note-events.ts";
+import {
+  compileXlsxWorkbookPayload,
+  isXlsxPath,
+  isXlsxWorkbookPayload,
+  renderExistingXlsxForDiff,
+} from "./office-document-tools.ts";
 import type { DaemonStore } from "../stores/daemon-store.ts";
 import type {
   ActiveS2RunAbort,
@@ -567,34 +573,21 @@ export function createS2BatchSagaBackend(
       const resolvedInput = path.isAbsolute(patch.path) ? patch.path : path.resolve(baseDir, patch.path);
       let currentExisted = false;
       let currentContent = "";
+      let currentRawBytes: Buffer | null = null;
       let currentSha256: string | null = null;
       let canonicalPath = resolvedInput;
       try {
         const read = port.readFile(resolvedInput);
         currentExisted = true;
         currentContent = read.text;
+        currentRawBytes = read.content;
         currentSha256 = read.sha256;
         canonicalPath = read.path;
       } catch (err) {
         const msg = err instanceof Error ? err.message : String(err);
         const code = (err as NodeJS.ErrnoException | null)?.code;
         if (!msg.includes("FileNotFound") && code !== "ENOENT") throw err;
-        const absTarget = path.resolve(resolvedInput);
-        let probe = absTarget;
-        const tailParts: string[] = [];
-        while (!fs.existsSync(probe)) {
-          const parent = path.dirname(probe);
-          if (parent === probe) break;
-          tailParts.unshift(path.basename(probe));
-          probe = parent;
-        }
-        const realAncestor = fs.realpathSync(probe);
-        canonicalPath = tailParts.length > 0 ? path.join(realAncestor, ...tailParts) : realAncestor;
-        const insideMount = mounts.some((m) => {
-          const pfx = m.endsWith(path.sep) ? m : `${m}${path.sep}`;
-          return canonicalPath === m || canonicalPath.startsWith(pfx);
-        });
-        if (!insideMount) throw new Error(`SymlinkEscapeDenied: '${patch.path}' resolves outside mounted folders`);
+        canonicalPath = port.resolveSafePath(resolvedInput);
       }
 
       const preOk =
@@ -609,9 +602,18 @@ export function createS2BatchSagaBackend(
         });
       }
 
+      const isXlsxCodec =
+        isXlsxPath(canonicalPath) &&
+        typeof patch.newContent === "string" &&
+        isXlsxWorkbookPayload(patch.newContent);
+      if (currentExisted && isXlsxCodec && currentRawBytes) {
+        currentContent = renderExistingXlsxForDiff(currentRawBytes, path.basename(canonicalPath));
+      }
+
       const mountRoot = resolveMountRootForPath(mounts, canonicalPath);
-      const bytesChanged =
-        patch.newContent !== undefined
+      const bytesChanged = isXlsxCodec
+        ? Math.max(compileXlsxWorkbookPayload(patch.newContent!).byteLength, currentRawBytes?.byteLength ?? 0)
+        : patch.newContent !== undefined
           ? Math.max(Buffer.byteLength(patch.newContent, "utf8"), Buffer.byteLength(currentContent, "utf8"))
           : 0;
       return { canonicalPath, mountRoot, currentExisted, currentContent, currentSha256, bytesChanged };
@@ -773,7 +775,11 @@ export function createS2BatchSagaBackend(
     async writeFileWithEffect(p) {
       params.onBeforeMutatingEffect?.(p.effectId);
       const port = getPort();
-      const res = port.writeFile(p.path, p.content, {
+      const payloadToWrite: string | Buffer =
+        isXlsxPath(p.path) && isXlsxWorkbookPayload(p.content)
+          ? compileXlsxWorkbookPayload(p.content)
+          : p.content;
+      const res = port.writeFile(p.path, payloadToWrite, {
         effectId: p.effectId,
         expectedPreState: p.expectedPreState,
         createParents: p.createParents,

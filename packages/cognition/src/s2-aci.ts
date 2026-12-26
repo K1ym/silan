@@ -3,6 +3,7 @@ import type { CapToken, Right } from "../../kernel/src/index.ts";
 import {
   IdSchema,
   S2DocSearchArgsSchema,
+  S2FileExpectedPreStateSchema,
   S2FilesPatchBatchInputSchema,
   S2NoteEditOpSchema,
   S2SandboxComputeArgsSchema,
@@ -27,7 +28,7 @@ export {
 };
 
 export type S2ToolEffectClass = "pure_read" | "reversible" | "irreversible";
-export type S2BuiltinToolName = S2ToolName;
+export type S2BuiltinToolName = S2ToolName | "spreadsheet_write";
 
 export interface S2ToolDescriptor {
   readonly name: string;
@@ -61,6 +62,7 @@ export const S2DocReadWindowArgsSchema = z
     path: z.string().trim().min(1).max(2048).optional(),
     noteId: IdSchema.optional(),
     sectionId: z.string().trim().min(1).max(256).optional(),
+    sheet: z.string().trim().min(1).max(128).optional(),
     turnId: IdSchema.optional(),
     conversationId: IdSchema.optional(),
     includeTraces: z.boolean().optional(),
@@ -108,6 +110,99 @@ export const S2NotePatchBlocksArgsSchema = z
   })
   .strict();
 export type S2NotePatchBlocksArgs = z.infer<typeof S2NotePatchBlocksArgsSchema>;
+
+export const S2SpreadsheetCellValueSchema = z.union([
+  z.string().max(32_000),
+  z.number().finite(),
+  z.boolean(),
+  z.null(),
+]);
+export type S2SpreadsheetCellValue = z.infer<typeof S2SpreadsheetCellValueSchema>;
+
+export const S2SpreadsheetSheetInputSchema = z
+  .object({
+    name: z.string().trim().min(1).max(64),
+    rows: z.array(z.array(S2SpreadsheetCellValueSchema).max(256)).max(10_000),
+  })
+  .strict();
+export type S2SpreadsheetSheetInput = z.infer<typeof S2SpreadsheetSheetInputSchema>;
+
+const S2SpreadsheetCellRefSchema = z
+  .string()
+  .trim()
+  .regex(/^[A-Za-z]{1,4}[1-9]\d{0,5}$/, "Expected A1-style cell reference (e.g. 'B2')");
+
+export const S2SpreadsheetEditOpSchema = z.discriminatedUnion("op", [
+  z
+    .object({
+      op: z.literal("set_cells"),
+      sheet: z.string().trim().min(1).max(64).optional(),
+      cells: z
+        .array(z.object({ cell: S2SpreadsheetCellRefSchema, value: S2SpreadsheetCellValueSchema }).strict())
+        .min(1)
+        .max(500),
+    })
+    .strict(),
+  z
+    .object({
+      op: z.literal("append_rows"),
+      sheet: z.string().trim().min(1).max(64).optional(),
+      rows: z.array(z.array(S2SpreadsheetCellValueSchema).max(256)).min(1).max(2000),
+    })
+    .strict(),
+  z
+    .object({
+      op: z.literal("replace_row"),
+      sheet: z.string().trim().min(1).max(64).optional(),
+      rowIndex: z.number().int().min(1).max(50_000),
+      values: z.array(S2SpreadsheetCellValueSchema).max(256),
+    })
+    .strict(),
+  z
+    .object({
+      op: z.literal("upsert_sheet"),
+      sheet: z.string().trim().min(1).max(64),
+      rows: z.array(z.array(S2SpreadsheetCellValueSchema).max(256)).max(10_000),
+    })
+    .strict(),
+  z
+    .object({
+      op: z.literal("delete_sheet"),
+      sheet: z.string().trim().min(1).max(64),
+    })
+    .strict(),
+]);
+export type S2SpreadsheetEditOp = z.infer<typeof S2SpreadsheetEditOpSchema>;
+
+export const S2SpreadsheetWriteArgsSchema = z
+  .object({
+    path: z.string().trim().min(1).max(2048),
+    summary: z.string().trim().min(1).max(500),
+    sheets: z.array(S2SpreadsheetSheetInputSchema).min(1).max(32).optional(),
+    operations: z.array(S2SpreadsheetEditOpSchema).min(1).max(64).optional(),
+    expectedPreState: S2FileExpectedPreStateSchema.optional(),
+    createParents: z.boolean().default(true),
+    proposeDirectoryGrant: z.boolean().optional(),
+    requestedTerm: WorkspaceGrantRequestedTermSchema.optional(),
+  })
+  .strict()
+  .superRefine((v, ctx) => {
+    const modeCount = [v.sheets !== undefined, v.operations !== undefined].filter(Boolean).length;
+    if (modeCount !== 1) {
+      ctx.addIssue({
+        code: "custom",
+        message: "Provide exactly one of 'sheets' (create/replace workbook) or 'operations' (structured revision)",
+      });
+    }
+    if (!v.path.toLowerCase().endsWith(".xlsx")) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["path"],
+        message: "spreadsheet_write target path must end with '.xlsx'",
+      });
+    }
+  });
+export type S2SpreadsheetWriteArgs = z.infer<typeof S2SpreadsheetWriteArgsSchema>;
 
 export const S2VerifyRecipeArgsSchema = z
   .object({
@@ -182,7 +277,7 @@ function buildS2ToolDescriptors(enableExplicitDirectoryGrants: boolean): readonl
     },
     {
       name: "doc_read_window",
-      description: `Read a bounded line window (<= ${S2_HARD_KERNEL_CEILINGS.absoluteMaxDocReadLines} lines) of a mounted file (returns sha256 + existed), a Dynamic Note section (returns baseRevision), or a lossless conversation history turn (targetKind='history_turn' with turnId and optional paired S2 trace excerpts).`,
+      description: `Read a bounded line window (<= ${S2_HARD_KERNEL_CEILINGS.absoluteMaxDocReadLines} lines) of a mounted file (natively parses .pdf text and .xlsx tables with metadata, returning sha256 + existed), a Dynamic Note section (returns baseRevision), or a lossless conversation history turn (targetKind='history_turn' with turnId and optional paired S2 trace excerpts).`,
       parameters: {
         type: "object",
         properties: {
@@ -190,6 +285,7 @@ function buildS2ToolDescriptors(enableExplicitDirectoryGrants: boolean): readonl
           path: { type: "string" },
           noteId: { type: "string" },
           sectionId: { type: "string" },
+          sheet: { type: "string" },
           turnId: { type: "string" },
           conversationId: { type: "string" },
           includeTraces: { type: "boolean" },
@@ -332,6 +428,35 @@ function buildS2ToolDescriptors(enableExplicitDirectoryGrants: boolean): readonl
       requiresSpace: true,
     },
     {
+      name: "spreadsheet_write",
+      description:
+        "Create or revise a mounted .xlsx workbook using structured sheets or cell/row operations, protected by folder whitelist, leak firewall, encrypted binary preimage, and 1-click undo.",
+      parameters: {
+        type: "object",
+        properties: {
+          path: { type: "string" },
+          summary: { type: "string" },
+          sheets: { type: "array" },
+          operations: { type: "array" },
+          expectedPreState: { type: "object" },
+          createParents: { type: "boolean" },
+          ...(enableExplicitDirectoryGrants
+            ? {
+                proposeDirectoryGrant: { type: "boolean" },
+                requestedTerm: REQUESTED_TERM_JSON_SCHEMA,
+              }
+            : {}),
+        },
+        required: ["path", "summary"],
+      },
+      effectClass: "reversible",
+      requiredRight: "Commit",
+      tier: "heavy",
+      priority: 68,
+      requiresFileWrite: true,
+      requiresSpace: true,
+    },
+    {
       name: "verify_recipe",
       description: "Execute a configured Space verification recipe in the isolated sandbox and return deterministic pass/fail + harness hash.",
       parameters: {
@@ -432,7 +557,7 @@ export function filterS2ToolsForCapabilities(params: {
 }
 
 export function validateS2ToolArgs(
-  toolName: S2ToolName,
+  toolName: S2BuiltinToolName,
   rawArgs: unknown,
   policyTools?: S2SoftHarnessPolicy["tools"],
 ):
@@ -447,7 +572,7 @@ export function validateS2ToolArgs(
       obj.mountWorkspaceReadOnly = policyTools.sandboxMountReadOnlyDefault;
     }
   }
-  const parsers: Record<S2ToolName, z.ZodTypeAny> = {
+  const parsers: Record<S2BuiltinToolName, z.ZodTypeAny> = {
     doc_catalog: S2DocCatalogArgsSchema,
     doc_read_window: S2DocReadWindowArgsSchema,
     doc_search: S2DocSearchArgsSchema,
@@ -456,6 +581,7 @@ export function validateS2ToolArgs(
     sandbox_compute: S2SandboxComputeArgsSchema,
     note_patch_blocks: S2NotePatchBlocksArgsSchema,
     files_patch_batch: S2FilesPatchBatchInputSchema,
+    spreadsheet_write: S2SpreadsheetWriteArgsSchema,
     verify_recipe: S2VerifyRecipeArgsSchema,
     request_confirmation: S2RequestConfirmationArgsSchema,
   };
@@ -536,6 +662,7 @@ export interface S2ToolBackend {
     ctx: S2ToolInvocationContext,
   ): Promise<unknown>;
   filesPatchBatch(args: S2FilesPatchBatchInput, ctx: S2ToolInvocationContext): Promise<S2BatchToolResult>;
+  spreadsheetWrite?(args: S2SpreadsheetWriteArgs, ctx: S2ToolInvocationContext): Promise<S2BatchToolResult>;
   verifyRecipe(args: S2VerifyRecipeArgs, ctx: S2ToolInvocationContext): Promise<unknown>;
   requestConfirmation(
     args: S2RequestConfirmationArgs,

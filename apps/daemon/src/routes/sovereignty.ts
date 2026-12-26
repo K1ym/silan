@@ -40,7 +40,7 @@ import type {
 type SovereigntyRouteDeps = Pick<RouteStorageCoreDeps, "kernel" | "store" | "nowMs"> &
   Pick<AuthSecurityDeps, "getRedactorForAuth" | "getRedactorForSpace" | "getScannerForSpace" | "scanner" | "vault"> &
   Partial<Pick<AuthSecurityDeps, "leakFirewall" | "getLeakFirewallForAuth" | "getLeakFirewallForSpace">> &
-  Pick<RouteMemoryWikiDeps, "memoryStore"> &
+  Pick<RouteMemoryWikiDeps, "memoryStore" | "commitmentStore"> &
   Pick<RouteNotesDeps, "noteStore"> &
   Pick<CognitionRuntimeDeps, "defaultModel" | "modelPort" | "getRuntimeModelSettings" | "hasInjectedModels"> &
   Pick<S2Deps, "s2AssetRegistry"> &
@@ -76,6 +76,10 @@ const AudioMemoBodySchema = z
     audioBase64: z.string().min(4).max(20_000_000),
     mimeType: SupportedAudioMimeTypeSchema,
     locale: z.string().trim().min(2).max(32).optional(),
+    title: z.string().trim().min(1).max(200).optional(),
+    tags: z.array(z.string().trim().min(1).max(64)).max(16).optional(),
+    persistNote: z.boolean().default(true),
+    createCommitments: z.boolean().default(true),
     maxBytes: z.number().int().min(1024).max(25 * 1024 * 1024).optional(),
     skipHeaderMagicCheck: z.boolean().optional(),
   })
@@ -399,18 +403,28 @@ export function registerSovereigntyRoutes(
     return c.json({ clips });
   });
 
-  // --- Pluggable Voice / Meeting Memo (F-03.02) ---
+  // --- Pluggable Voice / Meeting Memo -> Living Note + Bidirectional Commitments Loop (F-03.02) ---
   app.post("/api/spaces/:spaceId/audio/memo", async (c) => {
+    const auth = c.get("auth");
     const spaceId = c.req.param("spaceId");
-    const scope = resolveAuthorizedSpaceId(c.get("auth"), spaceId);
+    const scope = resolveAuthorizedSpaceId(auth, spaceId);
     if (!scope.ok) return c.json({ error: scope.error }, scope.status);
-    if (!deps.store.getSpace(spaceId)) return c.json({ error: "SpaceNotFound" }, 404);
+    const space = deps.store.getSpace(spaceId);
+    if (!space) return c.json({ error: "SpaceNotFound" }, 404);
+    markSharedSpaceResponse(c, deps, space.id);
+    if (isSpaceCompartmentShredded(deps, space)) {
+      return c.json(
+        { error: `CompartmentShredded: compartment '${space.compartmentId}' was crypto-shredded` },
+        410,
+      );
+    }
 
     const parsed = await parseJsonBody(c.req.raw, AudioMemoBodySchema);
     if (!parsed.ok) return c.json({ error: parsed.error }, 400);
 
+    let memo: Awaited<ReturnType<typeof deps.audioPort.transcribeAndDistill>>;
     try {
-      const memo = await deps.audioPort.transcribeAndDistill({
+      memo = await deps.audioPort.transcribeAndDistill({
         audioBase64: parsed.data.audioBase64,
         mimeType: parsed.data.mimeType,
         locale: parsed.data.locale,
@@ -418,7 +432,6 @@ export function registerSovereigntyRoutes(
         skipHeaderMagicCheck: parsed.data.skipHeaderMagicCheck,
         signal: c.req.raw.signal,
       });
-      return c.json({ memo });
     } catch (err) {
       if (err instanceof AsrUnconfiguredError) {
         return c.json({ error: err.code, code: err.code, message: err.message }, 503);
@@ -428,6 +441,142 @@ export function registerSovereigntyRoutes(
       }
       return c.json({ error: "audio_memo_failed", message: "Audio memo transcription failed" }, 502);
     }
+
+    const scanner = space.spaceKind === "shared" ? deps.getScannerForSpace(space.id) : getScannerForAuth(deps, auth);
+    const memoFirewall = resolveSensitiveWriteFirewall(deps, auth, space);
+    const memoLeak = inspectSensitiveWritePayload({
+      firewall: memoFirewall,
+      scanner,
+      texts: [
+        parsed.data.title,
+        ...(parsed.data.tags ?? []),
+        memo.rawTranscript,
+        memo.cleanedTranscript,
+        ...memo.summaryBullets,
+        ...memo.decisions.flatMap((d) => [d.summary, d.evidenceQuote]),
+        ...memo.commitments.flatMap((cm) => [cm.summary, cm.ownerHint, cm.dueHint, cm.evidenceQuote]),
+      ],
+      sourceKind: "note",
+    });
+    if (!memoLeak.clean) {
+      deps.store.emitEvent({
+        type: "secret.scan_blocked",
+        spaceId: space.id,
+        authorityEpoch: deps.kernel.getAuthorityEpoch(),
+        payload: {
+          source: "audio_memo",
+          findingCount: memoLeak.findings.length,
+          kinds: memoLeak.findings.map((f) => f.kind),
+        },
+      });
+      return c.json({ error: "SecretPasteBlocked", clean: false, findings: memoLeak.findings }, 400);
+    }
+
+    const effectiveLocale = detectPreferredLocale(
+      memo.cleanedTranscript || memo.rawTranscript,
+      parsed.data.locale?.toLowerCase().startsWith("en") ? "en" : parsed.data.locale?.toLowerCase().startsWith("zh") ? "zh" : undefined,
+    );
+    const isZh = effectiveLocale === "zh";
+    const nowTs = deps.nowMs();
+    let createdNote: ReturnType<typeof deps.noteStore.createNote> | null = null;
+
+    if (parsed.data.persistNote) {
+      const { author, actorId } = deriveNoteAuthor(auth);
+      const stamp = new Date(nowTs).toISOString().slice(0, 16).replace("T", " ");
+      const noteTitle = parsed.data.title ?? (isZh ? `语音纪要 (${stamp})` : `Voice Memo (${stamp})`);
+      const blocks: Array<{ kind: "heading" | "paragraph" | "list"; headingLevel?: number; content: string; author: typeof author; actorId: string }> = [
+        { kind: "heading", headingLevel: 2, content: isZh ? "核心纪要" : "Cleaned Summary", author, actorId },
+        { kind: "paragraph", content: memo.cleanedTranscript || memo.rawTranscript || (isZh ? "(空转写)" : "(empty transcript)"), author, actorId },
+      ];
+      if (memo.decisions.length > 0) {
+        blocks.push({ kind: "heading", headingLevel: 2, content: isZh ? "决议事项" : "Decisions", author, actorId });
+        blocks.push({ kind: "list", content: memo.decisions.map((d) => `- ${d.summary}`).join("\n"), author, actorId });
+      }
+      if (memo.commitments.length > 0) {
+        blocks.push({ kind: "heading", headingLevel: 2, content: isZh ? "双向承诺" : "Commitments", author, actorId });
+        blocks.push({
+          kind: "list",
+          content: memo.commitments
+            .map((cm) => {
+              const dirTag = cm.direction === "owed_by_me" ? (isZh ? "我方承诺" : "owed_by_me") : (isZh ? "对方承诺" : "owed_to_me");
+              const due = cm.dueHint ? ` (${cm.dueHint})` : "";
+              return `- [${dirTag}] ${cm.summary}${due}`;
+            })
+            .join("\n"),
+          author,
+          actorId,
+        });
+      }
+      const tags = [...new Set(["voice-memo", ...(parsed.data.tags ?? [])])].slice(0, 32);
+      createdNote = deps.noteStore.createNote({
+        spaceId: space.id,
+        compartmentId: space.compartmentId,
+        title: noteTitle,
+        author,
+        actorId,
+        blocks,
+        tags,
+      });
+      deps.store.emitEvent({
+        type: "note.created",
+        spaceId: space.id,
+        entityId: createdNote.id,
+        authorityEpoch: deps.kernel.getAuthorityEpoch(),
+        payload: { title: createdNote.title, revision: createdNote.revision, blockCount: createdNote.blocks.length, source: "audio_memo" },
+      });
+    }
+
+    const createdCommitments: Array<ReturnType<typeof deps.commitmentStore.createCommitment>> = [];
+    if (parsed.data.createCommitments && memo.commitments.length > 0) {
+      const sourceRef = createdNote ? `note:${createdNote.id}` : `audio_memo:${memo.processedAtMs}`;
+      for (const candidate of memo.commitments) {
+        const created = deps.commitmentStore.createCommitment({
+          spaceId: space.id,
+          compartmentId: space.compartmentId,
+          direction: candidate.direction,
+          posture: candidate.direction === "owed_by_me" ? "drive" : "watch",
+          status: "proposed",
+          title: candidate.summary.slice(0, 200),
+          ...(candidate.ownerHint && candidate.ownerHint !== "self" ? { counterparty: candidate.ownerHint } : {}),
+          description: [
+            candidate.dueHint ? `Due hint: ${candidate.dueHint}` : null,
+            `Evidence: ${candidate.evidenceQuote}`,
+          ]
+            .filter(Boolean)
+            .join("\n"),
+          sourceRef,
+          nowMs: nowTs,
+        });
+        createdCommitments.push(created);
+        deps.store.emitEvent({
+          type: "commitment.created",
+          spaceId: space.id,
+          entityId: created.id,
+          authorityEpoch: deps.kernel.getAuthorityEpoch(),
+          payload: {
+            title: created.title,
+            direction: created.direction,
+            status: created.status,
+            posture: created.posture,
+            dueAtMs: created.dueAtMs ?? null,
+            source: "audio_memo",
+            noteId: createdNote?.id ?? null,
+          },
+        });
+      }
+    }
+
+    return c.json(
+      {
+        transcript: memo.rawTranscript,
+        cleanedText: memo.cleanedTranscript,
+        decisions: memo.decisions,
+        noteId: createdNote?.id ?? null,
+        commitments: createdCommitments,
+        memo,
+      },
+      createdNote || createdCommitments.length > 0 ? 201 : 200,
+    );
   });
 
   // --- Quick Summon + Plain-Language Graceful Degradation (F-03.04 + F-08.06) ---

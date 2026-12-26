@@ -34,6 +34,12 @@ import { searchMountedSpaceFiles, validateDocSearchArgs } from "./doc-search.ts"
 import { readSovereignHistoryTurnWindow, searchSovereignHistory } from "./history-search.ts";
 import { emitS2NoteUpdatedEvents } from "./note-events.ts";
 import {
+  executeSpreadsheetWrite,
+  isPdfPath,
+  isXlsxPath,
+  readMountedOfficeDocument,
+} from "./office-document-tools.ts";
+import {
   S2_CONFIRM_PROGRAM_HASH,
   abortS2RunsForTarget,
   createS2BatchSagaBackend,
@@ -235,6 +241,16 @@ export function createS2ToolBackend(params: CreateS2BackendParams): S2ToolBacken
         throw new Error("NoMountedFolders: file reads require a Space with mounted folders");
       }
       const port = createS2FolderPort(deps, space);
+      if (isPdfPath(args.path!) || isXlsxPath(args.path!)) {
+        return readMountedOfficeDocument({
+          port,
+          requestedPath: args.path!,
+          startLine: args.startLine,
+          maxLines: args.maxLines,
+          sheet: args.sheet,
+          redactText,
+        });
+      }
       const mounts = port.getMountedFolders();
       const target = path.isAbsolute(args.path!) ? args.path! : path.resolve(mounts[0]!, args.path!);
       try {
@@ -485,6 +501,19 @@ export function createS2ToolBackend(params: CreateS2BackendParams): S2ToolBacken
         ...(outcome.grantProposal !== undefined ? { grantProposal: outcome.grantProposal } : {}),
         ...(outcome.error ? { error: outcome.error } : {}),
       };
+    },
+
+    async spreadsheetWrite(args, ctx) {
+      return executeSpreadsheetWrite({
+        deps,
+        space,
+        portFactory: createS2FolderPort,
+        sagaBackend,
+        firewall,
+        args,
+        ctx,
+        redactText,
+      });
     },
 
     async verifyRecipe(args, ctx) {

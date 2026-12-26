@@ -6,13 +6,13 @@ import { extractCommitmentCandidatesFromText } from "../ime/commitments.ts";
 
 const EN_FILLER_PHRASES_RX = /\b(?:you\s+know|i\s+mean|sort\s+of|kind\s+of)\s*,?\s*/gi;
 const EN_FILLER_WORDS_RX = /(?:^|[\s,.;!?])(?:um+|uh+|er+|ah+|hmm+)(?=[,\s.!?]|$)/gi;
-const ZH_FILLER_START_RX = /(^|[，。！？；,;!?\s])(?:(?:嗯+|呃+|啊+|那个+|就是说|然后呢|怎么说呢)[，,\s]*)+/gu;
+const ZH_FILLER_START_RX = /(^|[，。！？；,;!?\s])(?:(?:嗯+|呃+|啊+|那个+|那啥|就是说呢?|然后呢|怎么说呢|其实吧|对吧)[，,\s]*)+/gu;
 const ZH_STUTTER_RX = /(那个|就是|然后|我|我们)(?:\s*[，,]?\s*\1)+/gu;
 
 const ZH_DECISION_RX =
-  /(?:最终决定|我们决定|拍板|确定采用|结论是|最终选择|达成共识|共识是|决定采用|定下来|同意采用|确定使用)/;
+  /(?:最终决定|我们决定|会议决议|决议[：:]|拍板|确定采用|结论是|最终选择|达成共识|共识是|决定采用|定下来|同意采用|确定使用|确定方案|决定(?:下周|本周|明天|上线|发布|推进|执行))/;
 const EN_DECISION_RX =
-  /\b(?:we\s+decided\s+to|final\s+decision|decision:|agreed\s+to\s+adopt|we\s+will\s+go\s+with|going\s+with|consensus\s+is|concluded\s+that|approved\s+the)\b/i;
+  /\b(?:we\s+decided\s+to|final\s+decision|decision:|agreed\s+to(?:\s+adopt)?|resolved\s+to|decided\s+on|we\s+will\s+go\s+with|going\s+with|consensus\s+is|concluded\s+that|approved\s+the)\b/i;
 
 function splitTranscriptSentences(text: string): string[] {
   return text
