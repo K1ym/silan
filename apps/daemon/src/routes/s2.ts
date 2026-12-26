@@ -491,10 +491,19 @@ export function registerS2Routes(
         );
       }
       if (deps.authorizationMode !== "explicit_default_b") {
-        return c.json(
-          { error: "SovereignGateDenied: standing workspace grants require explicit_default_b authorization mode" },
-          403,
+        const peekFiber = loadPeekFiber();
+        const isCrossModeGrantFiber = Boolean(
+          peekFiber &&
+            peekFiber.spaceId === space.id &&
+            (peekFiber.status === "suspended" || peekFiber.status === "stale") &&
+            (peekFiber.grantProposal != null || peekFiber.grantRevokeProposal != null),
         );
+        if (!isCrossModeGrantFiber) {
+          return c.json(
+            { error: "SovereignGateDenied: standing workspace grants require explicit_default_b authorization mode" },
+            403,
+          );
+        }
       }
       if (space.spaceKind !== "personal" || space.status !== "active" || space.lifecycleState !== "active" || space.archivedAtMs !== null) {
         return c.json(

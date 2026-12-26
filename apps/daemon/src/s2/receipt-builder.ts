@@ -18,8 +18,10 @@ import {
   type TwoLineReceipt,
   type TwoLineReceiptPendingSuspension,
 } from "../../../../packages/contracts/src/index.ts";
-import { redactOutboundWireUnknown } from "../../../../packages/ports/src/executor/index.ts";
+import { redactOutboundWireText, redactOutboundWireUnknown } from "../../../../packages/ports/src/executor/index.ts";
+import { McpPortError } from "../../../../packages/ports/src/mcp/index.ts";
 import type { OutputRedactor } from "../../../../packages/secrets/src/index.ts";
+import type { DetachedAttemptStatus, DetachedAttemptStopReason } from "../stores/attempts.ts";
 import type { RouteSafeDaemonDeps } from "../types.ts";
 
 export interface BuildTwoLineReceiptInput {
@@ -334,4 +336,37 @@ export function buildResumeResponseEnrichment(params: {
     readonly twoLineReceipt: TwoLineReceipt;
     readonly snapshotCursor: number;
   };
+}
+
+export function mapDetachedTerminalRunStatus(
+  status: DetachedAttemptStatus,
+  stopReason: DetachedAttemptStopReason | null,
+  suspendedFiberId: string | null = null,
+): Exclude<DetachedPublicRunStatus, "running"> {
+  if (status === "completed") return suspendedFiberId !== null ? "suspended" : "completed";
+  if (status === "interrupted") return "interrupted";
+  if (status === "failed_dirty") return "failed_dirty";
+  if (status === "failed_clean" || status === "failed_over") return "failed_clean";
+  if (stopReason === "user_stop") return "stopped";
+  if (stopReason === "authority_revoked" || stopReason === "authority_flipped") return "revoked";
+  return "interrupted";
+}
+
+export function mapS2ResumeError(
+  err: unknown,
+  authRed?: OutputRedactor,
+  outRed?: OutputRedactor,
+): { readonly httpStatus: 200 | 202 | 400 | 403 | 404 | 409 | 410 | 422; readonly body: Record<string, unknown> } {
+  if (err instanceof McpPortError) {
+    const httpStatus = (err.status === 403 || err.status === 404 || err.status === 409 ? err.status : 400) as 400 | 403 | 404 | 409;
+    return { httpStatus, body: { error: err.code, message: redactOutboundWireText(err.message, authRed, outRed) } };
+  }
+  const msg = redactOutboundWireText(err instanceof Error ? err.message : String(err), authRed, outRed);
+  const httpStatus = msg.includes("CompartmentShredded") ? 410
+    : msg.includes("SecretLeakBlocked") ? 422
+    : msg.includes("NotFound") ? 404
+    : /(CapCeilingDenied|SovereignGateDenied|PathOutsideMount|PathTraversal|SymlinkEscape|HumanBlockProtected)/.test(msg) ? 403
+    : /(PreStateMismatch|NoteRevisionConflict|RevisionConflict|FiberAlreadySettled|BatchManifestNotStaged|BatchNotUndoable|StaleRunBasis|SpaceArchived|GrantProposalDigestMismatch|GrantProposalExpired|GrantProposalScopeMismatch|GrantMountRootNotMounted|GrantSupersededByReentrust|ActiveGrantAlreadyExists|DuplicateSourceFiberConflict)/.test(msg) ? 409
+    : 400;
+  return { httpStatus, body: { error: msg } };
 }

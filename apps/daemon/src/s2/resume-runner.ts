@@ -2,7 +2,6 @@ import { createBuiltinS2ToolRegistry, normalizeStaleReason, resumeSuspendedBatch
 import { DEFAULT_BOT_CAP_PRESET, S2_HARD_KERNEL_CEILINGS, attenuateBotCapPreset, type Bot, type BotCapPreset, type S2ResumeSnapshot, type S2SuspendedFiberState, type Space, type WorkspaceGrantDecision, type WorkspaceGrantRef, type WorkspaceGrantRevokeOutcome } from "../../../../packages/contracts/src/index.ts";
 import type { Right } from "../../../../packages/kernel/src/index.ts";
 import { redactOutboundWireText, redactOutboundWireUnknown, type ExecutorEvent, type ExecutorStepRequest } from "../../../../packages/ports/src/executor/index.ts";
-import { McpPortError } from "../../../../packages/ports/src/mcp/index.ts";
 import type { ModelStreamEvent } from "../../../../packages/ports/src/model/index.ts";
 import type { OutputRedactor } from "../../../../packages/secrets/src/index.ts";
 import { deriveActorId, isUnrestrictedHuman } from "../routes/helpers.ts";
@@ -20,6 +19,7 @@ import {
 import type { DetachedAttemptStatus, DetachedAttemptStopReason } from "../stores/attempts.ts";
 import { buildTurnRedactor, getCallerSpaceScanner, resolveProviderApiKey } from "../runtime/tools.ts";
 import { discoverSpaceMcpS2Tools, executeMcpEffectFiberResume } from "./mcp-plugin.ts";
+import { mapDetachedTerminalRunStatus, mapS2ResumeError } from "./receipt-builder.ts";
 import {
   appendResumeDeltaContextToHistory,
   buildResume409Response,
@@ -54,21 +54,6 @@ export interface RunS2FiberResumeParams {
   onExecutorEvent?: (ev: ExecutorEvent) => void; onModelStreamEvent?: (ev: ModelStreamEvent) => void;
 }
 export interface RunS2FiberResumeOutcome { readonly httpStatus: 200 | 202 | 400 | 403 | 404 | 409 | 410 | 422; readonly body: Record<string, unknown>; }
-
-function mapResumeError(err: unknown, authRed?: OutputRedactor, outRed?: OutputRedactor): RunS2FiberResumeOutcome {
-  if (err instanceof McpPortError) {
-    const httpStatus = (err.status === 403 || err.status === 404 || err.status === 409 ? err.status : 400) as 400 | 403 | 404 | 409;
-    return { httpStatus, body: { error: err.code, message: redactOutboundWireText(err.message, authRed, outRed) } };
-  }
-  const msg = redactOutboundWireText(err instanceof Error ? err.message : String(err), authRed, outRed);
-  const httpStatus: RunS2FiberResumeOutcome["httpStatus"] = msg.includes("CompartmentShredded") ? 410
-    : msg.includes("SecretLeakBlocked") ? 422
-    : msg.includes("NotFound") ? 404
-    : /(CapCeilingDenied|SovereignGateDenied|PathOutsideMount|PathTraversal|SymlinkEscape|HumanBlockProtected)/.test(msg) ? 403
-    : /(PreStateMismatch|NoteRevisionConflict|RevisionConflict|FiberAlreadySettled|BatchManifestNotStaged|BatchNotUndoable|StaleRunBasis|SpaceArchived|GrantProposalDigestMismatch|GrantProposalExpired|GrantProposalScopeMismatch|GrantMountRootNotMounted|GrantSupersededByReentrust|ActiveGrantAlreadyExists|DuplicateSourceFiberConflict)/.test(msg) ? 409
-    : 400;
-  return { httpStatus, body: { error: msg } };
-}
 
 function safeDeleteSnapshot(dataDir: string, compartmentId: string, fiberId: string): void {
   try { deleteS2ResumeSnapshot({ dataDir, compartmentId, fiberId }); } catch { /* best-effort */ }
@@ -137,6 +122,38 @@ export async function executeS2FiberResume(params: RunS2FiberResumeParams): Prom
     loadedFiberForDelta = peekCheck.fiber;
     isRevokeFiber = peekCheck.fiber.grantRevokeProposal != null;
     const peekManifest = peekCheck.fiber.batchId ? peekBackend.loadBatchManifest(peekCheck.fiber.batchId) : undefined;
+    const hasGrantLifecycleProposal =
+      peekCheck.fiber.grantProposal != null ||
+      peekManifest?.grantProposal != null ||
+      peekCheck.fiber.grantRevokeProposal != null;
+    if (hasGrantLifecycleProposal && deps.authorizationMode !== "explicit_default_b") {
+      return await peekBackend.withSpaceBatchMutex(async () => {
+        const lockedCheck = loadSuspendedFiberChecked(peekBackend, space.id, fiberId, activeRedactor, deps.redactor, deps.store.getLatestCursor());
+        if (!lockedCheck.ok) {
+          if (lockedCheck.resp.body.status === "wake_rejected") safeDeleteSnapshot(deps.dataDir, space.compartmentId, fiberId);
+          return lockedCheck.resp;
+        }
+        const ts = now();
+        lockedCheck.fiber.status = "stale";
+        lockedCheck.fiber.staleReason = "AuthorizationModeChanged";
+        lockedCheck.fiber.updatedAtMs = ts;
+        peekBackend.saveSuspendedFiber(lockedCheck.fiber);
+        const lockedManifest = lockedCheck.fiber.batchId ? peekBackend.loadBatchManifest(lockedCheck.fiber.batchId) : undefined;
+        if (lockedManifest && lockedManifest.status === "staged") {
+          lockedManifest.status = "rejected";
+          lockedManifest.updatedAtMs = ts;
+          peekBackend.saveBatchManifest(lockedManifest);
+        }
+        safeDeleteSnapshot(deps.dataDir, space.compartmentId, fiberId);
+        return buildResume409Response({
+          code: "wake_rejected",
+          fiberId,
+          wakeState: "NeedsReauthorization",
+          reason: "AuthorizationModeChanged",
+          snapshotCursor: deps.store.getLatestCursor(),
+        });
+      });
+    }
     const grantPreCheck = validateInPlaceGrantPreResume({
       fiber: peekCheck.fiber,
       manifest: peekManifest,
@@ -288,7 +305,7 @@ export async function executeS2FiberResume(params: RunS2FiberResumeParams): Prom
       const mcpRes = await executeMcpEffectFiberResume({
         deps, space, fiberId, approved, safeReason, cap, peekBackend, activeRedactor, now,
         loadChecked: () => loadSuspendedFiberChecked(peekBackend, space.id, fiberId, activeRedactor, deps.redactor, deps.store.getLatestCursor()),
-        mapError: (err) => mapResumeError(err, activeRedactor, deps.redactor),
+        mapError: (err) => mapS2ResumeError(err, activeRedactor, deps.redactor),
       });
       if (!mcpRes.ok) return mcpRes.resp;
       resumeOutcome = mcpRes.outcome;
@@ -308,7 +325,7 @@ export async function executeS2FiberResume(params: RunS2FiberResumeParams): Prom
         safeDeleteSnapshot(deps.dataDir, space.compartmentId, fiberId);
       }
     } catch { /* best-effort cleanup when fiber or compartment is unreadable */ }
-    return mapResumeError(err, activeRedactor, deps.redactor);
+    return mapS2ResumeError(err, activeRedactor, deps.redactor);
   }
 
   const detachRequested = params.detachOnDisconnect === true;
@@ -644,20 +661,6 @@ export async function executeS2FiberResume(params: RunS2FiberResumeParams): Prom
         signal: runAbort.signal,
       };
 
-      const mapDetachedTerminalRunStatus = (
-        status: DetachedAttemptStatus,
-        stopReason: DetachedAttemptStopReason | null,
-        suspendedFiberId: string | null = null,
-      ): "completed" | "suspended" | "stopped" | "revoked" | "interrupted" | "failed_clean" | "failed_dirty" => {
-        if (status === "completed") return suspendedFiberId !== null ? "suspended" : "completed";
-        if (status === "interrupted") return "interrupted";
-        if (status === "failed_dirty") return "failed_dirty";
-        if (status === "failed_clean" || status === "failed_over") return "failed_clean";
-        if (stopReason === "user_stop") return "stopped";
-        if (stopReason === "authority_revoked" || stopReason === "authority_flipped") return "revoked";
-        return "interrupted";
-      };
-
       const emitDetachedResumeTerminalEvent = (info: {
         continuationCompleted: boolean;
         runStatus: "completed" | "suspended" | "stopped" | "revoked" | "interrupted" | "failed_clean" | "failed_dirty";
@@ -845,6 +848,7 @@ export async function executeS2FiberResume(params: RunS2FiberResumeParams): Prom
           if (!streamStarted) earlySettledOutcome = failRes;
           return failRes;
         } finally {
+          safeDeleteSnapshot(deps.dataDir, space.compartmentId, fiberId);
           detachedSteerQueue.close();
           if (deps.activeS2RunAborts.get(snapshot.runId)?.controller === runAbort) {
             deps.activeS2RunAborts.delete(snapshot.runId);
@@ -967,6 +971,7 @@ export async function executeS2FiberResume(params: RunS2FiberResumeParams): Prom
     return failContinuation(err instanceof Error ? err.message : String(err));
   } finally {
     if (!detachedHandedOff) {
+      safeDeleteSnapshot(deps.dataDir, space.compartmentId, fiberId);
       steerQueue?.close();
       if (registeredRunKey) deps.activeS2RunAborts.delete(registeredRunKey);
       linkedAbort?.cleanup();

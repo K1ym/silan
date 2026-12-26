@@ -1,8 +1,11 @@
 import type { DatabaseSync } from "node:sqlite";
+import type { WorkspaceGrantStore } from "../../../../packages/cognition/src/index.ts";
 import {
   RuntimeModelSettingsSchema,
+  S2AuthorizationModeSchema,
   type ModelGatewayConfig,
   type RuntimeModelSettings,
+  type S2AuthorizationMode,
   type SpeakerAttribution,
 } from "../../../../packages/contracts/src/index.ts";
 import { runStrictWalTruncateAndVacuum } from "../../../../packages/memory/src/index.ts";
@@ -21,6 +24,103 @@ import { mapChatTurnRow, safeParseJson } from "./mappers.ts";
 import type { DaemonDefaultModelConfig } from "../types.ts";
 
 export const RUNTIME_MODEL_SETTINGS_META_KEY = "runtime_model_settings_json";
+export const LAST_AUTHORIZATION_MODE_META_KEY = "last_authorization_mode";
+
+export interface AuthorizationModeSettingsStore {
+  getLastAuthorizationMode(): S2AuthorizationMode | null;
+  setLastAuthorizationMode(mode: S2AuthorizationMode): S2AuthorizationMode | void;
+}
+
+export type AuthorizationModeSettingsSource =
+  | AuthorizationModeSettingsStore
+  | DatabaseSync
+  | { getDatabase(): DatabaseSync };
+
+export interface ReconcileAuthorizationModeTransitionParams {
+  readonly settingsStore: AuthorizationModeSettingsSource;
+  readonly workspaceGrantStore: Pick<WorkspaceGrantStore, "revokeAllActiveGrantsOnModeRollback">;
+  readonly currentMode: S2AuthorizationMode;
+  readonly nowMs?: number;
+}
+
+export interface ReconcileAuthorizationModeTransitionResult {
+  readonly previousMode: S2AuthorizationMode | null;
+  readonly currentMode: S2AuthorizationMode;
+  readonly transitioned: boolean;
+  readonly rolledBackFromDefaultB: boolean;
+  readonly revokedGrantCount: number;
+  readonly revokedGrantIds: string[];
+}
+
+export function getLastAuthorizationMode(db: DatabaseSync): S2AuthorizationMode | null {
+  const row = db
+    .prepare(`SELECT value FROM daemon_meta WHERE key = ?`)
+    .get(LAST_AUTHORIZATION_MODE_META_KEY) as { value?: string } | undefined;
+  if (!row?.value) return null;
+  const parsed = S2AuthorizationModeSchema.safeParse(row.value);
+  return parsed.success ? parsed.data : null;
+}
+
+export function setLastAuthorizationMode(db: DatabaseSync, mode: S2AuthorizationMode): S2AuthorizationMode {
+  const parsed = S2AuthorizationModeSchema.parse(mode);
+  db.prepare(`INSERT OR REPLACE INTO daemon_meta(key, value) VALUES (?, ?)`).run(
+    LAST_AUTHORIZATION_MODE_META_KEY,
+    parsed,
+  );
+  return parsed;
+}
+
+export function createAuthorizationModeSettingsStore(db: DatabaseSync): AuthorizationModeSettingsStore {
+  return {
+    getLastAuthorizationMode: () => getLastAuthorizationMode(db),
+    setLastAuthorizationMode: (mode) => setLastAuthorizationMode(db, mode),
+  };
+}
+
+function resolveAuthorizationModeSettingsStore(
+  source: AuthorizationModeSettingsSource,
+): AuthorizationModeSettingsStore {
+  if ("getLastAuthorizationMode" in source) return source;
+  const db = "getDatabase" in source ? source.getDatabase() : source;
+  return createAuthorizationModeSettingsStore(db);
+}
+
+/**
+ * Startup authorization-mode transition guard (reuses `daemon_meta.last_authorization_mode`, zero new tables).
+ * When rolling back `explicit_default_b -> legacy_trust_cell`, revokes all active `workspace_grants`
+ * before updating `last_authorization_mode` so rollback is fail-closed and grants never revive on re-enable.
+ */
+export function reconcileAuthorizationModeTransition(
+  params: ReconcileAuthorizationModeTransitionParams,
+): ReconcileAuthorizationModeTransitionResult {
+  const currentMode = S2AuthorizationModeSchema.parse(params.currentMode);
+  const store = resolveAuthorizationModeSettingsStore(params.settingsStore);
+  const previousMode = store.getLastAuthorizationMode();
+  const transitioned = previousMode !== null && previousMode !== currentMode;
+  const rolledBackFromDefaultB =
+    previousMode === "explicit_default_b" && currentMode === "legacy_trust_cell";
+
+  let revokedGrantCount = 0;
+  let revokedGrantIds: string[] = [];
+  if (rolledBackFromDefaultB) {
+    const res = params.workspaceGrantStore.revokeAllActiveGrantsOnModeRollback(
+      "authorization_mode_rollback",
+      params.nowMs,
+    );
+    revokedGrantCount = res.revokedCount;
+    revokedGrantIds = res.revokedGrantIds;
+  }
+
+  store.setLastAuthorizationMode(currentMode);
+  return {
+    previousMode,
+    currentMode,
+    transitioned,
+    rolledBackFromDefaultB,
+    revokedGrantCount,
+    revokedGrantIds,
+  };
+}
 
 export interface ConversationSummary {
   conversationId: string;
