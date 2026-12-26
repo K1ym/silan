@@ -8,11 +8,14 @@ import {
   buildNativeSessionArtifactId,
   buildNativeSessionSlotArtifactPrefix,
   normalizeNativeSessionSlotKey,
+  type NativeSessionHistoryWatermark,
 } from "../../../../packages/ports/src/executor/s2-adapter-helpers.ts";
+import { sha256Text } from "../../../../packages/ports/src/executor/types.ts";
 import { secureDeleteFile } from "../../../../packages/secrets/src/index.ts";
 
-export const BRAIN_EXECUTOR_HARNESSES = ["pi", "codex"] as const;
+export const BRAIN_EXECUTOR_HARNESSES = ["pi", "codex", "claude_cli", "acp", "antigravity"] as const;
 export type BrainExecutorHarness = (typeof BRAIN_EXECUTOR_HARNESSES)[number];
+export type BrainExecutorHarnessInput = BrainExecutorHarness | "claude";
 
 export const BRAIN_EXECUTOR_SESSION_STATUSES = ["idle", "running", "settled", "aborted"] as const;
 export type BrainExecutorSessionStatus = (typeof BRAIN_EXECUTOR_SESSION_STATUSES)[number];
@@ -20,6 +23,7 @@ export type BrainExecutorSessionStatus = (typeof BRAIN_EXECUTOR_SESSION_STATUSES
 const HARNESS_SET = new Set<string>(BRAIN_EXECUTOR_HARNESSES);
 const STATUS_SET = new Set<string>(BRAIN_EXECUTOR_SESSION_STATUSES);
 const SAFE_RELATIVE_SEGMENT_RX = /^[A-Za-z0-9][A-Za-z0-9._:+-]{0,127}$/;
+const NATIVE_SESSION_ARTIFACT_PREFIXES = ["pi_", "codex_", "claude_", "claude_cli_", "acp_", "antigravity_"] as const;
 
 const ALLOWED_TRANSITIONS: Readonly<Record<BrainExecutorSessionStatus, ReadonlySet<BrainExecutorSessionStatus>>> = {
   idle: new Set(["idle", "running", "settled", "aborted"]),
@@ -31,17 +35,19 @@ const ALLOWED_TRANSITIONS: Readonly<Record<BrainExecutorSessionStatus, ReadonlyS
 export interface BrainExecutorSessionKey {
   readonly spaceId: string;
   readonly conversationId: string;
-  readonly harness: BrainExecutorHarness;
+  readonly harness: BrainExecutorHarnessInput;
   readonly actorScope: string;
 }
 
-export interface BrainExecutorSessionSlot extends BrainExecutorSessionKey {
+export interface BrainExecutorSessionSlot extends Omit<BrainExecutorSessionKey, "harness"> {
+  readonly harness: BrainExecutorHarness;
   readonly compartmentId: string;
   readonly nativeSessionId: string;
   readonly slotKey: string;
   readonly sessionDirRelativePath: string | null;
   readonly runId: string | null;
   readonly status: BrainExecutorSessionStatus;
+  readonly historyWatermark?: NativeSessionHistoryWatermark | null;
   readonly createdAtMs: number;
   readonly updatedAtMs: number;
 }
@@ -53,6 +59,7 @@ export interface UpsertBrainExecutorSessionInput extends BrainExecutorSessionKey
   readonly sessionDirRelativePath?: string | null;
   readonly runId?: string | null;
   readonly status?: BrainExecutorSessionStatus;
+  readonly historyWatermark?: NativeSessionHistoryWatermark | null;
   readonly updatedAtMs?: number;
 }
 
@@ -63,6 +70,7 @@ export interface MarkBrainSessionSlotStatusInput extends BrainExecutorSessionKey
   readonly runId?: string | null;
   readonly nativeSessionId?: string;
   readonly sessionDirRelativePath?: string | null;
+  readonly historyWatermark?: NativeSessionHistoryWatermark | null;
   readonly updatedAtMs?: number;
 }
 
@@ -83,14 +91,65 @@ interface BrainExecutorSessionRow {
   session_dir_relative_path: string | null;
   run_id: string | null;
   status: BrainExecutorSessionStatus;
+  history_watermark_json?: string | null;
   created_at_ms: number;
   updated_at_ms: number;
 }
 
-function assertValidHarness(harness: string): asserts harness is BrainExecutorHarness {
-  if (!HARNESS_SET.has(harness)) {
-    throw new Error(`UnsupportedBrainExecutorHarness: '${harness}' (B1 phase-1 supports 'pi' | 'codex')`);
+export function normalizeBrainExecutorHarness(harness: string): BrainExecutorHarness {
+  const trimmed = typeof harness === "string" ? harness.trim() : "";
+  const canonical = trimmed === "claude" ? "claude_cli" : trimmed;
+  if (!HARNESS_SET.has(canonical)) {
+    throw new Error(
+      `UnsupportedBrainExecutorHarness: '${harness}' (supports 'pi' | 'codex' | 'claude_cli' | 'claude' | 'acp' | 'antigravity')`,
+    );
   }
+  return canonical as BrainExecutorHarness;
+}
+
+function normalizeHistoryWatermark(
+  wm: NativeSessionHistoryWatermark | null | undefined,
+): NativeSessionHistoryWatermark | null {
+  if (wm === undefined || wm === null) return null;
+  if (
+    typeof wm !== "object" ||
+    typeof wm.lastCoveredTimestampMs !== "number" ||
+    !Number.isFinite(wm.lastCoveredTimestampMs) ||
+    wm.lastCoveredTimestampMs < 0
+  ) {
+    throw new Error("InvalidHistoryWatermark: lastCoveredTimestampMs must be a finite non-negative number");
+  }
+  const out: {
+    lastCoveredTimestampMs: number;
+    lastUserPromptSha256?: string;
+    lastAssistantReplySha256?: string;
+  } = { lastCoveredTimestampMs: Math.floor(wm.lastCoveredTimestampMs) };
+  if (typeof wm.lastUserPromptSha256 === "string" && wm.lastUserPromptSha256.trim().length > 0) {
+    out.lastUserPromptSha256 = assertNonEmptyText(wm.lastUserPromptSha256, "HistoryWatermarkUserSha", 128);
+  }
+  if (typeof wm.lastAssistantReplySha256 === "string" && wm.lastAssistantReplySha256.trim().length > 0) {
+    out.lastAssistantReplySha256 = assertNonEmptyText(wm.lastAssistantReplySha256, "HistoryWatermarkReplySha", 128);
+  }
+  return out;
+}
+
+function buildGenericSlotArtifactPrefix(prefix: string, normalizedSlotKey: string): string {
+  const cleanSlot = normalizeNativeSessionSlotKey(normalizedSlotKey);
+  return `${prefix}_slot_${sha256Text(cleanSlot).slice(0, 16)}_`;
+}
+
+function buildGenericSessionArtifactId(prefix: string, sessionId: string, normalizedSlotKey?: string): string {
+  const sessionDigest = sha256Text(sessionId);
+  if (normalizedSlotKey !== undefined) {
+    const cleanSlot = normalizeNativeSessionSlotKey(normalizedSlotKey);
+    return `${prefix}_slot_${sha256Text(cleanSlot).slice(0, 16)}_${sessionDigest.slice(0, 16)}`;
+  }
+  return `${prefix}_${sessionDigest.slice(0, 24)}`;
+}
+
+function artifactPrefixesForHarness(harness: BrainExecutorHarness): readonly string[] {
+  if (harness === "claude_cli") return ["claude_cli", "claude"];
+  return [harness];
 }
 
 function assertValidStatus(status: string): asserts status is BrainExecutorSessionStatus {
@@ -111,11 +170,12 @@ function assertNonEmptyText(value: string, label: string, maxLen = 256): string 
   return trimmed;
 }
 
-function assertValidSessionKey(key: BrainExecutorSessionKey): void {
+function assertValidSessionKey(key: BrainExecutorSessionKey): BrainExecutorHarness {
   assertSafeArtifactSegment(key.spaceId, "SpaceId");
   assertSafeArtifactSegment(key.conversationId, "ConversationId");
-  assertValidHarness(key.harness);
+  const harness = normalizeBrainExecutorHarness(key.harness);
   assertSafeArtifactSegment(key.actorScope, "ActorScope");
+  return harness;
 }
 
 /**
@@ -123,13 +183,13 @@ function assertValidSessionKey(key: BrainExecutorSessionKey): void {
  * `(spaceId, conversationId, harness, actorScope)`.
  */
 export function buildBrainSessionSlotKey(key: BrainExecutorSessionKey): string {
-  assertValidSessionKey(key);
+  const harness = assertValidSessionKey(key);
   const digest = crypto
     .createHash("sha256")
-    .update(`${key.spaceId}\0${key.conversationId}\0${key.harness}\0${key.actorScope}`, "utf8")
+    .update(`${key.spaceId}\0${key.conversationId}\0${harness}\0${key.actorScope}`, "utf8")
     .digest("hex")
     .slice(0, 32);
-  return `slot_${key.harness}_${digest}`;
+  return `slot_${harness}_${digest}`;
 }
 
 /** Validates a compartment-relative native session path strictly against path traversal and control chars. */
@@ -153,6 +213,13 @@ export function normalizeSafeSessionRelativePath(rawPath: string): string {
 }
 
 function mapRow(row: BrainExecutorSessionRow): BrainExecutorSessionSlot {
+  let historyWatermark: NativeSessionHistoryWatermark | undefined;
+  if (typeof row.history_watermark_json === "string" && row.history_watermark_json.length > 0) {
+    try {
+      const parsed = JSON.parse(row.history_watermark_json) as NativeSessionHistoryWatermark;
+      if (parsed && typeof parsed.lastCoveredTimestampMs === "number") historyWatermark = parsed;
+    } catch { /* ignore malformed legacy watermark */ }
+  }
   return {
     spaceId: row.space_id,
     conversationId: row.conversation_id,
@@ -164,6 +231,7 @@ function mapRow(row: BrainExecutorSessionRow): BrainExecutorSessionSlot {
     sessionDirRelativePath: row.session_dir_relative_path,
     runId: row.run_id,
     status: row.status,
+    ...(historyWatermark ? { historyWatermark } : {}),
     createdAtMs: row.created_at_ms,
     updatedAtMs: row.updated_at_ms,
   };
@@ -287,19 +355,30 @@ function purgeDiskArtifactsForCompartment(
       throw new Error("InsecureArtifactsDir: sessions directory is a symlink or non-directory");
     }
 
-    const slotPrefixes = slots.map((s) => buildNativeSessionSlotArtifactPrefix(s.harness, s.slotKey));
+    const slotPrefixes: string[] = [];
     const exactFiles = new Set<string>();
     for (const s of slots) {
-      if (s.nativeSessionId) {
-        exactFiles.add(`${buildNativeSessionArtifactId(s.harness, s.nativeSessionId, s.slotKey)}.enc.json`);
-        exactFiles.add(`${buildNativeSessionArtifactId(s.harness, s.nativeSessionId)}.enc.json`);
+      if (s.harness === "pi" || s.harness === "codex") {
+        slotPrefixes.push(buildNativeSessionSlotArtifactPrefix(s.harness, s.slotKey));
+        if (s.nativeSessionId) {
+          exactFiles.add(`${buildNativeSessionArtifactId(s.harness, s.nativeSessionId, s.slotKey)}.enc.json`);
+          exactFiles.add(`${buildNativeSessionArtifactId(s.harness, s.nativeSessionId)}.enc.json`);
+        }
+      } else {
+        for (const pfx of artifactPrefixesForHarness(s.harness)) {
+          slotPrefixes.push(buildGenericSlotArtifactPrefix(pfx, s.slotKey));
+          if (s.nativeSessionId) {
+            exactFiles.add(`${buildGenericSessionArtifactId(pfx, s.nativeSessionId, s.slotKey)}.enc.json`);
+            exactFiles.add(`${buildGenericSessionArtifactId(pfx, s.nativeSessionId)}.enc.json`);
+          }
+        }
       }
     }
 
     for (const name of fs.readdirSync(sessionsDir).sort()) {
       if (!name.endsWith(".enc.json")) continue;
       const shouldPurge =
-        (purgeAllNativeSessions && (name.startsWith("pi_") || name.startsWith("codex_"))) ||
+        (purgeAllNativeSessions && NATIVE_SESSION_ARTIFACT_PREFIXES.some((p) => name.startsWith(p))) ||
         exactFiles.has(name) ||
         slotPrefixes.some((prefix) => name.startsWith(prefix));
       if (!shouldPurge) continue;
@@ -314,7 +393,7 @@ export function initBrainExecutorSessionsSchema(db: DatabaseSync): void {
     CREATE TABLE IF NOT EXISTS brain_executor_sessions (
       space_id TEXT NOT NULL,
       conversation_id TEXT NOT NULL,
-      harness TEXT NOT NULL CHECK(harness IN ('pi', 'codex')),
+      harness TEXT NOT NULL CHECK(harness IN ('pi', 'codex', 'claude_cli', 'acp', 'antigravity')),
       actor_scope TEXT NOT NULL,
       compartment_id TEXT NOT NULL,
       native_session_id TEXT NOT NULL,
@@ -322,10 +401,58 @@ export function initBrainExecutorSessionsSchema(db: DatabaseSync): void {
       session_dir_relative_path TEXT,
       run_id TEXT,
       status TEXT NOT NULL CHECK(status IN ('idle', 'running', 'settled', 'aborted')),
+      history_watermark_json TEXT,
       created_at_ms INTEGER NOT NULL,
       updated_at_ms INTEGER NOT NULL,
       PRIMARY KEY (space_id, conversation_id, harness, actor_scope)
     );
+  `);
+  const tableRow = db
+    .prepare(`SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'brain_executor_sessions'`)
+    .get() as { sql?: string } | undefined;
+  const ddl = tableRow?.sql ?? "";
+  if (ddl && (!ddl.includes("'claude_cli'") || !ddl.includes("'acp'"))) {
+    const cols = db.prepare(`PRAGMA table_info(brain_executor_sessions)`).all() as Array<{ name: string }>;
+    const hasWm = cols.some((c) => c.name === "history_watermark_json");
+    db.exec(`
+      BEGIN IMMEDIATE;
+      CREATE TABLE brain_executor_sessions__be_w5 (
+        space_id TEXT NOT NULL,
+        conversation_id TEXT NOT NULL,
+        harness TEXT NOT NULL CHECK(harness IN ('pi', 'codex', 'claude_cli', 'acp', 'antigravity')),
+        actor_scope TEXT NOT NULL,
+        compartment_id TEXT NOT NULL,
+        native_session_id TEXT NOT NULL,
+        slot_key TEXT NOT NULL,
+        session_dir_relative_path TEXT,
+        run_id TEXT,
+        status TEXT NOT NULL CHECK(status IN ('idle', 'running', 'settled', 'aborted')),
+        history_watermark_json TEXT,
+        created_at_ms INTEGER NOT NULL,
+        updated_at_ms INTEGER NOT NULL,
+        PRIMARY KEY (space_id, conversation_id, harness, actor_scope)
+      );
+      INSERT INTO brain_executor_sessions__be_w5(
+        space_id, conversation_id, harness, actor_scope, compartment_id,
+        native_session_id, slot_key, session_dir_relative_path, run_id,
+        status, history_watermark_json, created_at_ms, updated_at_ms
+      )
+      SELECT
+        space_id, conversation_id, harness, actor_scope, compartment_id,
+        native_session_id, slot_key, session_dir_relative_path, run_id,
+        status, ${hasWm ? "history_watermark_json" : "NULL"}, created_at_ms, updated_at_ms
+      FROM brain_executor_sessions;
+      DROP TABLE brain_executor_sessions;
+      ALTER TABLE brain_executor_sessions__be_w5 RENAME TO brain_executor_sessions;
+      COMMIT;
+    `);
+  } else {
+    const cols = db.prepare(`PRAGMA table_info(brain_executor_sessions)`).all() as Array<{ name: string }>;
+    if (!cols.some((c) => c.name === "history_watermark_json")) {
+      db.exec(`ALTER TABLE brain_executor_sessions ADD COLUMN history_watermark_json TEXT`);
+    }
+  }
+  db.exec(`
     CREATE INDEX IF NOT EXISTS idx_brain_exec_sessions_compartment
       ON brain_executor_sessions(compartment_id);
     CREATE INDEX IF NOT EXISTS idx_brain_exec_sessions_space_conv
@@ -336,7 +463,8 @@ export function initBrainExecutorSessionsSchema(db: DatabaseSync): void {
 }
 
 /**
- * Daemon-owned state machine store for Brain/Bot native external executor session slots (`pi` | `codex`).
+ * Daemon-owned state machine store for Brain/Bot native external executor session slots
+ * (`pi` | `codex` | `claude_cli` | `acp` | `antigravity`).
  * Indexed uniquely by `(spaceId, conversationId, harness, actorScope)`.
  * Never inspects OS subprocess `ps`/`argv`; all lifecycle transitions are driven strictly by Daemon `runId`/`sessionId`.
  */
@@ -351,13 +479,13 @@ export class BrainExecutorSessionStore {
   }
 
   getSessionSlot(key: BrainExecutorSessionKey): BrainExecutorSessionSlot | null {
-    assertValidSessionKey(key);
+    const harness = assertValidSessionKey(key);
     const row = this.db
       .prepare(
         `SELECT * FROM brain_executor_sessions
          WHERE space_id = ? AND conversation_id = ? AND harness = ? AND actor_scope = ?`,
       )
-      .get(key.spaceId, key.conversationId, key.harness, key.actorScope) as BrainExecutorSessionRow | undefined;
+      .get(key.spaceId, key.conversationId, harness, key.actorScope) as BrainExecutorSessionRow | undefined;
     return row ? mapRow(row) : null;
   }
 
@@ -395,11 +523,11 @@ export class BrainExecutorSessionStore {
   }
 
   upsertSessionSlot(input: UpsertBrainExecutorSessionInput): BrainExecutorSessionSlot {
-    assertValidSessionKey(input);
+    const harness = assertValidSessionKey(input);
     assertSafeArtifactSegment(input.compartmentId, "CompartmentId");
     const nativeSessionId = assertNonEmptyText(input.nativeSessionId, "NativeSessionId", 256);
     const slotKey =
-      input.slotKey !== undefined ? normalizeNativeSessionSlotKey(input.slotKey) : buildBrainSessionSlotKey(input);
+      input.slotKey !== undefined ? normalizeNativeSessionSlotKey(input.slotKey) : buildBrainSessionSlotKey({ ...input, harness });
     const relPath =
       input.sessionDirRelativePath !== undefined && input.sessionDirRelativePath !== null
         ? normalizeSafeSessionRelativePath(input.sessionDirRelativePath)
@@ -411,12 +539,17 @@ export class BrainExecutorSessionStore {
     if (status === "running" && !runId) {
       throw new Error("BrainSessionRunIdRequired: slot in 'running' state must bind a daemon runId");
     }
-    const existing = this.getSessionSlot(input);
+    const existing = this.getSessionSlot({ ...input, harness });
     if (existing && existing.compartmentId !== input.compartmentId) {
       throw new Error(
         `BrainSessionCompartmentMismatch: slot is bound to '${existing.compartmentId}', refusing overwrite with '${input.compartmentId}'`,
       );
     }
+    const nextWm =
+      input.historyWatermark !== undefined
+        ? normalizeHistoryWatermark(input.historyWatermark)
+        : (existing?.historyWatermark ?? null);
+    const wmJson = nextWm ? JSON.stringify(nextWm) : null;
     const now = input.updatedAtMs ?? this.nowMs();
     const createdAt = existing?.createdAtMs ?? now;
     this.db
@@ -424,8 +557,8 @@ export class BrainExecutorSessionStore {
         `INSERT INTO brain_executor_sessions(
            space_id, conversation_id, harness, actor_scope, compartment_id,
            native_session_id, slot_key, session_dir_relative_path, run_id,
-           status, created_at_ms, updated_at_ms
-         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+           status, history_watermark_json, created_at_ms, updated_at_ms
+         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
          ON CONFLICT(space_id, conversation_id, harness, actor_scope) DO UPDATE SET
            compartment_id = excluded.compartment_id,
            native_session_id = excluded.native_session_id,
@@ -433,12 +566,13 @@ export class BrainExecutorSessionStore {
            session_dir_relative_path = excluded.session_dir_relative_path,
            run_id = excluded.run_id,
            status = excluded.status,
+           history_watermark_json = excluded.history_watermark_json,
            updated_at_ms = excluded.updated_at_ms`,
       )
       .run(
         input.spaceId,
         input.conversationId,
-        input.harness,
+        harness,
         input.actorScope,
         input.compartmentId,
         nativeSessionId,
@@ -446,16 +580,17 @@ export class BrainExecutorSessionStore {
         relPath,
         runId,
         status,
+        wmJson,
         createdAt,
         now,
       );
-    return this.getSessionSlot(input)!;
+    return this.getSessionSlot({ ...input, harness })!;
   }
 
   markSlotStatus(input: MarkBrainSessionSlotStatusInput): BrainExecutorSessionSlot | null {
-    assertValidSessionKey(input);
+    const harness = assertValidSessionKey(input);
     assertValidStatus(input.status);
-    const current = this.getSessionSlot(input);
+    const current = this.getSessionSlot({ ...input, harness });
     if (!current) return null;
     if (input.expectedRunId !== undefined && current.runId !== input.expectedRunId) {
       return null;
@@ -482,11 +617,16 @@ export class BrainExecutorSessionStore {
           ? null
           : normalizeSafeSessionRelativePath(input.sessionDirRelativePath)
         : current.sessionDirRelativePath;
+    const nextWm =
+      input.historyWatermark !== undefined
+        ? normalizeHistoryWatermark(input.historyWatermark)
+        : (current.historyWatermark ?? null);
+    const wmJson = nextWm ? JSON.stringify(nextWm) : null;
     const now = input.updatedAtMs ?? this.nowMs();
     this.db
       .prepare(
         `UPDATE brain_executor_sessions
-         SET status = ?, run_id = ?, native_session_id = ?, session_dir_relative_path = ?, updated_at_ms = ?
+         SET status = ?, run_id = ?, native_session_id = ?, session_dir_relative_path = ?, history_watermark_json = ?, updated_at_ms = ?
          WHERE space_id = ? AND conversation_id = ? AND harness = ? AND actor_scope = ?`,
       )
       .run(
@@ -494,13 +634,14 @@ export class BrainExecutorSessionStore {
         nextRunId,
         nextNativeSessionId,
         nextRelPath,
+        wmJson,
         now,
         input.spaceId,
         input.conversationId,
-        input.harness,
+        harness,
         input.actorScope,
       );
-    return this.getSessionSlot(input);
+    return this.getSessionSlot({ ...input, harness });
   }
 
   purgeByConversation(
