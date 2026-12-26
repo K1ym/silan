@@ -55,6 +55,7 @@ export const S2_TOOL_NAMES = [
   "sandbox_compute",
   "note_patch_blocks",
   "files_patch_batch",
+  "spreadsheet_write",
   "verify_recipe",
   "request_confirmation",
 ] as const;

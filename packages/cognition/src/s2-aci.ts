@@ -28,7 +28,7 @@ export {
 };
 
 export type S2ToolEffectClass = "pure_read" | "reversible" | "irreversible";
-export type S2BuiltinToolName = S2ToolName | "spreadsheet_write";
+export type S2BuiltinToolName = S2ToolName;
 
 export interface S2ToolDescriptor {
   readonly name: string;
