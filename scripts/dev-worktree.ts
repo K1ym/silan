@@ -6,7 +6,7 @@
  * - Zero contact with staging/production `:4731`, `~/.silan-data`, or `apps/web/dist`.
  * - Deterministic per-worktree port preference in `4200..4289` (falls forward if busy).
  * - Real Ring-0/Daemon instance (`explicit_default_b`, detached runs, Vault, SQLite) under
- *   `<worktree>/.silan/worktree-dev/data` paired with Vite HMR + SourceMaps (for Orca Design Mode).
+ *   `<worktree>/.silan/worktree-dev/data` paired with Vite HMR + SourceMaps.
  * - Explicit `allowedOrigins` across localhost and all host IPv4 interfaces (e.g. `10.144.144.1`)
  *   so remote foldable/mobile browsers pass Cookie CSRF and WebSocket ticket origin checks.
  *
