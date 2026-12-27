@@ -17,7 +17,7 @@
 - `generator`：`"scripts/generate-ui-manifest.ts"`。
 - `layers`：七个逻辑层（`foundation` → `brand` / `primitives` → `components` → `ai` → `patterns` → `application`）允许直接依赖矩阵。
 - `primitivesAdapterPackages` / 允许的 MIT/Apache-2.0 组件底座：底层无头原语与成熟开源组件封装在 `packages/ui` 内（`@base-ui/react`、`coss ui`、`Dice UI`、`Tiptap v3`、`prompt-kit`、`Streamdown/Shiki`、`lucide-react`、按需 `motion`；`apps/web` 按需懒加载 `@xyflow/react`），严禁 `@radix-ui/*` 与 `Vercel AI Elements`。
-- `cssPolicy`：CSS AST 与 JSX `className`/内联样式卫生策略——[`packages/ui/src/foundation/tokens.css`](../../packages/ui/src/foundation/tokens.css) 为色彩、阴影与语义玻璃滤镜唯一真源；业务组件禁止硬编码裸色值、裸 `backdrop-filter: blur(40px)`、`filter: blur(...)`、`100vh/dvh/svh/lvh` 及越界字重（`100/200/300/800/900`）。
+- `cssPolicy`：CSS AST 与 JSX `className`/内联样式卫生策略——`packages/ui/src/foundation/tokens.css` 为色彩、阴影与语义玻璃滤镜唯一真源；业务组件禁止硬编码裸色值、裸 `backdrop-filter: blur(40px)`、`filter: blur(...)`、`100vh/dvh/svh/lvh` 及越界字重（`100/200/300/800/900`）。
 - `assets`：6 个冻结的 Ring-0 Canon C-B 独立静态 Logo 资产（[silan-logo-cobalt.svg](../../packages/ui/logo/silan-logo-cobalt.svg)、[silan-logo-quarter-glass.svg](../../packages/ui/logo/silan-logo-quarter-glass.svg)、[silan-logo-mono.svg](../../packages/ui/logo/silan-logo-mono.svg)、[favicon.svg](../../apps/web/public/favicon.svg)、[favicon.ico](../../apps/web/public/favicon.ico)、[apple-touch-icon.png](../../apps/web/public/apple-touch-icon.png)）。
 - `tokens` & `components`：从 `tokens.css` 与 `packages/ui/src/{brand,components,ai,patterns}/index.ts` 自动提取的真实 CSS 自定义属性与公开运行时导出（含零 I/O 确定性示例校验）。
 

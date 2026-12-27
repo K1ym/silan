@@ -67,7 +67,7 @@ components:
 
 # Design System: Silan (Route A · Warm Pearl & Liquid Frosted Glass)
 
-> **Status**: Locked Production Art Direction (**路线 A · 珠光磨砂风** — Warm Pearl & Liquid Frosted Glass in Light Mode, Volcanic Obsidian `#0B0C0F / #14171D / #191D26` in Dark Mode). Canonical machine tokens live in [tokens.css](packages/ui/src/foundation/tokens.css) and [tailwind-theme.css](packages/ui/src/foundation/tailwind-theme.css), enforced by Gate v2 ([DESIGN_SYSTEM.md](docs/design/DESIGN_SYSTEM.md)).
+> **Status**: Locked Production Art Direction (**路线 A · 珠光磨砂风** — Warm Pearl & Liquid Frosted Glass in Light Mode, Volcanic Obsidian `#0B0C0F / #14171D / #191D26` in Dark Mode). Canonical machine tokens target `packages/ui/src/foundation/tokens.css` and `packages/ui/src/foundation/tailwind-theme.css`, enforced by Gate v2 ([DESIGN_SYSTEM.md](docs/design/DESIGN_SYSTEM.md)).
 
 ## Overview
 
