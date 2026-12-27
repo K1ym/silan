@@ -1,4 +1,4 @@
-import { Check, ChevronDown, Cpu, Sparkles } from "lucide-react";
+import { Check, ChevronDown, Cpu, Layers } from "lucide-react";
 import { useMemo, useState } from "react";
 import { Menu } from "../../components/index.ts";
 import { cn } from "../../lib/utils.ts";
@@ -30,20 +30,23 @@ export interface ModelSelectorProps {
 
 export const DEFAULT_MODEL_EXECUTOR_GROUPS: readonly ModelExecutorGroup[] = [
   {
-    id: "local-first",
-    label: "本机优先",
+    id: "recommended-models",
+    label: "常用模型",
     options: [
-      { id: "s2-local", label: "S2 本机执行器", description: "默认离线优先与受控工具调用", tag: "本机" },
-      { id: "pi-lite", label: "Pi 轻量引擎", description: "低延迟快速整理与摘要", tag: "快速" },
+      { id: "claude-sonnet-4-5", label: "Claude Sonnet 4.5", description: "均衡写作、规划与文档精修", tag: "默认" },
+      { id: "gpt-5-2", label: "GPT-5.2", description: "严谨推理与结构化分析", tag: "推理" },
+      { id: "gemini-3-pro", label: "Gemini 3 Pro", description: "长篇资料整合与跨文档梳理", tag: "长文" },
     ],
   },
   {
-    id: "delegated",
-    label: "受控协作执行器",
+    id: "local-and-delegated",
+    label: "本机与协同引擎",
     options: [
+      { id: "s2-local", label: "本机离线引擎", description: "默认离线优先与受控工具调用", tag: "本机" },
+      { id: "pi-lite", label: "轻量速记引擎", description: "低延迟快速整理与摘要", tag: "快速" },
       { id: "claude-code", label: "Claude Code", description: "深度写作、研究与长文档重构", tag: "深度" },
       { id: "codex", label: "Codex", description: "结构化任务拆解与精准校验", tag: "精准" },
-      { id: "acp-peer", label: "ACP 协同代理", description: "跨设备安全代理与工具编排", tag: "协同" },
+      { id: "acp-peer", label: "跨设备协同引擎", description: "跨设备安全协同与工具编排", tag: "协同" },
     ],
   },
 ];
@@ -51,7 +54,7 @@ export const DEFAULT_MODEL_EXECUTOR_GROUPS: readonly ModelExecutorGroup[] = [
 export function ModelSelector({
   groups = DEFAULT_MODEL_EXECUTOR_GROUPS,
   value: controlled,
-  defaultValue = "s2-local",
+  defaultValue = "claude-sonnet-4-5",
   onValueChange,
   align = "start",
   side = "top",
@@ -92,7 +95,7 @@ export function ModelSelector({
             {isLocal ? (
               <Cpu className="size-3.5 shrink-0" aria-hidden="true" />
             ) : (
-              <Sparkles className="size-3.5 shrink-0" aria-hidden="true" />
+              <Layers className="size-3.5 shrink-0 opacity-75" aria-hidden="true" />
             )}
             <span className="truncate">{selected?.label ?? "选择执行器"}</span>
             <ChevronDown className="size-3 shrink-0 opacity-70" aria-hidden="true" />
@@ -121,7 +124,7 @@ export function ModelSelector({
                               {opt.label}
                             </span>
                             {opt.tag ? (
-                              <span className="shrink-0 rounded-[4px] border border-border/70 bg-surface-subtle px-1 py-px text-[10px] font-medium text-muted-foreground">
+                              <span className="shrink-0 rounded-[4px] border border-border/70 bg-surface-subtle px-1.5 py-px text-[11px] font-medium text-muted-foreground">
                                 {opt.tag}
                               </span>
                             ) : null}

@@ -14,10 +14,13 @@ import {
   Icon,
   IconButton,
   Kbd,
+  MobileBottomThumbDock,
+  MobileCleanHeader,
   ToastProvider,
   Tooltip,
+  toastManager,
 } from "@silan/ui/components";
-import { SILAN_ACCENT_PRESETS, type AccentPresetId } from "@silan/ui/foundation";
+import { type AccentPresetId } from "@silan/ui/foundation";
 import { Suspense, lazy, useEffect, useMemo, useRef, useState } from "react";
 import {
   STUDIO_NAV_GROUPS,
@@ -157,10 +160,17 @@ const ADVANCED_ROUTES = new Set<string>([
   "atom-virtual-list",
 ]);
 
+const STUDIO_MOBILE_THUMB_ITEMS = [
+  { id: "overview", label: "总览" },
+  { id: "demo-g1-chat", label: "对话" },
+  { id: "demo-g2-living-doc", label: "文稿" },
+  { id: "demo-g3-docs-today", label: "文档" },
+] as const;
+
 export function App() {
   const [route, setRoute] = useState<StudioRouteId>("overview");
   const [theme, setTheme] = useState<StudioTheme>("light");
-  const [accent, setAccent] = useState<AccentPresetId>("obsidian-ink");
+  const [accent, setAccent] = useState<AccentPresetId>("pearl-cobalt");
   const [motion, setMotion] = useState<StudioMotion>("standard");
   const [railFilter, setRailFilter] = useState("");
   const [commandOpen, setCommandOpen] = useState(false);
@@ -239,32 +249,59 @@ export function App() {
           data-studio-shell=""
           className="flex h-full flex-col overflow-hidden bg-background text-foreground"
         >
-          {/* 48px Architectural Minimalist Topbar (coss.com/ui & prompt-kit discipline) */}
-          <header className="grid h-12 shrink-0 grid-cols-[1fr_auto_1fr] items-center gap-3 border-b border-border bg-background px-5">
-            {/* Left: Crisp Silan / Studio Wordmark */}
+          {/* Mobile & Foldable (<= 767px) Clean Header — Zero Top Horizontal Tabs (G5 renders its own full-bleed C6 header) */}
+          {route !== "demo-g5-mobile-thumb" ? (
+            <div className="md:hidden">
+              <MobileCleanHeader
+                spaceName="Silan Studio"
+                onSpaceClick={() => navigateTo("overview")}
+                onMoreClick={() => setCommandOpen(true)}
+                moreLabel="打开检索与命令面板"
+                trailingSlot={
+                  <IconButton
+                    size="sm"
+                    variant="ghost"
+                    shape="circle"
+                    aria-label={theme === "light" ? "切换为暗色主题" : "切换为浅色主题"}
+                    onClick={() => setTheme((t) => (t === "light" ? "dark" : "light"))}
+                  >
+                    <Icon name={theme === "light" ? "moon" : "sun"} size="sm" />
+                  </IconButton>
+                }
+              />
+            </div>
+          ) : null}
+
+          {/* Desktop 48px Calm Warm-Pearl / Volcanic-Obsidian Topbar */}
+          <header className="hidden h-12 shrink-0 grid-cols-[1fr_auto_1fr] items-center gap-3 px-5 md:grid">
+            {/* Left: Frozen Quarter Forget-Me-Not SVG Logo + Silan Studio */}
             <div className="flex items-center">
               <button
                 type="button"
                 onClick={() => navigateTo("overview")}
-                className="inline-flex cursor-pointer items-center gap-2 py-1 pr-2 text-left transition-opacity hover:opacity-80"
+                className="inline-flex cursor-pointer items-center gap-2.5 py-1 pr-2 text-left transition-opacity hover:opacity-85"
               >
-                <SilanLogo variant="cobalt" size={20} decorative />
-                <span className="text-sm font-semibold tracking-tight text-foreground">Silan</span>
-                <span className="text-xs text-muted-foreground/50">/</span>
-                <span className="text-[13px] font-normal text-muted-foreground">Studio</span>
+                <SilanLogo variant="cobalt" size={22} decorative />
+                <span className="text-[14.5px] font-semibold tracking-tight text-foreground">
+                  Silan
+                </span>
+                <span className="text-xs text-muted-foreground">/</span>
+                <span className="text-[13.5px] font-medium text-muted-foreground">
+                  Studio · 路线 A
+                </span>
               </button>
             </div>
 
-            {/* Center: Compact Architectural Quick Search */}
+            {/* Center: Frosted Quick Command Search Trigger (⌘K) */}
             <button
               type="button"
               onClick={() => setCommandOpen(true)}
               aria-label="打开快捷检索命令面板"
-              className="flex h-8 w-56 cursor-pointer items-center justify-between gap-3 rounded-lg border border-border/80 bg-surface-subtle/60 px-2.5 text-xs text-muted-foreground transition-colors hover:border-input hover:bg-surface-subtle hover:text-foreground sm:w-72"
+              className="silan-liquid-glass-pill flex h-8.5 w-64 cursor-pointer items-center justify-between gap-3 rounded-full px-3.5 text-xs text-muted-foreground transition-colors hover:text-foreground sm:w-80"
             >
               <span className="inline-flex items-center gap-2 truncate">
                 <Icon name="search" size="xs" />
-                <span className="truncate">检索原子组件或样板…</span>
+                <span className="truncate">检索组件、G1–G5 样板间或命令…</span>
               </span>
               <span className="inline-flex shrink-0 items-center gap-0.5">
                 <Kbd>⌘</Kbd>
@@ -272,135 +309,107 @@ export function App() {
               </span>
             </button>
 
-            {/* Right: Unframed 6 Micro-Accent Dots + Motion + Theme */}
-            <div className="flex items-center justify-end gap-2.5">
-              <div
-                role="radiogroup"
-                aria-label="实时切换微点缀色"
-                className="hidden items-center gap-1.5 lg:inline-flex"
-              >
-                {SILAN_ACCENT_PRESETS.map((preset) => {
-                  const selected = accent === preset.id;
-                  return (
-                    <Tooltip
-                      key={preset.id}
-                      content={`${preset.name} · ${preset.benchmark}`}
-                      side="bottom"
-                    >
-                      <button
-                        type="button"
-                        role="radio"
-                        aria-checked={selected}
-                        aria-label={`切换主题色为${preset.name}`}
-                        data-accent={preset.id}
-                        onClick={() => setAccent(preset.id)}
-                        className={`size-3.5 cursor-pointer rounded-full bg-brand transition-transform hover:scale-110 ${
-                          selected
-                            ? "ring-[1.5px] ring-foreground/65 ring-offset-[1.5px] ring-offset-background"
-                            : "opacity-75 hover:opacity-100"
-                        }`}
-                      />
-                    </Tooltip>
-                  );
-                })}
-              </div>
-
-              <span className="hidden h-3.5 w-px bg-border lg:inline-block" aria-hidden="true" />
-
+            {/* Right: Calm Motion + Light/Dark Theme Switch (Zero 6-Dot Debug Swatches in Chrome) */}
+            <div className="flex items-center justify-end gap-2">
               <button
                 type="button"
                 onClick={() => setMotion((m) => (m === "standard" ? "reduced" : "standard"))}
                 aria-label="切换动效档位"
-                className="hidden h-7 cursor-pointer items-center gap-1.5 rounded-md px-2 text-xs font-normal text-muted-foreground transition-colors hover:bg-accent hover:text-foreground xl:inline-flex"
+                className="hidden h-8 cursor-pointer items-center gap-1.5 rounded-xl px-2.5 text-xs font-medium text-muted-foreground transition-colors hover:bg-accent hover:text-foreground xl:inline-flex"
               >
                 <Icon name="sliders" size="xs" />
                 <span>{motion === "standard" ? "标准动效" : "减弱动效"}</span>
               </button>
 
-              <IconButton
-                size="sm"
-                variant="ghost"
+              <button
+                type="button"
                 aria-label={theme === "light" ? "切换为暗色主题" : "切换为浅色主题"}
                 onClick={() => setTheme((t) => (t === "light" ? "dark" : "light"))}
+                className="silan-liquid-glass-pill inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-full px-3 text-xs font-medium text-foreground transition-colors"
               >
-                <Icon name={theme === "light" ? "moon" : "sun"} size="sm" />
-              </IconButton>
+                <Icon name={theme === "light" ? "moon" : "sun"} size="xs" />
+                <span>{theme === "light" ? "珠光浅色" : "火山黑曜"}</span>
+              </button>
             </div>
           </header>
 
-          {/* Main Workspace: Clean 236px Left Nav + Pure Architectural White Canvas */}
+          {/* Main Workspace: Floating Frosted Left Island + Warm Pearl / Volcanic Obsidian Canvas */}
           <div className="flex min-h-0 flex-1 overflow-hidden">
             <aside
               aria-label="设计系统导航"
-              className="hidden w-[236px] shrink-0 flex-col border-r border-border/70 bg-surface-subtle/35 px-2.5 pt-3 pb-3 md:flex"
+              className="hidden w-[252px] shrink-0 flex-col py-2.5 pl-3 pr-1 md:flex"
             >
-              {/* Compact Left-Rail Filter */}
-              <div className="relative mb-3 px-0.5">
-                <span className="pointer-events-none absolute top-1/2 left-2.5 -translate-y-1/2 text-muted-foreground/80">
-                  <Icon name="filter" size="xs" />
-                </span>
-                <input
-                  type="text"
-                  value={railFilter}
-                  onChange={(e) => setRailFilter(e.target.value)}
-                  placeholder="筛选组件或样板…"
-                  aria-label="筛选左侧导航"
-                  className="h-8 w-full rounded-md border border-border/80 bg-background pr-7 pl-7.5 text-xs text-foreground placeholder:text-muted-foreground outline-none transition-colors focus:border-input"
-                />
-                {railFilter ? (
-                  <button
-                    type="button"
-                    aria-label="清空筛选"
-                    onClick={() => setRailFilter("")}
-                    className="absolute top-1/2 right-2 -translate-y-1/2 cursor-pointer text-muted-foreground hover:text-foreground"
-                  >
-                    <Icon name="x" size="xs" />
-                  </button>
-                ) : null}
-              </div>
+              <div className="silan-liquid-glass flex min-h-0 flex-1 flex-col rounded-2xl px-2.5 pt-3 pb-3">
+                {/* Compact Left-Rail Filter */}
+                <div className="relative mb-3 px-0.5">
+                  <span className="pointer-events-none absolute top-1/2 left-3 -translate-y-1/2 text-muted-foreground">
+                    <Icon name="filter" size="xs" />
+                  </span>
+                  <input
+                    type="text"
+                    value={railFilter}
+                    onChange={(e) => setRailFilter(e.target.value)}
+                    placeholder="筛选组件或样板…"
+                    aria-label="筛选左侧导航"
+                    className="h-8.5 w-full rounded-xl border border-border/80 bg-background/80 pr-7 pl-8 text-xs text-foreground placeholder:text-muted-foreground outline-none transition-colors focus:border-ring"
+                  />
+                  {railFilter ? (
+                    <button
+                      type="button"
+                      aria-label="清空筛选"
+                      onClick={() => setRailFilter("")}
+                      className="absolute top-1/2 right-2.5 -translate-y-1/2 cursor-pointer text-muted-foreground hover:text-foreground"
+                    >
+                      <Icon name="x" size="xs" />
+                    </button>
+                  ) : null}
+                </div>
 
-              <nav className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto pr-0.5 pb-4">
-                {filteredRailGroups.map((group) => (
-                  <div key={group.id} className="flex flex-col gap-0.5">
-                    <div className="flex items-center justify-between px-2 pb-1">
-                      <span className="text-[11px] font-medium text-muted-foreground/75">
-                        {group.label}
-                      </span>
-                      <span className="font-mono text-[10px] tabular-nums text-muted-foreground/60">
-                        {group.items.length}
-                      </span>
+                <nav className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto pr-0.5 pb-3">
+                  {filteredRailGroups.map((group) => (
+                    <div key={group.id} className="flex flex-col gap-0.5">
+                      <div className="flex items-center justify-between px-2.5 pb-1">
+                        <span className="text-[11px] font-semibold tracking-wide text-muted-foreground">
+                          {group.label}
+                        </span>
+                        <span className="font-mono text-[11px] tabular-nums text-muted-foreground">
+                          {group.items.length}
+                        </span>
+                      </div>
+                      {group.items.map((item) => {
+                        const active = item.id === route;
+                        return (
+                          <button
+                            key={item.id}
+                            type="button"
+                            aria-current={active ? "page" : undefined}
+                            onClick={() => navigateTo(item.id)}
+                            className={`flex h-8.5 w-full cursor-pointer items-center gap-2 rounded-xl px-2.5 text-left text-[13px] transition-all ${
+                              active
+                                ? "silan-liquid-active-pill font-semibold text-foreground"
+                                : "font-normal text-muted-foreground hover:bg-accent hover:text-foreground"
+                            }`}
+                          >
+                            <Icon
+                              name={item.icon}
+                              size="xs"
+                              className={
+                                active ? "shrink-0 text-brand" : "shrink-0 text-muted-foreground"
+                              }
+                            />
+                            <span className="truncate">{item.title}</span>
+                          </button>
+                        );
+                      })}
                     </div>
-                    {group.items.map((item) => {
-                      const active = item.id === route;
-                      return (
-                        <button
-                          key={item.id}
-                          type="button"
-                          aria-current={active ? "page" : undefined}
-                          onClick={() => navigateTo(item.id)}
-                          className={`flex h-8 w-full cursor-pointer items-center gap-2 rounded-[7px] px-2 text-left text-[13px] transition-colors ${
-                            active
-                              ? "bg-fill-active font-medium text-foreground"
-                              : "font-normal text-muted-foreground hover:bg-accent hover:text-foreground"
-                          }`}
-                        >
-                          <Icon
-                            name={item.icon}
-                            size="xs"
-                            className={active ? "shrink-0 text-foreground" : "shrink-0 text-muted-foreground/80"}
-                          />
-                          <span className="truncate">{item.title}</span>
-                        </button>
-                      );
-                    })}
-                  </div>
-                ))}
-                {filteredRailGroups.length === 0 ? (
-                  <div className="px-2 py-4 text-xs text-muted-foreground">
-                    未找到匹配的组件，试试输入 Sidebar、Prompt 或 Kanban。
-                  </div>
-                ) : null}
-              </nav>
+                  ))}
+                  {filteredRailGroups.length === 0 ? (
+                    <div className="px-2.5 py-4 text-xs text-muted-foreground">
+                      未找到匹配的组件，试试输入 G1、Sidebar 或 PromptBar。
+                    </div>
+                  ) : null}
+                </nav>
+              </div>
             </aside>
 
             <main
@@ -419,6 +428,7 @@ export function App() {
                     theme={theme}
                     accent={accent}
                     onAccentChange={setAccent}
+                    onThemeToggle={() => setTheme((t) => (t === "light" ? "dark" : "light"))}
                     onNavigate={navigateTo}
                     onOpenCommand={() => setCommandOpen(true)}
                   />
@@ -465,13 +475,33 @@ export function App() {
                 ) : null}
 
                 {route.startsWith("demo-") ? (
-                  <ComposedDemosView route={route as ComposedDemoRouteId} />
+                  <ComposedDemosView
+                    route={route as ComposedDemoRouteId}
+                    onOpenCommand={() => setCommandOpen(true)}
+                    onThemeToggle={() => setTheme((t) => (t === "light" ? "dark" : "light"))}
+                  />
                 ) : null}
               </Suspense>
             </main>
           </div>
 
-          {/* Global coss CommandDialog (⌘K) */}
+          {/* Mobile & Foldable (<= 767px) Bottom Thumb-Zone Dock (except inside G5 which renders its own full sandbox dock) */}
+          {route !== "demo-g5-mobile-thumb" ? (
+            <div className="md:hidden">
+              <MobileBottomThumbDock
+                items={STUDIO_MOBILE_THUMB_ITEMS}
+                activeTab={route}
+                onTabChange={(tabId) => navigateTo(tabId as StudioRouteId)}
+                onPromptSubmit={(val) => {
+                  toastManager.add({ title: "已打开主对话样板间", description: val, type: "info" });
+                  navigateTo("demo-g1-chat");
+                }}
+                onSettingsClick={() => navigateTo("demo-g4-canvas-settings")}
+              />
+            </div>
+          ) : null}
+
+          {/* Global C5 Frosted CommandDialog (⌘K) */}
           <CommandDialog open={commandOpen} onOpenChange={setCommandOpen}>
             <CommandDialogPopup className="overflow-hidden">
               <Command

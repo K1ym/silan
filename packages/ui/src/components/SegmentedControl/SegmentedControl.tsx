@@ -67,12 +67,12 @@ function SegmentedControlRoot({
       setThumbRect(null);
       return;
     }
-    const pad = variant === "floating" && size !== "sm" ? 3 : 2;
+    const pad = 4;
     setThumbRect({
       x: Math.max(0, active.offsetLeft - pad),
       w: active.offsetWidth,
     });
-  }, [variant, size]);
+  }, []);
 
   useLayoutEffect(() => {
     measureThumb();
@@ -139,11 +139,11 @@ function SegmentedControlRoot({
         }
       }}
       className={cn(
-        "relative inline-flex items-center p-0.5 text-xs font-medium",
+        "relative inline-flex items-center p-1 text-[13px] font-medium",
         variant === "floating"
-          ? "rounded-full border border-border bg-card shadow-xs"
-          : "rounded-[8px] bg-[var(--color-seg-track)]",
-        size === "sm" ? "h-7" : "h-8",
+          ? "silan-liquid-glass-pill rounded-full"
+          : "rounded-xl bg-[var(--color-seg-track)]",
+        size === "sm" ? "h-8 text-xs" : "h-9 text-[13px]",
         fullWidth && "flex w-full",
         className,
       )}
@@ -152,10 +152,8 @@ function SegmentedControlRoot({
       {isMeasured ? (
         <span
           className={cn(
-            "pointer-events-none absolute top-0.5 bottom-0.5 left-0.5 transition-transform duration-150",
-            variant === "floating"
-              ? "rounded-full bg-[var(--color-seg-floating-thumb)]"
-              : "rounded-[6px] bg-background shadow-xs",
+            "silan-liquid-active-pill pointer-events-none absolute top-1 bottom-1 left-1 transition-transform duration-180 ease-out",
+            variant === "floating" ? "rounded-full" : "rounded-lg",
           )}
           style={thumbStyle}
           aria-hidden="true"
@@ -180,8 +178,8 @@ function SegmentedControlItem({
       value={value}
       disabled={disabled}
       className={cn(
-        "relative z-1 inline-flex h-full flex-1 cursor-pointer items-center justify-center rounded-[6px] px-2.5 text-xs font-medium whitespace-nowrap text-muted-foreground outline-none transition-colors",
-        "hover:text-foreground data-checked:text-foreground data-disabled:pointer-events-none data-disabled:opacity-45",
+        "relative z-1 inline-flex h-full flex-1 cursor-pointer items-center justify-center gap-1.5 rounded-lg px-3 text-[13px] font-medium whitespace-nowrap text-muted-foreground outline-none transition-colors",
+        "hover:text-foreground data-checked:font-semibold data-checked:text-foreground data-disabled:pointer-events-none data-disabled:opacity-45",
         "focus-visible:ring-2 focus-visible:ring-ring",
         className,
       )}

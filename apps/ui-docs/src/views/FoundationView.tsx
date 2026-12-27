@@ -253,7 +253,7 @@ export function FoundationView({ route, accent, onAccentChange }: FoundationView
 
                   {/* Hex & contrast footer */}
                   <div className="flex flex-col gap-1">
-                    <div className="flex items-center justify-between gap-2 whitespace-nowrap font-mono text-[10.5px] tabular-nums text-muted-foreground">
+                    <div className="flex items-center justify-between gap-2 whitespace-nowrap font-mono text-[11px] tabular-nums text-muted-foreground">
                       <span>
                         亮 {preset.lightHex} · {preset.lightContrast}
                       </span>

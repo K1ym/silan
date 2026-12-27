@@ -98,7 +98,7 @@ export function TopBar({
             <span className="truncate">{searchPlaceholder}</span>
           </span>
           {searchShortcut ? (
-            <kbd className="shrink-0 rounded-[4px] border border-border/75 bg-card px-1 py-0.5 font-mono text-[10px] leading-none text-muted-foreground">
+            <kbd className="shrink-0 rounded-[5px] border border-border/75 bg-card px-1.5 py-0.5 font-mono text-[11px] leading-none text-muted-foreground">
               {searchShortcut}
             </kbd>
           ) : null}

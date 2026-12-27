@@ -64,7 +64,7 @@ function TooltipRoot({
             {...rest}
           >
             <span>{content}</span>
-            {shortcut ? <Kbd className="h-4 min-w-4 text-[10px]">{shortcut}</Kbd> : null}
+            {shortcut ? <Kbd className="h-4.5 min-w-4.5 text-[11px]">{shortcut}</Kbd> : null}
           </TooltipPrimitive.Popup>
         </TooltipPrimitive.Positioner>
       </TooltipPrimitive.Portal>

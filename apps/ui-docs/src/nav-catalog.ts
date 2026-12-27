@@ -90,6 +90,11 @@ export type AdvancedAtomRouteId =
   | "atom-attachment-gallery";
 
 export type ComposedDemoRouteId =
+  | "demo-g1-chat"
+  | "demo-g2-living-doc"
+  | "demo-g3-docs-today"
+  | "demo-g4-canvas-settings"
+  | "demo-g5-mobile-thumb"
   | "demo-workbench"
   | "demo-craft-doc"
   | "demo-today-collections"
@@ -133,16 +138,17 @@ export interface StudioNavGroup {
 export const STUDIO_NAV_GROUPS: readonly StudioNavGroup[] = [
   {
     id: "overview",
-    label: "概览",
+    label: "路线 A 总览",
     items: [
       {
         id: "overview",
         group: "overview",
-        groupLabel: "概览",
-        title: "设计系统总览",
-        summary: "纯中性架构灰与 96% 无彩色墨黑秩序、6 套微点缀色、69 枚独立原子与 6 套组合场景",
+        groupLabel: "路线 A 总览",
+        title: "路线 A · 珠光磨砂总览板",
+        subtitle: "Studio Blueprint",
+        summary: "1:1 复刻 B6 图纸四栏结构：表面景深阶梯、核心控件、AI 与共写原语、水彩封面卡与底置拇指坞透射实景",
         icon: "home",
-        keywords: ["overview", "home", "silan", "总览", "首页"],
+        keywords: ["overview", "blueprint", "route a", "总览", "珠光磨砂", "首页"],
       },
     ],
   },
@@ -910,13 +916,63 @@ export const STUDIO_NAV_GROUPS: readonly StudioNavGroup[] = [
   },
   {
     id: "demos",
-    label: "组合场景 Demo",
+    label: "路线 A · 1:1 样板间",
     items: [
+      {
+        id: "demo-g1-chat",
+        group: "demos",
+        groupLabel: "路线 A · 1:1 样板间",
+        title: "G1 · 主对话与内嵌签收",
+        subtitle: "B1",
+        summary: "ChatGPT/Codex × 路线 A：浮起用户气泡、无框工具轨迹、内嵌签收条、单行撤回回执与磨砂输入岛",
+        icon: "message-square",
+        keywords: ["g1", "b1", "chat", "slip", "receipt", "主对话", "内嵌签收"],
+      },
+      {
+        id: "demo-g2-living-doc",
+        group: "demos",
+        groupLabel: "路线 A · 1:1 样板间",
+        title: "G2 · 活文档共写与轻透检查器",
+        subtitle: "A1 / C3 / B4",
+        summary: "Craft/Notion × 路线 A：实色纸面、磨砂划选气泡条、手改保留块、双选合并条、决策队列与浮岛检查器",
+        icon: "book-open",
+        keywords: ["g2", "a1", "c3", "b4", "living doc", "inspector", "活文档", "共写", "检查器"],
+      },
+      {
+        id: "demo-g3-docs-today",
+        group: "demos",
+        groupLabel: "路线 A · 1:1 样板间",
+        title: "G3 · 水彩文档画廊与今日概览",
+        subtitle: "A3 / C1",
+        summary: "Craft/Things 3 × 路线 A：4 套水彩与等高线无框雕塑文档卡画廊 + 今日圆框待办与快捷提问胶囊",
+        icon: "folder-open",
+        keywords: ["g3", "a3", "c1", "docs", "gallery", "today", "水彩画廊", "今日概览"],
+      },
+      {
+        id: "demo-g4-canvas-settings",
+        group: "demos",
+        groupLabel: "路线 A · 1:1 样板间",
+        title: "G4 · 无边画布 & 模型密钥/记忆",
+        subtitle: "B3 / B2 / C2",
+        summary: "无边点阵画布活卡片（预算测算器/茶室清单）与极简 2 栏设置（Anthropic/OpenAI/Gemini 密钥卡 + 纯行记忆）",
+        icon: "layers",
+        keywords: ["g4", "b3", "b2", "c2", "canvas", "settings", "memory", "无边画布", "模型密钥", "记忆"],
+      },
+      {
+        id: "demo-g5-mobile-thumb",
+        group: "demos",
+        groupLabel: "路线 A · 1:1 样板间",
+        title: "G5 · 折叠屏/手机底置拇指坞",
+        subtitle: "C6",
+        summary: "700×1120 折叠屏与 390×844 手机实机沙盒：顶部清爽空间切换 + 底部双层磨砂拇指横栏现场切换四景",
+        icon: "smartphone",
+        keywords: ["g5", "c6", "mobile", "foldable", "thumb dock", "折叠屏", "手机", "底部拇指横栏"],
+      },
       {
         id: "demo-workbench",
         group: "demos",
-        groupLabel: "组合场景 Demo",
-        title: "主工作台完整装配",
+        groupLabel: "路线 A · 1:1 样板间",
+        title: "经典装配 · 三栏主工作台",
         summary: "可收起 Sidebar + 静默对话流、ArtifactCard & ModelSelector + 上下文面板",
         icon: "monitor",
         keywords: ["demo", "workbench", "workspace", "主工作台", "完整装配"],
@@ -924,47 +980,11 @@ export const STUDIO_NAV_GROUPS: readonly StudioNavGroup[] = [
       {
         id: "demo-craft-doc",
         group: "demos",
-        groupLabel: "组合场景 Demo",
-        title: "Craft 纸面文档 + 检查器",
-        summary: "左侧可展开 DocumentOutline + 纯白圆角纸面 + 32px 右侧检查器与零遮挡助手",
-        icon: "book-open",
-        keywords: ["demo", "craft", "doc", "inspector", "纸面文档", "检查器", "助手"],
-      },
-      {
-        id: "demo-today-collections",
-        group: "demos",
-        groupLabel: "组合场景 Demo",
-        title: "今日日程与结构化合集",
-        summary: "Craft 风格 Today 随笔与支持排序、切组、三视图的可折叠结构化合集",
-        icon: "calendar",
-        keywords: ["demo", "today", "daily", "collections", "今日日程", "合集"],
-      },
-      {
-        id: "demo-governance-collab",
-        group: "demos",
-        groupLabel: "组合场景 Demo",
-        title: "授权审批与跨设备协作",
-        summary: "限时授权确认、诚实回执、跨设备远程执行与版本冲突接管全流程",
-        icon: "shield-check",
-        keywords: ["demo", "governance", "approval", "crossdevice", "授权", "跨设备"],
-      },
-      {
-        id: "demo-all-docs",
-        group: "demos",
-        groupLabel: "组合场景 Demo",
-        title: "全部文档与空间画廊",
-        summary: "1:1 对齐 Craft All Docs：TopBar + FilterBar + 纸面文档画廊与多选 FloatingDock",
-        icon: "folder-open",
-        keywords: ["demo", "alldocs", "gallery", "craft", "floatingdock", "全部文档", "画廊"],
-      },
-      {
-        id: "demo-settings-security",
-        group: "demos",
-        groupLabel: "组合场景 Demo",
-        title: "个人设置与安全隐私中心",
-        summary: "现代 2 栏设置中心：Frame + SettingsRow + SecretField + QuotaMeter + 恢复向导",
-        icon: "sliders",
-        keywords: ["demo", "settings", "security", "vault", "quota", "设置中心", "安全隐私"],
+        groupLabel: "路线 A · 1:1 样板间",
+        title: "经典装配 · Tiptap 纸面编辑器",
+        summary: "左侧可展开 DocumentOutline + Tiptap 实时富文本纸面 + 右侧检查器",
+        icon: "file-text",
+        keywords: ["demo", "craft", "doc", "inspector", "纸面文档", "检查器"],
       },
     ],
   },

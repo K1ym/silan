@@ -1,5 +1,6 @@
 export type ThemeMode = "light" | "dark";
 export type AccentPresetId =
+  | "pearl-cobalt"
   | "obsidian-ink"
   | "apple-cobalt"
   | "linear-indigo"
@@ -19,6 +20,16 @@ export interface AccentPresetMeta {
 }
 
 export const SILAN_ACCENT_PRESETS: readonly AccentPresetMeta[] = [
+  {
+    id: "pearl-cobalt",
+    name: "勿忘我钴蓝",
+    benchmark: "Silan 路线 A 珠光磨砂默认母本",
+    lightHex: "#1D63ED",
+    darkHex: "#2563EB",
+    lightContrast: "AA 5.2:1",
+    darkContrast: "AA 5.2:1",
+    summary: "路线 A 默认宝石勿忘我钴蓝，带细腻顶弧内高光与柔和环境投射影，仅锚定高权重主操作与激活焦点。",
+  },
   {
     id: "obsidian-ink",
     name: "纯墨极简",

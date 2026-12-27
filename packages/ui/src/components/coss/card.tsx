@@ -283,10 +283,22 @@ export function CardFooter({
 }
 
 export type ContentCardTone = "mist" | "warm" | "sage" | "stone" | "none";
+export type ContentCardCoverPreset =
+  | "sage-wash"
+  | "mist-wash"
+  | "warm-topography"
+  | "twilight-ink"
+  | "none";
 
 export interface ContentCardProps
   extends Omit<React.ButtonHTMLAttributes<HTMLButtonElement>, "title"> {
   tone?: ContentCardTone;
+  /** Route A atmospheric watercolor / geometric cover preset or custom cover node. */
+  cover?: ContentCardCoverPreset | React.ReactNode;
+  /** Optional custom cover image URL. */
+  coverImageSrc?: string;
+  /** Optional Tailwind height class for the cover header (defaults to "h-24"). */
+  coverHeightClassName?: string;
   icon?: React.ReactNode;
   title: React.ReactNode;
   meta?: React.ReactNode;
@@ -297,21 +309,137 @@ export interface ContentCardProps
   badge?: React.ReactNode;
 }
 
-const CONTENT_CARD_TONE_CLASS: Readonly<Record<ContentCardTone, string>> = {
-  mist: "silan-cover-mist p-[3px]",
-  warm: "silan-cover-warm p-[3px]",
-  sage: "silan-cover-sage p-[3px]",
-  stone: "silan-cover-stone p-[3px]",
-  none: "bg-card p-0",
+const TONE_TO_COVER_PRESET: Readonly<Record<ContentCardTone, ContentCardCoverPreset>> = {
+  sage: "sage-wash",
+  mist: "mist-wash",
+  warm: "warm-topography",
+  stone: "twilight-ink",
+  none: "none",
 };
 
+const COVER_PRESET_BG_CLASS: Readonly<Record<Exclude<ContentCardCoverPreset, "none">, string>> = {
+  "sage-wash": "silan-cover-sage",
+  "mist-wash": "silan-cover-mist",
+  "warm-topography": "silan-cover-warm",
+  "twilight-ink": "silan-cover-stone",
+};
+
+function isCoverPreset(val: unknown): val is ContentCardCoverPreset {
+  return (
+    val === "sage-wash" ||
+    val === "mist-wash" ||
+    val === "warm-topography" ||
+    val === "twilight-ink" ||
+    val === "none"
+  );
+}
+
+function ContentCardAtmosphericArtwork({
+  preset,
+}: {
+  preset: Exclude<ContentCardCoverPreset, "none">;
+}) {
+  if (preset === "sage-wash") {
+    return (
+      <svg
+        viewBox="0 0 320 120"
+        preserveAspectRatio="none"
+        className="size-full text-success-foreground/22 dark:text-success-foreground/28"
+        aria-hidden="true"
+      >
+        <circle cx="256" cy="34" r="26" fill="currentColor" opacity="0.35" />
+        <path
+          d="M0 84 C64 56, 128 68, 196 52 C248 40, 286 54, 320 46 L320 120 L0 120 Z"
+          fill="currentColor"
+          opacity="0.45"
+        />
+        <path
+          d="M0 98 C82 78, 152 96, 232 74 C274 63, 300 72, 320 68 L320 120 L0 120 Z"
+          fill="currentColor"
+          opacity="0.65"
+        />
+      </svg>
+    );
+  }
+  if (preset === "mist-wash") {
+    return (
+      <svg
+        viewBox="0 0 320 120"
+        preserveAspectRatio="none"
+        className="size-full text-brand/20 dark:text-brand/30"
+        aria-hidden="true"
+      >
+        <ellipse cx="92" cy="38" rx="64" ry="26" fill="currentColor" opacity="0.32" />
+        <path
+          d="M0 72 Q84 48 168 68 T320 58 L320 120 L0 120 Z"
+          fill="currentColor"
+          opacity="0.42"
+        />
+        <path
+          d="M0 92 Q96 74 192 88 T320 80 L320 120 L0 120 Z"
+          fill="currentColor"
+          opacity="0.58"
+        />
+      </svg>
+    );
+  }
+  if (preset === "warm-topography") {
+    return (
+      <svg
+        viewBox="0 0 320 120"
+        preserveAspectRatio="none"
+        className="size-full text-warning-foreground/24 dark:text-warning-foreground/30"
+        aria-hidden="true"
+      >
+        <path
+          d="M-10 96 C60 44, 150 108, 230 56 C270 30, 302 44, 330 34"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="1.5"
+          opacity="0.65"
+        />
+        <path
+          d="M-10 74 C72 26, 164 88, 244 38 C280 16, 306 28, 330 18"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="1.25"
+          opacity="0.48"
+        />
+        <path
+          d="M-10 114 C56 68, 146 122, 224 76 C268 50, 300 62, 330 52"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="1.25"
+          opacity="0.52"
+        />
+        <circle cx="246" cy="44" r="18" fill="currentColor" opacity="0.22" />
+      </svg>
+    );
+  }
+  return (
+    <svg
+      viewBox="0 0 320 120"
+      preserveAspectRatio="none"
+      className="size-full text-foreground/14 dark:text-brand/26"
+      aria-hidden="true"
+    >
+      <circle cx="236" cy="34" r="16" fill="currentColor" opacity="0.38" />
+      <path d="M0 96 L78 52 L146 86 L224 44 L320 88 L320 120 L0 120 Z" fill="currentColor" opacity="0.38" />
+      <path d="M0 104 L112 68 L194 98 L268 64 L320 94 L320 120 L0 120 Z" fill="currentColor" opacity="0.56" />
+    </svg>
+  );
+}
+
 /**
- * Craft-grade physical paper / document preview card.
- * Ultra-delicate 3px atmospheric outer rim (or pure borderless paper when tone="none")
- * cradles an elevated inner paper sheet with miniature content hierarchy and gentle bottom fade.
+ * Route A sculpted solid paper / document preview card (A3 / C1 / B6).
+ * Pure frameless solid #FFFFFF / #14171D card surface with diffuse shadow and optional
+ * built-in watercolor / geometric atmospheric cover header (zero 3px colored outer borders).
  */
 export function ContentCard({
   tone = "mist",
+  cover,
+  coverImageSrc,
+  coverHeightClassName = "h-24",
   icon,
   title,
   meta,
@@ -323,49 +451,77 @@ export function ContentCard({
   type = "button",
   ...props
 }: ContentCardProps): React.ReactElement {
-  const hasRim = tone !== "none";
+  const resolvedPreset: ContentCardCoverPreset | null =
+    cover === undefined
+      ? TONE_TO_COVER_PRESET[tone]
+      : isCoverPreset(cover)
+        ? cover
+        : null;
+
+  const hasCover =
+    Boolean(coverImageSrc) ||
+    (cover !== undefined && cover !== null && cover !== "none") ||
+    (resolvedPreset !== null && resolvedPreset !== "none");
+
   return (
     <button
       type={type}
       data-slot="content-card"
       data-tone={tone}
+      data-cover={resolvedPreset ?? (coverImageSrc ? "image" : "custom")}
       className={cn(
-        "group relative flex w-full cursor-pointer flex-col overflow-hidden rounded-[14px] border border-border/75 text-left shadow-card transition-[transform,box-shadow,border-color] duration-200 hover:-translate-y-0.5 hover:border-border-strong hover:shadow-card-lifted active:translate-y-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
-        CONTENT_CARD_TONE_CLASS[tone],
+        "group relative flex w-full cursor-pointer flex-col overflow-hidden rounded-2xl border border-border bg-card p-0 text-left text-card-foreground shadow-card transition-[transform,box-shadow,border-color] duration-200 hover:-translate-y-0.5 hover:border-border-strong hover:shadow-card-lifted active:translate-y-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
         className,
       )}
       {...props}
     >
-      <div
-        className={cn(
-          "flex flex-1 flex-col overflow-hidden bg-card",
-          hasRim
-            ? "rounded-[11px] border border-border/45 dark:border-white/8"
-            : "rounded-[inherit]",
-        )}
-      >
-        <div className="flex flex-col gap-0.5 px-3.5 pt-3.5 pb-2.5">
+      {hasCover ? (
+        <div
+          data-slot="content-card-cover"
+          className={cn(
+            "relative w-full shrink-0 overflow-hidden border-b border-border/55",
+            coverHeightClassName,
+            resolvedPreset && resolvedPreset !== "none" ? COVER_PRESET_BG_CLASS[resolvedPreset] : "bg-surface-subtle",
+          )}
+        >
+          {coverImageSrc ? (
+            <img
+              src={coverImageSrc}
+              alt=""
+              aria-hidden="true"
+              className="size-full object-cover transition-transform duration-300 group-hover:scale-[1.02]"
+            />
+          ) : resolvedPreset && resolvedPreset !== "none" ? (
+            <ContentCardAtmosphericArtwork preset={resolvedPreset} />
+          ) : (
+            cover
+          )}
+        </div>
+      ) : null}
+
+      <div className="flex flex-1 flex-col overflow-hidden bg-card">
+        <div className="flex flex-col gap-1 px-4 pt-3.5 pb-2.5">
           <div className="flex items-start justify-between gap-2">
-            <span className="line-clamp-2 text-[14px] font-semibold leading-snug tracking-[-0.01em] text-foreground">
+            <span className="line-clamp-2 text-[15px] font-semibold leading-snug tracking-[-0.012em] text-foreground">
               {title}
             </span>
             {badge ? (
               <span className="shrink-0">{badge}</span>
             ) : icon ? (
-              <span className="mt-0.5 inline-flex shrink-0 text-muted-foreground/75 transition-colors group-hover:text-foreground">
+              <span className="mt-0.5 inline-flex shrink-0 text-muted-foreground transition-colors group-hover:text-foreground">
                 {icon}
               </span>
             ) : null}
           </div>
           {meta ? (
-            <span className="truncate text-[11px] leading-tight text-muted-foreground">
+            <span className="truncate text-xs leading-tight text-muted-foreground">
               {meta}
             </span>
           ) : null}
         </div>
 
         {preview ? (
-          <div className="relative flex-1 overflow-hidden border-t border-border/45 px-3.5 pt-2.5 pb-3.5 text-[12px] leading-[1.6] text-muted-foreground">
+          <div className="relative flex-1 overflow-hidden px-4 pt-1 pb-3.5 text-[12.5px] leading-[1.62] text-muted-foreground">
             {preview}
             {fadePreview ? (
               <span
@@ -377,7 +533,7 @@ export function ContentCard({
         ) : null}
 
         {footer ? (
-          <div className="mt-auto flex items-center justify-between gap-2 border-t border-border/50 bg-card-footer/85 px-3.5 py-2 text-[11px] text-muted-foreground">
+          <div className="mt-auto flex items-center justify-between gap-2 border-t border-border/55 bg-card-footer/85 px-4 py-2.5 text-xs text-muted-foreground">
             {footer}
           </div>
         ) : null}

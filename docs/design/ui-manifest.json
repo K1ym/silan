@@ -99,6 +99,8 @@
     "--available-width",
     "--bg-control-primary",
     "--bg-control-primary-hover",
+    "--blur-glass-control",
+    "--blur-glass-overlay",
     "--color-accent-border",
     "--color-accent-on-solid",
     "--color-accent-soft",
@@ -111,7 +113,9 @@
     "--color-bg-elevated",
     "--color-bg-embedded-card",
     "--color-bg-input",
+    "--color-bg-paper",
     "--color-bg-subtle",
+    "--color-bg-surface",
     "--color-bg-user-bubble",
     "--color-border-embedded-card",
     "--color-border-hairline",
@@ -159,12 +163,20 @@
     "--color-fill-active",
     "--color-fill-hover",
     "--color-focus-glow",
+    "--color-glass-control-bg",
+    "--color-glass-control-border",
+    "--color-glass-overlay-bg",
+    "--color-glass-overlay-border",
     "--color-kbd-bg",
     "--color-kbd-fg",
     "--color-kbd-on-primary-bg",
     "--color-kbd-on-primary-fg",
     "--color-kbd-on-solid-bg",
     "--color-kbd-on-solid-fg",
+    "--color-liquid-glass-active-pill",
+    "--color-liquid-glass-bg",
+    "--color-liquid-glass-overlay-bg",
+    "--color-liquid-glass-pill-bg",
     "--color-neutral-0",
     "--color-neutral-1",
     "--color-neutral-10",
@@ -190,6 +202,7 @@
     "--color-success-soft",
     "--color-success-solid",
     "--color-success-text",
+    "--color-surface-recessed",
     "--color-switch-disabled-on",
     "--color-switch-thumb",
     "--color-switch-thumb-disabled",
@@ -252,6 +265,8 @@
     "--gap-stack-para",
     "--gap-turn-inner",
     "--gap-turn-outer",
+    "--glass-filter-control",
+    "--glass-filter-overlay",
     "--hairline",
     "--hit-target-min",
     "--icon-lg",
@@ -281,6 +296,9 @@
     "--radius-sm",
     "--radius-xl",
     "--radius-xs",
+    "--saturate-glass-control",
+    "--saturate-glass-overlay",
+    "--shadow-accent-button",
     "--shadow-active-row",
     "--shadow-button-solid",
     "--shadow-card",
@@ -305,6 +323,10 @@
     "--shadow-keycap-primary",
     "--shadow-keycap-secondary",
     "--shadow-lg",
+    "--shadow-liquid-active-pill",
+    "--shadow-liquid-glass",
+    "--shadow-liquid-glass-overlay",
+    "--shadow-liquid-glass-pill",
     "--shadow-live-expanded",
     "--shadow-md",
     "--shadow-md-focus",
@@ -316,6 +338,7 @@
     "--shadow-sm",
     "--shadow-switch-thumb",
     "--shadow-tooltip",
+    "--shadow-user-bubble",
     "--shadow-xs-drop",
     "--sidebar-width",
     "--space-0",
@@ -565,6 +588,11 @@
           "required": true
         },
         {
+          "name": "floating",
+          "type": "boolean",
+          "required": false
+        },
+        {
           "name": "horizon",
           "type": "ApprovalTimeHorizon",
           "required": true
@@ -592,6 +620,11 @@
         {
           "name": "onTermOverrideChange",
           "type": "(preset: ApprovalTermOverridePreset, customExpiresAtMs?: number) => void",
+          "required": false
+        },
+        {
+          "name": "onUndo",
+          "type": "() => void",
           "required": false
         },
         {
@@ -632,6 +665,16 @@
         {
           "name": "tierMetaLabel",
           "type": "string",
+          "required": false
+        },
+        {
+          "name": "undoLabel",
+          "type": "string",
+          "required": false
+        },
+        {
+          "name": "variant",
+          "type": "ApprovalCardVariant",
           "required": false
         }
       ],
@@ -1408,6 +1451,54 @@
       ]
     },
     {
+      "id": "ai/DecisionQueue",
+      "name": "DecisionQueue",
+      "layer": "ai",
+      "entry": "packages/ui/src/ai/DecisionQueue/DecisionQueue.tsx",
+      "barrel": "packages/ui/src/ai/index.ts",
+      "exportName": "DecisionQueue",
+      "props": [
+        {
+          "name": "defaultAnswers",
+          "type": "Readonly<Record<string, string>>",
+          "required": false
+        },
+        {
+          "name": "items",
+          "type": "readonly DecisionQueueItem[]",
+          "required": true
+        },
+        {
+          "name": "onAnswer",
+          "type": "(itemId: string, optionId: string) => void",
+          "required": false
+        },
+        {
+          "name": "onComplete",
+          "type": "(answers: Record<string, string>) => void",
+          "required": false
+        },
+        {
+          "name": "ref",
+          "type": "Ref<HTMLElement>",
+          "required": false
+        },
+        {
+          "name": "title",
+          "type": "string",
+          "required": false
+        }
+      ],
+      "slots": [],
+      "examples": [
+        {
+          "name": "DecisionQueueDefault",
+          "file": "packages/ui/src/ai/DecisionQueue/DecisionQueue.examples.tsx",
+          "exportName": "DecisionQueueDefault"
+        }
+      ]
+    },
+    {
       "id": "ai/DiffPreview",
       "name": "DiffPreview",
       "layer": "ai",
@@ -1469,8 +1560,13 @@
           "required": false
         },
         {
+          "name": "feedbackReasons",
+          "type": "readonly string[]",
+          "required": false
+        },
+        {
           "name": "icon",
-          "type": "React.ReactNode",
+          "type": "ReactNode",
           "required": false
         },
         {
@@ -1489,6 +1585,11 @@
           "required": false
         },
         {
+          "name": "onFeedbackSubmit",
+          "type": "(reason: string) => void",
+          "required": false
+        },
+        {
           "name": "onHelpful",
           "type": "() => void",
           "required": false
@@ -1504,13 +1605,28 @@
           "required": false
         },
         {
+          "name": "onVersionChange",
+          "type": "(nextVersion: number) => void",
+          "required": false
+        },
+        {
           "name": "title",
           "type": "string",
           "required": false
         },
         {
+          "name": "totalVersions",
+          "type": "number",
+          "required": false
+        },
+        {
           "name": "variant",
           "type": "FeedbackBarVariant",
+          "required": false
+        },
+        {
+          "name": "version",
+          "type": "number",
           "required": false
         }
       ],
@@ -1607,6 +1723,137 @@
           "name": "AllFourHonestStates",
           "file": "packages/ui/src/ai/HonestReceipt/HonestReceipt.examples.tsx",
           "exportName": "AllFourHonestStates"
+        }
+      ]
+    },
+    {
+      "id": "ai/HumanEditCallout",
+      "name": "HumanEditCallout",
+      "layer": "ai",
+      "entry": "packages/ui/src/ai/DiffPreview/CoWritingPrimitives.tsx",
+      "barrel": "packages/ui/src/ai/index.ts",
+      "exportName": "HumanEditCallout",
+      "props": [
+        {
+          "name": "children",
+          "type": "ReactNode",
+          "required": true
+        },
+        {
+          "name": "ref",
+          "type": "Ref<HTMLDivElement>",
+          "required": false
+        },
+        {
+          "name": "statusLabel",
+          "type": "string",
+          "required": false
+        },
+        {
+          "name": "timestampLabel",
+          "type": "string",
+          "required": false
+        }
+      ],
+      "slots": [
+        "children"
+      ],
+      "examples": [
+        {
+          "name": "HumanEditCalloutDefault",
+          "file": "packages/ui/src/ai/DiffPreview/CoWritingPrimitives.examples.tsx",
+          "exportName": "HumanEditCalloutDefault"
+        },
+        {
+          "name": "InlineMergeStripDefault",
+          "file": "packages/ui/src/ai/DiffPreview/CoWritingPrimitives.examples.tsx",
+          "exportName": "InlineMergeStripDefault"
+        }
+      ]
+    },
+    {
+      "id": "ai/InlineMergeStrip",
+      "name": "InlineMergeStrip",
+      "layer": "ai",
+      "entry": "packages/ui/src/ai/DiffPreview/CoWritingPrimitives.tsx",
+      "barrel": "packages/ui/src/ai/index.ts",
+      "exportName": "InlineMergeStrip",
+      "props": [
+        {
+          "name": "agentLabel",
+          "type": "string",
+          "required": false
+        },
+        {
+          "name": "agentText",
+          "type": "ReactNode",
+          "required": true
+        },
+        {
+          "name": "decision",
+          "type": "InlineMergeDecision",
+          "required": false
+        },
+        {
+          "name": "defaultDecision",
+          "type": "InlineMergeDecision",
+          "required": false
+        },
+        {
+          "name": "dismissedSettledText",
+          "type": "string",
+          "required": false
+        },
+        {
+          "name": "humanLabel",
+          "type": "string",
+          "required": false
+        },
+        {
+          "name": "humanText",
+          "type": "ReactNode",
+          "required": true
+        },
+        {
+          "name": "keptSettledText",
+          "type": "string",
+          "required": false
+        },
+        {
+          "name": "mergedSettledText",
+          "type": "string",
+          "required": false
+        },
+        {
+          "name": "onDecisionChange",
+          "type": "(decision: InlineMergeDecision) => void",
+          "required": false
+        },
+        {
+          "name": "ref",
+          "type": "Ref<HTMLDivElement>",
+          "required": false
+        },
+        {
+          "name": "title",
+          "type": "string",
+          "required": false
+        }
+      ],
+      "slots": [
+        "agentText",
+        "humanText"
+      ],
+      "examples": [
+        {
+          "name": "HumanEditCalloutDefault",
+          "file": "packages/ui/src/ai/DiffPreview/CoWritingPrimitives.examples.tsx",
+          "exportName": "HumanEditCalloutDefault"
+        },
+        {
+          "name": "InlineMergeStripDefault",
+          "file": "packages/ui/src/ai/DiffPreview/CoWritingPrimitives.examples.tsx",
+          "exportName": "InlineMergeStripDefault"
         }
       ]
     },
@@ -2172,6 +2419,11 @@
         {
           "name": "value",
           "type": "string",
+          "required": false
+        },
+        {
+          "name": "variant",
+          "type": "PromptBarVariant",
           "required": false
         }
       ],
@@ -2969,6 +3221,92 @@
       ]
     },
     {
+      "id": "ai/ThinkingLoader",
+      "name": "ThinkingLoader",
+      "layer": "ai",
+      "entry": "packages/ui/src/ai/ThinkingLoader/ThinkingLoader.tsx",
+      "barrel": "packages/ui/src/ai/index.ts",
+      "exportName": "ThinkingLoader",
+      "props": [
+        {
+          "name": "elapsedSeconds",
+          "type": "number",
+          "required": false
+        },
+        {
+          "name": "phaseIntervalMs",
+          "type": "number",
+          "required": false
+        },
+        {
+          "name": "phases",
+          "type": "readonly string[]",
+          "required": false
+        },
+        {
+          "name": "ref",
+          "type": "Ref<HTMLDivElement>",
+          "required": false
+        },
+        {
+          "name": "settledLabel",
+          "type": "string",
+          "required": false
+        },
+        {
+          "name": "status",
+          "type": "ThinkingLoaderStatus",
+          "required": false
+        }
+      ],
+      "slots": [],
+      "examples": [
+        {
+          "name": "ThinkingLoaderActiveExample",
+          "file": "packages/ui/src/ai/ThinkingLoader/ThinkingLoader.examples.tsx",
+          "exportName": "ThinkingLoaderActiveExample"
+        },
+        {
+          "name": "ThinkingLoaderSettledExample",
+          "file": "packages/ui/src/ai/ThinkingLoader/ThinkingLoader.examples.tsx",
+          "exportName": "ThinkingLoaderSettledExample"
+        }
+      ]
+    },
+    {
+      "id": "ai/ThinkingRaySpinner",
+      "name": "ThinkingRaySpinner",
+      "layer": "ai",
+      "entry": "packages/ui/src/ai/ThinkingLoader/ThinkingLoader.tsx",
+      "barrel": "packages/ui/src/ai/index.ts",
+      "exportName": "ThinkingRaySpinner",
+      "props": [
+        {
+          "name": "active",
+          "type": "boolean",
+          "required": false
+        },
+        {
+          "name": "className",
+          "type": "string",
+          "required": false
+        }
+      ],
+      "slots": [],
+      "examples": [
+        {
+          "name": "ThinkingLoaderActiveExample",
+          "file": "packages/ui/src/ai/ThinkingLoader/ThinkingLoader.examples.tsx",
+          "exportName": "ThinkingLoaderActiveExample"
+        },
+        {
+          "name": "ThinkingLoaderSettledExample",
+          "file": "packages/ui/src/ai/ThinkingLoader/ThinkingLoader.examples.tsx",
+          "exportName": "ThinkingLoaderSettledExample"
+        }
+      ]
+    },
+    {
       "id": "ai/Tool",
       "name": "Tool",
       "layer": "ai",
@@ -2987,8 +3325,18 @@
           "required": false
         },
         {
+          "name": "durationLabel",
+          "type": "string",
+          "required": false
+        },
+        {
           "name": "icon",
           "type": "ReactNode",
+          "required": false
+        },
+        {
+          "name": "onRetry",
+          "type": "() => void",
           "required": false
         },
         {
@@ -3000,6 +3348,49 @@
       "slots": [
         "icon"
       ],
+      "examples": [
+        {
+          "name": "DefaultTool",
+          "file": "packages/ui/src/ai/prompt-kit/tool.examples.tsx",
+          "exportName": "DefaultTool"
+        }
+      ]
+    },
+    {
+      "id": "ai/ToolGroup",
+      "name": "ToolGroup",
+      "layer": "ai",
+      "entry": "packages/ui/src/ai/prompt-kit/tool.tsx",
+      "barrel": "packages/ui/src/ai/index.ts",
+      "exportName": "ToolGroup",
+      "props": [
+        {
+          "name": "className",
+          "type": "string",
+          "required": false
+        },
+        {
+          "name": "defaultOpen",
+          "type": "boolean",
+          "required": false
+        },
+        {
+          "name": "items",
+          "type": "readonly ToolPart[]",
+          "required": true
+        },
+        {
+          "name": "summaryLabel",
+          "type": "string",
+          "required": false
+        },
+        {
+          "name": "totalDurationLabel",
+          "type": "string",
+          "required": false
+        }
+      ],
+      "slots": [],
       "examples": [
         {
           "name": "DefaultTool",
@@ -5434,6 +5825,21 @@
           "required": false
         },
         {
+          "name": "cover",
+          "type": "ContentCardCoverPreset | React.ReactNode",
+          "required": false
+        },
+        {
+          "name": "coverHeightClassName",
+          "type": "string",
+          "required": false
+        },
+        {
+          "name": "coverImageSrc",
+          "type": "string",
+          "required": false
+        },
+        {
           "name": "fadePreview",
           "type": "boolean",
           "required": false
@@ -5471,6 +5877,7 @@
       ],
       "slots": [
         "badge",
+        "cover",
         "footer",
         "icon",
         "meta",
@@ -7612,6 +8019,54 @@
       ]
     },
     {
+      "id": "components/FloatingFormatToolbar",
+      "name": "FloatingFormatToolbar",
+      "layer": "components",
+      "entry": "packages/ui/src/components/FloatingFormatToolbar/FloatingFormatToolbar.tsx",
+      "barrel": "packages/ui/src/components/index.ts",
+      "exportName": "FloatingFormatToolbar",
+      "props": [
+        {
+          "name": "actions",
+          "type": "readonly FloatingFormatAction[]",
+          "required": false
+        },
+        {
+          "name": "activeIds",
+          "type": "readonly string[]",
+          "required": false
+        },
+        {
+          "name": "askSilanLabel",
+          "type": "string",
+          "required": false
+        },
+        {
+          "name": "onAction",
+          "type": "(actionId: string) => void",
+          "required": false
+        },
+        {
+          "name": "onAskSilan",
+          "type": "() => void",
+          "required": false
+        },
+        {
+          "name": "ref",
+          "type": "Ref<HTMLDivElement>",
+          "required": false
+        }
+      ],
+      "slots": [],
+      "examples": [
+        {
+          "name": "FloatingFormatToolbarDefault",
+          "file": "packages/ui/src/components/FloatingFormatToolbar/FloatingFormatToolbar.examples.tsx",
+          "exportName": "FloatingFormatToolbarDefault"
+        }
+      ]
+    },
+    {
       "id": "components/Form",
       "name": "Form",
       "layer": "components",
@@ -8632,6 +9087,54 @@
       ]
     },
     {
+      "id": "components/MemoryPlainRow",
+      "name": "MemoryPlainRow",
+      "layer": "components",
+      "entry": "packages/ui/src/components/ModelKeySetupCard/ModelKeySetupCard.tsx",
+      "barrel": "packages/ui/src/components/index.ts",
+      "exportName": "MemoryPlainRow",
+      "props": [
+        {
+          "name": "content",
+          "type": "string",
+          "required": true
+        },
+        {
+          "name": "deleteLabel",
+          "type": "string",
+          "required": false
+        },
+        {
+          "name": "meta",
+          "type": "string",
+          "required": false
+        },
+        {
+          "name": "onDelete",
+          "type": "() => void",
+          "required": false
+        },
+        {
+          "name": "ref",
+          "type": "Ref<HTMLDivElement>",
+          "required": false
+        }
+      ],
+      "slots": [],
+      "examples": [
+        {
+          "name": "MemoryPlainRowListExample",
+          "file": "packages/ui/src/components/ModelKeySetupCard/ModelKeySetupCard.examples.tsx",
+          "exportName": "MemoryPlainRowListExample"
+        },
+        {
+          "name": "ModelKeySetupDefault",
+          "file": "packages/ui/src/components/ModelKeySetupCard/ModelKeySetupCard.examples.tsx",
+          "exportName": "ModelKeySetupDefault"
+        }
+      ]
+    },
+    {
       "id": "components/Mention",
       "name": "Mention",
       "layer": "components",
@@ -8838,6 +9341,219 @@
           "name": "DefaultMeter",
           "file": "packages/ui/src/components/coss/meter.examples.tsx",
           "exportName": "DefaultMeter"
+        }
+      ]
+    },
+    {
+      "id": "components/MobileBottomThumbDock",
+      "name": "MobileBottomThumbDock",
+      "layer": "components",
+      "entry": "packages/ui/src/components/MobileBottomThumbDock/MobileBottomThumbDock.tsx",
+      "barrel": "packages/ui/src/components/index.ts",
+      "exportName": "MobileBottomThumbDock",
+      "props": [
+        {
+          "name": "activeTab",
+          "type": "MobileThumbTabId",
+          "required": false
+        },
+        {
+          "name": "defaultActiveTab",
+          "type": "MobileThumbTabId",
+          "required": false
+        },
+        {
+          "name": "defaultPromptValue",
+          "type": "string",
+          "required": false
+        },
+        {
+          "name": "items",
+          "type": "readonly MobileThumbNavItem[]",
+          "required": false
+        },
+        {
+          "name": "onPromptChange",
+          "type": "(value: string) => void",
+          "required": false
+        },
+        {
+          "name": "onPromptSubmit",
+          "type": "(value: string) => void",
+          "required": false
+        },
+        {
+          "name": "onSettingsClick",
+          "type": "() => void",
+          "required": false
+        },
+        {
+          "name": "onTabChange",
+          "type": "(tabId: MobileThumbTabId) => void",
+          "required": false
+        },
+        {
+          "name": "onVoiceClick",
+          "type": "() => void",
+          "required": false
+        },
+        {
+          "name": "promptPlaceholder",
+          "type": "string",
+          "required": false
+        },
+        {
+          "name": "promptValue",
+          "type": "string",
+          "required": false
+        },
+        {
+          "name": "ref",
+          "type": "Ref<HTMLDivElement>",
+          "required": false
+        },
+        {
+          "name": "settingsLabel",
+          "type": "string",
+          "required": false
+        },
+        {
+          "name": "showComposer",
+          "type": "boolean",
+          "required": false
+        },
+        {
+          "name": "showSettingsButton",
+          "type": "boolean",
+          "required": false
+        },
+        {
+          "name": "trailingAction",
+          "type": "ReactNode",
+          "required": false
+        }
+      ],
+      "slots": [
+        "trailingAction"
+      ],
+      "examples": [
+        {
+          "name": "MobileThumbZoneSandboxExample",
+          "file": "packages/ui/src/components/MobileBottomThumbDock/MobileBottomThumbDock.examples.tsx",
+          "exportName": "MobileThumbZoneSandboxExample"
+        }
+      ]
+    },
+    {
+      "id": "components/MobileCleanHeader",
+      "name": "MobileCleanHeader",
+      "layer": "components",
+      "entry": "packages/ui/src/components/MobileBottomThumbDock/MobileBottomThumbDock.tsx",
+      "barrel": "packages/ui/src/components/index.ts",
+      "exportName": "MobileCleanHeader",
+      "props": [
+        {
+          "name": "moreLabel",
+          "type": "string",
+          "required": false
+        },
+        {
+          "name": "onMoreClick",
+          "type": "() => void",
+          "required": false
+        },
+        {
+          "name": "onSpaceClick",
+          "type": "() => void",
+          "required": false
+        },
+        {
+          "name": "ref",
+          "type": "Ref<HTMLElement>",
+          "required": false
+        },
+        {
+          "name": "spaceName",
+          "type": "string",
+          "required": false
+        },
+        {
+          "name": "trailingSlot",
+          "type": "ReactNode",
+          "required": false
+        }
+      ],
+      "slots": [
+        "trailingSlot"
+      ],
+      "examples": [
+        {
+          "name": "MobileThumbZoneSandboxExample",
+          "file": "packages/ui/src/components/MobileBottomThumbDock/MobileBottomThumbDock.examples.tsx",
+          "exportName": "MobileThumbZoneSandboxExample"
+        }
+      ]
+    },
+    {
+      "id": "components/ModelKeySetupCard",
+      "name": "ModelKeySetupCard",
+      "layer": "components",
+      "entry": "packages/ui/src/components/ModelKeySetupCard/ModelKeySetupCard.tsx",
+      "barrel": "packages/ui/src/components/index.ts",
+      "exportName": "ModelKeySetupCard",
+      "props": [
+        {
+          "name": "defaultApiKey",
+          "type": "string",
+          "required": false
+        },
+        {
+          "name": "defaultModel",
+          "type": "string",
+          "required": false
+        },
+        {
+          "name": "defaultProvider",
+          "type": "ModelProviderId",
+          "required": false
+        },
+        {
+          "name": "onSaveKey",
+          "type": "(payload: { provider: ModelProviderId; model: string; apiKey: string }) => void",
+          "required": false
+        },
+        {
+          "name": "onTestConnection",
+          "type": "(payload: { provider: ModelProviderId; model: string; apiKey: string }) => void",
+          "required": false
+        },
+        {
+          "name": "providers",
+          "type": "readonly ModelProviderPreset[]",
+          "required": false
+        },
+        {
+          "name": "ref",
+          "type": "Ref<HTMLDivElement>",
+          "required": false
+        },
+        {
+          "name": "vaultStatusText",
+          "type": "string",
+          "required": false
+        }
+      ],
+      "slots": [],
+      "examples": [
+        {
+          "name": "MemoryPlainRowListExample",
+          "file": "packages/ui/src/components/ModelKeySetupCard/ModelKeySetupCard.examples.tsx",
+          "exportName": "MemoryPlainRowListExample"
+        },
+        {
+          "name": "ModelKeySetupDefault",
+          "file": "packages/ui/src/components/ModelKeySetupCard/ModelKeySetupCard.examples.tsx",
+          "exportName": "ModelKeySetupDefault"
         }
       ]
     },
@@ -9596,6 +10312,11 @@
           "required": false
         },
         {
+          "name": "variant",
+          "type": "RightInspectorVariant",
+          "required": false
+        },
+        {
           "name": "widthClassName",
           "type": "string",
           "required": false
@@ -9645,6 +10366,49 @@
         "icon",
         "trailing"
       ],
+      "examples": [
+        {
+          "name": "DefaultRightInspector",
+          "file": "packages/ui/src/components/RightInspector/RightInspector.examples.tsx",
+          "exportName": "DefaultRightInspector"
+        }
+      ]
+    },
+    {
+      "id": "components/RightInspectorBackdropPicker",
+      "name": "RightInspectorBackdropPicker",
+      "layer": "components",
+      "entry": "packages/ui/src/components/RightInspector/RightInspector.tsx",
+      "barrel": "packages/ui/src/components/index.ts",
+      "exportName": "RightInspectorBackdropPicker",
+      "props": [
+        {
+          "name": "aria-label",
+          "type": "string",
+          "required": false
+        },
+        {
+          "name": "className",
+          "type": "string",
+          "required": false
+        },
+        {
+          "name": "onValueChange",
+          "type": "(id: string) => void",
+          "required": true
+        },
+        {
+          "name": "options",
+          "type": "readonly InspectorBackdropOption[]",
+          "required": false
+        },
+        {
+          "name": "value",
+          "type": "string",
+          "required": true
+        }
+      ],
+      "slots": [],
       "examples": [
         {
           "name": "DefaultRightInspector",
@@ -9732,6 +10496,44 @@
       "slots": [
         "icon"
       ],
+      "examples": [
+        {
+          "name": "DefaultRightInspector",
+          "file": "packages/ui/src/components/RightInspector/RightInspector.examples.tsx",
+          "exportName": "DefaultRightInspector"
+        }
+      ]
+    },
+    {
+      "id": "components/RightInspectorOutline",
+      "name": "RightInspectorOutline",
+      "layer": "components",
+      "entry": "packages/ui/src/components/RightInspector/RightInspector.tsx",
+      "barrel": "packages/ui/src/components/index.ts",
+      "exportName": "RightInspectorOutline",
+      "props": [
+        {
+          "name": "activeId",
+          "type": "string",
+          "required": false
+        },
+        {
+          "name": "className",
+          "type": "string",
+          "required": false
+        },
+        {
+          "name": "items",
+          "type": "readonly InspectorOutlineNode[]",
+          "required": true
+        },
+        {
+          "name": "onSelect",
+          "type": "(id: string) => void",
+          "required": false
+        }
+      ],
+      "slots": [],
       "examples": [
         {
           "name": "DefaultRightInspector",
@@ -9886,6 +10688,54 @@
         {
           "name": "value",
           "type": "T",
+          "required": true
+        },
+        {
+          "name": "variant",
+          "type": "\"plain\" | \"segmented\"",
+          "required": false
+        }
+      ],
+      "slots": [],
+      "examples": [
+        {
+          "name": "DefaultRightInspector",
+          "file": "packages/ui/src/components/RightInspector/RightInspector.examples.tsx",
+          "exportName": "DefaultRightInspector"
+        }
+      ]
+    },
+    {
+      "id": "components/RightInspectorTypographyPicker",
+      "name": "RightInspectorTypographyPicker",
+      "layer": "components",
+      "entry": "packages/ui/src/components/RightInspector/RightInspector.tsx",
+      "barrel": "packages/ui/src/components/index.ts",
+      "exportName": "RightInspectorTypographyPicker",
+      "props": [
+        {
+          "name": "aria-label",
+          "type": "string",
+          "required": false
+        },
+        {
+          "name": "className",
+          "type": "string",
+          "required": false
+        },
+        {
+          "name": "onValueChange",
+          "type": "(id: InspectorTypographyId) => void",
+          "required": true
+        },
+        {
+          "name": "options",
+          "type": "readonly InspectorTypographyOption[]",
+          "required": false
+        },
+        {
+          "name": "value",
+          "type": "InspectorTypographyId",
           "required": true
         }
       ],

@@ -84,8 +84,7 @@ function PopoverContent({
         ref={ref}
         data-size={size}
         className={cn(
-          "relative rounded-xl border bg-popover not-dark:bg-clip-padding text-popover-foreground shadow-lg/5 outline-none",
-          "before:pointer-events-none before:absolute before:inset-0 before:rounded-[calc(var(--radius-lg)-1px)] before:shadow-[0_1px_--theme(--color-black/4%)] dark:before:shadow-[0_-1px_--theme(--color-white/6%)]",
+          "silan-liquid-glass-overlay relative rounded-2xl text-popover-foreground outline-none",
           isBar ? "p-1" : size === "sm" ? "w-64 p-3.5" : "w-88 p-4",
           className,
         )}
@@ -135,7 +134,7 @@ function PopoverBar({ ref, role = "toolbar", className, children, ...rest }: Pop
       ref={ref}
       role={role}
       className={cn(
-        "inline-flex items-center gap-0.5 rounded-xl border bg-popover p-1 shadow-md",
+        "silan-liquid-glass-pill inline-flex items-center gap-0.5 rounded-full p-1",
         className,
       )}
       {...rest}

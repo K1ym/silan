@@ -80,7 +80,7 @@ function ComposerFrame({
       </>
     ),
     className: cn(
-      "relative flex min-h-0 min-w-0 cursor-text flex-col data-disabled:cursor-default rounded-[16px] border border-input bg-[var(--color-composer-bg)] not-dark:bg-clip-padding pb-[calc(var(--composer-padding)-1px)] text-foreground shadow-composer transition-[border-color,box-shadow] [--composer-radius:var(--radius-xl)] [--composer-max-rows:4] [--composer-padding:--spacing(2)] has-[[data-slot=composer-input]:focus-visible]:has-aria-invalid:border-destructive/64 has-[[data-slot=composer-input]:focus-visible]:border-ring has-aria-invalid:border-destructive/36 has-[[data-slot=composer-input]:focus-visible]:shadow-none has-aria-invalid:shadow-none aria-invalid:border-destructive/36 aria-invalid:shadow-none data-disabled:opacity-64 data-disabled:shadow-none md:[--composer-max-rows:8]",
+      "silan-liquid-glass-pill relative flex min-h-0 min-w-0 cursor-text flex-col data-disabled:cursor-default rounded-[20px] pb-[calc(var(--composer-padding)-1px)] text-foreground transition-[box-shadow] [--composer-radius:var(--radius-2xl)] [--composer-max-rows:4] [--composer-padding:--spacing(2)] has-[[data-slot=composer-input]:focus-visible]:ring-1 has-[[data-slot=composer-input]:focus-visible]:ring-brand-border data-disabled:opacity-64 data-disabled:shadow-none md:[--composer-max-rows:8]",
       "data-[layout=adaptive]:data-multiline:grid-rows-[minmax(0,1fr)_auto] data-[layout=adaptive]:grid data-[layout=adaptive]:grid-cols-[auto_minmax(0,1fr)_auto] data-[layout=adaptive]:items-center data-[layout=adaptive]:not-data-multiline:px-[calc(--spacing(2)-1px)] data-[layout=adaptive]:not-data-multiline:pt-[calc(var(--composer-padding)-1px)]",
       className,
     ),

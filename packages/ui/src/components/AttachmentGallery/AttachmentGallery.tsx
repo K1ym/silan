@@ -85,7 +85,7 @@ function AttachmentVisual({ item, large = false }: { item: AttachmentItem; large
     >
       {item.kind === "image" ? (
         <div className={cn("flex w-full max-w-44 flex-col gap-1.5 rounded-lg border border-border/60 bg-card/90 p-2.5 shadow-xs", large && "max-w-72 p-4")}>
-          <div className="flex items-center justify-between text-[10px] text-muted-foreground">
+          <div className="flex items-center justify-between text-[11px] text-muted-foreground">
             <span>图像原件</span>
             <ImageIcon className="size-3.5" aria-hidden="true" />
           </div>
@@ -97,7 +97,7 @@ function AttachmentVisual({ item, large = false }: { item: AttachmentItem; large
         </div>
       ) : item.kind === "sheet" ? (
         <div className={cn("w-full max-w-48 overflow-hidden rounded-lg border border-border/70 bg-card shadow-xs", large && "max-w-md")}>
-          <div className="grid grid-cols-3 gap-1.5 border-b border-border/60 bg-card-footer px-2 py-1 text-[10px] font-medium text-muted-foreground">
+          <div className="grid grid-cols-3 gap-1.5 border-b border-border/60 bg-card-footer px-2 py-1 text-[11px] font-medium text-muted-foreground">
             <span>项目</span>
             <span>分类</span>
             <span className="text-right">数值</span>
@@ -105,7 +105,7 @@ function AttachmentVisual({ item, large = false }: { item: AttachmentItem; large
           {(item.previewLines ?? ["机票预订 · 交通 · ¥3,420", "町屋住宿 · 住宿 · ¥2,680"]).slice(0, large ? 4 : 2).map((line, i) => {
             const cols = line.split("·").map((s) => s.trim());
             return (
-              <div key={i} className="grid grid-cols-3 gap-1.5 border-b border-border/40 px-2 py-1 text-[10px] text-foreground last:border-b-0">
+              <div key={i} className="grid grid-cols-3 gap-1.5 border-b border-border/40 px-2 py-1 text-[11px] text-foreground last:border-b-0">
                 <span className="truncate">{cols[0] ?? line}</span>
                 <span className="truncate text-muted-foreground">{cols[1] ?? "—"}</span>
                 <span className="truncate text-right font-mono tabular-nums">{cols[2] ?? "—"}</span>
@@ -124,14 +124,14 @@ function AttachmentVisual({ item, large = false }: { item: AttachmentItem; large
               />
             ))}
           </div>
-          <span className="font-mono text-[10.5px] tabular-nums text-muted-foreground">
+          <span className="font-mono text-[11px] tabular-nums text-muted-foreground">
             {item.metaLabel ?? "03:42 · 本机转写就绪"}
           </span>
         </div>
       ) : (
         <div className={cn("flex w-full max-w-44 flex-col gap-1 rounded-lg border border-border/70 bg-card p-2.5 shadow-xs", large && "max-w-md p-4 gap-2")}>
           {(item.previewLines ?? ["本地归档原件预览", "支持原文摘录与页码定位"]).slice(0, large ? 4 : 2).map((line, i) => (
-            <p key={i} className={cn("m-0 truncate text-foreground/85", large ? "text-xs leading-relaxed" : "text-[10px]")}>
+            <p key={i} className={cn("m-0 truncate text-foreground/85", large ? "text-xs leading-relaxed" : "text-[11px]")}>
               {line}
             </p>
           ))}

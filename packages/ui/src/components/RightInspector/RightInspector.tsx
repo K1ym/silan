@@ -4,10 +4,14 @@ import { useState } from "react";
 import { cn } from "../../lib/utils.ts";
 import { IconButton } from "../IconButton/IconButton.tsx";
 
+export type RightInspectorVariant = "docked" | "floating";
+
 export interface RightInspectorProps extends HTMLAttributes<HTMLElement> {
   ref?: Ref<HTMLElement>;
   open?: boolean;
-  /** Optional desktop width CSS class; defaults to Craft-grade 300px (`w-[300px]`). */
+  /** "docked" renders flush border-l panel; "floating" renders Route A C3 frosted island. */
+  variant?: RightInspectorVariant;
+  /** Optional desktop width CSS class; defaults to Craft-grade 280px–300px (`w-72`). */
   widthClassName?: string;
   children: ReactNode;
 }
@@ -15,6 +19,7 @@ export interface RightInspectorProps extends HTMLAttributes<HTMLElement> {
 export function RightInspector({
   ref,
   open = true,
+  variant = "docked",
   widthClassName = "w-75",
   className,
   children,
@@ -26,9 +31,13 @@ export function RightInspector({
     <aside
       ref={ref}
       data-slot="right-inspector"
+      data-variant={variant}
       aria-label={rest["aria-label"] ?? "右侧检查器"}
       className={cn(
-        "flex h-full shrink-0 flex-col border-l border-border/60 bg-surface-app text-foreground",
+        "flex shrink-0 flex-col text-foreground",
+        variant === "floating"
+          ? "silan-liquid-glass rounded-2xl"
+          : "h-full border-l border-border/60 bg-surface-app",
         widthClassName,
         className,
       )}
@@ -83,6 +92,7 @@ export interface RightInspectorTabsProps<T extends string = string> {
   items: readonly RightInspectorTabItem<T>[];
   value: T;
   onValueChange: (value: T) => void;
+  variant?: "plain" | "segmented";
   "aria-label"?: string;
   className?: string;
 }
@@ -91,14 +101,52 @@ export function RightInspectorTabs<T extends string = string>({
   items,
   value,
   onValueChange,
+  variant = "plain",
   "aria-label": ariaLabel = "检查器页签",
   className,
 }: RightInspectorTabsProps<T>) {
+  if (variant === "segmented") {
+    return (
+      <div
+        role="tablist"
+        aria-label={ariaLabel}
+        data-slot="right-inspector-tabs"
+        data-variant="segmented"
+        className={cn(
+          "grid w-full grid-cols-2 items-center gap-1 rounded-xl bg-[var(--color-seg-track)] p-1",
+          className,
+        )}
+      >
+        {items.map((item) => {
+          const active = item.id === value;
+          return (
+            <button
+              key={item.id}
+              type="button"
+              role="tab"
+              aria-selected={active}
+              onClick={() => onValueChange(item.id)}
+              className={cn(
+                "flex h-7 cursor-pointer items-center justify-center rounded-lg px-2.5 text-xs transition-all outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                active
+                  ? "silan-liquid-active-pill font-semibold text-foreground"
+                  : "font-medium text-muted-foreground hover:text-foreground",
+              )}
+            >
+              {item.label}
+            </button>
+          );
+        })}
+      </div>
+    );
+  }
+
   return (
     <div
       role="tablist"
       aria-label={ariaLabel}
       data-slot="right-inspector-tabs"
+      data-variant="plain"
       className={cn("flex items-center gap-3.5", className)}
     >
       {items.map((item) => {
@@ -345,7 +393,7 @@ export function RightInspectorStylePreview({
       <div className="flex h-full w-32 flex-col justify-between rounded-lg bg-background p-2.5 shadow-sm dark:border dark:border-white/8 dark:bg-card">
         <div className="flex flex-col gap-1">
           <span className="text-[11px] font-semibold leading-tight text-foreground">{title}</span>
-          <span className="text-[9px] text-muted-foreground">{subtitle}</span>
+          <span className="text-[11px] text-muted-foreground">{subtitle}</span>
         </div>
         <div className="flex flex-col gap-1">
           <span className="h-1 w-full rounded-full bg-muted" />
@@ -353,5 +401,187 @@ export function RightInspectorStylePreview({
         </div>
       </div>
     </div>
+  );
+}
+
+export interface InspectorBackdropOption {
+  readonly id: string;
+  readonly label: string;
+  readonly swatchClassName: string;
+}
+
+export interface RightInspectorBackdropPickerProps {
+  options?: readonly InspectorBackdropOption[];
+  value: string;
+  onValueChange: (id: string) => void;
+  "aria-label"?: string;
+  className?: string;
+}
+
+export const DEFAULT_INSPECTOR_BACKDROPS: readonly InspectorBackdropOption[] = [
+  { id: "pearl", label: "珠光纯白", swatchClassName: "bg-card" },
+  { id: "warm", label: "温润宣纸", swatchClassName: "silan-paper-backdrop-warm" },
+  { id: "mist", label: "晨雾微灰", swatchClassName: "silan-paper-backdrop-mist" },
+  { id: "sage", label: "草木浅青", swatchClassName: "silan-cover-sage" },
+];
+
+export function RightInspectorBackdropPicker({
+  options = DEFAULT_INSPECTOR_BACKDROPS,
+  value,
+  onValueChange,
+  "aria-label": ariaLabel = "选择底纸色调",
+  className,
+}: RightInspectorBackdropPickerProps) {
+  return (
+    <div
+      role="radiogroup"
+      aria-label={ariaLabel}
+      data-slot="right-inspector-backdrop-picker"
+      className={cn("flex items-center gap-3 px-1 py-0.5", className)}
+    >
+      {options.map((opt) => {
+        const active = opt.id === value;
+        return (
+          <button
+            key={opt.id}
+            type="button"
+            role="radio"
+            aria-checked={active}
+            aria-label={opt.label}
+            title={opt.label}
+            onClick={() => onValueChange(opt.id)}
+            className={cn(
+              "relative flex size-8 cursor-pointer items-center justify-center rounded-full border transition-transform outline-none focus-visible:ring-2 focus-visible:ring-ring",
+              opt.swatchClassName,
+              active
+                ? "scale-105 border-brand ring-2 ring-brand ring-offset-2 ring-offset-background"
+                : "border-border-strong/75 hover:scale-105",
+            )}
+          />
+        );
+      })}
+    </div>
+  );
+}
+
+export type InspectorTypographyId = "sans" | "serif" | "mono";
+
+export interface InspectorTypographyOption {
+  readonly id: InspectorTypographyId;
+  readonly label: string;
+  readonly sampleFontClassName: string;
+}
+
+export interface RightInspectorTypographyPickerProps {
+  options?: readonly InspectorTypographyOption[];
+  value: InspectorTypographyId;
+  onValueChange: (id: InspectorTypographyId) => void;
+  "aria-label"?: string;
+  className?: string;
+}
+
+export const DEFAULT_INSPECTOR_TYPOGRAPHY: readonly InspectorTypographyOption[] = [
+  { id: "sans", label: "无衬线", sampleFontClassName: "font-sans" },
+  { id: "serif", label: "书刊衬线", sampleFontClassName: "font-serif" },
+  { id: "mono", label: "等宽", sampleFontClassName: "font-mono" },
+];
+
+export function RightInspectorTypographyPicker({
+  options = DEFAULT_INSPECTOR_TYPOGRAPHY,
+  value,
+  onValueChange,
+  "aria-label": ariaLabel = "选择正文字体",
+  className,
+}: RightInspectorTypographyPickerProps) {
+  return (
+    <div
+      role="radiogroup"
+      aria-label={ariaLabel}
+      data-slot="right-inspector-typography-picker"
+      className={cn("grid grid-cols-3 gap-2", className)}
+    >
+      {options.map((opt) => {
+        const active = opt.id === value;
+        return (
+          <button
+            key={opt.id}
+            type="button"
+            role="radio"
+            aria-checked={active}
+            onClick={() => onValueChange(opt.id)}
+            className={cn(
+              "flex cursor-pointer flex-col items-center justify-center gap-1 rounded-xl border px-2 py-2.5 text-center transition-all outline-none focus-visible:ring-2 focus-visible:ring-ring",
+              active
+                ? "border-brand bg-brand-soft/75 text-foreground shadow-xs"
+                : "border-border/80 bg-card/80 text-muted-foreground hover:border-border-strong hover:text-foreground",
+            )}
+          >
+            <span className={cn("text-base font-semibold leading-none text-foreground", opt.sampleFontClassName)}>
+              Aa
+            </span>
+            <span className="text-[11px] font-medium leading-tight">{opt.label}</span>
+          </button>
+        );
+      })}
+    </div>
+  );
+}
+
+export interface InspectorOutlineNode {
+  readonly id: string;
+  readonly label: string;
+  readonly level?: 1 | 2 | 3;
+}
+
+export interface RightInspectorOutlineProps {
+  items: readonly InspectorOutlineNode[];
+  activeId?: string;
+  onSelect?: (id: string) => void;
+  className?: string;
+}
+
+export function RightInspectorOutline({
+  items,
+  activeId,
+  onSelect,
+  className,
+}: RightInspectorOutlineProps) {
+  return (
+    <nav
+      aria-label="章节大纲"
+      data-slot="right-inspector-outline"
+      className={cn("relative flex flex-col pl-3", className)}
+    >
+      <span
+        aria-hidden="true"
+        className="pointer-events-none absolute top-2 bottom-2 left-1.5 w-px bg-border-strong/75"
+      />
+      {items.map((item) => {
+        const active = item.id === activeId;
+        return (
+          <button
+            key={item.id}
+            type="button"
+            aria-current={active ? "location" : undefined}
+            onClick={() => onSelect?.(item.id)}
+            className={cn(
+              "relative flex min-h-8 w-full cursor-pointer items-center rounded-lg py-1.5 pr-2 text-left text-[13px] transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring",
+              item.level === 3 ? "pl-5" : item.level === 2 ? "pl-3.5" : "pl-2.5",
+              active
+                ? "font-semibold text-foreground"
+                : "font-normal text-muted-foreground hover:text-foreground",
+            )}
+          >
+            {active ? (
+              <span
+                aria-hidden="true"
+                className="pointer-events-none absolute -left-[9px] size-2 rounded-full bg-brand ring-2 ring-background"
+              />
+            ) : null}
+            <span className="truncate">{item.label}</span>
+          </button>
+        );
+      })}
+    </nav>
   );
 }

@@ -10,17 +10,17 @@
  * ZERO raw hex/rgb/oklch values permitted here — every semantic slot references var(--color-*) / var(--radius-*) / var(--shadow-*).
  */
 :root {
-  --background: var(--color-bg-canvas);
+  --background: var(--color-bg-app);
   --foreground: var(--color-text-primary);
-  --card: var(--color-bg-elevated);
+  --card: var(--color-bg-surface);
   --card-foreground: var(--color-text-primary);
-  --popover: var(--color-bg-elevated);
+  --popover: var(--color-bg-surface);
   --popover-foreground: var(--color-text-primary);
   --primary: var(--color-control-primary-bg);
   --primary-foreground: var(--color-control-primary-fg);
   --secondary: var(--color-bg-subtle);
   --secondary-foreground: var(--color-text-primary);
-  --muted: var(--color-neutral-2);
+  --muted: var(--color-surface-recessed);
   --muted-foreground: var(--color-text-secondary);
   --accent: var(--color-fill-hover);
   --accent-foreground: var(--color-text-primary);
@@ -55,6 +55,8 @@
   --sidebar-border: var(--color-border-hairline);
   --sidebar-ring: var(--color-control-border-focus);
   --surface-app: var(--color-bg-app);
+  --surface-paper: var(--color-bg-paper);
+  --surface-recessed: var(--color-surface-recessed);
   --surface-subtle: var(--color-bg-subtle);
   --surface-embedded: var(--color-bg-embedded-card);
   --surface-bubble: var(--color-bg-user-bubble);
@@ -66,17 +68,17 @@
 }
 
 [data-theme="dark"] {
-  --background: var(--color-bg-canvas);
+  --background: var(--color-bg-app);
   --foreground: var(--color-text-primary);
-  --card: var(--color-bg-elevated);
+  --card: var(--color-bg-surface);
   --card-foreground: var(--color-text-primary);
-  --popover: var(--color-bg-elevated);
+  --popover: var(--color-bg-surface);
   --popover-foreground: var(--color-text-primary);
   --primary: var(--color-control-primary-bg);
   --primary-foreground: var(--color-control-primary-fg);
   --secondary: var(--color-bg-subtle);
   --secondary-foreground: var(--color-text-primary);
-  --muted: var(--color-neutral-2);
+  --muted: var(--color-surface-recessed);
   --muted-foreground: var(--color-text-secondary);
   --accent: var(--color-fill-hover);
   --accent-foreground: var(--color-text-primary);
@@ -111,6 +113,8 @@
   --sidebar-border: var(--color-border-hairline);
   --sidebar-ring: var(--color-control-border-focus);
   --surface-app: var(--color-bg-app);
+  --surface-paper: var(--color-bg-paper);
+  --surface-recessed: var(--color-surface-recessed);
   --surface-subtle: var(--color-bg-subtle);
   --surface-embedded: var(--color-bg-embedded-card);
   --surface-bubble: var(--color-bg-user-bubble);
@@ -182,6 +186,8 @@
   --color-sidebar-border: var(--sidebar-border);
   --color-sidebar-ring: var(--sidebar-ring);
   --color-surface-app: var(--surface-app);
+  --color-surface-paper: var(--surface-paper);
+  --color-surface-recessed: var(--surface-recessed);
   --color-surface-subtle: var(--surface-subtle);
   --color-surface-embedded: var(--surface-embedded);
   --color-surface-bubble: var(--surface-bubble);
@@ -228,6 +234,26 @@
   box-shadow: var(--shadow-composer);
 }
 
+@utility shadow-accent-button {
+  box-shadow: var(--shadow-accent-button);
+}
+
+@utility shadow-user-bubble {
+  box-shadow: var(--shadow-user-bubble);
+}
+
+@utility shadow-liquid-glass {
+  box-shadow: var(--shadow-liquid-glass);
+}
+
+@utility shadow-liquid-glass-pill {
+  box-shadow: var(--shadow-liquid-glass-pill);
+}
+
+@utility shadow-liquid-glass-overlay {
+  box-shadow: var(--shadow-liquid-glass-overlay);
+}
+
 @utility shadow-sm {
   box-shadow: var(--shadow-sm);
 }
@@ -252,8 +278,47 @@
   }
 }
 
-/* ── Craft Paper Surface & Tiptap v3 Frameless Editor Prose ── */
+/* ── Route A Restrained Apple HIG Frosted Control Chrome + Craft Paper Surface ── */
 @layer components {
+  .silan-liquid-glass,
+  .silan-glass-control {
+    background-color: var(--color-liquid-glass-bg);
+    box-shadow: var(--shadow-liquid-glass);
+    -webkit-backdrop-filter: var(--glass-filter-control);
+    backdrop-filter: var(--glass-filter-control);
+  }
+
+  .silan-liquid-glass-pill {
+    background-color: var(--color-liquid-glass-pill-bg);
+    box-shadow: var(--shadow-liquid-glass-pill);
+    -webkit-backdrop-filter: var(--glass-filter-control);
+    backdrop-filter: var(--glass-filter-control);
+  }
+
+  .silan-liquid-glass-overlay,
+  .silan-glass-overlay {
+    background-color: var(--color-liquid-glass-overlay-bg);
+    box-shadow: var(--shadow-liquid-glass-overlay);
+    -webkit-backdrop-filter: var(--glass-filter-overlay);
+    backdrop-filter: var(--glass-filter-overlay);
+  }
+
+  .silan-liquid-active-pill {
+    background-color: var(--color-liquid-glass-active-pill);
+    box-shadow: var(--shadow-liquid-active-pill);
+  }
+
+  @media (prefers-reduced-transparency: reduce) {
+    .silan-liquid-glass,
+    .silan-glass-control,
+    .silan-liquid-glass-pill,
+    .silan-liquid-glass-overlay,
+    .silan-glass-overlay {
+      -webkit-backdrop-filter: none;
+      backdrop-filter: none;
+    }
+  }
+
   .silan-editor-prose .ProseMirror {
     outline: none;
     color: var(--color-text-primary);

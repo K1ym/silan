@@ -6,7 +6,7 @@ import { cn } from "../../lib/utils.ts";
 import { Spinner } from "./spinner.tsx";
 
 export const buttonVariants = cva(
-  "relative inline-flex shrink-0 cursor-pointer items-center justify-center gap-2 whitespace-nowrap rounded-md border font-medium text-base outline-none transition-[transform,box-shadow,background-color,border-color,color] duration-150 before:pointer-events-none before:absolute before:inset-0 before:rounded-[calc(var(--radius-md)-1px)] pointer-coarse:after:absolute pointer-coarse:after:size-full pointer-coarse:after:min-h-11 pointer-coarse:after:min-w-11 focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-1 focus-visible:ring-offset-background disabled:pointer-events-none disabled:opacity-64 data-loading:select-none data-loading:text-transparent sm:text-sm [&_svg:not([class*='opacity-'])]:opacity-80 [&_svg:not([class*='size-'])]:size-4.5 sm:[&_svg:not([class*='size-'])]:size-4 [&_svg]:pointer-events-none [&_svg]:-mx-0.5 [&_svg]:shrink-0",
+  "relative inline-flex shrink-0 cursor-pointer items-center justify-center gap-2 whitespace-nowrap rounded-xl border font-medium text-base outline-none transition-[transform,box-shadow,background-color,border-color,color,opacity] duration-150 before:pointer-events-none before:absolute before:inset-0 before:rounded-[calc(var(--radius-lg)-1px)] pointer-coarse:after:absolute pointer-coarse:after:size-full pointer-coarse:after:min-h-11 pointer-coarse:after:min-w-11 focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-1 focus-visible:ring-offset-background disabled:pointer-events-none disabled:opacity-60 data-loading:select-none data-loading:text-transparent sm:text-[13.5px] [&_svg:not([class*='opacity-'])]:opacity-85 [&_svg:not([class*='size-'])]:size-4.5 sm:[&_svg:not([class*='size-'])]:size-4 [&_svg]:pointer-events-none [&_svg]:-mx-0.5 [&_svg]:shrink-0",
   {
     defaultVariants: {
       size: "default",
@@ -14,35 +14,35 @@ export const buttonVariants = cva(
     },
     variants: {
       size: {
-        default: "h-9 px-[calc(--spacing(3)-1px)] sm:h-8",
-        icon: "size-9 sm:size-8",
-        "icon-lg": "size-10 sm:size-9",
-        "icon-sm": "size-8 sm:size-7",
+        default: "h-9 px-3.5 sm:h-8.5",
+        icon: "size-9 sm:size-8.5",
+        "icon-lg": "size-10 sm:size-9.5",
+        "icon-sm": "size-8 sm:size-7.5",
         "icon-xl":
           "size-11 sm:size-10 [&_svg:not([class*='size-'])]:size-5 sm:[&_svg:not([class*='size-'])]:size-4.5",
         "icon-xs":
-          "size-7 rounded-md before:rounded-[calc(var(--radius-md)-1px)] sm:size-6 not-in-data-[slot=input-group]:[&_svg:not([class*='size-'])]:size-4 sm:not-in-data-[slot=input-group]:[&_svg:not([class*='size-'])]:size-3.5",
-        lg: "h-10 px-[calc(--spacing(3.5)-1px)] sm:h-9",
-        sm: "h-8 gap-1.5 px-[calc(--spacing(2.5)-1px)] sm:h-7",
-        xl: "h-11 px-[calc(--spacing(4)-1px)] text-lg sm:h-10 sm:text-base [&_svg:not([class*='size-'])]:size-5 sm:[&_svg:not([class*='size-'])]:size-4.5",
-        xs: "h-7 gap-1 rounded-md px-[calc(--spacing(2)-1px)] text-sm before:rounded-[calc(var(--radius-md)-1px)] sm:h-6 sm:text-xs [&_svg:not([class*='size-'])]:size-4 sm:[&_svg:not([class*='size-'])]:size-3.5",
+          "size-7 rounded-lg before:rounded-[calc(var(--radius-md)-1px)] sm:size-6.5 not-in-data-[slot=input-group]:[&_svg:not([class*='size-'])]:size-4 sm:not-in-data-[slot=input-group]:[&_svg:not([class*='size-'])]:size-3.5",
+        lg: "h-10 px-4 sm:h-9.5",
+        sm: "h-8 gap-1.5 rounded-[10px] px-3 text-[13px] sm:h-7.5",
+        xl: "h-11 px-4.5 text-lg sm:h-10.5 sm:text-base [&_svg:not([class*='size-'])]:size-5 sm:[&_svg:not([class*='size-'])]:size-4.5",
+        xs: "h-7 gap-1 rounded-lg px-2.5 text-xs before:rounded-[calc(var(--radius-md)-1px)] sm:h-6.5 sm:text-xs [&_svg:not([class*='size-'])]:size-4 sm:[&_svg:not([class*='size-'])]:size-3.5",
       },
       variant: {
         accent:
-          "border-brand bg-brand text-brand-foreground shadow-keycap-primary hover:bg-brand-hover active:scale-[0.985] data-pressed:bg-brand-hover *:data-[slot=button-loading-indicator]:text-brand-foreground [:disabled,:active,[data-pressed]]:shadow-none",
+          "border-brand bg-brand text-brand-foreground shadow-accent-button hover:bg-brand-hover active:scale-[0.985] data-pressed:bg-brand-hover *:data-[slot=button-loading-indicator]:text-brand-foreground [:disabled,:active,[data-pressed]]:shadow-none",
         default:
-          "border-primary bg-keycap-primary text-primary-foreground shadow-keycap-primary hover:bg-keycap-primary-hover active:scale-[0.985] data-pressed:bg-keycap-primary-hover *:data-[slot=button-loading-indicator]:text-primary-foreground [:disabled,:active,[data-pressed]]:shadow-none",
+          "border-primary bg-keycap-primary text-primary-foreground shadow-accent-button hover:bg-keycap-primary-hover active:scale-[0.985] data-pressed:bg-keycap-primary-hover *:data-[slot=button-loading-indicator]:text-primary-foreground [:disabled,:active,[data-pressed]]:shadow-none",
         destructive:
           "border-destructive bg-destructive text-white shadow-keycap-primary hover:bg-destructive/90 active:scale-[0.985] data-pressed:bg-destructive/90 *:data-[slot=button-loading-indicator]:text-white [:disabled,:active,[data-pressed]]:shadow-none",
         "destructive-outline":
-          "border-input bg-popover not-dark:bg-clip-padding text-destructive-foreground shadow-keycap-secondary hover:border-destructive/32 hover:bg-destructive/4 active:scale-[0.99] data-pressed:border-destructive/32 data-pressed:bg-destructive/4 *:data-[slot=button-loading-indicator]:text-foreground dark:bg-input/32 [:disabled,:active,[data-pressed]]:shadow-none",
+          "border-border-strong bg-card not-dark:bg-clip-padding text-destructive-foreground shadow-keycap-secondary hover:border-destructive/36 hover:bg-destructive/8 active:scale-[0.99] data-pressed:border-destructive/36 data-pressed:bg-destructive/8 *:data-[slot=button-loading-indicator]:text-foreground dark:bg-white/6 [:disabled,:active,[data-pressed]]:shadow-none",
         ghost:
-          "border-transparent text-foreground hover:bg-accent data-pressed:bg-accent *:data-[slot=button-loading-indicator]:text-foreground",
-        link: "border-transparent text-foreground underline-offset-4 hover:underline data-pressed:underline *:data-[slot=button-loading-indicator]:text-foreground",
+          "border-transparent text-muted-foreground hover:bg-accent hover:text-foreground data-pressed:bg-accent data-pressed:text-foreground *:data-[slot=button-loading-indicator]:text-foreground",
+        link: "border-transparent text-brand-text underline-offset-4 hover:underline data-pressed:underline *:data-[slot=button-loading-indicator]:text-foreground",
         outline:
-          "border-input bg-popover not-dark:bg-clip-padding text-foreground shadow-keycap-secondary hover:border-border-strong hover:bg-accent/50 active:scale-[0.99] data-pressed:bg-accent/50 *:data-[slot=button-loading-indicator]:text-foreground dark:bg-input/32 dark:data-pressed:bg-input/64 dark:hover:bg-input/64 [:disabled,:active,[data-pressed]]:shadow-none",
+          "border-border-strong/75 bg-card not-dark:bg-clip-padding text-foreground shadow-keycap-secondary hover:border-border-strong hover:bg-surface-subtle active:scale-[0.99] data-pressed:bg-surface-subtle *:data-[slot=button-loading-indicator]:text-foreground dark:border-white/12 dark:bg-white/7 dark:data-pressed:bg-white/12 dark:hover:bg-white/11 [:disabled,:active,[data-pressed]]:shadow-none",
         secondary:
-          "border-transparent bg-secondary text-secondary-foreground hover:bg-secondary/90 data-pressed:bg-secondary/90 *:data-[slot=button-loading-indicator]:text-secondary-foreground [:active,[data-pressed]]:bg-secondary/80",
+          "border-border/70 bg-secondary text-secondary-foreground shadow-keycap-secondary hover:bg-secondary/85 data-pressed:bg-secondary/85 *:data-[slot=button-loading-indicator]:text-secondary-foreground [:active,[data-pressed]]:bg-secondary/75",
       },
     },
   },

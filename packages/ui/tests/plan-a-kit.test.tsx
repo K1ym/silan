@@ -267,8 +267,9 @@ describe("Plan A upstream MIT kits (coss ui + Dice UI + prompt-kit + Streamdown 
     expect(formatCalendarDate(new Date(2026, 11, 26))).toBe("2026-12-26");
   });
 
-  it("exposes 6 WCAG-verified theme accent presets and renders expanded Sidebar, RightInspector, ContextWindowRing, SystemMessage, and Dice UI atoms", () => {
+  it("exposes 7 WCAG-verified theme accent presets (led by Route A pearl-cobalt) and renders expanded Sidebar, RightInspector, ContextWindowRing, SystemMessage, and Dice UI atoms", () => {
     expect(SILAN_ACCENT_PRESETS.map((p) => p.id)).toEqual([
+      "pearl-cobalt",
       "obsidian-ink",
       "apple-cobalt",
       "linear-indigo",

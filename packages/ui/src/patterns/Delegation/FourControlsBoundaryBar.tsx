@@ -33,7 +33,7 @@ const CONTROL_META: Readonly<
   stop: { icon: "square", solid: true, defaultTrigger: "停止任务", defaultMeta: "无需弹窗" },
   revoke: { icon: "shield-off", defaultTrigger: "收回权限", defaultMeta: "可再托付" },
   undo: { icon: "rotate-ccw", defaultTrigger: "撤回修改", defaultMeta: "按份核验" },
-  forget: { icon: "trash-2", defaultTrigger: "打开确认框", defaultMeta: "安全焦锁取消" },
+  forget: { icon: "trash-2", defaultTrigger: "打开确认框", defaultMeta: "安全聚焦取消" },
 };
 
 /**

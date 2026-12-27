@@ -2,12 +2,12 @@
 
 [设计系统](../DESIGN_SYSTEM.md) · [字体规范](typography.md) · [产品方向](../../PRODUCT_DIRECTION.md) · [品牌规范](../../brand/BRAND_GUIDELINES.md)
 
-> **核心结论（置顶 · 2026-12-26 Step 1 v2.2 升级：96% 无彩色墨黑秩序 + <3% 微点缀色）**
-> 1. **纯中性架构白与纯碳黑石墨（彻底去除蓝青偏色）**：主画布锁定 `#FFFFFF`（亮）/ `#151517`（暗），应用外框、侧栏与检查器底面锁定零蓝偏纯中性灰 `#F4F4F5`（亮）/ `#0F0F10`（暗）；边框收敛为极轻发丝线（亮 `rgba(0,0,0,0.065)` / 暗 `rgba(255,255,255,0.07)`）。
-> 2. **严格四区对标（适用于后续阶段 `1b–5`，严禁串区混改）**：**左侧边栏**（Craft / Notion / Linear 紧凑中性秩序，`bg-fill-active` + 锐利墨黑字，绝不蓝底蓝字）；**中间对话流**（2026-12 Codex / ChatGPT / Claude 桌面端，用户气泡全面去蓝转为中性 `#F2F2F3` / `#252528`）；**右侧边栏 / 成果区**（Craft 3.7.4 纯文本无下划线 4 页签 + `36px` 贴地微影插入条 + 克制氛围底纸）；**弹出卡片与「正在干什么」实时状态**（Manus 2.0 极净浮层）。
-> 3. **96% 无彩色墨黑秩序 + <3% 外科手术式微点缀色**：96% 以上像素为纯中性黑白灰，常规主按钮常态使用深墨黑（`#141414` / 暗 `#F4F4F5`）；用户消息气泡 `--color-bg-user-bubble` 全面去蓝锁定为中性浅灰 `#F2F2F3` / 暗 `#252528`；审批卡主确认、开关、复选框、焦点环与正文链接采用 6 选 1 微点缀色预设（默认 `obsidian-ink` 纯墨极简，另含 `apple-cobalt` / `linear-indigo` / `nordic-teal` / `editorial-amber` / `silan-cerulean`）。
-> 4. **边界纯净**：本规范只定义颜色角色、数值与对比度底线，**不借用颜色竖线或色块去定义「谁写的内容」等交互形态**；同样**严禁**用普通 CSS `backdrop-filter: blur()` 冒充 Apple Liquid Glass。
-> 5. **范围与真源同步**：全部语义颜色 Token 以 [`packages/ui/src/foundation/tokens.css`](../../../packages/ui/src/foundation/tokens.css) 为单一机器真源落地并经 Gate v2 持续校验。
+> **核心结论（置顶 · 2026-12-27 路线 A · 珠光磨砂风正式升级：温润珠光 `#F6F5F2` + 火山黑曜 `#0B0C0F` + 宝石钴蓝 `#1D63ED`）**
+> 1. **温润珠光基底与雕塑纯白纸面 / 火山黑曜暗态分层**：亮色应用底面锁定温润珠光 `#F6F5F2`，阅读与共写纸面锁定纯白实色 `#FFFFFF`（辅以内凹胶囊槽 `#ECEAE4` 与多层物理漫射柔影，边框收敛为 `rgba(24,23,20,0.055)`）；暗色锁定火山黑曜三层阶梯 `#0B0C0F`（基底）→ `#14171D`（实色纸面，配 `1px` 顶部微高光）→ `#191D26 / #1B1F2A`（浮起气泡与交互层）。
+> 2. **Apple HIG 克制液态磨砂铁律（仅限悬浮控制层）**：控制层磨砂玻璃严格保持苹果原生克制度（亮 `rgba(255,255,255,0.72)` + `blur(20px) saturate(1.45)` + 内 `rgba(255,255,255,0.55)` / 外 `rgba(20,20,20,0.06)` 微发丝边；暗 `rgba(20,23,30,0.72)` + `blur(22px) saturate(1.4)` + `rgba(255,255,255,0.10)` 极微顶边，零发光银圈、零水滴高光按钮），通过 `.silan-liquid-glass` / `.silan-liquid-glass-pill` / `.silan-liquid-glass-overlay`（及 `.silan-glass-control` / `.silan-glass-overlay`）**严格限定在悬浮控制层**，并在 `prefers-reduced-transparency: reduce` 下自动回退为高对比不透明实面；**文档纸面、卡片与对话正文 100% 保持实色静面**！
+> 3. **宝石勿忘我钴蓝单焦点（`pearl-cobalt` 默认）**：`:root` 与 `[data-theme="dark"]` 默认主焦点色锁定为路线 A 宝石钴蓝（亮 `#1D63ED` / 暗 `#2563EB`，前景 `#FFFFFF`，带内顶高光 `inset 0 1px 0 rgba(255,255,255,0.28)`），仅落于冻结四分之一勿忘我徽标、主确认动作（`允许本次`、`合并两版`、`保存`）、发送圆钮与激活指示；其余预设（`obsidian-ink` / `apple-cobalt` / `linear-indigo` / `nordic-teal` / `editorial-amber` / `silan-cerulean`）在 `[data-accent]` 中完整保留。
+> 4. **可读对比度与零黑话底线**：全部中性与内凹表面（含 `#ECEAE4`）上的辅助文字与占位符对比度严格满足 WCAG AA（文字 `>= 4.6:1`），最小 UI 字号不低于 `11px`。
+> 5. **范围与真源同步**：全部语义颜色与磨砂材质 Token 以 [`packages/ui/src/foundation/tokens.css`](../../../packages/ui/src/foundation/tokens.css) 与 [`DESIGN.md`](../../../DESIGN.md) 为单一真源落地并经 Gate v2 持续校验。
 
 ---
 
@@ -52,7 +52,7 @@
 
 1. **真 Liquid Glass 的四项特征**：① 胶囊曲面边缘的 GPU 实时**透镜折射弯曲**；② 随光标与环境动态响应的**菲涅尔镜面高光环**；③ 无固定底色、前景文字按底层像素实时亮度自动深浅切换的**明度耦合**；④ Apple HIG 铁律——*「Don't use Liquid Glass in the content layer.」* 它只属于浮在富媒体或壁纸之上的 OS 级控制胶囊，绝不进入文档、卡片与对话内容层。
 2. **为什么普通 CSS 毛玻璃不是 Liquid Glass**：`backdrop-filter: blur()` 只有平面模糊，无折射、无动态镜面边、无前景明度耦合；放在纯白或深炭文字工作面上没有彩色底图可折射，只会显灰显脏。
-3. **现阶段条件评估与决策**：**当前跨平台 Web / Chromium 管线不具备原生 Metal / SwiftUI `.glassEffect()` 条件，本阶段全面禁用任何仿液态玻璃与装饰性毛玻璃。** 完全以严格单调的 OKLCH 表面明度差、`0.5px` 物理发丝线（`@media (min-resolution: 2dppx)` 下用 `inset box-shadow` 实现）与极克制暗态顶高光建立层次。
+3. **路线 A 控制层克制磨砂玻璃决策（2026-12-27 锁定）**：**严格遵循 Apple HIG「绝不进入内容层」与克制透射原则**——所有文档纸面（`#FFFFFF` / `#14171D`）、内容卡片与对话正文保持 **100% 实色静面**；仅悬浮控制层（悬浮侧栏浮岛、分段胶囊、浮动输入胶囊、`⌘K` 命令面板、划选格式气泡、Popover/Menu、移动端底部拇指坞）通过语义 Token 与材质类（`--glass-filter-control`、`--glass-filter-overlay`、`--blur-glass-*`、`.silan-liquid-glass`、`.silan-liquid-glass-pill`、`.silan-liquid-glass-overlay`）以清透背底透射与极细微发丝边呈现轻盈层次（严禁发光银圈与水滴糖果按钮），并在 `@media (prefers-reduced-transparency: reduce)` 下自动回退为高对比不透明珠光/黑曜实面；业务组件绕过语义 Token 硬写裸 `backdrop-filter: blur(40px)` 或 `filter: blur(...)` 继续由 Gate v2 静态硬拦截。
 
 ---
 

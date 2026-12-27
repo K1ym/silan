@@ -77,9 +77,20 @@ import { SILAN_EDITOR_LABELS } from "../editor-labels.ts";
 import { findNavItem, type ComposedDemoRouteId } from "../nav-catalog.ts";
 import { DemoAllDocsAndSettingsView } from "./DemoAllDocsAndSettingsView.tsx";
 import { DemoTodayAndGovView } from "./DemoTodayAndGovView.tsx";
+import {
+  ShowcaseG1ChatView,
+  ShowcaseG2LivingDocView,
+  ShowcaseG3DocsTodayView,
+} from "./RouteAShowcasesG1G3View.tsx";
+import {
+  ShowcaseG4CanvasAndSettingsView,
+  ShowcaseG5MobileThumbView,
+} from "./RouteAShowcasesG4G5View.tsx";
 
 interface Props {
   route: ComposedDemoRouteId;
+  onOpenCommand?: () => void;
+  onThemeToggle?: () => void;
 }
 
 const WORKBENCH_REPLY = `已整合本机 **京都秋季 5 日行程笔记** 与 **12 月预算表**：
@@ -144,7 +155,27 @@ const CRAFT_DOC_OUTLINE = [
   { id: "sub-budget", label: "5 日交通与餐宿预算", level: 2 as const, kind: "subpage" as const },
 ] as const;
 
-export function ComposedDemosView({ route }: Props) {
+export function ComposedDemosView({ route, onOpenCommand, onThemeToggle }: Props) {
+  if (route === "demo-g1-chat") {
+    return <ShowcaseG1ChatView />;
+  }
+  if (route === "demo-g2-living-doc") {
+    return <ShowcaseG2LivingDocView />;
+  }
+  if (route === "demo-g3-docs-today") {
+    return <ShowcaseG3DocsTodayView />;
+  }
+  if (route === "demo-g4-canvas-settings") {
+    return <ShowcaseG4CanvasAndSettingsView />;
+  }
+  if (route === "demo-g5-mobile-thumb") {
+    return (
+      <ShowcaseG5MobileThumbView
+        onOpenCommand={onOpenCommand}
+        onThemeToggle={onThemeToggle}
+      />
+    );
+  }
   if (route === "demo-today-collections" || route === "demo-governance-collab") {
     return <DemoTodayAndGovView route={route} />;
   }

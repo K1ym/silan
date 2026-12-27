@@ -8,6 +8,7 @@ import React, {
 } from "react"
 import { TextShimmer } from "../../components/motion/text-shimmer.tsx"
 import { cn } from "../../lib/utils.ts"
+import { ThinkingRaySpinner } from "../ThinkingLoader/ThinkingLoader.tsx"
 import { Markdown } from "./markdown.tsx"
 
 type ReasoningContextType = {
@@ -109,6 +110,7 @@ function ReasoningTrigger({
       onClick={() => onOpenChange(!isOpen)}
       {...props}
     >
+      {isStreaming ? <ThinkingRaySpinner active /> : null}
       {isStreaming && typeof children === "string" ? (
         <TextShimmer as="span" className="text-[13px] font-normal">
           {children}

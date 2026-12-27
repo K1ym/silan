@@ -55,11 +55,20 @@ export type ApprovalTimeHorizon =
       readonly taintedNote?: string;
     };
 
+export type ApprovalCardVariant = "card" | "slip";
+
 export interface ApprovalCardProps extends HTMLAttributes<HTMLElement> {
   ref?: Ref<HTMLElement>;
   fiberId: string;
   decisionState: ApprovalDecisionState;
   horizon: ApprovalTimeHorizon;
+  /** "card" renders full 4-tier approval card; "slip" renders Route A compact inline confirmation bar. */
+  variant?: ApprovalCardVariant;
+  /** Renders frosted floating control chrome when variant="slip" floats above document prose. */
+  floating?: boolean;
+  /** Optional undo callback rendered as an underlined "撤回" link on settled receipt. */
+  onUndo?: () => void;
+  undoLabel?: string;
   /** Cards 1–3 may opt in to 6-preset in-place override; Card 4 is permanently locked false. */
   allowInPlaceTermOverride?: boolean;
   allowedTermOverridePresets?: readonly ApprovalTermOverridePreset[];
@@ -275,6 +284,10 @@ export function ApprovalCard({
   fiberId,
   decisionState,
   horizon,
+  variant = "card",
+  floating = false,
+  onUndo,
+  undoLabel = "撤回",
   allowInPlaceTermOverride = false,
   allowedTermOverridePresets = DEFAULT_PRESETS,
   proposedPreset: proposedPresetProp,
@@ -483,6 +496,108 @@ export function ApprovalCard({
 
   const effectiveSubCopy =
     !isIrreversible && boundarySummary && !isEdited ? boundarySummary : presetCfg.subtitle;
+
+  if (variant === "slip") {
+    const approveLoading =
+      pendingAction === "approve" || (decisionState === "in_flight" && pendingAction === null);
+    const rejectLoading = pendingAction === "reject";
+    const isPendingSlip = decisionState === "pending" || decisionState === "in_flight";
+
+    if (!isPendingSlip) {
+      return (
+        <article
+          ref={ref}
+          aria-label={rest["aria-label"] ?? question}
+          data-approval-card=""
+          data-variant="slip"
+          data-fiber-id={fiberId}
+          data-horizon-kind={horizon.kind}
+          data-decision-state={decisionState}
+          data-approval-settled=""
+          className={cn(
+            "flex flex-wrap items-center justify-between gap-2 rounded-xl px-1 py-1.5 text-[13px] text-muted-foreground",
+            className,
+          )}
+          {...rest}
+        >
+          <span className="inline-flex items-center gap-1.5">
+            <span
+              aria-hidden="true"
+              className={cn(
+                "inline-flex shrink-0",
+                decisionState === "settled" ? "text-success-foreground" : "text-muted-foreground",
+              )}
+            >
+              <Icon name={decisionState === "settled" ? "check" : "minus"} size="xs" />
+            </span>
+            <span className="tabular-nums text-foreground/90">
+              {settledSummary ?? defaultSettledCopy(decisionState, isIrreversible)}
+            </span>
+          </span>
+          {onUndo && decisionState === "settled" ? (
+            <button
+              type="button"
+              data-approval-action="undo"
+              onClick={onUndo}
+              className="cursor-pointer text-xs font-medium text-muted-foreground underline underline-offset-4 transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            >
+              {undoLabel}
+            </button>
+          ) : null}
+        </article>
+      );
+    }
+
+    return (
+      <article
+        ref={ref}
+        aria-label={rest["aria-label"] ?? question}
+        data-approval-card=""
+        data-variant="slip"
+        data-fiber-id={fiberId}
+        data-horizon-kind={horizon.kind}
+        data-effective-preset={isIrreversible ? "irreversible_immediate" : effectivePreset}
+        data-decision-state={isInFlight ? "in_flight" : decisionState}
+        className={cn(
+          "flex flex-wrap items-center justify-between gap-3 rounded-2xl px-4 py-3 text-card-foreground",
+          floating ? "silan-liquid-glass" : "border border-border bg-card shadow-card",
+          className,
+        )}
+        onKeyDown={handleCardKeyDown}
+        {...rest}
+      >
+        <div className="flex min-w-44 flex-1 flex-col gap-0.5">
+          <span className="text-[14px] font-medium leading-snug text-foreground">{question}</span>
+          {boundarySummary ? (
+            <span className="truncate text-xs text-muted-foreground">{boundarySummary}</span>
+          ) : null}
+        </div>
+
+        <div className="ml-auto flex shrink-0 items-center gap-2">
+          <Button
+            variant="ghost"
+            size="sm"
+            loading={rejectLoading}
+            aria-disabled={isInFlight && !rejectLoading ? "true" : undefined}
+            data-approval-action="reject"
+            onClick={() => triggerGuardedAction("reject", onReject)}
+          >
+            {cancelLabel ?? "跳过"}
+          </Button>
+          <Button
+            variant="accent"
+            size="sm"
+            loading={approveLoading}
+            aria-disabled={isInFlight && !approveLoading ? "true" : undefined}
+            data-approval-action="approve"
+            onClick={() => triggerGuardedAction("approve", onApprove)}
+          >
+            {confirmLabel ?? "允许本次"}
+          </Button>
+        </div>
+      </article>
+    );
+  }
 
   return (
     <article
@@ -805,6 +920,16 @@ export function ApprovalCard({
               {settledSummary ?? defaultSettledCopy(decisionState, isIrreversible)}
             </span>
           </span>
+          {onUndo && decisionState === "settled" ? (
+            <button
+              type="button"
+              data-approval-action="undo"
+              onClick={onUndo}
+              className="ml-auto cursor-pointer text-xs font-medium text-muted-foreground underline underline-offset-4 transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            >
+              {undoLabel}
+            </button>
+          ) : null}
         </div>
       )}
     </article>

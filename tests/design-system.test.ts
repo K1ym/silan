@@ -2224,3 +2224,134 @@ test("DESIGN-SYSTEM-V2 (B1 CSS cascade order): HTML entrypoints and tokens.css l
     `packages/ui/src/foundation/tokens.css must start with '${expectedLayerOrder}'`,
   );
 });
+
+test("DESIGN-SYSTEM-V2 (Route A Control-Layer True Liquid Glass): Allows semantic --glass-filter-* & --blur-glass-* tokens, directional specular ::before rim & reduced-transparency fallback while blocking raw blur(40px), fallback smuggling, and spoofed tokens outside tokens.css", (t) => {
+  const tmpRoot = createValid7LayerFixture(t);
+
+  // Declare semantic control-layer True Liquid Glass tokens in tokens.css
+  const tokensPath = path.join(tmpRoot, "packages/ui/src/foundation/tokens.css");
+  fs.appendFileSync(
+    tokensPath,
+    `
+:root {
+  --blur-glass-control: 24px;
+  --blur-glass-overlay: 32px;
+  --saturate-glass-control: 190%;
+  --glass-filter-control: blur(24px) saturate(1.9) brightness(1.03);
+  --glass-filter-overlay: blur(32px) saturate(1.95) brightness(1.04);
+  --color-cp-black: #000000;
+  --color-glass-control-bg: rgba(255, 255, 255, 0.72);
+  --color-liquid-glass-bg: linear-gradient(180deg, rgba(255, 255, 255, 0.64) 0%, rgba(255, 255, 255, 0.44) 100%);
+  --color-liquid-glass-rim: linear-gradient(135deg, rgba(255, 255, 255, 0.96) 0%, rgba(255, 255, 255, 0.4) 45%, rgba(255, 255, 255, 0.85) 100%);
+}
+`,
+    "utf8",
+  );
+
+  // Consume semantic True Liquid Glass in tailwind-theme.css & component CSS with ::before specular rim + reduced-transparency fallback
+  writeFixtureFile(
+    tmpRoot,
+    "packages/ui/src/foundation/tailwind-theme.css",
+    `.silan-liquid-glass {
+  position: relative;
+  background: var(--color-liquid-glass-bg);
+  -webkit-backdrop-filter: var(--glass-filter-control);
+  backdrop-filter: var(--glass-filter-control);
+}
+.silan-liquid-glass::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  padding: 1px;
+  border-radius: inherit;
+  pointer-events: none;
+  background: var(--color-liquid-glass-rim);
+  -webkit-mask: linear-gradient(var(--color-cp-black) 0 0) content-box, linear-gradient(var(--color-cp-black) 0 0);
+  mask: linear-gradient(var(--color-cp-black) 0 0) content-box, linear-gradient(var(--color-cp-black) 0 0);
+  -webkit-mask-composite: xor;
+  mask-composite: exclude;
+}
+@media (prefers-reduced-transparency: reduce) {
+  .silan-liquid-glass {
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+  }
+}
+`,
+  );
+
+  writeFixtureFile(
+    tmpRoot,
+    "packages/ui/src/components/Button.module.css",
+    `.root {
+  background-color: var(--color-glass-control-bg);
+  color: var(--color-text-primary);
+  border-radius: var(--radius-lg);
+  -webkit-backdrop-filter: blur(var(--blur-glass-overlay)) saturate(180%) brightness(1.04);
+  backdrop-filter: blur(var(--blur-glass-overlay)) saturate(180%) brightness(1.04);
+}
+`,
+  );
+
+  regenerateManifestInFixture(tmpRoot);
+  const posRes = validateDesignSystem(tmpRoot);
+  assert.deepStrictEqual(posRes.errors, [], `Semantic control-layer glass fixture failed:\n${posRes.errors.join("\n")}`);
+
+  // Negative 1: Raw backdrop-filter: blur(40px) in component CSS remains blocked
+  assert7LayerFails(
+    t,
+    "Route A raw blur(40px) blocked",
+    (d) => writeFixtureFile(d, "packages/ui/src/components/Button.module.css", `.root { backdrop-filter: blur(40px); }\n`),
+    /forbids 'backdrop-filter: blur\(40px\)'/,
+  );
+
+  // Negative 2: Fallback px smuggling inside blur(var(--blur-glass-control, 40px)) blocked
+  assert7LayerFails(
+    t,
+    "Route A blur var fallback px smuggling blocked",
+    (d) =>
+      writeFixtureFile(
+        d,
+        "packages/ui/src/components/Button.module.css",
+        `.root { backdrop-filter: blur(var(--blur-glass-control, 40px)); }\n`,
+      ),
+    /forbids 'backdrop-filter:/,
+  );
+
+  // Negative 3: Non-glass token inside blur(var(--space-4)) or var(--space-4) blocked
+  assert7LayerFails(
+    t,
+    "Route A blur(var(--space-4)) non-glass token blocked",
+    (d) =>
+      writeFixtureFile(
+        d,
+        "packages/ui/src/components/Button.module.css",
+        `.root { backdrop-filter: blur(var(--space-4)); }\n`,
+      ),
+    /forbids 'backdrop-filter:/,
+  );
+
+  // Negative 4: Declaring reserved --blur-glass-* or --glass-filter-* outside tokens.css blocked
+  assert7LayerFails(
+    t,
+    "Route A spoofing --blur-glass-* in component CSS blocked",
+    (d) =>
+      writeFixtureFile(
+        d,
+        "packages/ui/src/components/Button.module.css",
+        `.root { --blur-glass-hack: 40px; }\n`,
+      ),
+    /cannot declare reserved design token '--blur-glass-hack'/,
+  );
+  assert7LayerFails(
+    t,
+    "Route A spoofing --glass-filter-* in component CSS blocked",
+    (d) =>
+      writeFixtureFile(
+        d,
+        "packages/ui/src/components/Button.module.css",
+        `.root { --glass-filter-hack: blur(40px); }\n`,
+      ),
+    /forbids blur\(\.\.\.\) inside custom property '--glass-filter-hack:/,
+  );
+});

@@ -1,42 +1,51 @@
 ---
-name: Silan (Draft Anchor — Pending Art Direction Selection)
-description: One shared desk for people and Silan — quiet conversation growing into living co-authored pages and proportionate confirmation slips, never a nested admin console.
+name: Silan — Route A · Warm Pearl & Liquid Frosted Glass
+description: Warm pearl canvas (#F6F5F2) and volcanic obsidian dark (#0B0C0F / #14171D / #1B1F2A) with pure solid paper sheets (#FFFFFF / #14171D), liquid frosted glass strictly confined to floating control chrome, sapphire forget-me-not cobalt focus (#1D63ED / #2563EB), and mobile bottom thumb-zone horizontal navigation.
 colors:
-  canvas: "#F7F5F0"
+  canvas: "#F6F5F2"
   surface: "#FFFFFF"
-  surface-subtle: "#EFECE5"
-  ink-primary: "#1C1A17"
-  ink-secondary: "#5C564E"
-  ink-muted: "#847D73"
-  brand-accent: "#1D5E96"
+  surface-recessed: "#ECEAE4"
+  ink-primary: "#181714"
+  ink-secondary: "#52504A"
+  ink-muted: "#6B6860"
+  brand-accent: "#1D63ED"
+  brand-accent-hover: "#1854CC"
+  brand-accent-active: "#1447B3"
   accent-on-solid: "#FFFFFF"
-  border-hairline: "rgba(28, 26, 23, 0.10)"
-  semantic-confirm: "#9A5B13"
-  semantic-danger: "#B43B2F"
-  dark-canvas: "#151412"
-  dark-surface: "#1E1C19"
-  dark-ink: "#F2EFEA"
+  border-hairline: "rgba(24, 23, 20, 0.055)"
+  glass-control-bg: "rgba(255, 255, 255, 0.74)"
+  glass-control-border: "rgba(255, 255, 255, 0.88)"
+  semantic-confirm: "#9A5800"
+  semantic-danger: "#C9353B"
+  dark-canvas: "#0B0C0F"
+  dark-surface: "#14171D"
+  dark-surface-elevated: "#1B1F2A"
+  dark-ink: "#F3F4F6"
+  dark-brand-accent: "#2563EB"
+  dark-glass-control-bg: "rgba(20, 23, 31, 0.78)"
+  dark-glass-control-border: "rgba(255, 255, 255, 0.085)"
 typography:
   display:
-    fontFamily: '"Noto Serif SC", "Songti SC", "Newsreader", Georgia, serif'
-    fontSize: "1.75rem"
-    fontWeight: 500
+    fontFamily: '"PingFang SC", "Hiragino Sans GB", "Noto Sans CJK SC", "Noto Sans SC", -apple-system, BlinkMacSystemFont, system-ui, sans-serif'
+    fontSize: "1.625rem"
+    fontWeight: 600
     lineHeight: 1.25
-    letterSpacing: "-0.02em"
+    letterSpacing: "-0.022em"
   body:
-    fontFamily: '"PingFang SC", "Hiragino Sans GB", "Noto Sans SC", "IBM Plex Sans", system-ui, sans-serif'
-    fontSize: "0.9375rem"
+    fontFamily: '"PingFang SC", "Hiragino Sans GB", "Noto Sans CJK SC", "Noto Sans SC", -apple-system, BlinkMacSystemFont, system-ui, sans-serif'
+    fontSize: "0.95rem"
     fontWeight: 400
     lineHeight: 1.65
   meta:
-    fontFamily: '"IBM Plex Mono", ui-monospace, "SF Mono", Menlo, monospace'
+    fontFamily: '"JetBrains Mono Variable", "SF Mono", ui-monospace, Menlo, Consolas, monospace'
     fontSize: "0.75rem"
     fontWeight: 400
-    lineHeight: 1.4
+    lineHeight: 1.45
 rounded:
-  control: "8px"
-  sheet: "12px"
-  slip: "6px"
+  control: "12px"
+  sheet: "16px"
+  slip: "14px"
+  capsule: "9999px"
 spacing:
   xs: "4px"
   sm: "8px"
@@ -45,105 +54,95 @@ spacing:
   xl: "40px"
 components:
   primary-action:
-    backgroundColor: "{colors.ink-primary}"
-    textColor: "{colors.surface}"
+    backgroundColor: "{colors.brand-accent}"
+    textColor: "{colors.accent-on-solid}"
     rounded: "{rounded.control}"
-    height: "36px"
+    height: "34px"
   confirmation-slip:
     backgroundColor: "{colors.surface}"
     textColor: "{colors.ink-primary}"
     rounded: "{rounded.slip}"
-    padding: "16px 20px"
+    padding: "14px 18px"
 ---
 
-# Design System: Silan (Upstream Anchor · Draft)
+# Design System: Silan (Route A · Warm Pearl & Liquid Frosted Glass)
 
-> **Status**: Upstream anti-slop design anchor (draft). Exact visual tokens above will be locked to the winning Art Direction once Lev chooses among the three original concepts in `/tmp/silan-art-direction-lab/` (1. Tactile Editorial Desk / 2. Architectural Monograph / 3. Frameless Living Surface) and approves token migration in `packages/ui/src/foundation/tokens.css`.
+> **Status**: Locked Production Art Direction (**路线 A · 珠光磨砂风** — Warm Pearl & Liquid Frosted Glass in Light Mode, Volcanic Obsidian `#0B0C0F / #14171D / #1B1F2A` in Dark Mode). Canonical machine tokens live in [tokens.css](packages/ui/src/foundation/tokens.css) and [tailwind-theme.css](packages/ui/src/foundation/tailwind-theme.css), enforced by Gate v2 ([DESIGN_SYSTEM.md](docs/design/DESIGN_SYSTEM.md)).
 
 ## Overview
 
-**Creative North Star: "Shared Living Desk"**
+**Creative North Star: "Luminous Pearl Desk & Quiet Floating Chrome"**
 
-People and Silan share the same desk and the same living workpiece. Conversation is not trapped in a noisy messaging silo, and documents are not buried in nested SaaS boxes: quiet dialogue unfolds naturally into an editable sheet, while permissions appear as thin, proportionate slips clipped to the edge of the work rather than heavy modal walls.
+People and Silan share one tactile, full-viewport workspace with true desktop productivity proportions (`13.5px–14px` crisp shell chrome paired with `15px–15.5px` sustained reading prose). Documents rest on pure solid paper sheets above a warm pearl ground, while transient navigation and input controls float gently as translucent frosted glass islands.
 
-We explicitly reject two failure modes observed in earlier iterations:
+We permanently ban three failure modes:
+1. **Cold Zinc/shadcn admin shells (`#FAFAFA` + `1px` hard gray boxes)** and nested card-inside-card stacks.
+2. **Glassmorphism smeared onto content**: blurring document sheets or chat prose destroys reading legibility and muddies contrast.
+3. **Engineering leaks & AI clichés**: sparkle icons, neon purple/cyan glows, 6-dot debug swatches in user chrome, and internal protocol jargon (`S2`, `Memory 2.0`, `409`, `入链/出链`, `常青沉淀`, `2 选 1 小样`, `演练`, `模块完好`).
 
-1. **Four-app collage in a Tailwind Zinc/shadcn shell**: Stitching Claude-style chat, Craft-style thick-bordered cards, and Linear-style settings inside `#FFFFFF / #FAFAFA / #141414` + ubiquitous `1px` gray boxes produces an unmistakable "imitation" look with no visual soul of its own.
-2. **Backend-route form dumping**: Exposing internal cognition experiments (`Memory 2.0`, 2-choice preference samplers, graph edge counts, cross-domain analogy forms) as card-inside-card stacks causes immediate visual fatigue and breaks narrow viewports.
+## Colors & Materials
 
-**Key Characteristics:**
-- **Original material & spatial grammar**: Choose one authored world (warm editorial desk, borderless architectural monograph, or frameless living surface) and commit end-to-end across every screen.
-- **Content dominance (>= 65%)**: Primary documents and active dialogue occupy the vast majority of pixels; chrome recedes to quiet edges.
-- **Zero nested boxes**: Prefer optical tonal steps, generous whitespace, typography scale, and hairline rules over cards inside cards.
-- **Single disciplined brand accent**: Frozen Canon C-B forget-me-not geometry (`packages/ui/logo/`) paired with one restrained accent hue reserved for true focus and active intent.
+### 1. Light Mode — Warm Pearl & Sculpted Paper
+- **Base Canvas (`--color-bg-app` / `--background`)**: `#F6F5F2` — warm pearl ground that eliminates harsh clinical glare and cold gray fatigue.
+- **Solid Paper Sheet (`--color-bg-surface` / `--color-bg-paper` / `--card`)**: `#FFFFFF` — 100% opaque reading and co-writing surface separated from pearl canvas via physical multi-layer diffuse shadow (`0 1px 2px rgba(24,23,20,0.04), 0 8px 24px -6px rgba(24,23,20,0.065)`) and an ultra-subtle `rgba(24,23,20,0.055)` edge rather than heavy `1px` dark gray borders.
+- **Recessed Pearl Track (`--color-surface-recessed` / `--muted`)**: `#ECEAE4` — recessed capsule troughs and subtle secondary fills; paired ink tokens maintain `>= 4.6:1` WCAG AA contrast across every label and placeholder.
+- **Floating Frosted Control (`--color-liquid-glass-bg`, `--glass-filter-control`)**: Restrained Apple HIG translucent pearl `rgba(255, 255, 255, 0.72)` over `blur(20px) saturate(1.45)` with an understated micro-hairline edge (`inset 0 1px 0 rgba(255,255,255,0.55), 0 0 0 0.5px rgba(20,20,20,0.06)`) — zero shiny silver chrome rings or candy gloss.
 
-## Colors
+### 2. Dark Mode — Volcanic Obsidian Stratification
+- **Base Canvas (`--color-bg-app` / `--background`)**: `#0B0C0F` — deep volcanic obsidian base (never pure `#000000` dead black, never muddy blue-brown gray).
+- **Elevated Paper Sheet (`--color-bg-surface` / `--card`)**: `#14171D` (lifted interactive & user bubble `#191D26` / `#1B1F2A`) with a crisp `1px` top specular highlight (`inset 0 1px 0 rgba(255,255,255,0.075), 0 12px 32px -8px rgba(0,0,0,0.55)`).
+- **Floating Obsidian Frosted Control (`--color-liquid-glass-bg`, `--glass-filter-control`)**: Restrained translucent obsidian `rgba(20, 23, 30, 0.72)` over `blur(22px) saturate(1.4)` with a quiet `inset 0 1px 0 rgba(255,255,255,0.10)` top edge and `rgba(255,255,255,0.06)` hairline — letting real underlying content breathe through without glowing silver rings.
 
-Tokens stay semantic and dual-mode (light and dark), never relying on pure `#000000` dark traps, neon cyan/violet glows, or default Tailwind Zinc grays.
+### 3. Sapphire Forget-Me-Not Cobalt Focus
+- **Default Brand Accent (`--color-accent-solid`)**: Clean satin-matte cobalt — Light `#1D63ED` (hover `#1854CC`, active `#1447B3`) / Dark `#2563EB` (hover `#2F6CEB`, active `#1D4ED8`), foreground `#FFFFFF`, with at most a quiet micro top edge (`inset 0 1px 0 rgba(255,255,255,0.14)` — zero candy water-drop gloss).
+- **Single Focal Discipline**: Over 92% of every viewport remains calm pearl/obsidian ground and ink. Sapphire cobalt is reserved for the frozen Ring-0 Canon C-B quarter forget-me-not mark ([packages/ui/logo/](packages/ui/logo/)), primary confirmation verbs (`允许本次`, `合并两版`, `保存`), active circular send buttons, and active toggle/outline indicators. Optional presets (`obsidian-ink`, `silan-cerulean`, etc.) remain selectable via `[data-accent]`.
 
-### Named Rules
-
-- **The Single Focal Accent Rule.** At least 90% of any viewport remains calm ground and ink. The brand accent marks active intent, the frozen Silan mark, or one decisive call to action — never decorative pills, icon tiles, or card borders.
-- **The No-Box-Nesting Rule.** Never stack a bordered card inside a bordered card on a tinted box. Separate sibling sections with spacing (`24px–40px`) or a single hairline divider (`1px solid var(--border-hairline)`).
-- **The Honest State Contrast Rule.** Confirmed, waiting, and interrupted states must read cleanly through both copy and >= 4.5:1 contrast without relying on pulsing status dots or color-only badges.
+### 4. Apple Liquid Glass Iron Law (Control Layer Only)
+- **Strict Layer Separation**: True Optical Liquid Glass (`--glass-filter-control`, `--glass-filter-overlay`, `.silan-liquid-glass`, `.silan-liquid-glass-pill`, `.silan-liquid-glass-overlay`, and aliases `.silan-glass-control` / `.silan-glass-overlay`) is **permitted exclusively on floating control chrome**:
+  1. Floating rounded sidebar island (`Sidebar` `variant="floating"`)
+  2. Segmented control capsules (`SegmentedControl` + `.silan-liquid-active-pill`)
+  3. Floating prompt/composer capsule & inline confirmation slip (`PromptBar` / `Composer` / floating `ApprovalCard` `variant="slip"`)
+  4. Global `⌘K` command palette (`CommandDialog`)
+  5. Text-selection formatting bubble (`FloatingFormatToolbar`) and transient `Popover` / `Menu` / floating `RightInspector` islands
+  6. Mobile bottom thumb dock (`MobileBottomThumbDock` & `MobileCleanHeader` action pill)
+- **Content Layer 100% Solid**: Document sheets, content cards, settings panels, and conversation prose are **100% opaque solid surfaces**.
+- **Accessibility Fallback & Gate v2 Enforcement**: Under `@media (prefers-reduced-transparency: reduce)`, all liquid glass utilities automatically fall back to high-contrast opaque pearl/obsidian surfaces (`backdrop-filter: none`). Gate v2 blocks any raw `backdrop-filter: blur(40px)` or `filter: blur(...)` outside semantic `--glass-filter-*` / `--blur-glass-*` tokens.
 
 ## Typography
 
-Break flat 14px uniform `Inter` typography (flagged as `overused-font` by the deterministic detector in `packages/ui/src/foundation/tokens.css:4`). Pair an intentional Chinese + Latin display voice with a calm reading body and tabular numerals for dates, budgets, and counts.
+- **Shell & Controls (`13px–14px`, line-height `18px–20px`, weight `500`)**: Crisp humanist CJK + Latin UI labels; **no UI label may drop below `11px`** (zero `10px` undersized micro-text).
+- **Sustained Reading & Dialogue Prose (`15px–15.5px`, line-height `1.65–1.72`, measure `62–68ch`)**: Calm, unhurried rhythm for long-form co-writing and agent replies; optional editorial serif (`--font-reading-serif`) and tabular monospace (`--font-mono`) selectable in the document inspector.
+- **Display & Artifact Titles (`20px–28px`, scale ratio `>= 1.25` over body, weight `600`, tracking `-0.02em`)**: Unmistakable document hierarchy without uppercase eyebrow kickers or instructional subtitle paragraphs.
 
-### Hierarchy
+## Layout, Page-Group Matrix & Mobile Bottom Thumb Zone
 
-- **Document / Page Display** (`24px–32px`, tight line-height `1.2–1.25`, crisp CJK + Latin contrast): Anchors the active artifact or space title immediately.
-- **Reading Body** (`15px`, line-height `1.65–1.75`, max measure `62–68ch`): Comfortable sustained reading and co-authoring.
-- **UI Control & Metadata** (`13px–14px` controls, `12px` minimum for true metadata): Never drop functional UI text below `12px`.
+### Page-Group 1:1 Anatomy Matrix
 
-## Layout
+| Group | Reference Craft | Route A Surface Contract |
+| :--- | :--- | :--- |
+| **G1 · Standalone Dialogue & Slip** | ChatGPT / Codex × Route A | Full-height calm pearl/obsidian stream: lifted white/obsidian user bubble, frameless assistant prose, single-line silent tool trace (`✓ 已核对 3 项营业时间 · 0.4s`), 8-ray staggered `ThinkingLoader`, inline ceramic `ApprovalCard` (`variant="slip"`), single-line `HonestReceipt` with underlined `撤回`, and floating frosted `PromptBar` capsule with human-readable model selector (`Claude Sonnet 4.5 ⌄`). |
+| **G2 · Living Co-Authored Document** | Craft / Notion × Route A | Solid `#FFFFFF` / `#14171D` paper sheet with atmospheric cover header, liquid frosted `FloatingFormatToolbar` (`B / I / H2 / 链接 / 批注 / 问 Silan`), 3px cobalt `HumanEditCallout` (`你刚手改 · 已保留`), zero-red/green `InlineMergeStrip` (`合并两版 / 保留我的 / 忽略`), compact `DecisionQueue`, and floating frosted `RightInspector` (`样式 \| 大纲`, 4 paper backdrop rings, 3 `Aa` typography tiles, cobalt-dot vertical outline). |
+| **G3 · Document Gallery & Today** | Craft / Things 3 × Route A | Frameless sculpted `ContentCard` gallery featuring 4 soft SVG/CSS watercolor & geometric cover headers (`sage-wash`, `mist-wash`, `warm-topography`, `twilight-ink` — zero thick 3px colored card borders) paired with clean `Today` circular-checkbox rows. |
+| **G4 · Infinite Space Canvas & Settings** | Apple / Craft Canvas × Linear Clarity | Dot-grid infinite canvas with live interactive budget/checklist cards and bottom frosted canvas bar; 2-column calm Settings featuring `ModelKeySetupCard` (`Anthropic \| OpenAI \| Gemini` segmented switch, model dropdown, masked key input, `测试` / cobalt `保存`, green vault dot `已加密保存在本机保险库`) and badge-free `MemoryPlainRow` list with quiet hover delete. |
+| **G5 · Foldable & Mobile Thumb Zone** | iOS Liquid Frosted Thumb Ergonomics (`<= 767px`) | **Top horizontal tabs permanently moved down to the bottom thumb zone**: `MobileCleanHeader` renders only left `[Silan Logo + 空间切换 ⌄]` and right circular frosted `•••` (`0` top tabs). `MobileBottomThumbDock` anchors a slim floating frosted `向 Silan 提问...` input capsule above a frosted horizontal icon+label segmented capsule `[ 文稿 \| 对话 \| 文档 \| 今日 ]` plus a detached circular frosted settings button (`>= 44px` hit targets, `env(safe-area-inset-bottom)`). |
 
 ### Four-Viewport Acceptance Iron Law
 
-Every screen and prototype must be verified at real pixel rendering (`@2x`, zero horizontal overflow, zero clipped actions):
-
-| Viewport | Class | Spatial Rule |
+| Viewport | Class | Spatial & Ergonomic Rule |
 | :--- | :--- | :--- |
-| `1440×900` | Desktop | Unmistakable primary focus (artifact or conversation) with quiet companion rail/pane; >= 65% real work content. |
-| `820×1180` | Tablet | Clean single-stage or collapsible companion layout; no cramped 3-column squeeze. |
-| **`700×1120`** | **Foldable Gap Band (`640–767px` CSS, matching `1250×2000` foldable devices)** | **First-class layout target**: zero clipped right-edge buttons, zero floating bottom dock covering content, zero trapped Base UI backdrop portals, clear single-column rhythm with effortless switch between dialogue and artifact. |
-| `390×844` | Mobile | Thumb-safe controls (`>= 44px` hit target), zero horizontal overflow, shortened unambiguous labels. |
-
-## Elevation & Depth
-
-Flat by default. In-flow content sits directly on the surface through tonal shifts, spacing, and hairlines. Reserve elevation shadows strictly for transient layers that genuinely float above work (command bar, popover, confirmation sheet). Never use `backdrop-filter: blur(...)` as fake glassmorphism (enforced by Gate v2 CSS policy in `docs/design/DESIGN_SYSTEM.md`).
-
-## Shapes
-
-Use border-radius as a deliberate hierarchy signal rather than stamping `rounded-2xl` everywhere:
-- Large editorial surfaces / sheets: sharp or restrained (`0px–12px`) according to the chosen Art Direction.
-- Interactive controls: crisp `6px–8px`.
-- Avoid pill-soup rows where every filter, tag, and button shares an identical rounded pill outline.
-
-## Components
-
-Core signatures that distinguish Silan from generic chat/SaaS templates:
-
-1. **Co-Authored Artifact Surface**: Editable human prose and structured blocks sit cleanly on paper/canvas with quiet attribution for Silan's edits (no loud colored stripes across paragraphs).
-2. **Proportionate Confirmation Slip**: Scoped, in-flow approval displaying exact actor, target scope, duration (`仅本次` / `至撤销` / finite term), and two literal actions (`允许本次写入` / `暂不修改`). Collapses to a single quiet receipt line once decided.
-3. **Two-Line Honest Receipt**: Separates "already saved" from "remaining / interrupted" truthfully — never collapses partial or unknown runs into `已完成`.
-4. **Quiet Navigation & Single Settings Entry**: Daily spaces, active documents, and Today follow-ups only; Settings (with first-screen model API Key setup) lives in one calm, non-intrusive entry.
+| `1440×900` | Desktop | Floating frosted sidebar island + dominant primary stage (`>= 65%` work pixels) + optional floating companion inspector/chat; `0px` horizontal overflow. |
+| `820×1180` | Tablet | Single primary stage with collapsible drawer/inspector; zero cramped 3-column squeeze. |
+| **`700×1120`** | **Foldable (`640–767px` CSS)** | **Bottom thumb dock active**: `MobileCleanHeader` at top + `MobileBottomThumbDock` at bottom; zero clipped right-edge buttons, zero lingering `[data-base-ui-inert]` portals. |
+| `390×844` | Mobile | **Bottom thumb dock active**: 44px thumb-safe controls, crisp 2-character Chinese segment labels (`文稿 / 对话 / 文档 / 今日`), `0px` horizontal overflow. |
 
 ## Do's and Don'ts
 
-### Human Aesthetic Veto Redlines (Instant Reject)
-
-1. **Content ratio < 65% or card-inside-card nesting**: Reject any screen where borders, sidebars, toolbars, and nested wrappers outnumber actual human work.
-2. **Engineering jargon or instructional subtitle manuals**: Reject any visible `S2`, `Memory 2.0`, `409`, `入链/出链`, `常青沉淀`, `2 选 1 小样`, `演练`, `模块完好`, 6-dot debug theme swatches, or explanatory paragraphs pasted beneath headings.
-3. **Fixture-only beauty (`?preview=1` illusion)**: Reject any surface that looks curated only with demo seeds while breaking or collapsing on a neutral cold start.
-
 ### Do:
-- **Do** run `.agents/skills/impeccable/scripts/impeccable detect` (both static source and live rendered DOM) alongside manual screenshot review at `1440`, `820`, `700`, and `390`.
-- **Do** lead with the active document or task and delete subtitles before rewriting them.
-- **Do** preserve Ring-0 Canon C-B logo geometry (`packages/ui/logo/`) without distortion or exposing the full 5-petal flower.
+- **Do** keep `packages/ui/logo/` Ring-0 Canon C-B quarter forget-me-not SVGs byte-for-byte untouched and render them via `SilanLogo` (never invent generic cubes or AI sparkle stars).
+- **Do** confine frosted glass strictly to `.silan-glass-control` / `.silan-glass-overlay` floating chrome while keeping all paper sheets, cards, and prose 100% solid.
+- **Do** verify every surface with `.agents/skills/impeccable/scripts/impeccable detect` (zero primary `low-contrast`, `undersized-ui-text`, `nested-cards`, or `cramped-padding` findings) and `@2x` Chromium captures across `1440×900`, `700×1120`, and `390×844`.
 
 ### Don't:
-- **Don't** fall back to `Inter` + Tailwind Zinc `#FAFAFA` + `1px` gray card grids + 5-icon floating pill docks.
-- **Don't** decorate headings with rounded-square icon tiles, uppercase eyebrow chips, or pulsing status dots.
-- **Don't** invent claims, fake metrics, or silent permission upgrades in UI copy.
+- **Don't** put horizontal view-switching tabs at the top of mobile/foldable screens (`<= 767px`) or revert to an unlabeled 5-icon bottom bar.
+- **Don't** nest bordered cards inside bordered trays, add 3px colored outer frames to `ContentCard`, or use red/green developer diff stripes for prose co-writing merges.
+- **Don't** write raw hex colors, raw `backdrop-filter: blur(40px)`, `filter: blur(...)`, `100vh`, or `< 11px` text in component styles.

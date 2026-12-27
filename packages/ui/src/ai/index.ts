@@ -58,6 +58,7 @@ export type {
   PromptBarSubmitOrStopButtonProps,
   PromptBarSubmitPayload,
   PromptBarToolbarProps,
+  PromptBarVariant,
 } from "./PromptBar/PromptBar.tsx";
 
 export { HonestReceipt } from "./HonestReceipt/HonestReceipt.tsx";
@@ -79,6 +80,7 @@ export type {
 export { ApprovalCard } from "./ApprovalCard/ApprovalCard.tsx";
 export type {
   ApprovalCardProps,
+  ApprovalCardVariant,
   ApprovalDecisionState,
   ApprovalIrreversibleActionKind,
   ApprovalRecurrence,
@@ -178,9 +180,26 @@ export { Source, SourceContent, SourceTrigger } from "./prompt-kit/source.tsx";
 export { Steps, StepsBar, StepsContent, StepsItem, StepsTrigger } from "./prompt-kit/steps.tsx";
 export { SystemMessage } from "./prompt-kit/system-message.tsx";
 export type { SystemMessageProps } from "./prompt-kit/system-message.tsx";
-export { Tool } from "./prompt-kit/tool.tsx";
+export { Tool, ToolGroup } from "./prompt-kit/tool.tsx";
+export type { ToolGroupProps, ToolPart, ToolProps } from "./prompt-kit/tool.tsx";
 export { ContextWindowRing } from "./ContextWindowRing/ContextWindowRing.tsx";
 export type { ContextWindowRingProps } from "./ContextWindowRing/ContextWindowRing.tsx";
+
+// ── Route A: ThinkingLoader, HumanEditCallout, InlineMergeStrip & DecisionQueue ──
+export { ThinkingLoader, ThinkingRaySpinner } from "./ThinkingLoader/ThinkingLoader.tsx";
+export type { ThinkingLoaderProps, ThinkingLoaderStatus } from "./ThinkingLoader/ThinkingLoader.tsx";
+export { HumanEditCallout, InlineMergeStrip } from "./DiffPreview/CoWritingPrimitives.tsx";
+export type {
+  HumanEditCalloutProps,
+  InlineMergeDecision,
+  InlineMergeStripProps,
+} from "./DiffPreview/CoWritingPrimitives.tsx";
+export { DecisionQueue } from "./DecisionQueue/DecisionQueue.tsx";
+export type {
+  DecisionQueueItem,
+  DecisionQueueOption,
+  DecisionQueueProps,
+} from "./DecisionQueue/DecisionQueue.tsx";
 
 // ── Plan A v2.6: AI Co-Authoring, Voice, Artifact & Executor Routing ──
 export { DiffPreview } from "./DiffPreview/DiffPreview.tsx";

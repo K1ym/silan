@@ -148,6 +148,7 @@ export type {
   CardFooterSurface,
   CardProps,
   CardVariant,
+  ContentCardCoverPreset,
   ContentCardProps,
   ContentCardTone,
 } from "./coss/card.tsx";
@@ -337,28 +338,41 @@ export type {
   CollectionViewProps,
 } from "./CollectionView/CollectionView.tsx";
 
-// ── Plan A: Craft-Grade RightInspector (pure Base UI + Tailwind v4) ──
+// ── Plan A & Route A C3: Craft-Grade RightInspector (pure Base UI + Tailwind v4) ──
 export {
+  DEFAULT_INSPECTOR_BACKDROPS,
+  DEFAULT_INSPECTOR_TYPOGRAPHY,
   RightInspector,
   RightInspectorAction,
+  RightInspectorBackdropPicker,
   RightInspectorBody,
   RightInspectorHeader,
   RightInspectorInsertCard,
+  RightInspectorOutline,
   RightInspectorRow,
   RightInspectorSection,
   RightInspectorStylePreview,
   RightInspectorTabs,
+  RightInspectorTypographyPicker,
 } from "./RightInspector/RightInspector.tsx";
 export type {
+  InspectorBackdropOption,
+  InspectorOutlineNode,
+  InspectorTypographyId,
+  InspectorTypographyOption,
   RightInspectorActionProps,
+  RightInspectorBackdropPickerProps,
   RightInspectorHeaderProps,
   RightInspectorInsertCardProps,
+  RightInspectorOutlineProps,
   RightInspectorProps,
   RightInspectorRowProps,
   RightInspectorSectionProps,
   RightInspectorStylePreviewProps,
   RightInspectorTabItem,
   RightInspectorTabsProps,
+  RightInspectorTypographyPickerProps,
+  RightInspectorVariant,
 } from "./RightInspector/RightInspector.tsx";
 
 // ── Plan A: Upstream Dice UI (MIT, native Base UI + Tiptap v3) ──
@@ -530,3 +544,33 @@ export type {
   AttachmentKind,
   AttachmentTone,
 } from "./AttachmentGallery/AttachmentGallery.tsx";
+
+// ── Route A: Floating Selection Toolbar, Calm Model/Memory Settings & Mobile Bottom Thumb Dock ──
+export { FloatingFormatToolbar } from "./FloatingFormatToolbar/FloatingFormatToolbar.tsx";
+export type {
+  FloatingFormatAction,
+  FloatingFormatToolbarProps,
+  FormatActionId,
+} from "./FloatingFormatToolbar/FloatingFormatToolbar.tsx";
+export {
+  DEFAULT_MODEL_PROVIDER_PRESETS,
+  MemoryPlainRow,
+  ModelKeySetupCard,
+} from "./ModelKeySetupCard/ModelKeySetupCard.tsx";
+export type {
+  MemoryPlainRowProps,
+  ModelKeySetupCardProps,
+  ModelProviderId,
+  ModelProviderPreset,
+} from "./ModelKeySetupCard/ModelKeySetupCard.tsx";
+export {
+  DEFAULT_MOBILE_THUMB_ITEMS,
+  MobileBottomThumbDock,
+  MobileCleanHeader,
+} from "./MobileBottomThumbDock/MobileBottomThumbDock.tsx";
+export type {
+  MobileBottomThumbDockProps,
+  MobileCleanHeaderProps,
+  MobileThumbNavItem,
+  MobileThumbTabId,
+} from "./MobileBottomThumbDock/MobileBottomThumbDock.tsx";

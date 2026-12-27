@@ -67,10 +67,10 @@ export interface MenuSubTriggerProps extends HTMLAttributes<HTMLElement> {
 }
 
 const POPUP_CLS =
-  "relative min-w-48 rounded-xl border bg-popover not-dark:bg-clip-padding p-1 text-popover-foreground shadow-lg/5 outline-none before:pointer-events-none before:absolute before:inset-0 before:rounded-[calc(var(--radius-lg)-1px)] before:shadow-[0_1px_--theme(--color-black/4%)] dark:before:shadow-[0_-1px_--theme(--color-white/6%)]";
+  "silan-liquid-glass-overlay relative min-w-48 rounded-2xl p-1.5 text-popover-foreground outline-none";
 
 const ITEM_CLS =
-  "flex cursor-default select-none items-center justify-between gap-3 rounded-md px-2.5 py-1.5 text-sm text-foreground outline-none data-highlighted:bg-accent data-highlighted:text-accent-foreground data-disabled:pointer-events-none data-disabled:opacity-50";
+  "flex cursor-default select-none items-center justify-between gap-3 rounded-xl px-2.5 py-1.5 text-[13.5px] text-foreground outline-none transition-colors data-highlighted:bg-brand-soft data-highlighted:text-foreground data-disabled:pointer-events-none data-disabled:opacity-50";
 
 function MenuRoot({ open, defaultOpen, onOpenChange, children }: MenuProps) {
   return (

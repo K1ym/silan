@@ -34,7 +34,7 @@
     border: 0;
   }
 
-  /* User message bubble: faint cerulean tint, 0px border, zero avatar */
+  /* User message bubble: Route A sculpted pure-white / obsidian floating bubble, zero avatar */
   .userBubbleWrap {
     display: flex;
     flex-direction: column;
@@ -47,6 +47,7 @@
     max-width: min(72%, 480px);
     background-color: var(--color-bg-user-bubble);
     color: var(--color-text-primary);
+    box-shadow: var(--shadow-user-bubble);
     padding: 11px var(--space-4);
     border-radius: var(--radius-bubble);
     font-family: var(--font-sans);

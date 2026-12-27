@@ -77,7 +77,7 @@ export function DocumentOutline({
                   <span className="truncate">{item.label}</span>
                 </span>
                 {item.meta ? (
-                  <span className="shrink-0 font-mono text-[10.5px] tabular-nums text-muted-foreground/75">
+                  <span className="shrink-0 font-mono text-[11px] tabular-nums text-muted-foreground">
                     {item.meta}
                   </span>
                 ) : null}

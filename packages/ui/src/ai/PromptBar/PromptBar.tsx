@@ -55,9 +55,13 @@ interface PromptBarCtx {
 
 const PromptBarContext = createContext<PromptBarCtx | null>(null);
 
+export type PromptBarVariant = "default" | "pill";
+
 export interface PromptBarProps extends Omit<HTMLAttributes<HTMLDivElement>, "onSubmit"> {
   ref?: Ref<HTMLDivElement>;
   phase?: PromptBarPhase;
+  /** "default" renders multi-row floating frosted island; "pill" renders single-row capsule. */
+  variant?: PromptBarVariant;
   /** Signals seamless docking under LiveActivityBar. */
   dockedTop?: boolean;
   value?: string;
@@ -106,6 +110,7 @@ export interface PromptBarSubmitOrStopButtonProps
 function PromptBarRoot({
   ref,
   phase: phaseProp,
+  variant = "default",
   dockedTop = false,
   value: controlledValue,
   defaultValue = "",
@@ -293,6 +298,7 @@ function PromptBarRoot({
         ref={assignRootRef}
         data-prompt-bar=""
         data-phase={derivedPhase}
+        data-variant={variant}
         data-docked-top={dockedTop ? "true" : undefined}
         className={cx(styles.wrap, className)}
         {...rest}

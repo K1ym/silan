@@ -29,7 +29,7 @@ const SIDEBAR_WIDTH_ICON: string = "54px";
 const SIDEBAR_KEYBOARD_SHORTCUT: string = "b";
 
 const sidebarMenuButtonVariants = cva(
-  "peer/menu-button flex w-full cursor-pointer items-center gap-2 overflow-hidden rounded-[7px] px-2 py-1 text-left text-[13px] text-sidebar-foreground outline-hidden ring-sidebar-ring transition-[width,height,padding,background-color,color] hover:bg-sidebar-accent hover:text-foreground focus-visible:ring-2 active:bg-fill-active active:text-foreground disabled:pointer-events-none disabled:opacity-50 group-has-data-[sidebar=menu-action]/menu-item:pe-8 aria-disabled:pointer-events-none aria-disabled:opacity-50 data-[active=true]:bg-fill-active data-[active=true]:font-medium data-[active=true]:text-foreground data-[active=true]:[&>svg]:text-foreground group-data-[collapsible=icon]:mx-auto group-data-[collapsible=icon]:size-9! group-data-[collapsible=icon]:justify-center group-data-[collapsible=icon]:p-0! group-data-[collapsible=icon]:[&>span]:hidden [&>span:last-child]:truncate [&>svg:not([class*='size-'])]:size-4 [&>svg]:shrink-0 [&>svg]:stroke-[1.75] [&>svg]:text-muted-foreground hover:[&>svg]:text-foreground",
+  "peer/menu-button flex w-full cursor-pointer items-center gap-2.5 overflow-hidden rounded-xl px-2.5 py-1.5 text-left text-[13.5px] text-sidebar-foreground outline-hidden ring-sidebar-ring transition-[width,height,padding,background-color,box-shadow,color] hover:bg-sidebar-accent hover:text-foreground focus-visible:ring-2 active:bg-fill-active active:text-foreground disabled:pointer-events-none disabled:opacity-50 group-has-data-[sidebar=menu-action]/menu-item:pe-8 aria-disabled:pointer-events-none aria-disabled:opacity-50 data-[active=true]:silan-liquid-active-pill data-[active=true]:font-semibold data-[active=true]:text-foreground data-[active=true]:[&>svg]:text-foreground group-data-[collapsible=icon]:mx-auto group-data-[collapsible=icon]:size-9! group-data-[collapsible=icon]:justify-center group-data-[collapsible=icon]:p-0! group-data-[collapsible=icon]:[&>span]:hidden [&>span:last-child]:truncate [&>svg:not([class*='size-'])]:size-4 [&>svg]:shrink-0 [&>svg]:stroke-[1.75] [&>svg]:text-muted-foreground hover:[&>svg]:text-foreground",
   {
     defaultVariants: {
       size: "default",
@@ -37,9 +37,9 @@ const sidebarMenuButtonVariants = cva(
     },
     variants: {
       size: {
-        default: "h-8 text-[13px]",
-        lg: "h-11 text-[13px] group-data-[collapsible=icon]:p-0!",
-        sm: "h-7 text-xs",
+        default: "h-8.5 text-[13.5px]",
+        lg: "h-11 text-[13.5px] group-data-[collapsible=icon]:p-0!",
+        sm: "h-7.5 text-xs",
       },
       variant: {
         default: "hover:bg-sidebar-accent hover:text-foreground",
@@ -114,6 +114,25 @@ export function SidebarProvider({
     return isMobile ? setOpenMobile((open) => !open) : setOpen((open) => !open);
   }, [isMobile, setOpen]);
 
+  // Ensure closing mobile drawer or resizing across md breakpoint never leaves lingering [data-base-ui-inert] portals.
+  React.useEffect(() => {
+    if (!isMobile && openMobile) {
+      setOpenMobile(false);
+    }
+  }, [isMobile, openMobile]);
+
+  React.useEffect(() => {
+    if (openMobile || typeof document === "undefined") return;
+    const timer = window.setTimeout(() => {
+      if (document.querySelector('[role="dialog"]')) return;
+      for (const el of document.querySelectorAll("[data-base-ui-inert]")) {
+        el.removeAttribute("data-base-ui-inert");
+        el.removeAttribute("inert");
+      }
+    }, 0);
+    return () => window.clearTimeout(timer);
+  }, [openMobile]);
+
   // Adds a keyboard shortcut to toggle the sidebar.
   React.useEffect(() => {
     if (!enableShortcut) return;
@@ -176,7 +195,7 @@ export function SidebarProvider({
 
 export function Sidebar({
   side = "left",
-  variant = "sidebar",
+  variant = "floating",
   collapsible = "offcanvas",
   contained: containedProp,
   className,
@@ -195,10 +214,12 @@ export function Sidebar({
     return (
       <div
         className={cn(
-          "flex h-full w-(--sidebar-width) flex-col bg-sidebar text-sidebar-foreground",
+          "flex h-full w-(--sidebar-width) flex-col text-sidebar-foreground",
+          variant === "floating" ? "silan-liquid-glass rounded-2xl" : "bg-sidebar",
           className,
         )}
         data-slot="sidebar"
+        data-variant={variant}
         {...props}
       >
         {children}
@@ -207,10 +228,13 @@ export function Sidebar({
   }
 
   if (isMobile) {
+    if (!openMobile) {
+      return <span className="hidden" data-mobile="true" data-slot="sidebar-closed-placeholder" />;
+    }
     return (
-      <Sheet onOpenChange={setOpenMobile} open={openMobile} {...props}>
+      <Sheet modal={openMobile} onOpenChange={setOpenMobile} open={openMobile} {...props}>
         <SheetPopup
-          className="w-(--sidebar-width) bg-sidebar p-0 text-sidebar-foreground [&>button]:hidden"
+          className="silan-liquid-glass-overlay w-(--sidebar-width) border-0 p-0 text-sidebar-foreground [&>button]:hidden"
           data-mobile="true"
           data-sidebar="sidebar"
           data-slot="sidebar"
@@ -261,7 +285,7 @@ export function Sidebar({
             : "right-0 group-data-[collapsible=offcanvas]:right-[calc(var(--sidebar-width)*-1)]",
           // Adjust the padding for floating and inset variants.
           variant === "floating" || variant === "inset"
-            ? "p-2 group-data-[collapsible=icon]:w-[calc(var(--sidebar-width-icon)+(--spacing(4))+2px)]"
+            ? "p-2.5 group-data-[collapsible=icon]:w-[calc(var(--sidebar-width-icon)+(--spacing(5))+2px)]"
             : "group-data-[collapsible=icon]:w-(--sidebar-width-icon) group-data-[side=left]:border-r group-data-[side=right]:border-l",
           className,
         )}
@@ -269,7 +293,7 @@ export function Sidebar({
         {...props}
       >
         <div
-          className="flex h-full w-full flex-col bg-sidebar group-data-[variant=floating]:rounded-lg group-data-[variant=floating]:border group-data-[variant=floating]:border-sidebar-border group-data-[variant=floating]:shadow-sm/5"
+          className="flex h-full w-full flex-col group-data-[variant=sidebar]:bg-sidebar group-data-[variant=inset]:bg-sidebar group-data-[variant=floating]:silan-liquid-glass group-data-[variant=floating]:rounded-2xl"
           data-sidebar="sidebar"
           data-slot="sidebar-inner"
         >
@@ -451,7 +475,7 @@ export function SidebarGroupLabel({
 }: useRender.ComponentProps<"div">): React.ReactElement {
   const defaultProps = {
     className: cn(
-      "flex h-7 shrink-0 items-center rounded-md px-2 text-[11px] font-medium text-muted-foreground/75 outline-hidden ring-sidebar-ring transition-[margin,opacity] duration-200 ease-linear focus-visible:ring-2 [&>svg]:size-3.5 [&>svg]:shrink-0",
+      "flex h-7 shrink-0 items-center rounded-md px-2.5 text-[11px] font-semibold tracking-wider text-muted-foreground outline-hidden ring-sidebar-ring transition-[margin,opacity] duration-200 ease-linear focus-visible:ring-2 [&>svg]:size-3.5 [&>svg]:shrink-0",
       "group-data-[collapsible=icon]:hidden",
       className,
     ),

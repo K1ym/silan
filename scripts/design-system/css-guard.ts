@@ -101,7 +101,13 @@ const BORDER_RADIUS_PROPS = new Set([
   "border-end-end-radius",
 ]);
 
-const RESERVED_DESIGN_TOKEN_PREFIXES = ["--color-", "--radius-", "--weight-"] as const;
+const RESERVED_DESIGN_TOKEN_PREFIXES = [
+  "--color-",
+  "--radius-",
+  "--weight-",
+  "--blur-glass-",
+  "--glass-filter-",
+] as const;
 
 const ALLOWED_COLOR_KEYWORDS = new Set([
   "transparent",
@@ -264,6 +270,79 @@ export function validateBorderRadiusValue(
     if (!t || GLOBAL_CSS_KEYWORDS.has(t)) continue;
     if (allowedRawValues.has(t)) continue;
     return `hardcoded border-radius value '${token}' is forbidden (use var(--radius-*), concentric calc, or allowed values: ${[...allowedRawValues].join(", ")})`;
+  }
+  return null;
+}
+
+export function validateFoundationGlassFilterTokenValue(rawValue: string): string | null {
+  const clean = stripCssComments(rawValue).trim();
+  if (!clean) return null;
+  const lower = clean.toLowerCase();
+  if (lower === "none" || GLOBAL_CSS_KEYWORDS.has(lower)) return null;
+
+  const fnRx = /([a-z-]+)\s*\((?:[^()]*|\([^()]*\))*\)/gi;
+  let cursor = 0;
+  let sawBlur = false;
+  for (const m of clean.matchAll(fnRx)) {
+    const start = m.index ?? 0;
+    if (clean.slice(cursor, start).trim() !== "") {
+      return "invalid token syntax in --glass-filter-*";
+    }
+    cursor = start + m[0].length;
+    const fnName = m[1]!.toLowerCase();
+    const inner = m[0].slice(m[0].indexOf("(") + 1, -1).trim();
+    if (fnName === "blur") {
+      if (!/^(?:\d+(?:\.\d+)?px|var\(\s*--blur-glass-[a-z0-9-]+\s*\))$/i.test(inner)) {
+        return "invalid blur() radius in --glass-filter-*";
+      }
+      sawBlur = true;
+    } else if (fnName === "saturate" || fnName === "brightness") {
+      if (!/^(?:\d+(?:\.\d+)?%?|\.\d+%?|var\(\s*--(?:saturate|brightness)-glass-[a-z0-9-]+\s*\))$/i.test(inner)) {
+        return `invalid ${fnName}() argument in --glass-filter-*`;
+      }
+    } else {
+      return `unsupported function '${fnName}' in --glass-filter-*`;
+    }
+  }
+  if (clean.slice(cursor).trim() !== "" || !sawBlur) {
+    return "semantic --glass-filter-* token must specify blur(<px>) (with optional saturate/brightness) or none";
+  }
+  return null;
+}
+
+export function validateBackdropFilterValue(rawValue: string): string | null {
+  const clean = stripCssComments(rawValue).trim();
+  if (!clean) return null;
+  const lower = clean.toLowerCase();
+  if (lower === "none" || GLOBAL_CSS_KEYWORDS.has(lower)) return null;
+  if (/^var\(\s*--glass-filter-[a-z0-9-]+\s*\)$/i.test(clean)) return null;
+
+  const fnRx = /([a-z-]+)\s*\((?:[^()]*|\([^()]*\))*\)/gi;
+  let cursor = 0;
+  let sawBlurToken = false;
+  for (const m of clean.matchAll(fnRx)) {
+    const start = m.index ?? 0;
+    if (clean.slice(cursor, start).trim() !== "") {
+      return "no raw CSS Liquid Glass blur or indirect var(); use var(--glass-filter-*) or blur(var(--blur-glass-*))";
+    }
+    cursor = start + m[0].length;
+    const fnName = m[1]!.toLowerCase();
+    const inner = m[0].slice(m[0].indexOf("(") + 1, -1).trim();
+    if (fnName === "blur") {
+      if (!/^var\(\s*--blur-glass-[a-z0-9-]+\s*\)$/i.test(inner)) {
+        return "no raw CSS Liquid Glass blur or fallback px; use var(--glass-filter-*) or fallback-free blur(var(--blur-glass-*))";
+      }
+      sawBlurToken = true;
+    } else if (fnName === "saturate" || fnName === "brightness") {
+      if (!/^(?:\d+(?:\.\d+)?%?|\.\d+%?|var\(\s*--(?:saturate|brightness)-glass-[a-z0-9-]+\s*\))$/i.test(inner)) {
+        return `invalid ${fnName}() argument in backdrop-filter`;
+      }
+    } else {
+      return `unsupported backdrop-filter function '${fnName}' (only var(--glass-filter-*), blur(var(--blur-glass-*)), saturate(), and brightness() are permitted)`;
+    }
+  }
+  if (clean.slice(cursor).trim() !== "" || !sawBlurToken) {
+    return "no fake CSS Liquid Glass blur or indirect var(); use var(--glass-filter-*), blur(var(--blur-glass-*)), or none";
   }
   return null;
 }
@@ -436,8 +515,9 @@ export function validateCssFile(
     }
 
     if (policy.forbidBackdropBlur && (prop === "backdrop-filter" || prop === "-webkit-backdrop-filter")) {
-      if (/\bblur\s*\(/i.test(cleanVal) || /\bvar\s*\(/i.test(cleanVal)) {
-        errors.push(`${relPath}:${line} forbids '${decl.prop}: ${cleanVal}' (no fake CSS Liquid Glass blur or indirect var())`);
+      const bfErr = validateBackdropFilterValue(cleanVal);
+      if (bfErr) {
+        errors.push(`${relPath}:${line} forbids '${decl.prop}: ${cleanVal}' (${bfErr})`);
       }
     }
     if (policy.forbidFilterBlur && (prop === "filter" || prop === "-webkit-filter")) {
@@ -446,7 +526,14 @@ export function validateCssFile(
       }
     }
     if ((policy.forbidBackdropBlur || policy.forbidFilterBlur) && isCustomProp && /\bblur\s*\(/i.test(cleanVal)) {
-      errors.push(`${relPath}:${line} forbids blur(...) inside custom property '${decl.prop}: ${cleanVal}'`);
+      if (isTokenSource && /^--glass-filter-[a-z0-9-]+$/i.test(prop)) {
+        const gfErr = validateFoundationGlassFilterTokenValue(cleanVal);
+        if (gfErr) {
+          errors.push(`${relPath}:${line} invalid '${decl.prop}: ${cleanVal}' (${gfErr})`);
+        }
+      } else {
+        errors.push(`${relPath}:${line} forbids blur(...) inside custom property '${decl.prop}: ${cleanVal}'`);
+      }
     }
 
     const inFontFaceAtRule =
@@ -584,7 +671,7 @@ export function validateJsxInlineStyles(
       if (
         policy.forbidBackdropBlur &&
         (keyName === "backdropFilter" || keyName === "WebkitBackdropFilter") &&
-        (/\bblur\s*\(/i.test(strVal) || /\bvar\s*\(/i.test(strVal))
+        validateBackdropFilterValue(strVal) !== null
       ) {
         errors.push(`${relPath}:${line} JSX inline style '${keyName}' forbids blur(...) or indirect var()`);
       }
