@@ -2,7 +2,12 @@ import { useState } from "react";
 import { MemoryPlainRow, ModelKeySetupCard } from "./ModelKeySetupCard.tsx";
 
 export function ModelKeySetupDefault() {
-  return <ModelKeySetupCard />;
+  return (
+    <ModelKeySetupCard
+      defaultApiKey="sk-ant-api03-9xK2mP7vQ4nL8f2a"
+      vaultStatusText="已加密保存在本机保险库"
+    />
+  );
 }
 
 export function MemoryPlainRowListExample() {

@@ -132,6 +132,16 @@
   --brand-soft: var(--color-accent-soft);
   --brand-text: var(--color-accent-text);
   --brand-border: var(--color-accent-border);
+  --bg-accent-button: linear-gradient(
+    180deg,
+    color-mix(in srgb, var(--color-accent-solid) 95%, var(--color-cp-white)) 0%,
+    color-mix(in srgb, var(--color-accent-solid) 97%, var(--color-cp-black)) 100%
+  );
+  --bg-accent-button-hover: linear-gradient(
+    180deg,
+    color-mix(in srgb, var(--color-accent-solid-hover) 96%, var(--color-cp-white)) 0%,
+    var(--color-accent-solid-hover) 100%
+  );
   --info: var(--color-accent-solid);
   --info-foreground: var(--color-accent-text);
   --surface-bubble: var(--color-bg-user-bubble);
@@ -208,6 +218,14 @@
 
 @utility shadow-card-lifted {
   box-shadow: var(--shadow-card-lifted);
+}
+
+@utility bg-accent-depth {
+  background: var(--bg-accent-button);
+}
+
+@utility bg-accent-depth-hover {
+  background: var(--bg-accent-button-hover);
 }
 
 @utility bg-keycap-primary {
@@ -306,6 +324,11 @@
   .silan-liquid-active-pill {
     background-color: var(--color-liquid-glass-active-pill);
     box-shadow: var(--shadow-liquid-active-pill);
+  }
+
+  .silan-dot-canvas {
+    background-image: radial-gradient(circle, var(--color-canvas-dot) 1px, transparent 1px);
+    background-size: var(--space-5) var(--space-5);
   }
 
   @media (prefers-reduced-transparency: reduce) {

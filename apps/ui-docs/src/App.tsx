@@ -247,9 +247,9 @@ export function App() {
       <ToastProvider position="bottom-right">
         <div
           data-studio-shell=""
-          className="flex h-full flex-col overflow-hidden bg-background text-foreground"
+          className="relative flex h-full flex-col overflow-hidden bg-background text-foreground"
         >
-          {/* Mobile & Foldable (<= 767px) Clean Header — Zero Top Horizontal Tabs (G5 renders its own full-bleed C6 header) */}
+          {/* Mobile & Foldable (<= 767px) Clean Header — Zero Top Horizontal Tabs (G5 renders its own full-bleed header) */}
           {route !== "demo-g5-mobile-thumb" ? (
             <div className="md:hidden">
               <MobileCleanHeader
@@ -258,15 +258,14 @@ export function App() {
                 onMoreClick={() => setCommandOpen(true)}
                 moreLabel="打开检索与命令面板"
                 trailingSlot={
-                  <IconButton
-                    size="sm"
-                    variant="ghost"
-                    shape="circle"
+                  <button
+                    type="button"
                     aria-label={theme === "light" ? "切换为暗色主题" : "切换为浅色主题"}
                     onClick={() => setTheme((t) => (t === "light" ? "dark" : "light"))}
+                    className="silan-liquid-glass-pill inline-flex size-11 cursor-pointer items-center justify-center rounded-full text-foreground transition-transform active:scale-96 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                   >
                     <Icon name={theme === "light" ? "moon" : "sun"} size="sm" />
-                  </IconButton>
+                  </button>
                 }
               />
             </div>
@@ -282,7 +281,7 @@ export function App() {
                 className="inline-flex cursor-pointer items-center gap-2.5 py-1 pr-2 text-left transition-opacity hover:opacity-85"
               >
                 <SilanLogo variant="cobalt" size={22} decorative />
-                <span className="text-[14.5px] font-semibold tracking-tight text-foreground">
+                <span className="text-[15px] font-semibold tracking-[-0.02em] text-foreground">
                   Silan
                 </span>
                 <span className="text-xs text-muted-foreground">/</span>
@@ -414,7 +413,9 @@ export function App() {
 
             <main
               ref={mainRef}
-              className="min-w-0 flex-1 overflow-y-auto bg-background"
+              className={`min-w-0 flex-1 overflow-y-auto bg-background ${
+                route !== "demo-g5-mobile-thumb" ? "pb-38 md:pb-0" : ""
+              }`}
             >
               <Suspense
                 fallback={
@@ -485,9 +486,9 @@ export function App() {
             </main>
           </div>
 
-          {/* Mobile & Foldable (<= 767px) Bottom Thumb-Zone Dock (except inside G5 which renders its own full sandbox dock) */}
+          {/* Mobile & Foldable (<= 767px) Floating Bottom Thumb-Zone Dock (scroll content glides behind Liquid Glass) */}
           {route !== "demo-g5-mobile-thumb" ? (
-            <div className="md:hidden">
+            <div className="pointer-events-none fixed inset-x-0 bottom-0 z-20 md:hidden">
               <MobileBottomThumbDock
                 items={STUDIO_MOBILE_THUMB_ITEMS}
                 activeTab={route}
@@ -501,27 +502,28 @@ export function App() {
             </div>
           ) : null}
 
-          {/* Global C5 Frosted CommandDialog (⌘K) */}
+          {/* Global Frosted Liquid Glass CommandDialog (⌘K) */}
           <CommandDialog open={commandOpen} onOpenChange={setCommandOpen}>
             <CommandDialogPopup className="overflow-hidden">
               <Command
                 items={commandGroups}
+                filter={null}
                 value={commandQuery}
                 onValueChange={setCommandQuery}
               >
-                <CommandInput placeholder="输入原子组件、主题色或组合场景直达…" />
-                <CommandPanel className="max-h-72 overflow-y-auto">
+                <CommandInput placeholder="输入原子组件、主题色或产品样板间直达…" />
+                <CommandPanel className="flex max-h-76 min-h-0 flex-col overflow-hidden">
                   <CommandEmpty>
-                    没有找到匹配页面，试试输入「Sidebar」「PromptBar」「主题色」或「检查器」。
+                    没有找到匹配页面，试试输入「主对话」「活文档」「主题色」或「检查器」。
                   </CommandEmpty>
-                  <CommandList>
+                  <CommandList className="pb-2">
                     {(group: CommandGroupBucket) => (
                       <CommandGroup key={group.value} items={group.items}>
                         <CommandGroupLabel>{group.value}</CommandGroupLabel>
                         {group.items.map((item) => (
                           <CommandItem
                             key={item.id}
-                            value={`${item.title} ${item.subtitle ?? ""}`}
+                            value={item}
                             onClick={() => navigateTo(item.id)}
                             className="items-start gap-3 px-3 py-2"
                           >

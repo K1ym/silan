@@ -3,52 +3,23 @@ import path from "node:path";
 import { parseSync, type ParseResult, type Program } from "oxc-parser";
 import { isFrontendTestFile } from "./fs-guard.ts";
 import {
-  type LayerName,
-  type UiComponentExample,
-  type UiComponentProp,
-  type UiPackageLayer,
-  isPlainObject,
-  isUiPackageLayer,
-  toPosix,
+  type LayerName, type UiComponentExample, type UiComponentProp, type UiPackageLayer,
+  isPlainObject, isUiPackageLayer, toPosix,
 } from "./schema.ts";
 
 export type AstNode = Record<string, unknown>;
-
-export interface ParsedFileCacheEntry {
-  src: string;
-  parsed: ParseResult;
-}
-
-export interface ResolvedExport {
-  exportName: string;
-  sourceFile: string;
-  localExportName: string;
-}
+export interface ParsedFileCacheEntry { src: string; parsed: ParseResult; }
+export interface ResolvedExport { exportName: string; sourceFile: string; localExportName: string; }
 
 export interface ExtractedSpecifier {
   specifier: string;
   line: number;
-  kind:
-    | "static-import"
-    | "re-export"
-    | "dynamic-import"
-    | "require"
-    | "ts-import-type"
-    | "ts-import-equals"
-    | "import-meta-glob";
+  kind: "static-import" | "re-export" | "dynamic-import" | "require" | "ts-import-type" | "ts-import-equals" | "import-meta-glob";
 }
 
 const FORBIDDEN_IO_GLOBALS = new Set([
-  "fetch",
-  "WebSocket",
-  "EventSource",
-  "XMLHttpRequest",
-  "localStorage",
-  "sessionStorage",
-  "indexedDB",
-  "caches",
-  "eval",
-  "Function",
+  "fetch", "WebSocket", "EventSource", "XMLHttpRequest", "localStorage",
+  "sessionStorage", "indexedDB", "caches", "eval", "Function",
 ]);
 
 const GLOBAL_OBJECT_HANDLES = new Set(["window", "globalThis", "self", "top", "parent", "frames"]);
@@ -56,23 +27,10 @@ const SENSITIVE_HOST_HANDLES = new Set(["document", "navigator"]);
 
 // Minimal side-effect-free UI/DOM member allowlist on `window` inside pure UI and Studio files.
 const SAFE_WINDOW_UI_MEMBERS = new Set([
-  "matchMedia",
-  "requestAnimationFrame",
-  "cancelAnimationFrame",
-  "getComputedStyle",
-  "devicePixelRatio",
-  "innerWidth",
-  "innerHeight",
-  "addEventListener",
-  "removeEventListener",
-  "setTimeout",
-  "clearTimeout",
-  "ResizeObserver",
-  "IntersectionObserver",
-  "MutationObserver",
-  "getSelection",
-  "scrollTo",
-  "scrollBy",
+  "matchMedia", "requestAnimationFrame", "cancelAnimationFrame", "getComputedStyle",
+  "devicePixelRatio", "innerWidth", "innerHeight", "addEventListener", "removeEventListener",
+  "setTimeout", "clearTimeout", "ResizeObserver", "IntersectionObserver", "MutationObserver",
+  "getSelection", "scrollTo", "scrollBy",
 ]);
 
 const SAFE_TYPEOF_UI_HANDLES = new Set(["window", "document", "navigator"]);
@@ -908,9 +866,14 @@ export function scanForbiddenRuntimeIo(
 const FORBIDDEN_TW_RAW_COLOR_RX =
   /(?:^|[\s:'"`(])(?:(?:[a-z0-9-[\]]+:)*)(?:bg|text|border|ring|from|via|to|fill|stroke|outline|decoration|accent|caret|divide|shadow)-(?:slate|gray|zinc|neutral|stone|red|orange|amber|yellow|lime|green|emerald|teal|cyan|sky|blue|indigo|violet|purple|fuchsia|pink|rose)-[0-9]{2,3}(?:\/[0-9]+)?(?=$|[\s'"`])/g;
 const FORBIDDEN_TW_BLUR_RX =
-  /(?:^|[\s:'"`(])(?:(?:[a-z0-9-[\]]+:)*)backdrop-blur(?:-[a-z0-9[\].]+)?(?=$|[\s'"`])/g;
+  /(?:^|[\s:'"`(])(?:(?:[a-z0-9-[\]]+:)*)(?:backdrop-blur(?:-[a-z0-9[\].]+)?|blur-\[[^\]]+\])(?=$|[\s'"`])/g;
 const FORBIDDEN_TW_VIEWPORT_HEIGHT_RX =
   /(?:^|[\s:'"`(])(?:(?:[a-z0-9-[\]]+:)*)(?:min-|max-)?h-(?:screen|dvh|svh|lvh)(?=$|[\s'"`])/g;
+const TW_ARBITRARY_BRACKET_RX = /\[([^\]]+)\]/g;
+const TW_BRACKET_VH_UNIT_RX = /(?:^|[^a-zA-Z])(?:\d+|\d*\.\d+)(?:vh|dvh|svh|lvh)(?=$|[^a-zA-Z])/i;
+const TW_BRACKET_BLUR_FN_RX = /(?:^|[^a-zA-Z0-9_-])blur\s*\(/i;
+const TW_BRACKET_RAW_COLOR_RX =
+  /#[0-9a-fA-F]{3,8}\b|\b(?:rgba?|hsla?|oklch|oklab|lch|lab|hwb|color)\s*\(/i;
 
 function checkTailwindClassString(
   rawValue: string,
@@ -918,28 +881,52 @@ function checkTailwindClassString(
   line: number,
   errors: string[],
 ): void {
-  const rawColorMatches = [...rawValue.matchAll(FORBIDDEN_TW_RAW_COLOR_RX)].map((m) =>
-    m[0].trim().replace(/^['"`(]+/, ""),
+  const rawColorHits = new Set<string>(
+    [...rawValue.matchAll(FORBIDDEN_TW_RAW_COLOR_RX)].map((m) =>
+      m[0].trim().replace(/^['"`(]+/, ""),
+    ),
   );
-  if (rawColorMatches.length > 0) {
+  const blurHits = new Set<string>(
+    [...rawValue.matchAll(FORBIDDEN_TW_BLUR_RX)].map((m) =>
+      m[0].trim().replace(/^['"`(]+/, ""),
+    ),
+  );
+  const vhHits = new Set<string>(
+    [...rawValue.matchAll(FORBIDDEN_TW_VIEWPORT_HEIGHT_RX)].map((m) =>
+      m[0].trim().replace(/^['"`(]+/, ""),
+    ),
+  );
+
+  for (const rawTok of rawValue.split(/\s+/)) {
+    const tok = rawTok.trim().replace(/^['"`(]+|[)'"`,;]+$/g, "");
+    if (!tok.includes("[")) continue;
+    for (const bm of tok.matchAll(TW_ARBITRARY_BRACKET_RX)) {
+      const inner = bm[1] ?? "";
+      if (TW_BRACKET_VH_UNIT_RX.test(inner)) {
+        vhHits.add(tok);
+      }
+      if (TW_BRACKET_BLUR_FN_RX.test(inner)) {
+        blurHits.add(tok);
+      }
+      if (TW_BRACKET_RAW_COLOR_RX.test(inner)) {
+        rawColorHits.add(tok);
+      }
+    }
+  }
+
+  if (rawColorHits.size > 0) {
     errors.push(
-      `${relPath}:${line} JSX className uses raw Tailwind color utility [${[...new Set(rawColorMatches)].join(", ")}] (use Silan semantic tokens instead)`,
+      `${relPath}:${line} JSX className uses raw Tailwind color utility [${[...rawColorHits].join(", ")}] (use Silan semantic tokens instead)`,
     );
   }
-  const blurMatches = [...rawValue.matchAll(FORBIDDEN_TW_BLUR_RX)].map((m) =>
-    m[0].trim().replace(/^['"`(]+/, ""),
-  );
-  if (blurMatches.length > 0) {
+  if (blurHits.size > 0) {
     errors.push(
-      `${relPath}:${line} JSX className forbids backdrop blur utility [${[...new Set(blurMatches)].join(", ")}]`,
+      `${relPath}:${line} JSX className forbids backdrop blur utility [${[...blurHits].join(", ")}]`,
     );
   }
-  const vhMatches = [...rawValue.matchAll(FORBIDDEN_TW_VIEWPORT_HEIGHT_RX)].map((m) =>
-    m[0].trim().replace(/^['"`(]+/, ""),
-  );
-  if (vhMatches.length > 0) {
+  if (vhHits.size > 0) {
     errors.push(
-      `${relPath}:${line} JSX className forbids viewport height utility [${[...new Set(vhMatches)].join(", ")}] (use h-full / flex layout instead)`,
+      `${relPath}:${line} JSX className forbids viewport height utility [${[...vhHits].join(", ")}] (use h-full / flex layout instead)`,
     );
   }
 }

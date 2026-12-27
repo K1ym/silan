@@ -23,27 +23,27 @@ interface ColorSwatch {
 }
 
 const NEUTRAL_RAMP: readonly ColorSwatch[] = [
-  { label: "纯白纸面 0", token: "--color-neutral-0", lightHex: "#FFFFFF", darkHex: "#0F0F10" },
-  { label: "极淡微灰 1", token: "--color-neutral-1", lightHex: "#FAFAFA", darkHex: "#151517" },
-  { label: "中性架构底 2", token: "--color-neutral-2", lightHex: "#F4F4F5", darkHex: "#1C1C1F" },
-  { label: "柔和填充 3", token: "--color-neutral-3", lightHex: "#ECECEC", darkHex: "#252529" },
-  { label: "浅灰轨道 4", token: "--color-neutral-4", lightHex: "#E5E5E5", darkHex: "#303036" },
-  { label: "中灰描边 5", token: "--color-neutral-5", lightHex: "#D4D4D4", darkHex: "#404047" },
-  { label: "弱禁用灰 6", token: "--color-neutral-6", lightHex: "#B4B4B4", darkHex: "#56565F" },
-  { label: "占位符灰 7", token: "--color-neutral-7", lightHex: "#8E8E93", darkHex: "#74747E" },
-  { label: "辅助文本 8", token: "--color-neutral-8", lightHex: "#737373", darkHex: "#A1A1AA", contrast: "AA 4.7:1" },
-  { label: "次级正文 9", token: "--color-neutral-9", lightHex: "#525252", darkHex: "#C8C8CE", contrast: "AAA 7.8:1" },
-  { label: "深炭黑 10", token: "--color-neutral-10", lightHex: "#262626", darkHex: "#E4E4E7", contrast: "AAA 15.1:1" },
-  { label: "主墨色 11", token: "--color-neutral-11", lightHex: "#141414", darkHex: "#F4F4F5", contrast: "AAA 18.4:1" },
+  { label: "雕塑纯白纸面 0", token: "--color-neutral-0", lightHex: "#FFFFFF", darkHex: "#0B0C0F" },
+  { label: "象牙微暖底 1", token: "--color-neutral-1", lightHex: "#FAF9F6", darkHex: "#111318" },
+  { label: "内敛珠光槽 2", token: "--color-neutral-2", lightHex: "#ECEAE4", darkHex: "#171A22" },
+  { label: "柔和填充 3", token: "--color-neutral-3", lightHex: "#E4E1D9", darkHex: "#1E222D" },
+  { label: "暖灰轨道 4", token: "--color-neutral-4", lightHex: "#D8D4CA", darkHex: "#2A303F" },
+  { label: "细微描边 5", token: "--color-neutral-5", lightHex: "#C5C0B5", darkHex: "#3A4154" },
+  { label: "弱禁用灰 6", token: "--color-neutral-6", lightHex: "#9F9A8F", darkHex: "#545D73" },
+  { label: "边界辅助灰 7", token: "--color-neutral-7", lightHex: "#7A766C", darkHex: "#768096" },
+  { label: "辅助文本 8", token: "--color-neutral-8", lightHex: "#5E5B54", darkHex: "#949CAB", contrast: "AA 6.3:1" },
+  { label: "次级正文 9", token: "--color-neutral-9", lightHex: "#4A4740", darkHex: "#B8BFCC", contrast: "AAA 8.6:1" },
+  { label: "深暖炭墨 10", token: "--color-neutral-10", lightHex: "#292723", darkHex: "#E4E7EE", contrast: "AAA 14.5:1" },
+  { label: "主阅读墨色 11", token: "--color-neutral-11", lightHex: "#181714", darkHex: "#F3F4F6", contrast: "AAA 17.6:1" },
 ];
 
 const SURFACE_TOKENS: readonly ColorSwatch[] = [
-  { label: "外围与侧栏底面", token: "--color-bg-app", lightHex: "#F4F4F5", darkHex: "#0F0F10" },
-  { label: "纯白阅读画布", token: "--color-bg-canvas", lightHex: "#FFFFFF", darkHex: "#151517" },
-  { label: "柔底嵌入式容器", token: "--color-bg-subtle", lightHex: "#FAFAFA", darkHex: "#1C1C1F" },
-  { label: "浮层与弹窗表面", token: "--color-bg-elevated", lightHex: "#FFFFFF", darkHex: "#252529" },
-  { label: "中性用户对话气泡", token: "--color-bg-user-bubble", lightHex: "#F2F2F3", darkHex: "#252528" },
-  { label: "主按钮墨黑底", token: "--color-control-primary-bg", lightHex: "#141414", darkHex: "#F4F4F5", contrast: "AAA 18.4:1" },
+  { label: "温润珠光工作底面", token: "--color-bg-app", lightHex: "#F6F5F2", darkHex: "#0B0C0F" },
+  { label: "主画布底面", token: "--color-bg-canvas", lightHex: "#F6F5F2", darkHex: "#0B0C0F" },
+  { label: "雕塑实色阅读纸面", token: "--color-bg-paper", lightHex: "#FFFFFF", darkHex: "#14171D" },
+  { label: "柔雾次级表面", token: "--color-bg-subtle", lightHex: "#F1EFEA", darkHex: "#191D26" },
+  { label: "用户对话浮起气泡", token: "--color-bg-user-bubble", lightHex: "#FFFFFF", darkHex: "#191D26" },
+  { label: "主操作勿忘我钴蓝", token: "--color-control-primary-bg", lightHex: "#1D63ED", darkHex: "#2563EB", contrast: "AA 5.2:1" },
 ];
 
 const SEMANTIC_TOKENS: readonly ColorSwatch[] = [
@@ -142,20 +142,20 @@ export function FoundationView({ route, accent, onAccentChange }: FoundationView
     return (
       <div className="mx-auto flex w-full max-w-6xl flex-col gap-12 px-6 py-9 sm:px-10">
         <header className="flex flex-col gap-2">
-          <div className="text-xs text-muted-foreground">视觉基础 / 色彩与微点缀色</div>
-          <h1 className="m-0 text-2xl font-semibold tracking-tight text-foreground sm:text-[28px]">
-            96% 无彩色墨黑秩序与 6 套微点缀色实验室
+          <div className="text-xs text-muted-foreground">视觉基础 / 色彩与焦点色</div>
+          <h1 className="m-0 text-2xl font-semibold tracking-[-0.02em] text-foreground sm:text-[28px]">
+            温润珠光与火山黑曜 · 7 套焦点色实验室
           </h1>
           <p className="m-0 max-w-3xl text-sm leading-relaxed text-muted-foreground">
-            侧边栏激活态、对话气泡与常规主按钮保持纯中性黑白灰；微点缀色仅精准落于开关、复选框、正文链接、键盘焦点环与高权重授权确认。点击任意展板即刻全局生效。
+            画布与纸面保持温润珠光（#F6F5F2 / #FFFFFF）与火山黑曜（#0B0C0F / #14171D）实色层次；默认首选勿忘我宝石钴蓝（#1D63ED / #2563EB），并提供 7 套高对比焦点色即点即换。
           </p>
         </header>
 
-        {/* 6-Accent Side-by-Side Surgical Comparison Board */}
+        {/* 7-Accent Side-by-Side Surgical Comparison Board */}
         <section data-accent-comparison-board="" className="flex flex-col gap-4">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <h2 className="m-0 text-base font-semibold tracking-tight text-foreground">
-              同机位 6 色克制点缀对比
+              同机位 7 套焦点色对比
             </h2>
             <span className="text-xs text-muted-foreground">
               中性底座固定不变，仅对比：开关 · 复选框 · 焦点环 · 链接 · 高权重确认钮

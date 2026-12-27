@@ -1,122 +1,48 @@
 import type { IconName } from "@silan/ui/components";
 
 export type StudioGroupId =
-  | "overview"
-  | "foundation"
-  | "atoms-general"
-  | "atoms-form-settings"
-  | "atoms-navigation"
-  | "atoms-ai"
-  | "atoms-advanced"
-  | "demos";
+  | "overview" | "foundation" | "atoms-general" | "atoms-form-settings"
+  | "atoms-navigation" | "atoms-ai" | "atoms-advanced" | "demos";
 
 export type GeneralAtomRouteId =
-  | "atom-button"
-  | "atom-input"
-  | "atom-textarea"
-  | "atom-select"
-  | "atom-switch"
-  | "atom-checkbox-radio"
-  | "atom-slider-progress"
-  | "atom-number-otp"
-  | "atom-dialog"
-  | "atom-sheet-drawer"
-  | "atom-popover-hover"
-  | "atom-menu"
-  | "atom-tooltip"
-  | "atom-tabs"
-  | "atom-card-frame"
-  | "atom-badge-avatar"
-  | "atom-alert-toast"
-  | "atom-accordion"
-  | "atom-table-pagination"
-  | "atom-breadcrumb-empty"
-  | "atom-calendar"
-  | "atom-command-toolbar";
+  | "atom-button" | "atom-input" | "atom-textarea" | "atom-select" | "atom-switch"
+  | "atom-checkbox-radio" | "atom-slider-progress" | "atom-number-otp" | "atom-dialog"
+  | "atom-sheet-drawer" | "atom-popover-hover" | "atom-menu" | "atom-tooltip" | "atom-tabs"
+  | "atom-card-frame" | "atom-badge-avatar" | "atom-alert-toast" | "atom-accordion"
+  | "atom-table-pagination" | "atom-breadcrumb-empty" | "atom-calendar" | "atom-command-toolbar";
 
 export type FormSettingsAtomRouteId =
-  | "atom-datepicker"
-  | "atom-stepper"
-  | "atom-settings-row"
-  | "atom-filter-bar"
-  | "atom-secret-field"
-  | "atom-quota-meter";
+  | "atom-datepicker" | "atom-stepper" | "atom-settings-row"
+  | "atom-filter-bar" | "atom-secret-field" | "atom-quota-meter";
 
 export type NavigationAtomRouteId =
-  | "atom-sidebar"
-  | "atom-right-inspector"
-  | "atom-resizable"
-  | "atom-topbar"
-  | "atom-document-outline"
-  | "atom-floating-dock";
+  | "atom-sidebar" | "atom-right-inspector" | "atom-resizable"
+  | "atom-topbar" | "atom-document-outline" | "atom-floating-dock";
 
 export type AiAtomRouteId =
-  | "atom-promptbar"
-  | "atom-prompt-suggestion"
-  | "atom-chat-container"
-  | "atom-message"
-  | "atom-markdown"
-  | "atom-codeblock"
-  | "atom-cot"
-  | "atom-reasoning"
-  | "atom-steps"
-  | "atom-tool"
-  | "atom-source"
-  | "atom-feedback-bar"
-  | "atom-loader"
-  | "atom-system-message"
-  | "atom-context-ring"
-  | "atom-approval-card"
-  | "atom-honest-receipt"
-  | "atom-live-activity"
-  | "atom-diff-preview"
-  | "atom-voice-recorder"
-  | "atom-artifact-card"
-  | "atom-model-selector";
+  | "atom-promptbar" | "atom-prompt-suggestion" | "atom-chat-container" | "atom-message"
+  | "atom-markdown" | "atom-codeblock" | "atom-cot" | "atom-reasoning" | "atom-steps"
+  | "atom-tool" | "atom-source" | "atom-feedback-bar" | "atom-loader" | "atom-system-message"
+  | "atom-context-ring" | "atom-approval-card" | "atom-honest-receipt" | "atom-live-activity"
+  | "atom-diff-preview" | "atom-voice-recorder" | "atom-artifact-card" | "atom-model-selector";
 
 export type AdvancedAtomRouteId =
-  | "atom-editor"
-  | "atom-collection-view"
-  | "atom-datatable"
-  | "atom-kanban"
-  | "atom-fileupload"
-  | "atom-tags-input"
-  | "atom-mention"
-  | "atom-sortable"
-  | "atom-timeline"
-  | "atom-color-picker"
-  | "atom-virtual-list"
-  | "atom-tree-view"
-  | "atom-attachment-gallery";
+  | "atom-editor" | "atom-collection-view" | "atom-datatable" | "atom-kanban" | "atom-fileupload"
+  | "atom-tags-input" | "atom-mention" | "atom-sortable" | "atom-timeline" | "atom-color-picker"
+  | "atom-virtual-list" | "atom-tree-view" | "atom-attachment-gallery";
 
 export type ComposedDemoRouteId =
-  | "demo-g1-chat"
-  | "demo-g2-living-doc"
-  | "demo-g3-docs-today"
-  | "demo-g4-canvas-settings"
-  | "demo-g5-mobile-thumb"
-  | "demo-workbench"
-  | "demo-craft-doc"
-  | "demo-today-collections"
-  | "demo-governance-collab"
-  | "demo-all-docs"
-  | "demo-settings-security";
+  | "demo-g1-chat" | "demo-g2-living-doc" | "demo-g3-docs-today"
+  | "demo-g4-canvas-settings" | "demo-g5-mobile-thumb" | "demo-workbench"
+  | "demo-craft-doc" | "demo-today-collections" | "demo-governance-collab"
+  | "demo-all-docs" | "demo-settings-security";
 
 export type FoundationRouteId =
-  | "foundation-colors"
-  | "foundation-typography"
-  | "foundation-elevation"
-  | "foundation-motion";
+  | "foundation-colors" | "foundation-typography" | "foundation-elevation" | "foundation-motion";
 
 export type StudioRouteId =
-  | "overview"
-  | FoundationRouteId
-  | GeneralAtomRouteId
-  | FormSettingsAtomRouteId
-  | NavigationAtomRouteId
-  | AiAtomRouteId
-  | AdvancedAtomRouteId
-  | ComposedDemoRouteId;
+  | "overview" | FoundationRouteId | GeneralAtomRouteId | FormSettingsAtomRouteId
+  | NavigationAtomRouteId | AiAtomRouteId | AdvancedAtomRouteId | ComposedDemoRouteId;
 
 export interface StudioNavItem {
   readonly id: StudioRouteId;
@@ -145,10 +71,10 @@ export const STUDIO_NAV_GROUPS: readonly StudioNavGroup[] = [
         group: "overview",
         groupLabel: "路线 A 总览",
         title: "路线 A · 珠光磨砂总览板",
-        subtitle: "Studio Blueprint",
-        summary: "1:1 复刻 B6 图纸四栏结构：表面景深阶梯、核心控件、AI 与共写原语、水彩封面卡与底置拇指坞透射实景",
+        subtitle: "全站设计总览",
+        summary: "四栏全景呈现温润珠光与火山黑曜表面阶梯、核心控件、人机共写原语、水彩封面卡与液态玻璃透射实景",
         icon: "home",
-        keywords: ["overview", "blueprint", "route a", "总览", "珠光磨砂", "首页"],
+        keywords: ["overview", "route a", "总览", "珠光磨砂", "液态玻璃", "首页"],
       },
     ],
   },
@@ -161,7 +87,7 @@ export const STUDIO_NAV_GROUPS: readonly StudioNavGroup[] = [
         group: "foundation",
         groupLabel: "视觉基础",
         title: "色彩与主题色实验室",
-        summary: "纯中性架构灰与 96% 无彩色墨黑秩序，搭配 6 套外科手术式微点缀色同屏对比",
+        summary: "温润珠光与火山黑曜基底之上，同屏对比 7 套高对比焦点色预设",
         icon: "sun",
         keywords: ["color", "accent", "theme", "token", "色彩", "主题色", "对比度"],
       },
@@ -916,75 +842,57 @@ export const STUDIO_NAV_GROUPS: readonly StudioNavGroup[] = [
   },
   {
     id: "demos",
-    label: "路线 A · 1:1 样板间",
+    label: "路线 A · 产品样板间",
     items: [
       {
         id: "demo-g1-chat",
         group: "demos",
-        groupLabel: "路线 A · 1:1 样板间",
+        groupLabel: "路线 A · 产品样板间",
         title: "G1 · 主对话与内嵌签收",
-        subtitle: "B1",
-        summary: "ChatGPT/Codex × 路线 A：浮起用户气泡、无框工具轨迹、内嵌签收条、单行撤回回执与磨砂输入岛",
+        subtitle: "静默协同对话",
+        summary: "浮起用户气泡、无框工具轨迹、内嵌签收条、单行撤回回执与悬浮液态玻璃输入岛",
         icon: "message-square",
-        keywords: ["g1", "b1", "chat", "slip", "receipt", "主对话", "内嵌签收"],
+        keywords: ["g1", "chat", "slip", "receipt", "主对话", "内嵌签收"],
       },
       {
         id: "demo-g2-living-doc",
         group: "demos",
-        groupLabel: "路线 A · 1:1 样板间",
+        groupLabel: "路线 A · 产品样板间",
         title: "G2 · 活文档共写与轻透检查器",
-        subtitle: "A1 / C3 / B4",
-        summary: "Craft/Notion × 路线 A：实色纸面、磨砂划选气泡条、手改保留块、双选合并条、决策队列与浮岛检查器",
+        subtitle: "同屏人机共写",
+        summary: "实色无框雕塑纸面、满幅艺术封面、时间轴手改保留、纸内单行合并条、伴随共创流与液态玻璃检查器",
         icon: "book-open",
-        keywords: ["g2", "a1", "c3", "b4", "living doc", "inspector", "活文档", "共写", "检查器"],
+        keywords: ["g2", "living doc", "inspector", "活文档", "共写", "检查器"],
       },
       {
         id: "demo-g3-docs-today",
         group: "demos",
-        groupLabel: "路线 A · 1:1 样板间",
+        groupLabel: "路线 A · 产品样板间",
         title: "G3 · 水彩文档画廊与今日概览",
-        subtitle: "A3 / C1",
-        summary: "Craft/Things 3 × 路线 A：4 套水彩与等高线无框雕塑文档卡画廊 + 今日圆框待办与快捷提问胶囊",
+        subtitle: "文档与日程",
+        summary: "4 套水彩与草木等高线无框雕塑文档卡画廊 + 今日日程概览与悬浮液态玻璃提问胶囊",
         icon: "folder-open",
-        keywords: ["g3", "a3", "c1", "docs", "gallery", "today", "水彩画廊", "今日概览"],
+        keywords: ["g3", "docs", "gallery", "today", "水彩画廊", "今日概览"],
       },
       {
         id: "demo-g4-canvas-settings",
         group: "demos",
-        groupLabel: "路线 A · 1:1 样板间",
-        title: "G4 · 无边画布 & 模型密钥/记忆",
-        subtitle: "B3 / B2 / C2",
-        summary: "无边点阵画布活卡片（预算测算器/茶室清单）与极简 2 栏设置（Anthropic/OpenAI/Gemini 密钥卡 + 纯行记忆）",
+        groupLabel: "路线 A · 产品样板间",
+        title: "G4 · 空间画布与模型设置",
+        subtitle: "画布与保险库",
+        summary: "点阵画布活卡片（锚点贝塞尔连线/预算测算器）与清爽两栏设置（模型密钥保险库 + 纯行记忆）",
         icon: "layers",
-        keywords: ["g4", "b3", "b2", "c2", "canvas", "settings", "memory", "无边画布", "模型密钥", "记忆"],
+        keywords: ["g4", "canvas", "settings", "memory", "空间画布", "模型设置", "模型密钥", "记忆"],
       },
       {
         id: "demo-g5-mobile-thumb",
         group: "demos",
-        groupLabel: "路线 A · 1:1 样板间",
+        groupLabel: "路线 A · 产品样板间",
         title: "G5 · 折叠屏/手机底置拇指坞",
-        subtitle: "C6",
-        summary: "700×1120 折叠屏与 390×844 手机实机沙盒：顶部清爽空间切换 + 底部双层磨砂拇指横栏现场切换四景",
+        subtitle: "移动拇指区",
+        summary: "700×1120 折叠屏与 390×844 手机实机沙盒：顶部清爽空间切换 + 底部双层液态玻璃拇指坞滚动透射",
         icon: "smartphone",
-        keywords: ["g5", "c6", "mobile", "foldable", "thumb dock", "折叠屏", "手机", "底部拇指横栏"],
-      },
-      {
-        id: "demo-workbench",
-        group: "demos",
-        groupLabel: "路线 A · 1:1 样板间",
-        title: "经典装配 · 三栏主工作台",
-        summary: "可收起 Sidebar + 静默对话流、ArtifactCard & ModelSelector + 上下文面板",
-        icon: "monitor",
-        keywords: ["demo", "workbench", "workspace", "主工作台", "完整装配"],
-      },
-      {
-        id: "demo-craft-doc",
-        group: "demos",
-        groupLabel: "路线 A · 1:1 样板间",
-        title: "经典装配 · Tiptap 纸面编辑器",
-        summary: "左侧可展开 DocumentOutline + Tiptap 实时富文本纸面 + 右侧检查器",
-        icon: "file-text",
-        keywords: ["demo", "craft", "doc", "inspector", "纸面文档", "检查器"],
+        keywords: ["g5", "mobile", "foldable", "thumb dock", "折叠屏", "手机", "底部拇指横栏"],
       },
     ],
   },

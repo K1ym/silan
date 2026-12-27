@@ -560,7 +560,7 @@ export function ApprovalCard({
         data-decision-state={isInFlight ? "in_flight" : decisionState}
         className={cn(
           "flex flex-wrap items-center justify-between gap-3 rounded-2xl px-4 py-3 text-card-foreground",
-          floating ? "silan-liquid-glass" : "border border-border bg-card shadow-card",
+          floating ? "silan-liquid-glass" : "bg-card shadow-card",
           className,
         )}
         onKeyDown={handleCardKeyDown}

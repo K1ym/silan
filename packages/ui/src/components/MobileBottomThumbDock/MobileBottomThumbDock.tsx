@@ -175,7 +175,7 @@ export function MobileBottomThumbDock({
       ref={ref}
       data-slot="mobile-bottom-thumb-dock"
       className={cn(
-        "flex w-full shrink-0 flex-col gap-2.5 px-3 pt-2 pb-[max(12px,env(safe-area-inset-bottom))]",
+        "pointer-events-none flex w-full shrink-0 flex-col gap-2.5 px-3 pt-2 pb-[max(12px,env(safe-area-inset-bottom))]",
         className,
       )}
       {...rest}
@@ -184,7 +184,7 @@ export function MobileBottomThumbDock({
         <form
           onSubmit={handleFormSubmit}
           data-mobile-thumb-composer=""
-          className="silan-liquid-glass-pill flex min-h-11.5 w-full items-center gap-1.5 rounded-full py-1 pr-1.5 pl-4"
+          className="silan-liquid-glass-pill pointer-events-auto flex min-h-12.5 w-full items-center gap-0.5 rounded-full py-0.5 pr-1 pl-4"
         >
           <input
             type="text"
@@ -199,7 +199,7 @@ export function MobileBottomThumbDock({
             type="button"
             aria-label="语音输入"
             onClick={onVoiceClick}
-            className="inline-flex size-9 shrink-0 cursor-pointer items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            className="inline-flex size-11 shrink-0 cursor-pointer items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
           >
             <Mic className="size-4" aria-hidden="true" />
           </button>
@@ -208,9 +208,11 @@ export function MobileBottomThumbDock({
             type="submit"
             aria-label="发送提问"
             data-mobile-thumb-send=""
-            className="inline-flex size-8.5 shrink-0 cursor-pointer items-center justify-center rounded-full bg-brand text-brand-foreground shadow-accent-button transition-transform hover:bg-brand-hover active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            className="group inline-flex size-11 shrink-0 cursor-pointer items-center justify-center rounded-full focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
           >
-            <ArrowUp className="size-4 stroke-[2.25]" aria-hidden="true" />
+            <span className="inline-flex size-9 items-center justify-center rounded-full bg-accent-depth text-brand-foreground shadow-accent-button transition-transform group-hover:bg-accent-depth-hover group-active:scale-95">
+              <ArrowUp className="size-4 stroke-[2.25]" aria-hidden="true" />
+            </span>
           </button>
         </form>
       ) : null}
@@ -219,7 +221,7 @@ export function MobileBottomThumbDock({
         <nav
           aria-label="主视图切换"
           data-mobile-thumb-segments=""
-          className="silan-liquid-glass-pill grid min-w-0 flex-1 grid-cols-4 items-center gap-1 rounded-full p-1"
+          className="silan-liquid-glass-pill pointer-events-auto grid min-w-0 flex-1 grid-cols-4 items-center gap-1 rounded-full p-1"
         >
           {items.map((item) => {
             const active = item.id === currentTab;
@@ -247,18 +249,19 @@ export function MobileBottomThumbDock({
           })}
         </nav>
 
-        {trailingAction ??
-          (showSettingsButton ? (
-            <button
-              type="button"
-              aria-label={settingsLabel}
-              data-mobile-thumb-settings=""
-              onClick={onSettingsClick}
-              className="silan-liquid-glass-pill inline-flex size-12.5 shrink-0 cursor-pointer items-center justify-center rounded-full text-muted-foreground transition-[color,transform] hover:text-foreground active:scale-96 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-            >
-              <Settings className="size-5" aria-hidden="true" />
-            </button>
-          ) : null)}
+        {trailingAction ? (
+          <div className="pointer-events-auto shrink-0">{trailingAction}</div>
+        ) : showSettingsButton ? (
+          <button
+            type="button"
+            aria-label={settingsLabel}
+            data-mobile-thumb-settings=""
+            onClick={onSettingsClick}
+            className="silan-liquid-glass-pill pointer-events-auto inline-flex size-12.5 shrink-0 cursor-pointer items-center justify-center rounded-full text-muted-foreground transition-[color,transform] hover:text-foreground active:scale-96 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          >
+            <Settings className="size-5" aria-hidden="true" />
+          </button>
+        ) : null}
       </div>
     </div>
   );

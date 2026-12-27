@@ -96,7 +96,7 @@ export function DecisionQueue({
       data-slot="decision-queue"
       data-all-done={allDone ? "true" : undefined}
       className={cn(
-        "flex flex-col overflow-hidden rounded-2xl border border-border bg-card text-card-foreground shadow-card",
+        "flex flex-col overflow-hidden rounded-2xl bg-card text-card-foreground shadow-card",
         className,
       )}
       {...rest}
@@ -197,11 +197,13 @@ export function DecisionQueue({
                     <div className="flex flex-wrap items-center gap-2">
                       {item.options.map((opt) => {
                         const isPicked = opt.id === pickedOptionId;
+                        const isPrimary = isPicked || (!pickedOptionId && Boolean(opt.recommended));
                         return (
                           <Button
                             key={opt.id}
                             size="sm"
-                            variant={isPicked || opt.recommended ? "accent" : "secondary"}
+                            aria-pressed={isPicked}
+                            variant={isPrimary ? "accent" : "secondary"}
                             onClick={() => handlePick(item, opt, idx)}
                           >
                             {opt.label}

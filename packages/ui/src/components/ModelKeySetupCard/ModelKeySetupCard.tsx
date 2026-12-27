@@ -1,4 +1,4 @@
-import { Check, ChevronDown, Eye, EyeOff, Trash2 } from "lucide-react";
+import { Check, ChevronDown, Eye, EyeOff } from "lucide-react";
 import type { HTMLAttributes, Ref } from "react";
 import { useState } from "react";
 import { cn } from "../../lib/utils.ts";
@@ -65,7 +65,7 @@ export function ModelKeySetupCard({
   providers = DEFAULT_MODEL_PROVIDER_PRESETS,
   defaultProvider = "anthropic",
   defaultModel,
-  defaultApiKey = "sk-ant-api03-9xK2mP7vQ4nL8f2a",
+  defaultApiKey = "",
   vaultStatusText = "已加密保存在本机保险库",
   onTestConnection,
   onSaveKey,
@@ -79,7 +79,10 @@ export function ModelKeySetupCard({
   );
   const [apiKey, setApiKey] = useState<string>(defaultApiKey);
   const [revealed, setRevealed] = useState(false);
-  const [statusNote, setStatusNote] = useState<string>(vaultStatusText);
+  const [isSaved, setIsSaved] = useState<boolean>(() => defaultApiKey.trim().length > 0);
+  const [statusNote, setStatusNote] = useState<string>(() =>
+    defaultApiKey.trim().length > 0 ? vaultStatusText : "尚未保存密钥 · 仅加密存储于本机保险库",
+  );
 
   const handleProviderChange = (next: string) => {
     const picked = (providers.find((p) => p.id === next) ?? providers[0]!) as ModelProviderPreset;
@@ -95,7 +98,7 @@ export function ModelKeySetupCard({
       aria-label={rest["aria-label"] ?? "模型与密钥配置"}
       data-slot="model-key-setup-card"
       className={cn(
-        "flex flex-col gap-4 rounded-2xl border border-border bg-card p-5 text-card-foreground shadow-card",
+        "flex flex-col gap-4 rounded-2xl bg-card p-5 text-card-foreground shadow-card",
         className,
       )}
       {...rest}
@@ -172,11 +175,14 @@ export function ModelKeySetupCard({
         </label>
       </div>
 
-      <div className="flex flex-wrap items-center justify-between gap-3 border-t border-border/65 pt-3.5">
+      <div className="flex flex-wrap items-center justify-between gap-3 border-t border-border pt-3.5">
         <span className="inline-flex items-center gap-2 text-xs font-medium text-muted-foreground">
           <span
             aria-hidden="true"
-            className="inline-block size-2 shrink-0 rounded-full bg-success"
+            className={cn(
+              "inline-block size-2 shrink-0 rounded-full",
+              isSaved ? "bg-success" : "bg-border-strong",
+            )}
           />
           <span>{statusNote}</span>
         </span>
@@ -186,18 +192,25 @@ export function ModelKeySetupCard({
             size="sm"
             variant="secondary"
             onClick={() => {
+              if (!apiKey.trim()) {
+                setStatusNote("请先填写访问密钥后再测试连接");
+                return;
+              }
+              setIsSaved(true);
               setStatusNote(`连接正常 · ${currentProvider.label} 响应就绪`);
               onTestConnection?.({ provider: providerId, model: modelId, apiKey });
             }}
           >
-            测试
+            测试连接
           </Button>
           <Button
             size="sm"
             variant="accent"
             leading={<Check className="size-3.5" aria-hidden="true" />}
             onClick={() => {
-              setStatusNote(vaultStatusText);
+              const hasKey = apiKey.trim().length > 0;
+              setIsSaved(hasKey);
+              setStatusNote(hasKey ? vaultStatusText : "尚未保存密钥 · 仅加密存储于本机保险库");
               onSaveKey?.({ provider: providerId, model: modelId, apiKey });
             }}
           >
@@ -251,9 +264,9 @@ export function MemoryPlainRow({
           type="button"
           aria-label={deleteLabel}
           onClick={onDelete}
-          className="inline-flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-lg text-muted-foreground opacity-70 transition-[opacity,background-color,color] hover:bg-destructive/10 hover:text-destructive-foreground group-hover:opacity-100 focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          className="inline-flex h-8 shrink-0 cursor-pointer items-center justify-center rounded-lg px-2 text-xs font-medium text-muted-foreground transition-colors hover:bg-destructive/10 hover:text-destructive-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
         >
-          <Trash2 className="size-3.5" aria-hidden="true" />
+          删除
         </button>
       ) : null}
     </div>

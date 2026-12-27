@@ -97,6 +97,8 @@
     "--artifact-width",
     "--available-height",
     "--available-width",
+    "--bg-accent-button",
+    "--bg-accent-button-hover",
     "--bg-control-primary",
     "--bg-control-primary-hover",
     "--blur-glass-control",
@@ -122,6 +124,7 @@
     "--color-border-specular",
     "--color-border-specular-strong",
     "--color-border-strong",
+    "--color-canvas-dot",
     "--color-card-footer-bg",
     "--color-card-tray",
     "--color-composer-bg",
@@ -1812,7 +1815,7 @@
         {
           "name": "humanText",
           "type": "ReactNode",
-          "required": true
+          "required": false
         },
         {
           "name": "keptSettledText",
@@ -1837,6 +1840,11 @@
         {
           "name": "title",
           "type": "string",
+          "required": false
+        },
+        {
+          "name": "variant",
+          "type": "\"card\" | \"inline\"",
           "required": false
         }
       ],

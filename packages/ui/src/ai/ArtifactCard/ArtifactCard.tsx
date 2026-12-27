@@ -40,12 +40,13 @@ export function ArtifactCard({
   statusLabel,
   updatedLabel = "刚刚更新",
   excerpt,
-  actionLabel = "在右侧打开",
+  actionLabel = "打开",
   active = false,
   onOpen,
   className,
   ...rest
 }: ArtifactCardProps) {
+  const cleanActionLabel = actionLabel.replace(/\s*[→↗]+\s*$/u, "").trim() || "打开";
   return (
     <button
       type="button"
@@ -53,8 +54,8 @@ export function ArtifactCard({
       data-slot="artifact-card"
       data-active={active ? "true" : undefined}
       className={cn(
-        "group flex w-full cursor-pointer flex-col overflow-hidden rounded-[14px] border bg-card text-left text-card-foreground shadow-card transition-[transform,box-shadow,border-color] duration-200 hover:-translate-y-0.5 hover:border-border-strong hover:shadow-card-lifted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
-        active ? "border-border-strong ring-1 ring-foreground/15" : "border-border/80",
+        "group flex w-full shrink-0 cursor-pointer flex-col overflow-hidden rounded-2xl bg-card text-left text-card-foreground shadow-card transition-[transform,box-shadow] duration-200 hover:-translate-y-0.5 hover:shadow-card-lifted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+        active && "ring-1 ring-brand/35",
         className,
       )}
       {...rest}
@@ -88,8 +89,8 @@ export function ArtifactCard({
 
       <div className="flex items-center justify-between gap-2 border-t border-border/65 bg-card-footer px-4 py-2 text-xs">
         <span className="truncate text-muted-foreground">{updatedLabel}</span>
-        <span className="inline-flex shrink-0 items-center gap-1 font-medium text-foreground/85 transition-colors group-hover:text-foreground">
-          <span>{actionLabel}</span>
+        <span className="inline-flex shrink-0 items-center gap-1 font-medium text-brand-text transition-colors group-hover:opacity-85">
+          <span>{cleanActionLabel}</span>
           <ArrowUpRight className="size-3.5 transition-transform duration-150 group-hover:translate-x-0.5 group-hover:-translate-y-0.5" aria-hidden="true" />
         </span>
       </div>

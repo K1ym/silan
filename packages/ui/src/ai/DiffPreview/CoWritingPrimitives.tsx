@@ -28,7 +28,7 @@ export function HumanEditCallout({
     <div
       ref={ref}
       data-slot="human-edit-callout"
-      className={cn("flex items-stretch gap-3.5 py-1 text-foreground", className)}
+      className={cn("-ml-3.5 flex items-stretch gap-[11px] py-1 text-foreground", className)}
       {...rest}
     >
       <span aria-hidden="true" className="w-[3px] shrink-0 rounded-full bg-brand" />
@@ -51,9 +51,11 @@ export type InlineMergeDecision = "pending" | "merged" | "kept_mine" | "dismisse
 
 export interface InlineMergeStripProps extends HTMLAttributes<HTMLDivElement> {
   ref?: Ref<HTMLDivElement>;
+  /** "card" renders standalone 2-column comparison; "inline" renders calm single-row paper strip. */
+  variant?: "card" | "inline";
   title?: string;
   humanLabel?: string;
-  humanText: ReactNode;
+  humanText?: ReactNode;
   agentLabel?: string;
   agentText: ReactNode;
   mergedSettledText?: string;
@@ -65,12 +67,12 @@ export interface InlineMergeStripProps extends HTMLAttributes<HTMLDivElement> {
 }
 
 /**
- * Route A B4 Zero-Code-Diff Inline Prose Merge Strip.
- * Replaces red/green developer diff stripes with calm side-by-side human vs. Silan proposals
- * and 3 plain-language choices (`合并两版` / `保留我的` / `忽略`).
+ * Zero-Code-Diff Prose Merge Strip.
+ * Replaces red/green developer diff stripes with calm plain-language choices (`合并两版` / `保留我的` / `忽略`).
  */
 export function InlineMergeStrip({
   ref,
+  variant = "card",
   title = "段落协同建议",
   humanLabel = "你的版本",
   humanText,
@@ -105,9 +107,11 @@ export function InlineMergeStrip({
       <div
         ref={ref}
         data-slot="inline-merge-strip"
+        data-variant={variant}
         data-decision={current}
         className={cn(
-          "flex flex-wrap items-center justify-between gap-2 rounded-xl border border-border/75 bg-surface-subtle/75 px-3.5 py-2 text-xs text-muted-foreground",
+          "flex flex-wrap items-center justify-between gap-2 py-2 text-xs text-muted-foreground",
+          variant === "card" && "rounded-xl bg-surface-subtle/75 px-3.5",
           className,
         )}
         {...rest}
@@ -128,14 +132,56 @@ export function InlineMergeStrip({
     );
   }
 
+  if (variant === "inline") {
+    return (
+      <div
+        ref={ref}
+        role="region"
+        aria-label={rest["aria-label"] ?? title}
+        data-slot="inline-merge-strip"
+        data-variant="inline"
+        data-decision="pending"
+        className={cn(
+          "flex flex-wrap items-center justify-between gap-3 border-t border-border py-2.5 text-[13px]",
+          className,
+        )}
+        {...rest}
+      >
+        <span className="inline-flex min-w-0 items-center gap-2 text-foreground/90">
+          <span className="size-1.5 shrink-0 rounded-full bg-brand" aria-hidden="true" />
+          <span className="min-w-0">{agentText}</span>
+        </span>
+
+        <span className="ml-auto inline-flex shrink-0 items-center gap-3 text-xs font-medium">
+          <button
+            type="button"
+            onClick={() => choose("merged")}
+            className="cursor-pointer font-semibold text-brand-text transition-opacity hover:opacity-80 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          >
+            合并两版
+          </button>
+          <span className="h-3 w-px bg-border-strong" aria-hidden="true" />
+          <button
+            type="button"
+            onClick={() => choose("kept_mine")}
+            className="cursor-pointer text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          >
+            保留我的
+          </button>
+        </span>
+      </div>
+    );
+  }
+
   return (
     <section
       ref={ref}
       aria-label={rest["aria-label"] ?? title}
       data-slot="inline-merge-strip"
+      data-variant="card"
       data-decision="pending"
       className={cn(
-        "flex flex-col gap-3 rounded-2xl border border-border bg-card p-4 text-card-foreground shadow-card",
+        "flex flex-col gap-3 rounded-2xl bg-card p-4 text-card-foreground shadow-card",
         className,
       )}
       {...rest}

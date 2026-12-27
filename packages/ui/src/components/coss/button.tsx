@@ -29,7 +29,7 @@ export const buttonVariants = cva(
       },
       variant: {
         accent:
-          "border-brand bg-brand text-brand-foreground shadow-accent-button hover:bg-brand-hover active:scale-[0.985] data-pressed:bg-brand-hover *:data-[slot=button-loading-indicator]:text-brand-foreground [:disabled,:active,[data-pressed]]:shadow-none",
+          "border-brand bg-accent-depth text-brand-foreground shadow-accent-button hover:bg-accent-depth-hover active:scale-[0.985] data-pressed:bg-accent-depth-hover *:data-[slot=button-loading-indicator]:text-brand-foreground [:disabled,:active,[data-pressed]]:shadow-none",
         default:
           "border-primary bg-keycap-primary text-primary-foreground shadow-accent-button hover:bg-keycap-primary-hover active:scale-[0.985] data-pressed:bg-keycap-primary-hover *:data-[slot=button-loading-indicator]:text-primary-foreground [:disabled,:active,[data-pressed]]:shadow-none",
         destructive:

@@ -7,6 +7,7 @@ import {
   InlineMergeStrip,
   ModelSelector,
   PromptBar,
+  Tool,
   ToolGroup,
   type ApprovalDecisionState,
 } from "@silan/ui/ai";
@@ -59,17 +60,17 @@ export function ShowcaseG1ChatView() {
       data-showcase="g1-chat"
       className="flex min-h-165 w-full flex-col justify-between bg-background px-5 py-6 sm:px-10 sm:py-8"
     >
-      {/* Calm ChatGPT / Codex Conversation Header */}
-      <div className="mx-auto mb-6 flex w-full max-w-2xl flex-wrap items-center justify-between gap-2 border-b border-border/65 pb-3.5">
+      {/* Calm Conversation Context Pill */}
+      <div className="mx-auto mb-6 flex w-full max-w-2xl flex-wrap items-center justify-between gap-2 pb-1">
         <div className="flex items-center gap-2.5">
           <SilanLogo variant="cobalt" size={20} decorative />
-          <h1 className="m-0 text-[16px] font-semibold tracking-tight text-foreground">
-            冬季刊印制与看样协同
+          <h1 className="m-0 text-[16px] font-semibold tracking-[-0.02em] text-foreground">
+            冬季刊封面选纸与看样跟进
           </h1>
         </div>
-        <span className="inline-flex items-center gap-1.5 text-xs text-muted-foreground">
+        <span className="inline-flex items-center gap-1.5 rounded-full bg-card px-3 py-1 text-xs font-medium text-muted-foreground shadow-xs">
           <Icon name="book-open" size="xs" />
-          <span>空间：工作室随笔</span>
+          <span>冬季刊筹备</span>
         </span>
       </div>
 
@@ -77,52 +78,46 @@ export function ShowcaseG1ChatView() {
         {/* User Turn */}
         <div className="flex justify-end">
           <div className="max-w-[82%] rounded-[18px] bg-[var(--color-bg-user-bubble)] px-4 py-3 text-[15px] leading-relaxed text-foreground shadow-user-bubble">
-            帮我核对冬季刊印厂周五下午的看样时间，并把确认函草稿同步到工作室随笔。
+            接着弄上次冬季刊的封面吧，印厂那边今天有新消息吗？
           </div>
         </div>
 
         {/* Assistant Turn (Zero Avatar, Quiet Single-Line Tool Trace, Inline Slip & Receipt) */}
         <div className="flex flex-col gap-4">
           <ToolGroup
-            totalDurationLabel="0.6s"
+            totalDurationLabel="0.4s"
             items={[
               {
-                type: "检索《冬季刊印制计划》内页纸张排期",
+                type: "调取上次 140g 雅致哑光纸选型记录",
                 state: "output-available",
                 durationLabel: "0.2s",
-                output: { 内页纸: "120g 象牙特种纸 · 周四入库" },
+                output: { 封面选纸: "140g 雅致哑光特种纸 · 零展厅反光" },
               },
               {
-                type: "核对印厂周五午后空闲机台时段",
+                type: "核对印厂林工今日来信与下周一机台排期",
                 state: "output-available",
                 durationLabel: "0.2s",
-                output: { 可选时段: "周五 14:30 – 16:00" },
-              },
-              {
-                type: "生成看样确认函草稿并关联日程",
-                state: "output-available",
-                durationLabel: "0.2s",
+                output: { 可锁机位: "下周一 10:00 · 一号打样机位" },
               },
             ]}
           />
 
           <div className="flex flex-col gap-2.5 text-[15px] leading-[1.7] text-foreground">
             <p className="m-0">
-              冬季刊选用的 120g 象牙特种纸将于周四下午入库，周五{" "}
-              <strong>14:30 – 16:00</strong> 二号机台可安排现场看样与色彩微调。
+              上次你定下了 <strong>140g 雅致哑光纸</strong>，避免展厅射灯下刺眼反光。印厂林工今天上午来信说这批纸通关顺延了三天，原定周五的打样赶不上。
             </p>
             <p className="m-0">
-              我已更新印制排期表，并拟好了发往印厂印务主管的看样确认函草稿。
+              我按你之前的手改排期顺延至<strong>下周一 10:00</strong>，并起草了给林工的改期确认邮件，等你过目后决定是否发出：
             </p>
           </div>
 
           <ArtifactCard
             kind="document"
-            title="冬季刊印制计划"
-            updatedLabel="刚刚更新"
-            excerpt="含封面 240g 棉质压纹纸与周五 14:30 看样排期"
-            actionLabel="打开 →"
-            onOpen={() => toastManager.add({ title: "已打开《冬季刊印制计划》", type: "info" })}
+            title="冬季刊封面选纸与打样排期"
+            updatedLabel="刚刚更新 · 保留手改周一打样"
+            excerpt="含 140g 雅致哑光纸主选方案、135g 竹尾微涂备选及下周一 10:00 一号机位"
+            actionLabel="打开"
+            onOpen={() => toastManager.add({ title: "已打开《冬季刊封面选纸与打样排期》", type: "info" })}
           />
 
           <ApprovalCard
@@ -130,14 +125,14 @@ export function ShowcaseG1ChatView() {
             fiberId="g1-mail-slip"
             decisionState={slipState}
             horizon={{ kind: "once_this_turn" }}
-            question="发送看样确认邮件至印厂印务联系人"
-            boundarySummary="收件人：lin.press@example.com · 附图纸色标 1 份"
-            cancelLabel="编辑草稿"
-            confirmLabel="允许本次"
-            settledSummary="已发送看样确认邮件并归档回执"
+            question="发送打样顺延确认邮件给印厂林工"
+            boundarySummary="收件人：lin@artprint.example.com · 不会自动外发"
+            cancelLabel="存为草稿"
+            confirmLabel="确认发送"
+            settledSummary="已发送改期确认邮件并归档回执"
             onApprove={() => setSlipState("settled")}
             onReject={() =>
-              toastManager.add({ title: "已打开邮件草稿供你手改", type: "info" })
+              toastManager.add({ title: "已保留在本地草稿箱供你随时编辑", type: "info" })
             }
             onUndo={() => setSlipState("pending")}
           />
@@ -146,19 +141,19 @@ export function ShowcaseG1ChatView() {
             <div className="flex items-center justify-between gap-2 px-1 text-[13px] text-muted-foreground">
               <span className="inline-flex items-center gap-1.5">
                 <Icon name="check" size="xs" className="text-success-foreground" />
-                <span>已保存 2 处排期修改至《工作室随笔》</span>
+                <span>已同步记录：排期说明已按你的手改更新为下周一，邮件尚未自动发出</span>
               </span>
               <button
                 type="button"
                 onClick={() => setReceiptUndone(true)}
-                className="cursor-pointer text-xs font-medium text-muted-foreground underline underline-offset-4 hover:text-foreground"
+                className="shrink-0 cursor-pointer text-xs font-medium text-muted-foreground underline underline-offset-4 hover:text-foreground"
               >
                 撤回
               </button>
             </div>
           ) : (
             <div className="px-1 text-xs text-muted-foreground">
-              已撤回对《工作室随笔》的排期修改。
+              已撤回对排期说明的同步更新。
             </div>
           )}
 
@@ -186,21 +181,21 @@ export function ShowcaseG1ChatView() {
         ))}
       </div>
 
-      {/* Floating Restrained Frosted PromptBar Capsule */}
+      {/* Floating Apple Liquid Glass PromptBar Capsule */}
       <div className="mx-auto mt-6 w-full max-w-2xl">
         <PromptBar
           value={prompt}
           onValueChange={setPrompt}
           onSubmit={({ value }) => handleSend(value)}
         >
-          <PromptBar.Input placeholder="继续向 Silan 提问，或输入下一步安排…" />
+          <PromptBar.Input placeholder="向 Silan 提问，或直接交代下一步…" />
           <PromptBar.Toolbar
             leadingSlot={
               <>
-                <ModelSelector value={modelId} onValueChange={setModelId} />
                 <IconButton size="sm" variant="ghost" aria-label="附加本机文档">
                   <Icon name="paperclip" size="xs" />
                 </IconButton>
+                <ModelSelector value={modelId} onValueChange={setModelId} />
               </>
             }
             trailingSlot={
@@ -231,13 +226,90 @@ const TYPO_CLASS_MAP: Readonly<Record<InspectorTypographyId, string>> = {
   mono: "font-mono",
 };
 
+function KyotoAtmosphericHeroCover() {
+  return (
+    <div className="relative h-36 w-full overflow-hidden silan-cover-sage">
+      <svg
+        viewBox="0 0 800 210"
+        preserveAspectRatio="xMidYMid slice"
+        className="size-full text-success-foreground/34 dark:text-warning-foreground/38"
+        aria-hidden="true"
+      >
+        <defs>
+          <radialGradient id="kyoto-sunbeam" cx="56%" cy="18%" r="64%">
+            <stop offset="0%" stopColor="currentColor" stopOpacity="0.46" />
+            <stop offset="52%" stopColor="currentColor" stopOpacity="0.16" />
+            <stop offset="100%" stopColor="currentColor" stopOpacity="0" />
+          </radialGradient>
+          <radialGradient id="kyoto-mist-left" cx="24%" cy="54%" r="48%">
+            <stop offset="0%" stopColor="currentColor" stopOpacity="0.38" />
+            <stop offset="100%" stopColor="currentColor" stopOpacity="0" />
+          </radialGradient>
+        </defs>
+        {/* Warm morning mist & distant Arashiyama mountain ridge silhouettes */}
+        <rect x="0" y="0" width="800" height="210" fill="url(#kyoto-sunbeam)" />
+        <ellipse cx="210" cy="112" rx="260" ry="86" fill="url(#kyoto-mist-left)" />
+        <path
+          d="M0 132 C128 84, 244 108, 376 74 C498 42, 636 78, 800 48 L800 210 L0 210 Z"
+          fill="currentColor"
+          opacity="0.18"
+        />
+        <path
+          d="M0 162 C164 122, 318 148, 488 112 C612 86, 712 108, 800 94 L800 210 L0 210 Z"
+          fill="currentColor"
+          opacity="0.24"
+        />
+        {/* Delicate diagonal sunbeams & fine organic maple/bamboo foliage whispers */}
+        <path
+          d="M448 0 L312 210 M496 0 L382 210 M548 0 L464 210"
+          stroke="currentColor"
+          strokeWidth="18"
+          opacity="0.06"
+        />
+        <path
+          d="M118 178 C196 146, 286 138, 392 154 C484 168, 594 152, 706 132"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="1"
+          opacity="0.34"
+        />
+        <path
+          d="M612 32 C578 58, 548 82, 514 96 M646 44 C618 68, 588 86, 558 98"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="0.9"
+          strokeLinecap="round"
+          opacity="0.32"
+        />
+      </svg>
+      {/* Seamless dissolve into the solid sculpted paper sheet */}
+      <span
+        aria-hidden="true"
+        className="pointer-events-none absolute inset-x-0 bottom-0 h-14 bg-gradient-to-t from-card via-card/55 to-transparent"
+      />
+    </div>
+  );
+}
+
 export function ShowcaseG2LivingDocView() {
+  const [rightMode, setRightMode] = useState<"companion" | "inspector">("companion");
   const [inspectorTab, setInspectorTab] = useState<"style" | "outline">("style");
   const [backdropId, setBackdropId] = useState("pearl");
   const [typoId, setTypoId] = useState<InspectorTypographyId>("sans");
-  const [activeHeading, setActiveHeading] = useState("s1");
+  const [activeHeading, setActiveHeading] = useState("s3");
   const [activeFormats, setActiveFormats] = useState<string[]>(["bold"]);
   const [slipState, setSlipState] = useState<ApprovalDecisionState>("pending");
+  const [companionPrompt, setCompanionPrompt] = useState("");
+  const [companionTurns, setCompanionTurns] = useState([
+    {
+      id: "ct-1",
+      user: "帮我核对天龙寺周一的开门时间，顺便在寺院内加一顿清静些的午餐。",
+      tool: "已核对周一营业时间",
+      duration: "0.4s",
+      reply:
+        "天龙寺周一照常于 08:30 开放曹源池庭园。我已将院内的精进料理「筛月」排入 12:30 午餐时段，并完整保留了你刚手改的哲学之道红叶散步，本地文件同步待你签收。",
+    },
+  ]);
 
   const toggleFormat = (id: string) => {
     setActiveFormats((prev) =>
@@ -248,195 +320,341 @@ export function ShowcaseG2LivingDocView() {
   return (
     <div
       data-showcase="g2-living-doc"
-      className="mx-auto flex w-full max-w-6xl flex-col gap-6 px-4 py-6 sm:px-8 sm:py-8 lg:flex-row lg:items-start"
+      className="mx-auto flex w-full max-w-6xl flex-col gap-5 px-4 py-5 sm:px-8 sm:py-7"
     >
-      {/* Left Column: Solid Sculpted Paper Sheet + Sibling Co-Writing Tray (Zero Card-in-Card) */}
-      <div className="flex min-w-0 flex-1 flex-col gap-5">
-        <article
-          aria-label="京都秋日慢逛指南"
-          className={`flex min-w-0 flex-col gap-6 rounded-3xl border border-border p-6 text-foreground shadow-card sm:p-10 ${
-            PAPER_BACKDROP_MAP[backdropId] ?? "bg-card"
-          } ${TYPO_CLASS_MAP[typoId]}`}
+      {/* Top Quiet Context & Right-Pane Liquid Glass Mode Switcher */}
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="inline-flex items-center gap-2 text-xs font-medium text-muted-foreground">
+          <Icon name="book-open" size="xs" className="text-brand" />
+          <span>京都秋日行</span>
+          <span>/</span>
+          <span className="text-foreground">文稿同屏共创</span>
+        </div>
+
+        <div
+          role="tablist"
+          aria-label="右侧协同面板切换"
+          className="silan-liquid-glass-pill inline-flex items-center gap-1 rounded-full p-1"
         >
-          {/* Atmospheric Bamboo Grove Watercolor Cover */}
-          <div className="relative h-36 w-full overflow-hidden rounded-2xl silan-cover-sage">
-            <svg
-              viewBox="0 0 640 180"
-              preserveAspectRatio="none"
-              className="size-full text-success-foreground/25 dark:text-success-foreground/32"
-              aria-hidden="true"
-            >
-              {[48, 92, 146, 210, 430, 488, 542, 596].map((x, i) => (
-                <rect
-                  key={x}
-                  x={x}
-                  y="0"
-                  width={i % 2 === 0 ? "10" : "7"}
-                  height="180"
-                  fill="currentColor"
-                  opacity={0.32 + (i % 3) * 0.14}
-                />
-              ))}
-              <path
-                d="M0 142 Q180 112 320 136 T640 124 L640 180 L0 180 Z"
-                fill="currentColor"
-                opacity="0.48"
-              />
-            </svg>
-          </div>
+          {[
+            { id: "companion", label: "伴随共创对话" },
+            { id: "inspector", label: "纸面样式与决策" },
+          ].map((item) => {
+            const active = rightMode === item.id;
+            return (
+              <button
+                key={item.id}
+                type="button"
+                role="tab"
+                aria-selected={active}
+                onClick={() => setRightMode(item.id as "companion" | "inspector")}
+                className={`h-7.5 cursor-pointer rounded-full px-3.5 text-xs font-medium transition-all ${
+                  active
+                    ? "silan-liquid-active-pill font-semibold text-foreground"
+                    : "text-muted-foreground hover:text-foreground"
+                }`}
+              >
+                {item.label}
+              </button>
+            );
+          })}
+        </div>
+      </div>
 
-          {/* Title + Floating Selection Format Bubble */}
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <div className="flex flex-col gap-1">
-              <h1 className="m-0 text-[26px] font-semibold leading-tight tracking-[-0.02em] text-foreground sm:text-[28px]">
-                京都秋日慢逛指南
-              </h1>
-              <span className="text-[13.5px] text-muted-foreground">
-                11 月 14 日 – 17 日 · 岚山与东山清晨错峰步行路线
-              </span>
-            </div>
+      <div className="grid grid-cols-1 items-start gap-6 lg:grid-cols-[1.45fr_0.85fr]">
+        {/* Center Column: Single Cohesive Frameless Sculpted Solid Paper Sheet + Bottom Floating Liquid Glass Slip */}
+        <div className="flex min-w-0 flex-col gap-4">
+          <article
+            aria-label="京都秋日五日慢行手册"
+            className={`flex min-w-0 flex-col overflow-hidden rounded-3xl text-foreground shadow-card ${
+              PAPER_BACKDROP_MAP[backdropId] ?? "bg-card"
+            } ${TYPO_CLASS_MAP[typoId]}`}
+          >
+            {/* Full-Bleed Concentric Atmospheric Cover Dissolving Into Solid Paper */}
+            <KyotoAtmosphericHeroCover />
 
-            <FloatingFormatToolbar
-              activeIds={activeFormats}
-              onAction={toggleFormat}
-              onAskSilan={() =>
-                toastManager.add({ title: "已唤起 Silan 针对划选段落润色", type: "info" })
-              }
-            />
-          </div>
+            <div className="flex flex-col gap-5 px-6 pt-2.5 pb-6 sm:px-10 sm:pb-7">
+              {/* Document Title & Metadata */}
+              <div className="flex flex-col gap-1.5">
+                <h1 className="m-0 text-[26px] font-semibold leading-tight tracking-[-0.02em] text-foreground sm:text-[28px]">
+                  京都秋日五日慢行手册
+                </h1>
+                <span className="font-mono text-[13px] tabular-nums text-muted-foreground">
+                  11 月 14 日 – 18 日 · 岚山与东山晨间慢行 · 刚刚更新
+                </span>
+              </div>
 
-          {/* Clean Section Heading & Itinerary Rows */}
-          <div className="flex flex-col gap-1">
-            <h2 className="m-0 text-[16px] font-semibold tracking-tight text-foreground">
-              首日 · 岚山与哲学之道错峰路线
-            </h2>
-            <div className="flex flex-col divide-y divide-border/65">
-              {[
-                { time: "07:30", title: "岚山竹林小径", note: "避开旅行团的安静晨步", cost: "免门票" },
-                { time: "10:00", title: "天龙寺曹源池庭院", note: "借景岚山红叶倒影", cost: "¥800" },
-              ].map((item) => (
-                <div key={item.time} className="flex items-baseline justify-between gap-4 py-3.5">
-                  <div className="flex items-baseline gap-4">
-                    <span className="font-mono text-[13px] font-medium tabular-nums text-muted-foreground">
-                      {item.time}
+              {/* Day 1 Structured Co-Writing Timeline (0px Vertical Plumb-Line Alignment!) */}
+              <div className="flex flex-col gap-3">
+                <div className="flex items-baseline justify-between border-b border-border pb-2.5">
+                  <h2 className="m-0 text-[15.5px] font-semibold tracking-[-0.015em] text-foreground">
+                    第一日 — 岚山晨雾与东山红叶
+                  </h2>
+                  <span className="font-mono text-xs tabular-nums text-muted-foreground">
+                    11 月 14 日 · 周一
+                  </span>
+                </div>
+
+                {/* 07:30 Row */}
+                <div className="flex items-baseline justify-between gap-4 py-2">
+                  <div className="flex min-w-0 items-baseline gap-5">
+                    <span className="w-12 shrink-0 font-mono text-[13px] tabular-nums text-muted-foreground">
+                      07:30
                     </span>
-                    <div className="flex flex-col gap-0.5">
-                      <span className="text-[15px] font-semibold text-foreground">{item.title}</span>
-                      <span className="text-[13px] text-muted-foreground">{item.note}</span>
+                    <span className="text-[14.5px] leading-relaxed text-foreground">
+                      <strong>岚山竹林小径</strong> — 避开人流清晨慢走，沿野宫神社至大河内山庄
+                    </span>
+                  </div>
+                  <span className="shrink-0 font-mono text-[13px] tabular-nums text-muted-foreground">
+                    免费
+                  </span>
+                </div>
+
+                {/* 10:00 Row */}
+                <div className="flex items-baseline justify-between gap-4 py-2">
+                  <div className="flex min-w-0 items-baseline gap-5">
+                    <span className="w-12 shrink-0 font-mono text-[13px] tabular-nums text-muted-foreground">
+                      10:00
+                    </span>
+                    <span className="text-[14.5px] leading-relaxed text-foreground">
+                      <strong>天龙寺曹源池庭园</strong> — 周一照常开放 · 借景岚山层林秋色
+                    </span>
+                  </div>
+                  <span className="shrink-0 font-mono text-[13px] tabular-nums text-muted-foreground">
+                    ¥800
+                  </span>
+                </div>
+
+                {/* Floating Liquid Glass Selection Format Bubble Above Human-Edited Block */}
+                <div className="pl-17 pt-0.5">
+                  <FloatingFormatToolbar
+                    activeIds={activeFormats}
+                    onAction={toggleFormat}
+                    onAskSilan={() =>
+                      toastManager.add({ title: "已针对划选段落唤起伴随润色", type: "info" })
+                    }
+                  />
+                </div>
+
+                {/* 11:30 HumanEditCallout — Negative Bleed Aligns 11:30 to 0.00px With 07:30 & 10:00! */}
+                <HumanEditCallout statusLabel="你刚手改 · 已保留" timestampLabel="刚刚保存">
+                  <div className="flex items-baseline justify-between gap-4">
+                    <div className="flex min-w-0 items-baseline gap-5">
+                      <span className="w-12 shrink-0 font-mono text-[13px] font-medium tabular-nums text-brand-text">
+                        11:30
+                      </span>
+                      <span className="text-[14.5px] leading-relaxed text-foreground">
+                        <strong>哲学之道红叶漫步</strong> — 由银阁寺桥头向南缓行，顺路拜访两家独立手作陶器铺
+                      </span>
+                    </div>
+                    <span className="shrink-0 font-mono text-[13px] tabular-nums text-muted-foreground">
+                      免费
+                    </span>
+                  </div>
+                </HumanEditCallout>
+
+                {/* 12:30 Silan Newly Inserted Stop */}
+                <div className="flex items-baseline justify-between gap-4 py-2">
+                  <div className="flex min-w-0 items-baseline gap-5">
+                    <span className="w-12 shrink-0 font-mono text-[13px] tabular-nums text-muted-foreground">
+                      12:30
+                    </span>
+                    <div className="flex min-w-0 flex-col gap-1">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="text-[14.5px] font-semibold text-foreground">
+                          天龙寺「筛月」精进料理
+                        </span>
+                        <span className="rounded-full bg-brand-soft px-2.5 py-0.5 text-[11px] font-semibold text-brand-text">
+                          Silan 刚补入
+                        </span>
+                      </div>
+                      <span className="text-[13px] text-muted-foreground">
+                        寺院庭园内季节胡麻豆腐与山蔬午膳，已避开团队预约高峰
+                      </span>
                     </div>
                   </div>
-                  <span className="font-mono text-[13px] tabular-nums text-muted-foreground">
-                    {item.cost}
+                  <span className="shrink-0 font-mono text-[13px] tabular-nums text-muted-foreground">
+                    ¥3,800
                   </span>
+                </div>
+
+                {/* 15:00 Row */}
+                <div className="flex items-baseline justify-between gap-4 py-2">
+                  <div className="flex min-w-0 items-baseline gap-5">
+                    <span className="w-12 shrink-0 font-mono text-[13px] tabular-nums text-muted-foreground">
+                      15:00
+                    </span>
+                    <span className="text-[14.5px] leading-relaxed text-foreground">
+                      <strong>爱宕念佛寺</strong> — 山麓千二百罗汉青苔石像与静谧古杉
+                    </span>
+                  </div>
+                  <span className="shrink-0 font-mono text-[13px] tabular-nums text-muted-foreground">
+                    ¥400
+                  </span>
+                </div>
+
+                {/* Paper-Internal Calm Single-Row Prose Merge Strip (Zero Red/Green Diff, Zero Subcard Box) */}
+                <InlineMergeStrip
+                  variant="inline"
+                  title="傍晚行程补充建议"
+                  agentText="Silan 建议补充 17:10 岚山渡月桥夕照散步与岚电返程"
+                />
+              </div>
+            </div>
+          </article>
+
+          {/* Bottom Floating Apple Liquid Glass Confirmation Slip */}
+          <ApprovalCard
+            variant="slip"
+            floating
+            fiberId="g2-sync-slip"
+            decisionState={slipState}
+            horizon={{ kind: "once_this_turn" }}
+            question="将更新后的行程写入本地京都文件夹"
+            cancelLabel="暂不"
+            confirmLabel="允许本次写入"
+            settledSummary="已将更新后的行程写入本地京都文件夹"
+            onApprove={() => setSlipState("settled")}
+            onReject={() => setSlipState("rejected")}
+            onUndo={() => setSlipState("pending")}
+          />
+        </div>
+
+        {/* Right Column: Quiet Companion Co-Creation Stream (Default) OR On-Demand Liquid Glass Inspector */}
+        {rightMode === "companion" ? (
+          <aside
+            aria-label="伴随共创对话流"
+            className="flex min-h-144 flex-col justify-between gap-6 lg:sticky lg:top-6"
+          >
+            <div className="flex flex-col gap-5">
+              {companionTurns.map((turn) => (
+                <div key={turn.id} className="flex flex-col gap-3.5">
+                  <div className="flex justify-end">
+                    <div className="max-w-[90%] rounded-2xl bg-[var(--color-bg-user-bubble)] px-4 py-3 text-[14.5px] leading-relaxed text-foreground shadow-user-bubble">
+                      {turn.user}
+                    </div>
+                  </div>
+                  <Tool
+                    toolPart={{
+                      type: turn.tool,
+                      state: "output-available",
+                      durationLabel: turn.duration,
+                    }}
+                  />
+                  <p className="m-0 text-[14.5px] leading-[1.72] text-foreground/92">
+                    {turn.reply}
+                  </p>
                 </div>
               ))}
             </div>
-          </div>
 
-          {/* B4 Human Edit Callout (3px Sapphire Cobalt Bar) */}
-          <HumanEditCallout timestampLabel="刚刚保存">
-            <strong>11:30 哲学之道</strong> — 沿红叶水岸向银阁寺慢步，途中在法然院石阶旁预留 40 分钟茶歇。
-          </HumanEditCallout>
-        </article>
-
-        {/* B4 Zero-Red/Green Inline Prose Merge Strip */}
-        <InlineMergeStrip
-          title="12:30 午餐段落协同建议"
-          humanText="12:30 岚山筛月料理 — 庭院精进素斋午餐。"
-          agentText="12:30 岚山筛月料理（位于天龙寺北门内，周一 11:00–14:00 营业，建议预约雪月花窗边席 · ¥3,800）。"
-        />
-
-        {/* B4 Progressive Decision Queue */}
-        <DecisionQueue
-          items={[
-            {
-              id: "tea",
-              question: "午后茶室停靠点",
-              context: "一保堂茶铺与祇园辻利步行均在 12 分钟内。",
-              options: [
-                { id: "ippodo", label: "寺町通一保堂", recommended: true },
-                { id: "tsujiri", label: "东山茶寮" },
-              ],
-            },
-            {
-              id: "evening",
-              question: "傍晚返程方式",
-              context: "17:00 后岚电直达四条大宫，或步行至嵯峨岚山站。",
-              options: [
-                { id: "randen", label: "岚电复古电车", recommended: true },
-                { id: "jr", label: "JR 嵯峨野线" },
-              ],
-            },
-          ]}
-        />
-
-        {/* Floating Frosted Inline Confirmation Slip */}
-        <ApprovalCard
-          variant="slip"
-          floating
-          fiberId="g2-sync-slip"
-          decisionState={slipState}
-          horizon={{ kind: "once_this_turn" }}
-          question="将更新后的 4 段行程同步写入本地《京都秋行》目录"
-          settledSummary="已同步写入本地《京都秋行》目录"
-          onApprove={() => setSlipState("settled")}
-          onReject={() => setSlipState("rejected")}
-          onUndo={() => setSlipState("pending")}
-        />
-      </div>
-
-      {/* C3 Floating Frosted RightInspector */}
-      <RightInspector
-        variant="floating"
-        widthClassName="w-full lg:w-72"
-        className="p-1"
-      >
-        <RightInspectorHeader>
-          <RightInspectorTabs
-            variant="segmented"
-            value={inspectorTab}
-            onValueChange={(v) => setInspectorTab(v === "outline" ? "outline" : "style")}
-            items={[
-              { id: "style", label: "样式" },
-              { id: "outline", label: "大纲" },
-            ]}
-          />
-        </RightInspectorHeader>
-
-        <RightInspectorBody>
-          {inspectorTab === "style" ? (
-            <>
-              <RightInspectorSection title="底纸色调">
-                <RightInspectorBackdropPicker
-                  value={backdropId}
-                  onValueChange={setBackdropId}
+            <PromptBar
+              variant="pill"
+              value={companionPrompt}
+              onValueChange={setCompanionPrompt}
+              onSubmit={({ value }) => {
+                const trimmed = value.trim();
+                if (!trimmed) return;
+                setCompanionPrompt("");
+                setCompanionTurns((prev) => [
+                  ...prev,
+                  {
+                    id: `ct-${prev.length + 1}`,
+                    user: trimmed,
+                    tool: "已结合当前手册段落核对",
+                    duration: "0.3s",
+                    reply: "已按你的意思调整右侧备注，你手改的哲学之道段落保持原样不动。",
+                  },
+                ]);
+              }}
+            >
+              <PromptBar.Input placeholder="向 Silan 提问..." />
+              <div className="flex shrink-0 items-center gap-1">
+                <IconButton size="sm" variant="ghost" shape="circle" aria-label="附加资料">
+                  <Icon name="paperclip" size="xs" />
+                </IconButton>
+                <IconButton size="sm" variant="ghost" shape="circle" aria-label="语音输入">
+                  <Icon name="mic" size="xs" />
+                </IconButton>
+                <PromptBar.SubmitOrStopButton sendLabel="发送共创指令" />
+              </div>
+            </PromptBar>
+          </aside>
+        ) : (
+          <div className="flex flex-col gap-4 lg:sticky lg:top-6">
+            <RightInspector variant="floating" widthClassName="w-full" className="p-1">
+              <RightInspectorHeader>
+                <RightInspectorTabs
+                  variant="segmented"
+                  value={inspectorTab}
+                  onValueChange={(v) => setInspectorTab(v === "outline" ? "outline" : "style")}
+                  items={[
+                    { id: "style", label: "样式" },
+                    { id: "outline", label: "大纲" },
+                  ]}
                 />
-              </RightInspectorSection>
+              </RightInspectorHeader>
 
-              <RightInspectorSection title="正文字体">
-                <RightInspectorTypographyPicker
-                  value={typoId}
-                  onValueChange={setTypoId}
-                />
-              </RightInspectorSection>
-            </>
-          ) : null}
+              <RightInspectorBody>
+                {inspectorTab === "style" ? (
+                  <>
+                    <RightInspectorSection title="底纸色调">
+                      <RightInspectorBackdropPicker
+                        value={backdropId}
+                        onValueChange={setBackdropId}
+                      />
+                    </RightInspectorSection>
 
-          <RightInspectorSection title="章节大纲">
-            <RightInspectorOutline
-              activeId={activeHeading}
-              onSelect={setActiveHeading}
+                    <RightInspectorSection title="正文字体">
+                      <RightInspectorTypographyPicker
+                        value={typoId}
+                        onValueChange={setTypoId}
+                      />
+                    </RightInspectorSection>
+                  </>
+                ) : null}
+
+                <RightInspectorSection title="章节大纲">
+                  <RightInspectorOutline
+                    activeId={activeHeading}
+                    onSelect={setActiveHeading}
+                    items={[
+                      { id: "s1", label: "07:30 岚山竹林小径", level: 1 },
+                      { id: "s2", label: "10:00 天龙寺曹源池庭园", level: 2 },
+                      { id: "s3", label: "11:30 哲学之道手改路线", level: 2 },
+                      { id: "s4", label: "12:30 筛月精进料理", level: 2 },
+                      { id: "s5", label: "15:00 爱宕念佛寺", level: 3 },
+                    ]}
+                  />
+                </RightInspectorSection>
+              </RightInspectorBody>
+            </RightInspector>
+
+            <DecisionQueue
               items={[
-                { id: "s1", label: "岚山竹林晨步", level: 1 },
-                { id: "s2", label: "天龙寺曹源池庭院", level: 2 },
-                { id: "s3", label: "哲学之道手改路线", level: 2 },
-                { id: "s4", label: "筛月料理午市预约", level: 2 },
-                { id: "s5", label: "傍晚岚电返程备忘", level: 3 },
+                {
+                  id: "tea",
+                  question: "午后茶室停靠点",
+                  context: "一保堂茶铺与东山茶寮步行均在 12 分钟内。",
+                  options: [
+                    { id: "ippodo", label: "寺町通一保堂", recommended: true },
+                    { id: "tsujiri", label: "东山茶寮" },
+                  ],
+                },
+                {
+                  id: "evening",
+                  question: "傍晚返程方式",
+                  context: "17:00 后岚电直达四条大宫，或步行至嵯峨岚山站。",
+                  options: [
+                    { id: "randen", label: "岚电复古电车", recommended: true },
+                    { id: "jr", label: "JR 嵯峨野线" },
+                  ],
+                },
               ]}
             />
-          </RightInspectorSection>
-        </RightInspectorBody>
-      </RightInspector>
+          </div>
+        )}
+      </div>
     </div>
   );
 }
@@ -453,49 +671,33 @@ const GALLERY_DOCS: ReadonlyArray<{
     id: "d1",
     category: "travel",
     cover: "sage-wash",
-    title: "京都秋日慢逛指南",
-    meta: "今日更新 · 岚山与东山 4 日路线",
-    preview: "07:30 岚山竹林晨步，10:00 天龙寺庭院，午后哲学之道慢行与茶歇。",
+    title: "京都秋日五日慢行手册",
+    meta: "京都秋日行 · 刚刚更新",
+    preview: "岚山晨雾、天龙寺精进料理与哲学之道手改路线…",
   },
   {
     id: "d2",
     category: "writing",
-    cover: "mist-wash",
-    title: "冬季刊印制与装订计划",
-    meta: "2 小时前 · 工作室随笔",
-    preview: "封面采用 240g 棉质压纹纸，内页 120g 象牙纸，周五下午现场看样。",
+    cover: "warm-topography",
+    title: "冬季刊封面选纸与印厂比价",
+    meta: "冬季刊筹备 · 2 小时前 · 待确认 1 项",
+    preview: "140g 雅致哑光特种纸打样顺延方案与三家印厂报价单…",
   },
   {
     id: "d3",
     category: "reading",
-    cover: "warm-topography",
-    title: "建筑与日常器物读书札记",
-    meta: "昨日 · 12 条摘录",
-    preview: "好的日常工具应当像温润的陶器与白纸，在不使用时安静退入背景。",
+    cover: "twilight-ink",
+    title: "小店十一月咖啡豆进货与烘焙排期",
+    meta: "工作室手记 · 昨天",
+    preview: "埃塞俄比亚水洗批次到港核对、单品豆成本测算表…",
   },
   {
     id: "d4",
-    category: "writing",
-    cover: "twilight-ink",
-    title: "2026 年度个人创作意图",
-    meta: "12 月 24 日 · 3 项长期重点",
-    preview: "保持每周三次晨间长文写作，减少碎片信息流打断，沉淀可长期复用的手稿。",
-  },
-  {
-    id: "d5",
     category: "travel",
-    cover: "warm-topography",
-    title: "东山独立书店与茶室地图",
-    meta: "12 月 22 日 · 8 处收藏",
-    preview: "惠文社一乘寺店、寺町通一保堂茶铺、鸭川畔旧书摊营业时段汇总。",
-  },
-  {
-    id: "d6",
-    category: "reading",
     cover: "mist-wash",
-    title: "现代排印与中文阅读呼吸感",
-    meta: "12 月 19 日 · 排版笔记",
-    preview: "正文锁定 15px 与 1.68 行高，每行控制在 34 至 40 字之间最为舒展。",
+    title: "周末家庭露营装备与采购清单",
+    meta: "家庭生活账本 · 3 天前",
+    preview: "天幕防风绳检查、儿童保暖睡袋与周六早市食材…",
   },
 ];
 
@@ -503,10 +705,10 @@ export function ShowcaseG3DocsTodayView() {
   const [filter, setFilter] = useState<"all" | "travel" | "writing" | "reading">("all");
   const [quickAsk, setQuickAsk] = useState("");
   const [todayTasks, setTodayTasks] = useState([
-    { id: "t1", label: "确认周五 14:30 冬季刊现场看样", tag: "工作室", done: true },
-    { id: "t2", label: "预约岚山筛月料理周一窗边席", tag: "京都秋行", done: false },
-    { id: "t3", label: "整理《器物与光线》第三章读书摘录", tag: "阅读", done: false },
-    { id: "t4", label: "备份 12 月本机文稿归档快照", tag: "周常", done: false },
+    { id: "t1", label: "核对天龙寺周一午餐预约确认函", tag: "京都秋日行", done: false },
+    { id: "t2", label: "审阅 Silan 起草的印厂改期回信", tag: "待确认", done: false },
+    { id: "t3", label: "更新十一月生豆入库单价", tag: "工作室手记", done: false },
+    { id: "t4", label: "整理岚山竹林清晨步行路线", tag: "已完成", done: true },
   ]);
 
   const visibleDocs =
@@ -515,26 +717,21 @@ export function ShowcaseG3DocsTodayView() {
   return (
     <div
       data-showcase="g3-docs-today"
-      className="mx-auto grid w-full max-w-6xl grid-cols-1 gap-8 px-5 py-8 sm:px-8 lg:grid-cols-[1.5fr_0.9fr]"
+      className="mx-auto grid w-full max-w-6xl grid-cols-1 items-start gap-8 px-5 py-8 sm:px-8 lg:grid-cols-[1.45fr_0.95fr]"
     >
-      {/* Left: A3 / C1 Watercolor Document Gallery */}
+      {/* Left: Frameless Watercolor & Botanical Document Gallery */}
       <section aria-label="全部文档画廊" className="flex flex-col gap-5">
         <div className="flex flex-wrap items-center justify-between gap-3">
-          <div className="flex flex-col gap-0.5">
-            <h1 className="m-0 text-[24px] font-semibold tracking-tight text-foreground">
-              全部文档
-            </h1>
-            <span className="text-xs text-muted-foreground">
-              无外框雕塑纸面卡 · 4 套内置水彩与等高线意境封面
-            </span>
-          </div>
+          <h1 className="m-0 text-[24px] font-semibold tracking-[-0.02em] text-foreground">
+            全部文档
+          </h1>
 
           <div className="flex flex-wrap items-center gap-1.5" role="tablist" aria-label="文档分类">
             {[
               { id: "all", label: "全部" },
-              { id: "travel", label: "行程" },
-              { id: "writing", label: "写作" },
-              { id: "reading", label: "读书" },
+              { id: "travel", label: "行程与生活" },
+              { id: "writing", label: "刊物与工作" },
+              { id: "reading", label: "手记与测算" },
             ].map((tab) => {
               const active = filter === tab.id;
               return (
@@ -547,7 +744,7 @@ export function ShowcaseG3DocsTodayView() {
                   className={`h-8 cursor-pointer rounded-full px-3.5 text-xs font-medium transition-colors ${
                     active
                       ? "bg-brand text-brand-foreground shadow-accent-button"
-                      : "bg-card text-muted-foreground hover:text-foreground"
+                      : "bg-card text-muted-foreground shadow-xs hover:text-foreground"
                   }`}
                 >
                   {tab.label}
@@ -557,14 +754,15 @@ export function ShowcaseG3DocsTodayView() {
           </div>
         </div>
 
-        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+        <div className="grid grid-cols-1 gap-5 sm:grid-cols-2">
           {visibleDocs.map((doc) => (
             <ContentCard
               key={doc.id}
               cover={doc.cover}
+              coverHeightClassName="h-28"
               title={doc.title}
-              meta={doc.meta}
               preview={doc.preview}
+              footer={<span className="font-mono text-[11.5px] tabular-nums">{doc.meta}</span>}
               onClick={() =>
                 toastManager.add({ title: `已打开《${doc.title}》`, type: "info" })
               }
@@ -573,18 +771,38 @@ export function ShowcaseG3DocsTodayView() {
         </div>
       </section>
 
-      {/* Right: Things 3 Calm Today Overview + Floating Ask Pill */}
-      <aside aria-label="今日概览" className="flex flex-col justify-between gap-6">
-        <div className="flex flex-col gap-4 rounded-3xl border border-border bg-card p-6 shadow-card">
-          <div className="flex items-baseline justify-between gap-2 border-b border-border/65 pb-3.5">
+      {/* Right: Calm Today Overview (Soft Warm Mist Schedule Strip + Frameless Todos + Immediate Floating Ask Pill) */}
+      <aside aria-label="今日概览" className="flex flex-col gap-4">
+        <div className="flex flex-col gap-4 overflow-hidden rounded-3xl bg-card p-6 shadow-card">
+          <div className="flex items-baseline justify-between gap-2">
             <div className="flex items-center gap-2">
               <span className="size-2 rounded-full bg-brand" aria-hidden="true" />
-              <h2 className="m-0 text-lg font-semibold tracking-tight text-foreground">今日</h2>
+              <h2 className="m-0 text-lg font-semibold tracking-[-0.02em] text-foreground">
+                今日
+              </h2>
             </div>
-            <span className="text-xs font-medium text-muted-foreground">12 月 27 日 · 周日</span>
+            <span className="font-mono text-xs font-medium tabular-nums text-muted-foreground">
+              11 月 12 日 · 星期四
+            </span>
           </div>
 
-          <div className="flex flex-col divide-y divide-border/60">
+          {/* Soft Warm-Mist Pure Tint Schedule Block (Flush Unrounded Band = Zero Nested Card & Zero Dark Groove) */}
+          <div className="-mx-6 flex flex-col gap-1.5 bg-surface-subtle/85 px-6 py-3 text-[13px]">
+            <div className="flex items-baseline gap-3">
+              <span className="w-11 shrink-0 font-mono text-xs tabular-nums text-muted-foreground">
+                10:00
+              </span>
+              <span className="text-foreground">与印厂林工确认哑光纸到货批次</span>
+            </div>
+            <div className="flex items-baseline gap-3">
+              <span className="w-11 shrink-0 font-mono text-xs tabular-nums text-muted-foreground">
+                15:30
+              </span>
+              <span className="text-foreground">冬季刊封面终稿色彩校样</span>
+            </div>
+          </div>
+
+          <div className="flex flex-col divide-y divide-border">
             {todayTasks.map((task) => (
               <button
                 key={task.id}
@@ -596,7 +814,7 @@ export function ShowcaseG3DocsTodayView() {
                     prev.map((t) => (t.id === task.id ? { ...t, done: !t.done } : t)),
                   )
                 }
-                className="flex min-h-11 w-full cursor-pointer items-center justify-between gap-3 py-3 text-left transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                className="flex min-h-11 w-full cursor-pointer items-center justify-between gap-3 py-2.5 text-left transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring"
               >
                 <span className="flex min-w-0 items-center gap-3">
                   <span
@@ -617,7 +835,11 @@ export function ShowcaseG3DocsTodayView() {
                     {task.label}
                   </span>
                 </span>
-                <span className="shrink-0 rounded-md bg-surface-subtle px-2 py-0.5 text-xs text-muted-foreground">
+                <span
+                  className={`shrink-0 text-xs ${
+                    task.tag === "待确认" ? "font-medium text-brand-text" : "text-muted-foreground"
+                  }`}
+                >
                   {task.tag}
                 </span>
               </button>
@@ -634,13 +856,18 @@ export function ShowcaseG3DocsTodayView() {
             if (!trimmed) return;
             setQuickAsk("");
             setTodayTasks((prev) => [
+              { id: `t-${prev.length + 1}`, label: trimmed, tag: "刚刚添加", done: false },
               ...prev,
-              { id: `t-${prev.length + 1}`, label: trimmed, tag: "新增", done: false },
             ]);
           }}
         >
-          <PromptBar.Input placeholder="添加今日安排，或向 Silan 提问..." />
-          <PromptBar.SubmitOrStopButton sendLabel="添加或提问" />
+          <PromptBar.Input placeholder="向 Silan 提问，或快速添加今日事项..." />
+          <div className="flex shrink-0 items-center gap-1">
+            <IconButton size="sm" variant="ghost" shape="circle" aria-label="语音输入">
+              <Icon name="mic" size="xs" />
+            </IconButton>
+            <PromptBar.SubmitOrStopButton sendLabel="添加或提问" />
+          </div>
         </PromptBar>
       </aside>
     </div>

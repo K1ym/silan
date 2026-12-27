@@ -2,6 +2,7 @@ import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   ApprovalCard,
+  ArtifactCard,
   DecisionQueue,
   FeedbackBar,
   HumanEditCallout,
@@ -130,6 +131,10 @@ describe("Route A · Warm Pearl & Restrained Apple HIG Frosted Primitives", () =
 
     const { rerender } = render(
       <div>
+        <ArtifactCard
+          title="冬季刊印制计划"
+          actionLabel="打开 →"
+        />
         <ModelKeySetupCard />
         <MemoryPlainRow
           content="偏好简洁的行程表，预留午后步行时间"
@@ -164,8 +169,8 @@ describe("Route A · Warm Pearl & Restrained Apple HIG Frosted Primitives", () =
         />
         <HumanEditCallout>11:30 哲学之道 — 红叶水岸慢步</HumanEditCallout>
         <InlineMergeStrip
-          humanText="12:30 筛月料理午餐"
-          agentText="12:30 筛月料理（天龙寺内，建议预约窗边席）"
+          variant="inline"
+          agentText="Silan 建议补充岚山渡月桥傍晚散步"
         />
         <DecisionQueue
           items={[
@@ -195,9 +200,16 @@ describe("Route A · Warm Pearl & Restrained Apple HIG Frosted Primitives", () =
       </div>,
     );
 
+    expect(screen.getByText("打开")).toBeTruthy();
+    expect(screen.queryByText("打开 →")).toBeNull();
+    expect(screen.getByText("尚未保存密钥 · 仅加密存储于本机保险库")).toBeTruthy();
     expect(screen.getByText("安全聚焦取消")).toBeTruthy();
     expect(screen.getByText("已思考 3s")).toBeTruthy();
     expect(screen.getByText("已调用 2 项工具")).toBeTruthy();
+
+    fireEvent.click(screen.getByRole("button", { name: "室内席" }));
+    expect(screen.getByRole("button", { name: "室内席" }).getAttribute("aria-pressed")).toBe("true");
+    expect(screen.getByRole("button", { name: "庭院席" }).getAttribute("aria-pressed")).toBe("false");
 
     fireEvent.click(screen.getByRole("button", { name: "删除这条记忆" }));
     expect(onDeleteMemory).toHaveBeenCalledTimes(1);

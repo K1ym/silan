@@ -1,4 +1,4 @@
-import { HumanEditCallout, Tool } from "@silan/ui/ai";
+import { ArtifactCard, HumanEditCallout, Tool } from "@silan/ui/ai";
 import {
   Button,
   ContentCard,
@@ -15,14 +15,10 @@ import { useState } from "react";
 
 export function ShowcaseG4CanvasAndSettingsView() {
   const [stageTab, setStageTab] = useState<"both" | "canvas" | "settings">("both");
-  const [tripDays, setTripDays] = useState(5);
-  const [lodgingPerNight, setLodgingPerNight] = useState(1180);
+  const [printCopies, setPrintCopies] = useState(1500);
+  const [paperStock, setPaperStock] = useState("matte-140");
+  const [flatBinding, setFlatBinding] = useState(true);
   const [canvasTool, setCanvasTool] = useState("select");
-  const [teaStops, setTeaStops] = useState([
-    { id: "c1", name: "寺町通 · 一保堂茶铺嘉木", done: true },
-    { id: "c2", name: "一乘寺 · 惠文社独立书店", done: true },
-    { id: "c3", name: "哲学之道 · 法然院苔庭茶席", done: false },
-  ]);
 
   const [settingsSection, setSettingsSection] = useState("models");
   const [offlineVault, setOfflineVault] = useState(true);
@@ -30,22 +26,25 @@ export function ShowcaseG4CanvasAndSettingsView() {
   const [memories, setMemories] = useState([
     {
       id: "m1",
-      content: "旅行日程倾向预留清晨错峰步行与午后安静茶歇，不安排密集打卡。",
-      meta: "来自京都秋行 · 12 月 24 日",
+      content: "刊物封面倾向选用不反光的哑光特种纸，避免铜版纸在展厅射灯下刺眼。",
+      meta: "来自冬季刊筹备 · 12 月 24 日",
     },
     {
       id: "m2",
-      content: "文稿与印制计划默认采用简明中文标题与等宽数字金额，不使用花哨修辞。",
-      meta: "来自工作室随笔 · 12 月 20 日",
+      content: "京都旅行日程习惯把清晨第一站排在 07:30 左右，避开九点后的游客高峰。",
+      meta: "来自京都秋日行 · 12 月 20 日",
     },
     {
       id: "m3",
-      content: "对外发送邮件前一律先展示收件人与正文摘要，经单次确认后再发出。",
+      content: "对外发给印厂或合作方的正式邮件，必须先生成草稿经本人确认后再发送。",
       meta: "全局协作偏好 · 12 月 15 日",
     },
   ]);
 
-  const totalBudget = tripDays * lodgingPerNight + tripDays * 460 + 1800;
+  const perCopyCost = (paperStock === "matte-140" ? 22.2 : 20.6) + (flatBinding ? 2.4 : 0);
+  const totalPrintCost = Math.round(printCopies * perCopyCost);
+  const budgetCap = 40000;
+  const budgetRemain = budgetCap - totalPrintCost;
 
   return (
     <div
@@ -54,11 +53,11 @@ export function ShowcaseG4CanvasAndSettingsView() {
     >
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="flex flex-col gap-0.5">
-          <h1 className="m-0 text-[24px] font-semibold tracking-tight text-foreground">
-            无边空间画布 &amp; 极简模型密钥/纯行记忆
+          <h1 className="m-0 text-[24px] font-semibold tracking-[-0.02em] text-foreground">
+            空间画布与模型设置
           </h1>
           <span className="text-xs text-muted-foreground">
-            对标 B3 v3 动态计算卡片画布 + B2 / C2 零徽章清爽设置中心
+            点阵无边画布动态测算卡片 + 极简模型密钥保险库与零徽章纯行记忆
           </span>
         </div>
 
@@ -71,191 +70,253 @@ export function ShowcaseG4CanvasAndSettingsView() {
           }
         >
           <SegmentedControl.Item value="both">同屏全览</SegmentedControl.Item>
-          <SegmentedControl.Item value="canvas">无边画布 (B3)</SegmentedControl.Item>
-          <SegmentedControl.Item value="settings">模型与记忆 (B2/C2)</SegmentedControl.Item>
+          <SegmentedControl.Item value="canvas">无边画布</SegmentedControl.Item>
+          <SegmentedControl.Item value="settings">模型与记忆</SegmentedControl.Item>
         </SegmentedControl>
       </div>
 
-      {/* Part A: B3 v3 Infinite Dot-Grid Space Canvas with Live Connected Cards */}
+      {/* Part A: Infinite Dot-Grid Space Canvas with Bézier Connectors & Edge Anchor Port Dots */}
       {stageTab === "both" || stageTab === "canvas" ? (
         <section
-          aria-label="京都秋行无边空间画布"
+          aria-label="冬季刊筹备无边空间画布"
           data-space-canvas=""
-          className="relative flex flex-col gap-6 py-2"
+          className="silan-dot-canvas relative flex flex-col gap-6 py-4"
         >
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="inline-flex items-center gap-2 rounded-full border border-border bg-card px-3.5 py-1.5 text-xs font-semibold text-foreground shadow-xs">
-              <Icon name="layers" size="xs" className="text-brand" />
-              <span>京都秋行 · 空间画布</span>
+          <div className="flex flex-wrap items-center justify-between gap-2 px-1">
+            <div className="inline-flex items-center gap-2 rounded-full bg-card px-3.5 py-1.5 text-xs font-semibold text-foreground shadow-card">
+              <span className="size-2 rounded-full bg-brand" aria-hidden="true" />
+              <span>冬季刊筹备 · 空间画布</span>
             </div>
             <span className="font-mono text-xs tabular-nums text-muted-foreground">
-              3 张关联动态卡片 · 实时联动测算
+              100% · 卡片参数实时联动测算
             </span>
           </div>
 
-          {/* Subtle SVG association curve behind live cards on desktop */}
+          {/* Delicate Cubic Bézier Connector Curves Linking Card Anchor Ports on Desktop */}
           <svg
-            viewBox="0 0 900 220"
+            viewBox="0 0 1000 360"
             fill="none"
             aria-hidden="true"
-            className="pointer-events-none absolute inset-x-10 top-28 hidden h-48 w-[calc(100%-5rem)] text-border-strong lg:block"
+            className="pointer-events-none absolute inset-x-0 top-18 hidden h-84 w-full text-border-strong lg:block"
           >
             <path
-              d="M 270 95 C 340 95, 350 65, 420 65"
+              d="M 412 108 C 488 108, 492 148, 568 148"
               stroke="currentColor"
-              strokeWidth="1.5"
-              strokeDasharray="4 4"
+              strokeWidth="1.35"
             />
             <path
-              d="M 580 110 C 640 110, 650 135, 710 135"
+              d="M 412 288 C 492 288, 496 226, 568 226"
               stroke="currentColor"
-              strokeWidth="1.5"
+              strokeWidth="1.35"
+            />
+            <line
+              x1="210"
+              y1="208"
+              x2="210"
+              y2="246"
+              stroke="currentColor"
+              strokeWidth="1.2"
               strokeDasharray="4 4"
             />
           </svg>
 
-          <div className="relative grid grid-cols-1 gap-5 lg:grid-cols-3">
-            {/* Live Card 1: Interactive Trip Budget Calculator */}
-            <div className="flex flex-col gap-4 rounded-2xl border border-border bg-card p-5 shadow-card">
-              <div className="flex items-center justify-between gap-2">
-                <span className="text-[14.5px] font-semibold text-foreground">
-                  行程预算测算器
-                </span>
-                <span className="rounded-md bg-brand-soft px-2 py-0.5 font-mono text-xs font-semibold text-brand-text">
-                  实时计算
-                </span>
-              </div>
-
-              <div className="flex flex-col gap-2.5 text-[13.5px]">
-                <div className="flex items-center justify-between gap-2">
-                  <span className="text-muted-foreground">停留天数</span>
-                  <div className="inline-flex items-center gap-2">
-                    <button
-                      type="button"
-                      aria-label="减少天数"
-                      onClick={() => setTripDays((d) => Math.max(2, d - 1))}
-                      className="inline-flex size-7 cursor-pointer items-center justify-center rounded-lg border border-border bg-surface-subtle text-foreground hover:bg-accent"
-                    >
-                      −
-                    </button>
-                    <span className="w-10 text-center font-mono font-semibold tabular-nums">
-                      {tripDays} 天
-                    </span>
-                    <button
-                      type="button"
-                      aria-label="增加天数"
-                      onClick={() => setTripDays((d) => Math.min(12, d + 1))}
-                      className="inline-flex size-7 cursor-pointer items-center justify-center rounded-lg border border-border bg-surface-subtle text-foreground hover:bg-accent"
-                    >
-                      +
-                    </button>
-                  </div>
+          <div className="relative grid grid-cols-1 items-start gap-6 lg:grid-cols-[0.92fr_1.08fr] lg:gap-20">
+            {/* Left Stack: Paper Swatch Note Card + Press Schedule Memo Card */}
+            <div className="flex flex-col gap-5">
+              <div className="relative flex flex-col gap-3 rounded-2xl bg-card p-5 shadow-card">
+                {/* Right Edge Circular Anchor Port Dot */}
+                <span
+                  aria-hidden="true"
+                  className="pointer-events-none absolute top-1/2 -right-1.5 hidden size-3 -translate-y-1/2 rounded-full border-2 border-border-strong bg-card lg:block"
+                />
+                <div className="h-24 w-full rounded-xl silan-cover-warm" />
+                <div className="flex flex-col gap-1.5">
+                  <h2 className="m-0 text-[16px] font-semibold tracking-tight text-foreground">
+                    封面纸张小样对比
+                  </h2>
+                  <ul className="m-0 flex list-disc flex-col gap-1 pl-4 text-[13.5px] leading-relaxed text-muted-foreground">
+                    <li>
+                      <strong className="text-foreground">140g 雅致哑光纸</strong>：展厅射灯下零反光（首选），通关顺延 3 天
+                    </li>
+                    <li>
+                      <strong className="text-foreground">135g 竹尾微涂纸</strong>：现货充足，周四可上机打样
+                    </li>
+                  </ul>
                 </div>
-
-                <div className="flex items-center justify-between gap-2">
-                  <span className="text-muted-foreground">町屋每晚预算</span>
-                  <div className="inline-flex items-center gap-2">
-                    <button
-                      type="button"
-                      aria-label="降低住宿单价"
-                      onClick={() => setLodgingPerNight((p) => Math.max(680, p - 200))}
-                      className="inline-flex size-7 cursor-pointer items-center justify-center rounded-lg border border-border bg-surface-subtle text-foreground hover:bg-accent"
-                    >
-                      −
-                    </button>
-                    <span className="w-16 text-center font-mono font-semibold tabular-nums">
-                      ¥{lodgingPerNight}
-                    </span>
-                    <button
-                      type="button"
-                      aria-label="提高住宿单价"
-                      onClick={() => setLodgingPerNight((p) => Math.min(2680, p + 200))}
-                      className="inline-flex size-7 cursor-pointer items-center justify-center rounded-lg border border-border bg-surface-subtle text-foreground hover:bg-accent"
-                    >
-                      +
-                    </button>
-                  </div>
+                <div className="border-t border-border pt-2.5 text-xs font-medium text-brand-text">
+                  • 你昨日批注：优先保住哑光质感
                 </div>
               </div>
 
-              <div className="flex items-baseline justify-between border-t border-border/65 pt-3">
-                <span className="text-xs text-muted-foreground">含往返交通与餐食预估</span>
-                <span className="font-mono text-lg font-semibold tabular-nums text-foreground">
-                  ¥{totalBudget.toLocaleString("en-US")}
+              <div className="relative flex flex-col gap-2 rounded-2xl bg-card p-5 shadow-card">
+                <span
+                  aria-hidden="true"
+                  className="pointer-events-none absolute top-1/2 -right-1.5 hidden size-3 -translate-y-1/2 rounded-full border-2 border-border-strong bg-card lg:block"
+                />
+                <span className="inline-flex items-center gap-1.5 text-xs text-muted-foreground">
+                  <span className="size-1.5 rounded-full bg-brand" aria-hidden="true" />
+                  <span>动态笔记 · 已与主对话同步</span>
                 </span>
-              </div>
-            </div>
-
-            {/* Live Card 2: Tea Houses & Bookstores Checklist */}
-            <div className="flex flex-col gap-3 rounded-2xl border border-border bg-card p-5 shadow-card">
-              <div className="flex items-center justify-between gap-2">
-                <span className="text-[14.5px] font-semibold text-foreground">
-                  茶室与独立书店清单
-                </span>
-                <span className="font-mono text-xs tabular-nums text-muted-foreground">
-                  {teaStops.filter((s) => s.done).length} / {teaStops.length}
-                </span>
-              </div>
-
-              <div className="flex flex-col divide-y divide-border/60">
-                {teaStops.map((stop) => (
-                  <button
-                    key={stop.id}
-                    type="button"
-                    role="checkbox"
-                    aria-checked={stop.done}
-                    onClick={() =>
-                      setTeaStops((prev) =>
-                        prev.map((x) => (x.id === stop.id ? { ...x, done: !x.done } : x)),
-                      )
-                    }
-                    className="flex min-h-9.5 w-full cursor-pointer items-center gap-2.5 py-2 text-left text-[13.5px]"
-                  >
-                    <span
-                      aria-hidden="true"
-                      className={`inline-flex size-4 shrink-0 items-center justify-center rounded-full border ${
-                        stop.done
-                          ? "border-brand bg-brand text-brand-foreground"
-                          : "border-border-strong"
-                      }`}
-                    >
-                      {stop.done ? <Icon name="check" size="xs" /> : null}
-                    </span>
-                    <span className={stop.done ? "text-muted-foreground line-through" : "text-foreground"}>
-                      {stop.name}
-                    </span>
-                  </button>
-                ))}
-              </div>
-            </div>
-
-            {/* Live Card 3: Transit Memo */}
-            <div className="flex flex-col justify-between gap-3 rounded-2xl border border-border bg-card p-5 shadow-card">
-              <div className="flex flex-col gap-1.5">
-                <span className="text-[14.5px] font-semibold text-foreground">
-                  岚山清晨错峰备忘
-                </span>
-                <p className="m-0 text-[13.5px] leading-relaxed text-muted-foreground">
-                  07:20 在四条大宫乘岚电首班方向电车，07:45 前抵达竹林北口，光线最柔和且游人极少。
+                <h2 className="m-0 text-[16px] font-semibold tracking-tight text-foreground">
+                  给印厂林工的排期备忘
+                </h2>
+                <p className="m-0 font-mono text-[13.5px] leading-relaxed tabular-nums text-muted-foreground">
+                  下周一 10:00 一号机现场看样，内页 96P 锁线胶装保持不变。
                 </p>
               </div>
-              <div className="flex items-center justify-between border-t border-border/65 pt-3 text-xs text-muted-foreground">
-                <span>关联至《京都秋日慢逛指南》</span>
-                <span className="font-medium text-brand-text">已同步</span>
+            </div>
+
+            {/* Right Interactive Live Widget Card: Print Budget Calculator */}
+            <div className="relative flex flex-col gap-4 rounded-2xl bg-card p-6 shadow-card lg:mt-4">
+              {/* Left Edge Circular Anchor Port Dots */}
+              <span
+                aria-hidden="true"
+                className="pointer-events-none absolute top-24 -left-1.5 hidden size-3 rounded-full border-2 border-border-strong bg-card lg:block"
+              />
+              <span
+                aria-hidden="true"
+                className="pointer-events-none absolute top-44 -left-1.5 hidden size-3 rounded-full border-2 border-border-strong bg-card lg:block"
+              />
+
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <Icon name="sliders" size="xs" className="text-muted-foreground" />
+                  <h2 className="m-0 text-[16.5px] font-semibold tracking-tight text-foreground">
+                    冬季刊印制预算测算
+                  </h2>
+                </div>
+                <span className="rounded-full bg-surface-subtle px-2.5 py-0.5 text-xs font-medium text-muted-foreground">
+                  可离线运行
+                </span>
+              </div>
+
+              <div className="flex items-center justify-between gap-3">
+                <span className="text-[13.5px] font-medium text-foreground">首印册数</span>
+                <div className="inline-flex items-center gap-2 rounded-full bg-surface-subtle px-2 py-1">
+                  <button
+                    type="button"
+                    aria-label="减少首印册数"
+                    onClick={() => setPrintCopies((c) => Math.max(500, c - 250))}
+                    className="inline-flex size-7 cursor-pointer items-center justify-center rounded-full bg-card text-foreground shadow-xs hover:bg-accent"
+                  >
+                    −
+                  </button>
+                  <span className="w-20 text-center font-mono text-[13.5px] font-semibold tabular-nums text-foreground">
+                    {printCopies.toLocaleString("en-US")} 册
+                  </span>
+                  <button
+                    type="button"
+                    aria-label="增加首印册数"
+                    onClick={() => setPrintCopies((c) => Math.min(2500, c + 250))}
+                    className="inline-flex size-7 cursor-pointer items-center justify-center rounded-full bg-card text-foreground shadow-xs hover:bg-accent"
+                  >
+                    +
+                  </button>
+                </div>
+              </div>
+
+              <div className="flex flex-col gap-1.5">
+                <span className="text-xs font-medium text-muted-foreground">封面与内页纸张</span>
+                <SegmentedControl
+                  fullWidth
+                  size="sm"
+                  aria-label="封面纸张方案"
+                  value={paperStock}
+                  onValueChange={setPaperStock}
+                >
+                  <SegmentedControl.Item value="matte-140">140g 雅致哑光</SegmentedControl.Item>
+                  <SegmentedControl.Item value="takeo-135">135g 竹尾微涂</SegmentedControl.Item>
+                </SegmentedControl>
+              </div>
+
+              <div className="flex items-center justify-between gap-3 py-0.5">
+                <div className="flex flex-col">
+                  <span className="text-[13.5px] font-medium text-foreground">裸脊锁线平摊装</span>
+                  <span className="font-mono text-xs tabular-nums text-muted-foreground">
+                    +¥2.40 / 册
+                  </span>
+                </div>
+                <Switch
+                  size="sm"
+                  checked={flatBinding}
+                  onCheckedChange={setFlatBinding}
+                  aria-label="启用裸脊锁线平摊装"
+                />
+              </div>
+
+              <div className="flex flex-wrap items-end justify-between gap-3 border-t border-border pt-4">
+                <div className="flex flex-col gap-0.5">
+                  <span className="text-xs text-muted-foreground">预计总印制费</span>
+                  <span className="font-mono text-2xl font-semibold tracking-tight tabular-nums text-foreground">
+                    ¥{totalPrintCost.toLocaleString("en-US")}
+                  </span>
+                  <span className="font-mono text-xs tabular-nums text-muted-foreground">
+                    单册成本 ¥{perCopyCost.toFixed(2)}
+                  </span>
+                </div>
+
+                <div className="flex flex-col items-end gap-1.5">
+                  <span className="font-mono text-xs tabular-nums text-muted-foreground">
+                    空间预算上限 ¥{budgetCap.toLocaleString("en-US")}
+                  </span>
+                  <span
+                    className={`font-mono text-xs font-semibold tabular-nums ${
+                      budgetRemain >= 0 ? "text-brand-text" : "text-destructive-foreground"
+                    }`}
+                  >
+                    {budgetRemain >= 0
+                      ? `余量 ¥${budgetRemain.toLocaleString("en-US")}（安全范围内）`
+                      : `超出预算 ¥${Math.abs(budgetRemain).toLocaleString("en-US")}`}
+                  </span>
+                  <div className="h-1.5 w-36 overflow-hidden rounded-full bg-surface-recessed">
+                    <div
+                      className={`h-full rounded-full bg-brand transition-all ${
+                        totalPrintCost >= budgetCap
+                          ? "w-full"
+                          : totalPrintCost >= 32000
+                            ? "w-11/12"
+                            : totalPrintCost >= 24000
+                              ? "w-3/4"
+                              : "w-1/2"
+                      }`}
+                    />
+                  </div>
+                </div>
+              </div>
+
+              <div className="flex items-center justify-between pt-1">
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  onClick={() => toastManager.add({ title: "已保存当前测算方案", type: "success" })}
+                >
+                  保存当前方案
+                </Button>
+                <button
+                  type="button"
+                  onClick={() =>
+                    toastManager.add({ title: "已将测算结果写回选纸报告", type: "info" })
+                  }
+                  className="cursor-pointer text-xs font-semibold text-brand-text hover:opacity-80"
+                >
+                  写回选纸报告 →
+                </button>
               </div>
             </div>
           </div>
 
-          {/* Floating Frosted Canvas Toolbar Pill */}
-          <div className="flex justify-center pt-1">
+          {/* Floating Apple Liquid Glass Canvas Toolbar Pill */}
+          <div className="flex justify-center pt-2">
             <div
               role="toolbar"
               aria-label="画布工具栏"
-              className="silan-liquid-glass-pill inline-flex items-center gap-1 rounded-full p-1"
+              className="silan-liquid-glass-pill inline-flex flex-wrap items-center gap-1 rounded-full p-1"
             >
               {[
                 { id: "select", label: "选择" },
-                { id: "card", label: "新建卡片" },
+                { id: "note", label: "便签" },
+                { id: "card", label: "文档卡" },
+                { id: "widget", label: "小工具" },
                 { id: "connect", label: "连线" },
               ].map((tool) => {
                 const active = canvasTool === tool.id;
@@ -275,29 +336,24 @@ export function ShowcaseG4CanvasAndSettingsView() {
                   </button>
                 );
               })}
-              <span className="px-2.5 font-mono text-xs tabular-nums text-muted-foreground">
-                100%
-              </span>
             </div>
           </div>
         </section>
       ) : null}
 
-      {/* Part B: B2 / C2 Calm 2-Column Settings (Model Key Vault + Zero-Badge Plain Memory Rows) */}
+      {/* Part B: Calm 2-Column Settings (Frameless Model Key Vault + Zero-Badge Plain Memory Rows) */}
       {stageTab === "both" || stageTab === "settings" ? (
         <section
           aria-label="模型密钥与纯行记忆设置"
           data-calm-settings=""
-          className="grid grid-cols-1 gap-6 lg:grid-cols-[200px_1fr]"
+          className="grid grid-cols-1 gap-6 lg:grid-cols-[196px_1fr]"
         >
-          {/* Left Calm Settings Navigation */}
           <nav aria-label="设置分区" className="flex flex-row flex-wrap gap-1 lg:flex-col">
             {[
-              { id: "general", label: "通用" },
               { id: "models", label: "模型与密钥" },
               { id: "memory", label: "记忆" },
-              { id: "privacy", label: "隐私与设备" },
-              { id: "backup", label: "备份" },
+              { id: "privacy", label: "隐私与权限" },
+              { id: "appearance", label: "外观" },
             ].map((nav) => {
               const active = settingsSection === nav.id;
               return (
@@ -307,7 +363,7 @@ export function ShowcaseG4CanvasAndSettingsView() {
                   onClick={() => setSettingsSection(nav.id)}
                   className={`flex h-9 cursor-pointer items-center rounded-xl px-3 text-left text-[13.5px] transition-colors ${
                     active
-                      ? "bg-card font-semibold text-foreground shadow-xs"
+                      ? "bg-card font-semibold text-foreground shadow-card"
                       : "font-medium text-muted-foreground hover:bg-accent hover:text-foreground"
                   }`}
                 >
@@ -317,9 +373,10 @@ export function ShowcaseG4CanvasAndSettingsView() {
             })}
           </nav>
 
-          {/* Right Settings Content: ModelKeySetupCard + Plain Memory List */}
           <div className="flex flex-col gap-6">
             <ModelKeySetupCard
+              defaultApiKey="sk-ant-api03-9xK2mP7vQ4nL8f2a"
+              vaultStatusText="已加密保存在本机保险库"
               onSaveKey={({ provider, model }) =>
                 toastManager.add({
                   title: "密钥已加密保存",
@@ -329,14 +386,14 @@ export function ShowcaseG4CanvasAndSettingsView() {
               }
             />
 
-            <div className="flex flex-col gap-3 rounded-2xl border border-border bg-card p-5 shadow-card">
-              <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border/65 pb-3.5">
+            <div className="flex flex-col gap-3 rounded-2xl bg-card p-5 shadow-card">
+              <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border pb-3.5">
                 <div className="flex flex-col gap-0.5">
                   <h2 className="m-0 text-[15.5px] font-semibold text-foreground">
-                    Silan 记住的日常偏好
+                    记忆
                   </h2>
                   <span className="text-xs text-muted-foreground">
-                    纯自然语言保存于本机，随时可逐条删除，不打任何复杂标签。
+                    纯自然语言保存于本机，随时可逐条删除，不打任何工程标签。
                   </span>
                 </div>
                 <Switch
@@ -412,22 +469,37 @@ function MobileThumbDeviceStage({
   const [messages, setMessages] = useState([
     {
       id: "msg-1",
-      user: "帮我查一下东山三家茶室上午开门时间，并更新到京都指南。",
-      reply: "一保堂与茶寮都路里均在 10:00 开门，我已把早茶停靠点加入你的东山上午行程。",
+      user: "接着弄上次的封面吧，印厂那边今天怎么说？",
+      tool: "已核对上次选纸记录与印厂来信",
+      duration: "0.4s",
+      reply:
+        "上次你选了 140g 雅致哑光纸，因为上一期在展厅射灯下反光。印厂今天说这批纸要晚到三天，周五打样赶不上。我已按你改定的下周一 10:00 备好回信草稿。",
+    },
+    {
+      id: "msg-2",
+      user: "顺便帮我把京都第一天东山茶室的开门时间也核对进手册。",
+      tool: "已核对 3 家茶室营业时间",
+      duration: "0.5s",
+      reply:
+        "一保堂与东山茶寮均在 10:00 开门，我已把早茶停靠点加入你的东山上午路线，同时保留了你手改的 11:30 哲学之道陶瓷铺慢步。",
     },
   ]);
   const [tasks, setTasks] = useState([
     { id: "mt-1", label: "07:30 岚山竹林北口晨步", done: true },
-    { id: "mt-2", label: "10:00 天龙寺曹源池庭院", done: false },
-    { id: "mt-3", label: "12:30 筛月料理窗边席", done: false },
+    { id: "mt-2", label: "10:00 天龙寺曹源池庭园", done: false },
+    { id: "mt-3", label: "11:30 哲学之道红叶与陶器铺", done: false },
+    { id: "mt-4", label: "12:30 天龙寺「筛月」精进料理", done: false },
+    { id: "mt-5", label: "15:00 爱宕念佛寺青苔罗汉径", done: false },
   ]);
 
   return (
-    <div className={`flex flex-col gap-2 ${frameless ? "h-full flex-1" : ""} ${widthClassName ?? "w-full"}`}>
+    <div
+      className={`flex flex-col gap-2 ${frameless ? "h-full flex-1" : ""} ${widthClassName ?? "w-full"}`}
+    >
       {deviceLabel ? (
         <div className="flex items-center justify-between px-1 text-xs text-muted-foreground">
           <span className="font-semibold text-foreground">{deviceLabel}</span>
-          <span>顶部 0 横向页签 · 底部双层磨砂拇指坞</span>
+          <span>顶部 0 横向页签 · 底部液态玻璃悬浮透射</span>
         </div>
       ) : null}
 
@@ -435,16 +507,16 @@ function MobileThumbDeviceStage({
         data-mobile-device-frame={deviceLabel ?? "responsive"}
         className={
           frameless
-            ? "flex h-full min-h-[100dvh] w-full flex-1 flex-col justify-between bg-background"
-            : "flex min-h-148 w-full flex-col justify-between border border-dashed border-border-strong/75 bg-background"
+            ? "relative flex h-full w-full flex-1 flex-col overflow-hidden bg-background"
+            : "relative flex h-204 w-full flex-col overflow-hidden border border-dashed border-border-strong/75 bg-background"
         }
       >
         <MobileCleanHeader
-          spaceName="京都秋行"
+          spaceName="京都秋日行"
           onSpaceClick={() =>
             onMoreClick
               ? onMoreClick()
-              : toastManager.add({ title: "切换空间：京都秋行 / 工作室随笔", type: "info" })
+              : toastManager.add({ title: "切换空间：京都秋日行 / 冬季刊筹备", type: "info" })
           }
           onMoreClick={() =>
             onMoreClick
@@ -453,7 +525,11 @@ function MobileThumbDeviceStage({
           }
         />
 
-        <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto px-4 py-3">
+        {/* Scrollable Content Stream With Generous Bottom Padding So Content Glides Directly Behind Floating Liquid Glass Dock */}
+        <div
+          data-mobile-scroll-stage=""
+          className="flex min-h-0 flex-1 flex-col gap-5 overflow-y-auto px-4 pt-3 pb-44 *:shrink-0"
+        >
           {tab === "chat" ? (
             <>
               {messages.map((m) => (
@@ -465,78 +541,121 @@ function MobileThumbDeviceStage({
                   </div>
                   <Tool
                     toolPart={{
-                      type: "已核对 3 家茶室营业时间",
+                      type: m.tool,
                       state: "output-available",
-                      durationLabel: "0.5s",
+                      durationLabel: m.duration,
                     }}
                   />
                   <p className="m-0 text-[14.5px] leading-[1.68] text-foreground">{m.reply}</p>
                 </div>
               ))}
 
-              <button
-                type="button"
-                onClick={() => setTab("note")}
-                className="flex w-full cursor-pointer items-center justify-between gap-3 rounded-2xl border border-border bg-card p-3.5 text-left shadow-card transition-colors hover:border-border-strong"
+              <ArtifactCard
+                kind="document"
+                title="京都秋日五日慢行手册"
+                updatedLabel="刚刚更新 · 保留哲学之道手改路线"
+                excerpt="07:30 岚山竹林晨步 · 11:30 哲学之道陶器铺 · 12:30 筛月精进料理"
+                actionLabel="打开"
+                onOpen={() => setTab("note")}
+              />
+
+              <div
+                data-mobile-itinerary-card=""
+                className="flex flex-col gap-2.5 overflow-hidden rounded-2xl bg-card p-4 shadow-card"
               >
-                <div className="flex min-w-0 items-center gap-3">
-                  <span
-                    aria-hidden="true"
-                    className="size-10 shrink-0 rounded-xl border border-border/60 silan-cover-sage"
-                  />
-                  <div className="flex min-w-0 flex-col gap-0.5">
-                    <span className="truncate text-[14px] font-semibold text-foreground">
-                      京都秋日慢逛指南
-                    </span>
-                    <span className="truncate text-xs text-muted-foreground">
-                      刚刚更新 · 3 处早茶停靠点
+                <div className="h-36 w-full rounded-xl silan-cover-sage" />
+                <span className="pt-1 text-xs font-semibold text-brand-text">
+                  第一日行程速览（向下滚动透过底部液态玻璃）
+                </span>
+                {tasks.map((t) => (
+                  <div
+                    key={t.id}
+                    className="flex items-center justify-between border-t border-border py-2 font-mono text-[13px] tabular-nums text-foreground"
+                  >
+                    <span>{t.label}</span>
+                    <span className="text-xs text-muted-foreground">
+                      {t.done ? "已就绪" : "待出发"}
                     </span>
                   </div>
-                </div>
-                <span className="shrink-0 text-xs font-semibold text-brand-text">打开 →</span>
-              </button>
+                ))}
+              </div>
+
+              <div
+                data-mobile-watercolor-strip=""
+                aria-hidden="true"
+                className="h-36 w-full rounded-2xl silan-cover-mist shadow-card"
+              />
             </>
           ) : null}
 
           {tab === "note" ? (
-            <div className="flex flex-col gap-4 rounded-2xl border border-border bg-card p-4 shadow-card">
-              <div className="h-24 w-full rounded-xl silan-cover-sage" />
+            <div className="flex flex-col gap-4 rounded-2xl bg-card p-5 shadow-card">
+              <div className="h-28 w-full rounded-xl silan-cover-sage" />
               <div className="flex flex-col gap-1">
-                <h3 className="m-0 text-lg font-semibold text-foreground">京都秋日慢逛指南</h3>
-                <span className="text-xs text-muted-foreground">11 月 14 日 – 17 日 · 岚山与东山</span>
+                <h2 className="m-0 text-lg font-semibold tracking-[-0.02em] text-foreground">
+                  京都秋日五日慢行手册
+                </h2>
+                <span className="font-mono text-xs tabular-nums text-muted-foreground">
+                  11 月 14 日 – 18 日 · 刚刚更新
+                </span>
               </div>
-              <HumanEditCallout>
-                11:30 哲学之道 — 沿红叶水岸慢步至法然院，预留 40 分钟茶歇。
-              </HumanEditCallout>
-              <p className="m-0 text-[14px] leading-relaxed text-muted-foreground">
-                12:30 天龙寺北门筛月料理午餐，已备注预约庭院窗边席。
-              </p>
+              <div className="pl-3.5">
+                <HumanEditCallout>
+                  <span className="font-mono tabular-nums">11:30</span> 哲学之道红叶漫步 — 由银阁寺桥头向南缓行，顺路拜访两家陶器铺。
+                </HumanEditCallout>
+              </div>
+              {tasks.map((t) => (
+                <p
+                  key={t.id}
+                  className="m-0 border-t border-border pt-2.5 font-mono text-[13.5px] leading-relaxed tabular-nums text-muted-foreground"
+                >
+                  {t.label}
+                </p>
+              ))}
             </div>
           ) : null}
 
           {tab === "docs" ? (
-            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
               <ContentCard
                 cover="sage-wash"
-                coverHeightClassName="h-20"
-                title="京都秋日慢逛指南"
-                meta="刚刚更新 · 4 日路线"
+                coverHeightClassName="h-24"
+                title="京都秋日五日慢行手册"
+                meta="刚刚更新 · 5 日路线"
+                preview="岚山晨雾、天龙寺精进料理与哲学之道手改路线…"
                 onClick={() => setTab("note")}
               />
               <ContentCard
                 cover="warm-topography"
-                coverHeightClassName="h-20"
-                title="东山茶室与书店地图"
-                meta="昨日 · 8 处收藏"
+                coverHeightClassName="h-24"
+                title="冬季刊封面选纸与比价"
+                meta="2 小时前 · 待确认 1 项"
+                preview="140g 雅致哑光特种纸打样顺延方案与三家印厂报价单…"
+              />
+              <ContentCard
+                cover="twilight-ink"
+                coverHeightClassName="h-24"
+                title="小店十一月咖啡豆烘焙排期"
+                meta="昨天 · 工作室手记"
+                preview="埃塞俄比亚水洗批次到港核对与成本测算表…"
+              />
+              <ContentCard
+                cover="mist-wash"
+                coverHeightClassName="h-24"
+                title="周末家庭露营装备清单"
+                meta="3 天前 · 家庭生活账本"
+                preview="天幕防风绳检查、儿童保暖睡袋与周六早市食材…"
               />
             </div>
           ) : null}
 
           {tab === "today" ? (
-            <div className="flex flex-col gap-2 rounded-2xl border border-border bg-card p-4 shadow-card">
+            <div className="flex flex-col gap-2 rounded-2xl bg-card p-5 shadow-card">
               <div className="flex items-center justify-between pb-1">
-                <span className="text-[15px] font-semibold text-foreground">今日待办</span>
-                <span className="text-xs text-muted-foreground">12 月 27 日</span>
+                <h2 className="m-0 text-[16px] font-semibold text-foreground">今日待办</h2>
+                <span className="font-mono text-xs tabular-nums text-muted-foreground">
+                  11 月 12 日
+                </span>
               </div>
               {tasks.map((t) => (
                 <button
@@ -549,7 +668,7 @@ function MobileThumbDeviceStage({
                       prev.map((x) => (x.id === t.id ? { ...x, done: !x.done } : x)),
                     )
                   }
-                  className="flex min-h-11 w-full cursor-pointer items-center gap-3 border-t border-border/60 py-2 text-left text-[14px]"
+                  className="flex min-h-11 w-full cursor-pointer items-center gap-3 border-t border-border py-2.5 text-left font-mono text-[13.5px] tabular-nums"
                 >
                   <span
                     aria-hidden="true"
@@ -570,9 +689,11 @@ function MobileThumbDeviceStage({
           ) : null}
         </div>
 
+        {/* Floating Apple Liquid Glass Bottom Thumb Dock — Overlays Scrolling Content For True Translucency */}
         <MobileBottomThumbDock
           activeTab={tab}
           onTabChange={setTab}
+          className="absolute inset-x-0 bottom-0 z-20"
           onPromptSubmit={(val) => {
             setTab("chat");
             setMessages((prev) => [
@@ -580,7 +701,9 @@ function MobileThumbDeviceStage({
               {
                 id: `msg-${prev.length + 1}`,
                 user: val,
-                reply: "已记录你的补充并同步至《京都秋日慢逛指南》。",
+                tool: "已同步更新本地文稿",
+                duration: "0.3s",
+                reply: "已记录你的补充并同步至《京都秋日五日慢行手册》。",
               },
             ]);
           }}
@@ -604,8 +727,8 @@ export function ShowcaseG5MobileThumbView({
 } = {}) {
   return (
     <>
-      {/* On real mobile / foldable viewports (<= 767px), render 100% full-bleed frameless native screen (1:1 C6)! */}
-      <div data-showcase="g5-mobile-thumb-native" className="flex h-full min-h-[100dvh] w-full flex-col md:hidden">
+      {/* On real mobile / foldable viewports (<= 767px), render 100% full-bleed frameless native screen */}
+      <div data-showcase="g5-mobile-thumb-native" className="flex h-full w-full flex-1 flex-col md:hidden">
         <MobileThumbDeviceStage
           frameless
           initialTab="chat"
@@ -620,11 +743,11 @@ export function ShowcaseG5MobileThumbView({
         className="mx-auto hidden w-full max-w-6xl flex-col gap-6 px-4 py-6 sm:px-8 sm:py-8 md:flex"
       >
         <div className="flex flex-col gap-1">
-          <h1 className="m-0 text-[24px] font-semibold tracking-tight text-foreground">
-            折叠屏 700px / 手机 390px 底部拇指横栏实机沙盒（C6）
+          <h1 className="m-0 text-[24px] font-semibold tracking-[-0.02em] text-foreground">
+            折叠屏 700px / 手机 390px 底部拇指横栏实机沙盒
           </h1>
           <p className="m-0 text-[13.5px] text-muted-foreground">
-            彻底告别够不到的顶部横向标签栏与旧无字 5 图标底栏：大拇指自然覆盖底部 `[ 文稿 | 对话 | 文档 | 今日 ]` 与悬浮提问胶囊。
+            顶部仅留清爽空间切换；底部双层液态玻璃拇指坞悬浮叠压于内容流之上，大拇指自然覆盖「文稿 / 对话 / 文档 / 今日」与快捷提问。
           </p>
         </div>
 

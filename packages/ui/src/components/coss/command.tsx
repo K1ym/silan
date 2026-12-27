@@ -252,7 +252,7 @@ export function CommandFooter({
   return (
     <div
       className={cn(
-        "flex items-center justify-between gap-2 rounded-b-[calc(var(--radius-2xl)-1px)] border-t border-border/60 px-4 py-2.5 text-xs text-muted-foreground",
+        "relative z-10 flex items-center justify-between gap-2 rounded-b-[calc(var(--radius-2xl)-1px)] border-t border-border/75 bg-surface-subtle/96 px-4 py-2.5 text-xs text-muted-foreground dark:bg-card/96",
         className,
       )}
       data-slot="command-footer"

@@ -342,21 +342,37 @@ function ContentCardAtmosphericArtwork({
   if (preset === "sage-wash") {
     return (
       <svg
-        viewBox="0 0 320 120"
-        preserveAspectRatio="none"
-        className="size-full text-success-foreground/22 dark:text-success-foreground/28"
+        viewBox="0 0 360 132"
+        preserveAspectRatio="xMidYMid slice"
+        className="size-full text-success-foreground/34 dark:text-success-foreground/42"
         aria-hidden="true"
       >
-        <circle cx="256" cy="34" r="26" fill="currentColor" opacity="0.35" />
+        <defs>
+          <radialGradient id="silan-sage-a" cx="44%" cy="42%" r="44%">
+            <stop offset="0%" stopColor="currentColor" stopOpacity="0.62" />
+            <stop offset="56%" stopColor="currentColor" stopOpacity="0.24" />
+            <stop offset="100%" stopColor="currentColor" stopOpacity="0" />
+          </radialGradient>
+          <radialGradient id="silan-sage-b" cx="68%" cy="32%" r="36%">
+            <stop offset="0%" stopColor="currentColor" stopOpacity="0.52" />
+            <stop offset="100%" stopColor="currentColor" stopOpacity="0" />
+          </radialGradient>
+        </defs>
+        <ellipse cx="162" cy="54" rx="118" ry="52" fill="url(#silan-sage-a)" />
+        <ellipse cx="238" cy="40" rx="88" ry="44" fill="url(#silan-sage-b)" />
         <path
-          d="M0 84 C64 56, 128 68, 196 52 C248 40, 286 54, 320 46 L320 120 L0 120 Z"
-          fill="currentColor"
-          opacity="0.45"
+          d="M116 14 C119 42, 114 78, 118 118 M234 10 C231 46, 236 82, 232 122"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="0.9"
+          opacity="0.32"
         />
         <path
-          d="M0 98 C82 78, 152 96, 232 74 C274 63, 300 72, 320 68 L320 120 L0 120 Z"
-          fill="currentColor"
-          opacity="0.65"
+          d="M92 78 C134 54, 184 68, 256 38 M124 94 C168 74, 212 84, 274 62"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="0.85"
+          opacity="0.38"
         />
       </svg>
     );
@@ -364,21 +380,37 @@ function ContentCardAtmosphericArtwork({
   if (preset === "mist-wash") {
     return (
       <svg
-        viewBox="0 0 320 120"
-        preserveAspectRatio="none"
-        className="size-full text-brand/20 dark:text-brand/30"
+        viewBox="0 0 360 132"
+        preserveAspectRatio="xMidYMid slice"
+        className="size-full text-brand/28 dark:text-brand/38"
         aria-hidden="true"
       >
-        <ellipse cx="92" cy="38" rx="64" ry="26" fill="currentColor" opacity="0.32" />
+        <defs>
+          <radialGradient id="silan-mist-a" cx="52%" cy="30%" r="54%">
+            <stop offset="0%" stopColor="currentColor" stopOpacity="0.58" />
+            <stop offset="62%" stopColor="currentColor" stopOpacity="0.20" />
+            <stop offset="100%" stopColor="currentColor" stopOpacity="0" />
+          </radialGradient>
+          <radialGradient id="silan-mist-b" cx="32%" cy="62%" r="42%">
+            <stop offset="0%" stopColor="currentColor" stopOpacity="0.38" />
+            <stop offset="100%" stopColor="currentColor" stopOpacity="0" />
+          </radialGradient>
+        </defs>
+        <rect x="64" y="0" width="232" height="132" fill="url(#silan-mist-a)" />
+        <ellipse cx="132" cy="76" rx="112" ry="36" fill="url(#silan-mist-b)" />
         <path
-          d="M0 72 Q84 48 168 68 T320 58 L320 120 L0 120 Z"
-          fill="currentColor"
+          d="M42 74 C108 62, 168 78, 246 66 C284 60, 314 66, 344 62"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="0.9"
           opacity="0.42"
         />
         <path
-          d="M0 92 Q96 74 192 88 T320 80 L320 120 L0 120 Z"
-          fill="currentColor"
-          opacity="0.58"
+          d="M68 92 C128 84, 196 96, 288 86"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="0.75"
+          opacity="0.28"
         />
       </svg>
     );
@@ -386,46 +418,111 @@ function ContentCardAtmosphericArtwork({
   if (preset === "warm-topography") {
     return (
       <svg
-        viewBox="0 0 320 120"
-        preserveAspectRatio="none"
-        className="size-full text-warning-foreground/24 dark:text-warning-foreground/30"
+        viewBox="0 0 360 132"
+        preserveAspectRatio="xMidYMid slice"
+        className="size-full text-warning-foreground/26 dark:text-warning-foreground/34"
         aria-hidden="true"
       >
+        <defs>
+          <radialGradient id="silan-topo-glow" cx="56%" cy="46%" r="52%">
+            <stop offset="0%" stopColor="currentColor" stopOpacity="0.34" />
+            <stop offset="100%" stopColor="currentColor" stopOpacity="0" />
+          </radialGradient>
+        </defs>
+        <ellipse cx="198" cy="58" rx="146" ry="58" fill="url(#silan-topo-glow)" />
         <path
-          d="M-10 96 C60 44, 150 108, 230 56 C270 30, 302 44, 330 34"
+          d="M-12 108 C48 62, 118 96, 178 58 C236 22, 292 52, 372 24"
           fill="none"
           stroke="currentColor"
-          strokeWidth="1.5"
-          opacity="0.65"
-        />
-        <path
-          d="M-10 74 C72 26, 164 88, 244 38 C280 16, 306 28, 330 18"
-          fill="none"
-          stroke="currentColor"
-          strokeWidth="1.25"
-          opacity="0.48"
-        />
-        <path
-          d="M-10 114 C56 68, 146 122, 224 76 C268 50, 300 62, 330 52"
-          fill="none"
-          stroke="currentColor"
-          strokeWidth="1.25"
+          strokeWidth="0.95"
           opacity="0.52"
         />
-        <circle cx="246" cy="44" r="18" fill="currentColor" opacity="0.22" />
+        <path
+          d="M-12 86 C56 40, 126 74, 188 38 C244 6, 298 34, 372 10"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="0.85"
+          opacity="0.40"
+        />
+        <path
+          d="M-12 124 C44 82, 112 114, 174 78 C232 44, 288 72, 372 44"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="0.85"
+          opacity="0.38"
+        />
+        <ellipse
+          cx="212"
+          cy="52"
+          rx="44"
+          ry="20"
+          transform="rotate(-14 212 52)"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="0.8"
+          opacity="0.34"
+        />
+        <ellipse
+          cx="212"
+          cy="52"
+          rx="22"
+          ry="9"
+          transform="rotate(-14 212 52)"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="0.75"
+          opacity="0.28"
+        />
       </svg>
     );
   }
   return (
     <svg
-      viewBox="0 0 320 120"
-      preserveAspectRatio="none"
-      className="size-full text-foreground/14 dark:text-brand/26"
+      viewBox="0 0 360 132"
+      preserveAspectRatio="xMidYMid slice"
+      className="size-full text-foreground/26 dark:text-foreground/34"
       aria-hidden="true"
     >
-      <circle cx="236" cy="34" r="16" fill="currentColor" opacity="0.38" />
-      <path d="M0 96 L78 52 L146 86 L224 44 L320 88 L320 120 L0 120 Z" fill="currentColor" opacity="0.38" />
-      <path d="M0 104 L112 68 L194 98 L268 64 L320 94 L320 120 L0 120 Z" fill="currentColor" opacity="0.56" />
+      <defs>
+        <radialGradient id="silan-botanical-glow" cx="54%" cy="44%" r="48%">
+          <stop offset="0%" stopColor="currentColor" stopOpacity="0.24" />
+          <stop offset="100%" stopColor="currentColor" stopOpacity="0" />
+        </radialGradient>
+      </defs>
+      <ellipse cx="192" cy="56" rx="132" ry="52" fill="url(#silan-botanical-glow)" />
+      {/* Delicate hand-drawn botanical stem, leaves & buds (Stitch 03 craft) */}
+      <path
+        d="M78 108 C126 84, 178 58, 266 26"
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="1.05"
+        strokeLinecap="round"
+        opacity="0.56"
+      />
+      <path
+        d="M142 76 C136 58, 146 44, 162 40 C158 56, 150 68, 142 76 Z"
+        fill="currentColor"
+        opacity="0.16"
+        stroke="currentColor"
+        strokeWidth="0.85"
+      />
+      <path
+        d="M186 56 C198 62, 214 58, 224 46 C208 44, 194 48, 186 56 Z"
+        fill="currentColor"
+        opacity="0.15"
+        stroke="currentColor"
+        strokeWidth="0.85"
+      />
+      <path
+        d="M214 44 C210 30, 220 20, 234 18 C230 30, 222 38, 214 44 Z"
+        fill="currentColor"
+        opacity="0.15"
+        stroke="currentColor"
+        strokeWidth="0.85"
+      />
+      <circle cx="168" cy="64" r="2.6" fill="currentColor" opacity="0.45" />
+      <circle cx="175" cy="60" r="2.1" fill="currentColor" opacity="0.36" />
+      <circle cx="242" cy="34" r="2.4" fill="currentColor" opacity="0.42" />
     </svg>
   );
 }
@@ -470,7 +567,7 @@ export function ContentCard({
       data-tone={tone}
       data-cover={resolvedPreset ?? (coverImageSrc ? "image" : "custom")}
       className={cn(
-        "group relative flex w-full cursor-pointer flex-col overflow-hidden rounded-2xl border border-border bg-card p-0 text-left text-card-foreground shadow-card transition-[transform,box-shadow,border-color] duration-200 hover:-translate-y-0.5 hover:border-border-strong hover:shadow-card-lifted active:translate-y-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+        "group relative flex w-full cursor-pointer flex-col overflow-hidden rounded-2xl bg-card p-0 text-left text-card-foreground shadow-card transition-[transform,box-shadow] duration-200 hover:-translate-y-0.5 hover:shadow-card-lifted active:translate-y-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
         className,
       )}
       {...props}
@@ -479,7 +576,7 @@ export function ContentCard({
         <div
           data-slot="content-card-cover"
           className={cn(
-            "relative w-full shrink-0 overflow-hidden border-b border-border/55",
+            "relative w-full shrink-0 overflow-hidden",
             coverHeightClassName,
             resolvedPreset && resolvedPreset !== "none" ? COVER_PRESET_BG_CLASS[resolvedPreset] : "bg-surface-subtle",
           )}
@@ -496,6 +593,10 @@ export function ContentCard({
           ) : (
             cover
           )}
+          <span
+            aria-hidden="true"
+            className="pointer-events-none absolute inset-x-0 bottom-0 h-6 bg-gradient-to-t from-card via-card/35 to-transparent"
+          />
         </div>
       ) : null}
 

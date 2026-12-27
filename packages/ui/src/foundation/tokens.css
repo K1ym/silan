@@ -22,25 +22,23 @@
   :root {
     color-scheme: light;
 
-    /* ── Route A Typography Stacks (self-hosted Silan Sans Variable + CJK humanist ladder) ── */
-    --font-sans: "Silan Sans Variable", -apple-system, BlinkMacSystemFont,
-      "PingFang SC", "Hiragino Sans GB", "Noto Sans CJK SC", "Noto Sans SC",
-      "Segoe UI Variable", "Segoe UI", "Microsoft YaHei", system-ui, sans-serif;
-    --font-display: "Silan Sans Variable", -apple-system, BlinkMacSystemFont,
-      "PingFang SC", "Hiragino Sans GB", "Noto Sans CJK SC", "Noto Sans SC",
-      "Segoe UI Variable", "Segoe UI", "Microsoft YaHei", system-ui, sans-serif;
-    --font-mono: "JetBrains Mono Variable", "JetBrains Mono", "SF Mono",
-      ui-monospace, "Cascadia Mono", "Menlo", "Consolas", monospace;
-    --font-reading-serif: Georgia, "Songti SC", "STSong", "Noto Serif CJK SC",
-      "Noto Serif SC", "Source Han Serif SC", serif;
+    /* Typography Stacks & Scale (>= 11px floor, 13.5px shell, 15px body, -0.02em display) */
+    --font-sans: "Silan Sans Variable", -apple-system, BlinkMacSystemFont, "PingFang SC",
+      "Hiragino Sans GB", "Noto Sans CJK SC", "Noto Sans SC", "Segoe UI Variable", "Segoe UI",
+      "Microsoft YaHei", system-ui, sans-serif;
+    --font-display: "Silan Sans Variable", -apple-system, BlinkMacSystemFont, "PingFang SC",
+      "Hiragino Sans GB", "Noto Sans CJK SC", "Noto Sans SC", "Segoe UI Variable", "Segoe UI",
+      "Microsoft YaHei", system-ui, sans-serif;
+    --font-mono: "JetBrains Mono Variable", "JetBrains Mono", "SF Mono", ui-monospace,
+      "Cascadia Mono", "Menlo", "Consolas", monospace;
+    --font-reading-serif: Georgia, "Songti SC", "STSong", "Noto Serif CJK SC", "Noto Serif SC",
+      "Source Han Serif SC", serif;
 
-    /* ── Weight Discipline (400 / 500 / 600 + large-title 700) ── */
     --weight-regular: 400;
     --weight-medium: 500;
     --weight-semibold: 600;
     --weight-bold: 700;
 
-    /* ── Route A Type Scale (>= 11px floor, 13.5px crisp shell, 15px body, >= 1.25 heading ratio) ── */
     --type-micro-size: 11px;
     --type-micro-lh: 16px;
     --type-caption-size: 12px;
@@ -62,10 +60,9 @@
     --type-mono-size: 13px;
     --type-mono-lh: 20px;
 
-    /* ── Retina Physical Hairline (1px @1x, true 0.5px @2x via inset shadow) ── */
     --hairline: 1px;
 
-    /* ── 12-Step Warm Pearl Architecture Ramp — Light (Route A · Warm Pearl #F6F5F2) ── */
+    /* 12-Step Warm Pearl Ramp — Light (Route A · #F6F5F2) */
     --color-neutral-0: #FFFFFF;
     --color-neutral-1: #FAF9F6;
     --color-neutral-2: #ECEAE4;
@@ -79,7 +76,7 @@
     --color-neutral-10: #292723;
     --color-neutral-11: #181714;
 
-    /* ── Semantic Surfaces & True Optical Liquid Glass — Light ── */
+    /* Semantic Surfaces & Restrained Apple HIG Frosted Chrome — Light */
     --color-bg-app: #F6F5F2;
     --color-bg-canvas: #F6F5F2;
     --color-bg-surface: #FFFFFF;
@@ -89,34 +86,35 @@
     --color-bg-user-bubble: #FFFFFF;
     --color-bg-elevated: #FFFFFF;
     --color-bg-input: #FFFFFF;
-    --color-composer-bg: rgba(255, 255, 255, 0.72);
+    --color-composer-bg: rgba(255, 255, 255, 0.62);
     --color-bg-embedded-card: #F8F7F4;
     --color-card-tray: #EFECE5;
     --color-card-footer-bg: #FAF9F6;
     --color-table-header-bg: rgba(24, 23, 20, 0.025);
+    --color-canvas-dot: rgba(24, 23, 20, 0.105);
 
-    --blur-glass-control: 20px;
-    --blur-glass-overlay: 26px;
-    --saturate-glass-control: 145%;
-    --saturate-glass-overlay: 150%;
-    --glass-filter-control: blur(20px) saturate(1.45);
-    --glass-filter-overlay: blur(26px) saturate(1.5);
+    --blur-glass-control: 22px;
+    --blur-glass-overlay: 28px;
+    --saturate-glass-control: 155%;
+    --saturate-glass-overlay: 160%;
+    --glass-filter-control: blur(22px) saturate(1.55);
+    --glass-filter-overlay: blur(28px) saturate(1.6);
 
-    --color-glass-control-bg: rgba(255, 255, 255, 0.72);
-    --color-glass-control-border: rgba(20, 20, 20, 0.06);
-    --color-glass-overlay-bg: rgba(255, 255, 255, 0.78);
-    --color-glass-overlay-border: rgba(20, 20, 20, 0.065);
-    --color-liquid-glass-bg: rgba(255, 255, 255, 0.72);
-    --color-liquid-glass-pill-bg: rgba(255, 255, 255, 0.74);
-    --color-liquid-glass-overlay-bg: rgba(255, 255, 255, 0.78);
-    --color-liquid-glass-active-pill: #FFFFFF;
+    --color-glass-control-bg: rgba(255, 255, 255, 0.62);
+    --color-glass-control-border: rgba(15, 23, 42, 0.055);
+    --color-glass-overlay-bg: rgba(255, 255, 255, 0.72);
+    --color-glass-overlay-border: rgba(15, 23, 42, 0.06);
+    --color-liquid-glass-bg: rgba(255, 255, 255, 0.62);
+    --color-liquid-glass-pill-bg: rgba(255, 255, 255, 0.62);
+    --color-liquid-glass-overlay-bg: rgba(255, 255, 255, 0.72);
+    --color-liquid-glass-active-pill: rgba(255, 255, 255, 0.94);
 
-    --color-fill-hover: rgba(24, 23, 20, 0.045);
-    --color-fill-active: rgba(24, 23, 20, 0.075);
+    --color-fill-hover: rgba(24, 23, 20, 0.042);
+    --color-fill-active: rgba(24, 23, 20, 0.07);
 
-    --color-border-hairline: rgba(24, 23, 20, 0.055);
-    --color-border-strong: rgba(24, 23, 20, 0.11);
-    --color-border-embedded-card: rgba(24, 23, 20, 0.055);
+    --color-border-hairline: rgba(24, 23, 20, 0.042);
+    --color-border-strong: rgba(24, 23, 20, 0.095);
+    --color-border-embedded-card: rgba(24, 23, 20, 0.042);
     --color-border-specular: rgba(255, 255, 255, 0.82);
     --color-border-specular-strong: rgba(255, 255, 255, 0.94);
 
@@ -127,13 +125,13 @@
     --color-text-placeholder: #65625A;
     --color-text-disabled: #9F9A8F;
 
-    /* ── Route A Default Accent: Clean Matte Sapphire Forget-Me-Not Cobalt (#1D63ED) ── */
+    /* Route A Default Accent: Sapphire Forget-Me-Not Cobalt (#1D63ED) with 4% Micro-Depth */
     --color-control-primary-bg: #1D63ED;
     --color-control-primary-hover: #1854CC;
     --color-control-primary-active: #1447B3;
     --color-control-primary-fg: #FFFFFF;
-    --bg-control-primary: #1D63ED;
-    --bg-control-primary-hover: #1854CC;
+    --bg-control-primary: linear-gradient(180deg, #246AF2 0%, #1B5EE3 100%);
+    --bg-control-primary-hover: linear-gradient(180deg, #1E5CD6 0%, #164EC2 100%);
 
     --color-control-border-hover: #A8A397;
     --color-control-border-focus: #1D63ED;
@@ -147,17 +145,25 @@
     --color-accent-text: #1752C4;
     --color-accent-soft: #EBF2FF;
     --color-accent-border: rgba(29, 99, 237, 0.26);
+    --bg-accent-button: linear-gradient(
+      180deg,
+      color-mix(in srgb, var(--color-accent-solid) 95%, #ffffff) 0%,
+      color-mix(in srgb, var(--color-accent-solid) 97%, #000000) 100%
+    );
+    --bg-accent-button-hover: linear-gradient(
+      180deg,
+      color-mix(in srgb, var(--color-accent-solid-hover) 96%, #ffffff) 0%,
+      var(--color-accent-solid-hover) 100%
+    );
 
-    /* ── Functional Semantic Colors (WCAG AA across light & dark) ── */
+    /* Functional Semantic Colors */
     --color-success-solid: #1C7C4D;
     --color-success-text: #166840;
     --color-success-soft: #EAF6F0;
-
     --color-warning-solid: #A66000;
     --color-warning-text: #8C5000;
     --color-warning-soft: #FDF4E6;
     --color-warning-border: rgba(166, 96, 0, 0.32);
-
     --color-danger-solid: #C9353B;
     --color-danger-solid-hover: #AD282E;
     --color-danger-solid-active: #962026;
@@ -166,12 +172,11 @@
     --color-danger-soft: #FCECEE;
     --color-danger-ghost-active: rgba(201, 53, 59, 0.14);
 
-    /* ── Component Semantic Surface & Detail Tokens ── */
+    /* Component Detail Tokens */
     --color-scrim: rgba(24, 23, 20, 0.22);
     --color-tooltip-bg: #181714;
     --color-tooltip-fg: #FFFFFF;
     --color-tooltip-kbd-bg: rgba(255, 255, 255, 0.16);
-
     --color-kbd-bg: rgba(24, 23, 20, 0.055);
     --color-kbd-fg: #524F48;
     --color-kbd-on-solid-bg: rgba(255, 255, 255, 0.18);
@@ -199,22 +204,19 @@
 
     --color-focus-glow: rgba(29, 99, 237, 0.16);
     --color-danger-glow: rgba(201, 53, 59, 0.12);
-
     --color-editor-check-bg: #1D63ED;
     --color-editor-check-fg: #FFFFFF;
 
-    /* ── Craft Atmospheric Paper Backdrops (Pure Token Gradients, Zero External Images) ── */
+    /* Craft Atmospheric Paper Backdrops & Cover Washes */
     --color-paper-backdrop-mist: linear-gradient(155deg, #E8E8E6 0%, #F3F3F2 50%, #E3E3E1 100%);
     --color-paper-backdrop-warm: linear-gradient(155deg, #EEE9E2 0%, #F6F4EF 50%, #E7E1D8 100%);
     --color-paper-backdrop-slate: linear-gradient(155deg, #D9E3EB 0%, #E8EEF3 50%, #CEDAE4 100%);
+    --color-cover-mist: linear-gradient(160deg, #E5EEF7 0%, #F2F6FA 58%, #FFFFFF 100%);
+    --color-cover-warm: linear-gradient(160deg, #F2ECE2 0%, #F8F5EE 58%, #FFFFFF 100%);
+    --color-cover-sage: linear-gradient(160deg, #E6EFE8 0%, #F2F7F3 58%, #FFFFFF 100%);
+    --color-cover-stone: linear-gradient(160deg, #ECEAE4 0%, #F5F4F0 58%, #FFFFFF 100%);
 
-    /* ── Craft ContentCard Subtle Rim / Cover Tones (Light, Ultra-Low Chroma) ── */
-    --color-cover-mist: linear-gradient(145deg, #DCE8F4 0%, #EBF2F8 52%, #D4E3F0 100%);
-    --color-cover-warm: linear-gradient(145deg, #EFE6DA 0%, #F6F1E9 52%, #E7DCCE 100%);
-    --color-cover-sage: linear-gradient(145deg, #DFEAE3 0%, #ECF3EE 52%, #D4E3DA 100%);
-    --color-cover-stone: linear-gradient(145deg, #E9E7E2 0%, #F2F1ED 52%, #E0DDD7 100%);
-
-    /* ── Craft Collection Ultra-Soft Rectangular Property Tags (Light) ── */
+    /* Soft Rectangular Property Tags & Low-Chroma Diff Tokens */
     --color-tag-sage-bg: #EEF7EF;
     --color-tag-sage-fg: #2D6A3E;
     --color-tag-sage-border: #CCE6D0;
@@ -228,7 +230,6 @@
     --color-tag-stone-fg: #57534E;
     --color-tag-stone-border: #DFDDD6;
 
-    /* ── Low-Chroma Paper Diff Surface Tokens (Light) ── */
     --color-diff-add-bg: #EEF8F1;
     --color-diff-add-fg: #1F5B35;
     --color-diff-add-gutter: #2B7A4B;
@@ -236,13 +237,12 @@
     --color-diff-del-fg: #992B31;
     --color-diff-del-gutter: #C43B42;
 
-    /* ── Optical Color Picker Surface Primitives (theme-invariant) ── */
     --color-cp-white: #FFFFFF;
     --color-cp-black: #000000;
     --color-cp-checker: rgba(128, 134, 145, 0.24);
     --color-cp-hue-gradient: linear-gradient(90deg, #ff0000 0%, #ffff00 17%, #00ff00 33%, #00ffff 50%, #0000ff 67%, #ff00ff 83%, #ff0000 100%);
 
-    /* ── Spacing Scale (4px base + 2/6/10px optical steps, spacing-layout.md §2) ── */
+    /* Spacing, Workspace Rhythm & Control Heights */
     --space-0: 0px;
     --space-0-5: 2px;
     --space-1: 4px;
@@ -258,7 +258,6 @@
     --space-12: 48px;
     --space-16: 64px;
 
-    /* ── Semantic Rhythm & Workspace Constraints (spacing-layout.md §2.2 & §3) ── */
     --gap-inline-tight: var(--space-1);
     --gap-inline-icon: var(--space-1-5);
     --gap-stack-item: var(--space-1-5);
@@ -279,13 +278,11 @@
     --popover-width-sm: 260px;
     --popover-width-md: 360px;
     --hit-target-min: 32px;
-
-    /* ── Unified Desktop Control Heights (#C1 = A: 28 / 32 / 40px) ── */
     --ctrl-h-sm: 28px;
     --ctrl-h-md: 32px;
     --ctrl-h-lg: 40px;
 
-    /* ── Concentric Border Radius Scale (shape-elevation.md §2) ── */
+    /* Concentric Border Radius Scale */
     --radius-none: 0px;
     --radius-xs: 4px;
     --radius-sm: 6px;
@@ -297,118 +294,53 @@
     --radius-2xl: 20px;
     --radius-full: 9999px;
 
-    /* ── Route A Multi-Layer Physical Diffuse Shadows + True Liquid Glass Meniscus ── */
+    /* Weightless Physical Diffuse Shadows & Apple Liquid Glass Optical Edges (Zero Sunken Grooves) */
     --shadow-none: none;
-    --shadow-xs-drop: 0 1px 2px rgba(24, 23, 20, 0.04);
-    --shadow-card:
-      0 1px 2px rgba(24, 23, 20, 0.04),
-      0 8px 24px -6px rgba(24, 23, 20, 0.065);
-    --shadow-card-lifted:
-      0 2px 6px rgba(24, 23, 20, 0.055),
-      0 14px 32px -8px rgba(24, 23, 20, 0.095);
-    --shadow-user-bubble:
-      inset 0 1px 0 rgba(255, 255, 255, 0.92),
-      0 1px 2px rgba(24, 23, 20, 0.04),
-      0 6px 18px -4px rgba(24, 23, 20, 0.065);
-    --shadow-accent-button:
-      inset 0 1px 0 rgba(255, 255, 255, 0.14),
-      0 1px 3px rgba(29, 99, 237, 0.18);
+    --shadow-xs-drop: 0 1px 2px rgba(24, 23, 20, 0.035);
+    --shadow-card: 0 1px 3px rgba(24, 23, 20, 0.03), 0 10px 28px -8px rgba(24, 23, 20, 0.06);
+    --shadow-card-lifted: 0 2px 8px rgba(24, 23, 20, 0.045), 0 16px 36px -8px rgba(24, 23, 20, 0.09);
+    --shadow-user-bubble: 0 1px 2px rgba(24, 23, 20, 0.03), 0 6px 20px -4px rgba(24, 23, 20, 0.055);
+    --shadow-accent-button: inset 0 1px 0 rgba(255, 255, 255, 0.16), 0 2px 8px -1px rgba(29, 99, 237, 0.22);
     --shadow-keycap-primary: var(--shadow-accent-button);
-    --shadow-keycap-secondary:
-      inset 0 1px 0 rgba(255, 255, 255, 0.55),
-      0 1px 2px rgba(24, 23, 20, 0.04);
-    --shadow-liquid-glass:
-      inset 0 1px 0 rgba(255, 255, 255, 0.55),
-      0 0 0 var(--hairline) rgba(20, 20, 20, 0.06),
-      0 6px 22px -6px rgba(24, 23, 20, 0.07),
-      0 1px 2px rgba(24, 23, 20, 0.035);
-    --shadow-liquid-glass-pill:
-      inset 0 1px 0 rgba(255, 255, 255, 0.55),
-      0 0 0 var(--hairline) rgba(20, 20, 20, 0.06),
-      0 4px 18px -4px rgba(24, 23, 20, 0.065),
-      0 1px 2px rgba(24, 23, 20, 0.035);
-    --shadow-liquid-glass-overlay:
-      inset 0 1px 0 rgba(255, 255, 255, 0.58),
-      0 0 0 var(--hairline) rgba(20, 20, 20, 0.065),
-      0 18px 44px -10px rgba(24, 23, 20, 0.13),
-      0 2px 6px rgba(24, 23, 20, 0.045);
-    --shadow-liquid-active-pill:
-      inset 0 1px 0 rgba(255, 255, 255, 0.60),
-      0 0 0 var(--hairline) rgba(20, 20, 20, 0.05),
-      0 1px 3px rgba(24, 23, 20, 0.065);
+    --shadow-keycap-secondary: 0 1px 2px rgba(24, 23, 20, 0.04);
+    --shadow-liquid-glass: inset 0 1px 0 rgba(255, 255, 255, 0.80), 0 0 0 1px rgba(15, 23, 42, 0.055), 0 8px 26px -6px rgba(24, 23, 20, 0.075), 0 2px 6px rgba(24, 23, 20, 0.03);
+    --shadow-liquid-glass-pill: inset 0 1px 0 rgba(255, 255, 255, 0.80), 0 0 0 1px rgba(15, 23, 42, 0.055), 0 6px 22px -4px rgba(24, 23, 20, 0.075), 0 1px 3px rgba(24, 23, 20, 0.03);
+    --shadow-liquid-glass-overlay: inset 0 1px 0 rgba(255, 255, 255, 0.82), 0 0 0 1px rgba(15, 23, 42, 0.06), 0 20px 48px -10px rgba(24, 23, 20, 0.13), 0 2px 8px rgba(24, 23, 20, 0.04);
+    --shadow-liquid-active-pill: inset 0 1px 0 rgba(255, 255, 255, 0.90), 0 1px 4px rgba(24, 23, 20, 0.075);
     --shadow-composer: var(--shadow-liquid-glass-pill);
-    --shadow-live-expanded:
-      inset 0 0 0 var(--hairline) var(--color-border-hairline),
-      0 2px 10px -2px rgba(0, 0, 0, 0.06);
+    --shadow-live-expanded: inset 0 0 0 var(--hairline) var(--color-border-hairline), 0 2px 10px -2px rgba(0, 0, 0, 0.06);
     --shadow-insert-card: 0 1px 1px rgba(0, 0, 0, 0.025);
-    --shadow-sm:
-      inset 0 0 0 var(--hairline) var(--color-border-hairline),
-      0 1px 2px rgba(0, 0, 0, 0.035),
-      0 2px 6px rgba(0, 0, 0, 0.02);
-    --shadow-md:
-      inset 0 0 0 var(--hairline) var(--color-border-hairline),
-      0 1px 2px rgba(0, 0, 0, 0.04),
-      0 4px 16px -2px rgba(0, 0, 0, 0.06);
-    --shadow-md-focus:
-      inset 0 0 0 var(--hairline) var(--color-border-strong),
-      0 2px 4px rgba(0, 0, 0, 0.045),
-      0 6px 20px -2px rgba(0, 0, 0, 0.08);
-    --shadow-lg:
-      inset 0 0 0 var(--hairline) var(--color-border-hairline),
-      0 2px 6px rgba(0, 0, 0, 0.05),
-      0 12px 32px -4px rgba(0, 0, 0, 0.10);
-    --shadow-button-solid:
-      inset 0 var(--hairline) 0 0 rgba(255, 255, 255, 0.10),
-      0 1px 2px rgba(0, 0, 0, 0.10);
+    --shadow-sm: inset 0 0 0 var(--hairline) var(--color-border-hairline), 0 1px 2px rgba(0, 0, 0, 0.035), 0 2px 6px rgba(0, 0, 0, 0.02);
+    --shadow-md: inset 0 0 0 var(--hairline) var(--color-border-hairline), 0 1px 2px rgba(0, 0, 0, 0.04), 0 4px 16px -2px rgba(0, 0, 0, 0.06);
+    --shadow-md-focus: inset 0 0 0 var(--hairline) var(--color-border-strong), 0 2px 4px rgba(0, 0, 0, 0.045), 0 6px 20px -2px rgba(0, 0, 0, 0.08);
+    --shadow-lg: inset 0 0 0 var(--hairline) var(--color-border-hairline), 0 2px 6px rgba(0, 0, 0, 0.05), 0 12px 32px -4px rgba(0, 0, 0, 0.10);
+    --shadow-button-solid: inset 0 var(--hairline) 0 0 rgba(255, 255, 255, 0.12), 0 1px 2px rgba(0, 0, 0, 0.10);
     --shadow-control-secondary: var(--shadow-sm);
     --shadow-control-secondary-hover: var(--shadow-secondary-hover);
-    --shadow-secondary-hover:
-      inset 0 var(--hairline) 0 0 var(--color-border-specular),
-      inset 0 0 0 var(--hairline) var(--color-border-strong),
-      0 1px 2px rgba(20, 22, 25, 0.04);
-    --shadow-dock-drop-md:
-      0 1px 2px rgba(20, 22, 25, 0.045),
-      0 4px 16px -2px rgba(20, 22, 25, 0.065);
-    --shadow-dock-drop-focus:
-      0 2px 4px rgba(20, 22, 25, 0.05),
-      0 6px 20px -2px rgba(20, 22, 25, 0.085);
-    --shadow-dock-drop-lg:
-      0 2px 6px rgba(20, 22, 25, 0.055),
-      0 12px 32px -4px rgba(20, 22, 25, 0.11);
+    --shadow-secondary-hover: inset 0 var(--hairline) 0 0 var(--color-border-specular), inset 0 0 0 var(--hairline) var(--color-border-strong), 0 1px 2px rgba(20, 22, 25, 0.04);
+    --shadow-dock-drop-md: 0 1px 2px rgba(20, 22, 25, 0.045), 0 4px 16px -2px rgba(20, 22, 25, 0.065);
+    --shadow-dock-drop-focus: 0 2px 4px rgba(20, 22, 25, 0.05), 0 6px 20px -2px rgba(20, 22, 25, 0.085);
+    --shadow-dock-drop-lg: 0 2px 6px rgba(20, 22, 25, 0.055), 0 12px 32px -4px rgba(20, 22, 25, 0.11);
     --shadow-dock-ring: inset 0 0 0 var(--hairline) var(--color-border-hairline);
     --shadow-dock-ring-focus: inset 0 0 0 var(--hairline) var(--color-border-strong);
     --shadow-dock-ring-expanded: inset 0 0 0 var(--hairline) var(--color-border-hairline);
-    --shadow-card-hover:
-      inset 0 var(--hairline) 0 0 var(--color-border-specular),
-      inset 0 0 0 var(--hairline) var(--color-border-strong),
-      0 2px 8px rgba(20, 22, 25, 0.05);
+    --shadow-card-hover: inset 0 var(--hairline) 0 0 var(--color-border-specular), inset 0 0 0 var(--hairline) var(--color-border-strong), 0 2px 8px rgba(20, 22, 25, 0.05);
     --shadow-tooltip: 0 6px 18px rgba(20, 22, 25, 0.18);
-    --shadow-switch-thumb:
-      0 1px 2px rgba(20, 22, 25, 0.20),
-      0 0 0 var(--hairline) rgba(20, 22, 25, 0.08);
+    --shadow-switch-thumb: 0 1px 2px rgba(20, 22, 25, 0.20), 0 0 0 var(--hairline) rgba(20, 22, 25, 0.08);
     --shadow-seg-thumb: var(--shadow-sm);
     --shadow-seg-floating: var(--shadow-sm);
     --shadow-seg-floating-thumb: none;
     --shadow-active-row: none;
-    --shadow-input:
-      inset 0 0 0 1px var(--color-border-strong),
-      0 1px 2px rgba(20, 22, 25, 0.03);
-    --shadow-input-hover:
-      inset 0 0 0 1px var(--color-control-border-hover),
-      0 1px 2px rgba(20, 22, 25, 0.03);
-    --shadow-input-focus:
-      inset 0 0 0 1px var(--color-control-border-focus),
-      0 0 0 3px var(--color-focus-glow);
+    --shadow-input: inset 0 0 0 1px var(--color-border-strong), 0 1px 2px rgba(20, 22, 25, 0.03);
+    --shadow-input-hover: inset 0 0 0 1px var(--color-control-border-hover), 0 1px 2px rgba(20, 22, 25, 0.03);
+    --shadow-input-focus: inset 0 0 0 1px var(--color-control-border-focus), 0 0 0 3px var(--color-focus-glow);
     --shadow-input-invalid: inset 0 0 0 1px var(--color-danger-solid);
-    --shadow-input-invalid-focus:
-      inset 0 0 0 1px var(--color-danger-solid),
-      0 0 0 3px var(--color-danger-glow);
+    --shadow-input-invalid-focus: inset 0 0 0 1px var(--color-danger-solid), 0 0 0 3px var(--color-danger-glow);
     --shadow-dark-focus-accent: var(--shadow-sm);
 
-    /* ── Focus Ring & Z-Index Scale ── */
+    /* Focus Ring, Z-Index, Icon Compensation & Motion */
     --focus-ring-width: 2px;
     --focus-ring-offset: 2px;
-
     --z-base: 0;
     --z-sticky: 20;
     --z-drawer-scrim: 39;
@@ -419,7 +351,6 @@
     --z-modal: 60;
     --z-toast: 70;
 
-    /* ── Icon Optical Sizes & Stroke Compensation (iconography.md §2.1) ── */
     --icon-xs: 14px;
     --icon-sm: 16px;
     --icon-md: 18px;
@@ -431,7 +362,6 @@
     --icon-stroke-20: 1.98;
     --icon-stroke-24: 1.75;
 
-    /* ── Motion Duration & Easing Scale (motion.md §2, #5 = A critically damped) ── */
     --duration-instant: 0ms;
     --duration-press: 80ms;
     --duration-micro: 100ms;
@@ -450,7 +380,6 @@
     --ease-spring-subtle: cubic-bezier(0.22, 1, 0.36, 1);
     --ease-linear: linear;
 
-    /* ── Headless Primitive Dynamic Geometry Defaults (overridden inline at runtime) ── */
     --anchor-width: 180px;
     --available-width: 360px;
     --available-height: 320px;
@@ -460,18 +389,14 @@
   }
 
   @media (min-resolution: 2dppx) {
-    :root {
-      --hairline: 0.5px;
-    }
+    :root { --hairline: 0.5px; }
   }
 
   @media (pointer: coarse) {
-    :root {
-      --hit-target-min: 44px;
-    }
+    :root { --hit-target-min: 44px; }
   }
 
-  /* ── Dark Mode Tokens (Route A · Volcanic Obsidian #0B0C0F + Optical Specular Liquid Glass) ── */
+  /* Dark Mode Tokens (Route A · Volcanic Obsidian #0B0C0F) */
   [data-theme="dark"] {
     color-scheme: dark;
 
@@ -497,34 +422,35 @@
     --color-bg-user-bubble: #191D26;
     --color-bg-elevated: #14171D;
     --color-bg-input: #151922;
-    --color-composer-bg: rgba(20, 23, 30, 0.72);
+    --color-composer-bg: rgba(22, 26, 36, 0.58);
     --color-bg-embedded-card: #181C25;
     --color-card-tray: #0E1015;
     --color-card-footer-bg: rgba(255, 255, 255, 0.028);
     --color-table-header-bg: rgba(255, 255, 255, 0.028);
+    --color-canvas-dot: rgba(255, 255, 255, 0.09);
 
-    --blur-glass-control: 22px;
-    --blur-glass-overlay: 28px;
-    --saturate-glass-control: 140%;
-    --saturate-glass-overlay: 145%;
-    --glass-filter-control: blur(22px) saturate(1.4);
-    --glass-filter-overlay: blur(28px) saturate(1.45);
+    --blur-glass-control: 24px;
+    --blur-glass-overlay: 30px;
+    --saturate-glass-control: 150%;
+    --saturate-glass-overlay: 155%;
+    --glass-filter-control: blur(24px) saturate(1.5);
+    --glass-filter-overlay: blur(30px) saturate(1.55);
 
-    --color-glass-control-bg: rgba(20, 23, 30, 0.72);
-    --color-glass-control-border: rgba(255, 255, 255, 0.075);
-    --color-glass-overlay-bg: rgba(20, 23, 30, 0.80);
+    --color-glass-control-bg: rgba(22, 26, 36, 0.58);
+    --color-glass-control-border: rgba(255, 255, 255, 0.08);
+    --color-glass-overlay-bg: rgba(22, 26, 36, 0.72);
     --color-glass-overlay-border: rgba(255, 255, 255, 0.085);
-    --color-liquid-glass-bg: rgba(20, 23, 30, 0.72);
-    --color-liquid-glass-pill-bg: rgba(20, 23, 30, 0.74);
-    --color-liquid-glass-overlay-bg: rgba(20, 23, 30, 0.80);
-    --color-liquid-glass-active-pill: rgba(255, 255, 255, 0.095);
+    --color-liquid-glass-bg: rgba(22, 26, 36, 0.58);
+    --color-liquid-glass-pill-bg: rgba(22, 26, 36, 0.58);
+    --color-liquid-glass-overlay-bg: rgba(22, 26, 36, 0.72);
+    --color-liquid-glass-active-pill: rgba(255, 255, 255, 0.12);
 
     --color-fill-hover: rgba(255, 255, 255, 0.06);
     --color-fill-active: rgba(255, 255, 255, 0.10);
 
-    --color-border-hairline: rgba(255, 255, 255, 0.075);
-    --color-border-strong: rgba(255, 255, 255, 0.135);
-    --color-border-embedded-card: rgba(255, 255, 255, 0.065);
+    --color-border-hairline: rgba(255, 255, 255, 0.06);
+    --color-border-strong: rgba(255, 255, 255, 0.115);
+    --color-border-embedded-card: rgba(255, 255, 255, 0.055);
     --color-border-specular: rgba(255, 255, 255, 0.08);
     --color-border-specular-strong: rgba(255, 255, 255, 0.14);
 
@@ -538,8 +464,8 @@
     --color-control-primary-hover: #2F6CEB;
     --color-control-primary-active: #1D4ED8;
     --color-control-primary-fg: #FFFFFF;
-    --bg-control-primary: #2563EB;
-    --bg-control-primary-hover: #2F6CEB;
+    --bg-control-primary: linear-gradient(180deg, #2D6BF0 0%, #225DE0 100%);
+    --bg-control-primary-hover: linear-gradient(180deg, #3A78F7 0%, #2A67EB 100%);
 
     --color-control-border-hover: #586175;
     --color-control-border-focus: #3B82F6;
@@ -553,16 +479,24 @@
     --color-accent-text: #8AB4FF;
     --color-accent-soft: rgba(37, 99, 235, 0.20);
     --color-accent-border: rgba(59, 130, 246, 0.38);
+    --bg-accent-button: linear-gradient(
+      180deg,
+      color-mix(in srgb, var(--color-accent-solid) 94%, #ffffff) 0%,
+      color-mix(in srgb, var(--color-accent-solid) 96%, #000000) 100%
+    );
+    --bg-accent-button-hover: linear-gradient(
+      180deg,
+      color-mix(in srgb, var(--color-accent-solid-hover) 95%, #ffffff) 0%,
+      var(--color-accent-solid-hover) 100%
+    );
 
     --color-success-solid: #238052;
     --color-success-text: #58CC8E;
     --color-success-soft: #162A20;
-
     --color-warning-solid: #D8982E;
     --color-warning-text: #F0B454;
     --color-warning-soft: #2C2214;
     --color-warning-border: rgba(240, 180, 84, 0.36);
-
     --color-danger-solid: #C2383E;
     --color-danger-solid-hover: #D0454B;
     --color-danger-solid-active: #B12F35;
@@ -575,7 +509,6 @@
     --color-tooltip-bg: #F4F4F5;
     --color-tooltip-fg: #0F0F10;
     --color-tooltip-kbd-bg: rgba(15, 15, 16, 0.14);
-
     --color-kbd-bg: rgba(255, 255, 255, 0.10);
     --color-kbd-fg: #B8BFCC;
     --color-kbd-on-solid-bg: rgba(255, 255, 255, 0.18);
@@ -603,20 +536,17 @@
 
     --color-focus-glow: rgba(59, 130, 246, 0.24);
     --color-danger-glow: rgba(244, 126, 130, 0.16);
-
     --color-editor-check-bg: #2563EB;
     --color-editor-check-fg: #FFFFFF;
 
     --color-paper-backdrop-mist: linear-gradient(155deg, #131316 0%, #101012 50%, #0C0C0E 100%);
     --color-paper-backdrop-warm: linear-gradient(155deg, #171513 0%, #12110F 50%, #0E0D0C 100%);
     --color-paper-backdrop-slate: linear-gradient(155deg, #12171D 0%, #0F1318 50%, #0B0E12 100%);
+    --color-cover-mist: linear-gradient(160deg, #1B2734 0%, #17212C 58%, #14171D 100%);
+    --color-cover-warm: linear-gradient(160deg, #27211A 0%, #1E1A16 58%, #14171D 100%);
+    --color-cover-sage: linear-gradient(160deg, #192720 0%, #16201C 58%, #14171D 100%);
+    --color-cover-stone: linear-gradient(160deg, #232325 0%, #1B1D22 58%, #14171D 100%);
 
-    --color-cover-mist: linear-gradient(145deg, #1B2734 0%, #16202B 52%, #131B24 100%);
-    --color-cover-warm: linear-gradient(145deg, #29221B 0%, #211C16 52%, #1B1712 100%);
-    --color-cover-sage: linear-gradient(145deg, #192720 0%, #15201A 52%, #121A15 100%);
-    --color-cover-stone: linear-gradient(145deg, #252422 0%, #1F1E1C 52%, #191817 100%);
-
-    /* ── Craft Collection Ultra-Soft Rectangular Property Tags (Dark) ── */
     --color-tag-sage-bg: #172A1E;
     --color-tag-sage-fg: #8CD69F;
     --color-tag-sage-border: #264631;
@@ -630,7 +560,6 @@
     --color-tag-stone-fg: #C8C5BF;
     --color-tag-stone-border: #393734;
 
-    /* ── Low-Chroma Paper Diff Surface Tokens (Dark) ── */
     --color-diff-add-bg: #13251B;
     --color-diff-add-fg: #96DDB0;
     --color-diff-add-gutter: #58C882;
@@ -639,143 +568,56 @@
     --color-diff-del-gutter: #E36970;
 
     --shadow-xs-drop: 0 1px 2px rgba(0, 0, 0, 0.28);
-    --shadow-card:
-      inset 0 1px 0 rgba(255, 255, 255, 0.075),
-      0 12px 32px -8px rgba(0, 0, 0, 0.55);
-    --shadow-card-lifted:
-      inset 0 1px 0 rgba(255, 255, 255, 0.11),
-      0 4px 12px rgba(0, 0, 0, 0.44),
-      0 16px 36px -6px rgba(0, 0, 0, 0.58);
-    --shadow-user-bubble:
-      inset 0 1px 0 rgba(255, 255, 255, 0.09),
-      0 8px 24px -6px rgba(0, 0, 0, 0.48);
-    --shadow-accent-button:
-      inset 0 1px 0 rgba(255, 255, 255, 0.14),
-      0 2px 6px rgba(0, 0, 0, 0.32);
+    --shadow-card: inset 0 1px 0 rgba(255, 255, 255, 0.055), 0 12px 32px -8px rgba(0, 0, 0, 0.52);
+    --shadow-card-lifted: inset 0 1px 0 rgba(255, 255, 255, 0.09), 0 16px 38px -6px rgba(0, 0, 0, 0.60);
+    --shadow-user-bubble: inset 0 1px 0 rgba(255, 255, 255, 0.07), 0 8px 24px -6px rgba(0, 0, 0, 0.45);
+    --shadow-accent-button: inset 0 1px 0 rgba(255, 255, 255, 0.16), 0 2px 8px rgba(0, 0, 0, 0.38);
     --shadow-keycap-primary: var(--shadow-accent-button);
-    --shadow-keycap-secondary:
-      inset 0 1px 0 rgba(255, 255, 255, 0.06),
-      0 1px 2px rgba(0, 0, 0, 0.30);
-    --shadow-liquid-glass:
-      inset 0 1px 0 rgba(255, 255, 255, 0.10),
-      inset 0 0 0 var(--hairline) rgba(255, 255, 255, 0.06),
-      0 12px 32px -8px rgba(0, 0, 0, 0.52);
-    --shadow-liquid-glass-pill:
-      inset 0 1px 0 rgba(255, 255, 255, 0.10),
-      inset 0 0 0 var(--hairline) rgba(255, 255, 255, 0.065),
-      0 10px 28px -6px rgba(0, 0, 0, 0.54);
-    --shadow-liquid-glass-overlay:
-      inset 0 1px 0 rgba(255, 255, 255, 0.10),
-      inset 0 0 0 var(--hairline) rgba(255, 255, 255, 0.075),
-      0 22px 52px -12px rgba(0, 0, 0, 0.68);
-    --shadow-liquid-active-pill:
-      inset 0 1px 0 rgba(255, 255, 255, 0.10),
-      0 2px 6px rgba(0, 0, 0, 0.36);
-    --shadow-composer:
-      inset 0 1px 0 rgba(255, 255, 255, 0.10),
-      inset 0 0 0 var(--hairline) rgba(255, 255, 255, 0.065),
-      0 10px 28px -6px rgba(0, 0, 0, 0.54);
-    --shadow-live-expanded:
-      inset 0 var(--hairline) 0 0 var(--color-border-specular),
-      inset 0 0 0 var(--hairline) var(--color-border-hairline),
-      0 4px 16px -2px rgba(0, 0, 0, 0.34);
-    --shadow-insert-card:
-      inset 0 var(--hairline) 0 0 var(--color-border-specular),
-      0 1px 2px rgba(0, 0, 0, 0.24);
-
-    --shadow-sm:
-      inset 0 var(--hairline) 0 0 var(--color-border-specular),
-      inset 0 0 0 var(--hairline) var(--color-border-hairline),
-      0 1px 3px rgba(0, 0, 0, 0.26);
-    --shadow-md:
-      inset 0 var(--hairline) 0 0 var(--color-border-specular),
-      inset 0 0 0 var(--hairline) var(--color-border-hairline),
-      0 1px 2px rgba(0, 0, 0, 0.28),
-      0 8px 24px -4px rgba(0, 0, 0, 0.38);
-    --shadow-md-focus:
-      inset 0 var(--hairline) 0 0 var(--color-border-specular),
-      inset 0 0 0 var(--hairline) var(--color-border-strong),
-      0 2px 6px rgba(0, 0, 0, 0.32),
-      0 10px 28px -4px rgba(0, 0, 0, 0.46);
-    --shadow-lg:
-      inset 0 var(--hairline) 0 0 var(--color-border-specular),
-      inset 0 0 0 var(--hairline) var(--color-border-hairline),
-      0 4px 10px rgba(0, 0, 0, 0.34),
-      0 18px 44px -6px rgba(0, 0, 0, 0.54);
-    --shadow-button-solid:
-      inset 0 var(--hairline) 0 0 rgba(255, 255, 255, 0.05),
-      0 1px 2px rgba(0, 0, 0, 0.22);
-    --shadow-control-secondary:
-      inset 0 0 0 var(--hairline) var(--color-control-secondary-border);
-    --shadow-control-secondary-hover:
-      inset 0 0 0 var(--hairline) var(--color-border-strong);
-    --shadow-secondary-hover:
-      inset 0 var(--hairline) 0 0 var(--color-border-specular-strong),
-      inset 0 0 0 var(--hairline) var(--color-border-strong),
-      0 1px 3px rgba(0, 0, 0, 0.28);
-    --shadow-dock-drop-md:
-      0 1px 2px rgba(0, 0, 0, 0.28),
-      0 8px 24px -4px rgba(0, 0, 0, 0.38);
-    --shadow-dock-drop-focus:
-      0 2px 6px rgba(0, 0, 0, 0.32),
-      0 10px 28px -4px rgba(0, 0, 0, 0.46);
-    --shadow-dock-drop-lg:
-      0 4px 10px rgba(0, 0, 0, 0.34),
-      0 18px 44px -6px rgba(0, 0, 0, 0.54);
-    --shadow-dock-ring:
-      inset 0 var(--hairline) 0 0 var(--color-border-specular),
-      inset 0 0 0 var(--hairline) var(--color-border-hairline);
-    --shadow-dock-ring-focus:
-      inset 0 var(--hairline) 0 0 var(--color-border-specular),
-      inset 0 0 0 var(--hairline) var(--color-border-strong);
-    --shadow-dock-ring-expanded:
-      inset 0 var(--hairline) 0 0 var(--color-border-specular),
-      inset 0 0 0 var(--hairline) var(--color-border-hairline);
-    --shadow-card-hover:
-      inset 0 var(--hairline) 0 0 var(--color-border-specular-strong),
-      inset 0 0 0 var(--hairline) var(--color-border-strong),
-      0 2px 8px rgba(0, 0, 0, 0.34);
+    --shadow-keycap-secondary: 0 1px 2px rgba(0, 0, 0, 0.28);
+    --shadow-liquid-glass: inset 0 1px 0 rgba(255, 255, 255, 0.13), 0 0 0 1px rgba(255, 255, 255, 0.08), 0 14px 36px -8px rgba(0, 0, 0, 0.56);
+    --shadow-liquid-glass-pill: inset 0 1px 0 rgba(255, 255, 255, 0.13), 0 0 0 1px rgba(255, 255, 255, 0.08), 0 12px 30px -6px rgba(0, 0, 0, 0.56);
+    --shadow-liquid-glass-overlay: inset 0 1px 0 rgba(255, 255, 255, 0.14), 0 0 0 1px rgba(255, 255, 255, 0.085), 0 24px 54px -12px rgba(0, 0, 0, 0.70);
+    --shadow-liquid-active-pill: inset 0 1px 0 rgba(255, 255, 255, 0.14), 0 2px 8px rgba(0, 0, 0, 0.38);
+    --shadow-composer: var(--shadow-liquid-glass-pill);
+    --shadow-live-expanded: inset 0 var(--hairline) 0 0 var(--color-border-specular), inset 0 0 0 var(--hairline) var(--color-border-hairline), 0 4px 16px -2px rgba(0, 0, 0, 0.34);
+    --shadow-insert-card: inset 0 var(--hairline) 0 0 var(--color-border-specular), 0 1px 2px rgba(0, 0, 0, 0.24);
+    --shadow-sm: inset 0 var(--hairline) 0 0 var(--color-border-specular), inset 0 0 0 var(--hairline) var(--color-border-hairline), 0 1px 3px rgba(0, 0, 0, 0.26);
+    --shadow-md: inset 0 var(--hairline) 0 0 var(--color-border-specular), inset 0 0 0 var(--hairline) var(--color-border-hairline), 0 1px 2px rgba(0, 0, 0, 0.28), 0 8px 24px -4px rgba(0, 0, 0, 0.38);
+    --shadow-md-focus: inset 0 var(--hairline) 0 0 var(--color-border-specular), inset 0 0 0 var(--hairline) var(--color-border-strong), 0 2px 6px rgba(0, 0, 0, 0.32), 0 10px 28px -4px rgba(0, 0, 0, 0.46);
+    --shadow-lg: inset 0 var(--hairline) 0 0 var(--color-border-specular), inset 0 0 0 var(--hairline) var(--color-border-hairline), 0 4px 10px rgba(0, 0, 0, 0.34), 0 18px 44px -6px rgba(0, 0, 0, 0.54);
+    --shadow-button-solid: inset 0 var(--hairline) 0 0 rgba(255, 255, 255, 0.06), 0 1px 2px rgba(0, 0, 0, 0.22);
+    --shadow-control-secondary: inset 0 0 0 var(--hairline) var(--color-control-secondary-border);
+    --shadow-control-secondary-hover: inset 0 0 0 var(--hairline) var(--color-border-strong);
+    --shadow-secondary-hover: inset 0 var(--hairline) 0 0 var(--color-border-specular-strong), inset 0 0 0 var(--hairline) var(--color-border-strong), 0 1px 3px rgba(0, 0, 0, 0.28);
+    --shadow-dock-drop-md: 0 1px 2px rgba(0, 0, 0, 0.28), 0 8px 24px -4px rgba(0, 0, 0, 0.38);
+    --shadow-dock-drop-focus: 0 2px 6px rgba(0, 0, 0, 0.32), 0 10px 28px -4px rgba(0, 0, 0, 0.46);
+    --shadow-dock-drop-lg: 0 4px 10px rgba(0, 0, 0, 0.34), 0 18px 44px -6px rgba(0, 0, 0, 0.54);
+    --shadow-dock-ring: inset 0 var(--hairline) 0 0 var(--color-border-specular), inset 0 0 0 var(--hairline) var(--color-border-hairline);
+    --shadow-dock-ring-focus: inset 0 var(--hairline) 0 0 var(--color-border-specular), inset 0 0 0 var(--hairline) var(--color-border-strong);
+    --shadow-dock-ring-expanded: inset 0 var(--hairline) 0 0 var(--color-border-specular), inset 0 0 0 var(--hairline) var(--color-border-hairline);
+    --shadow-card-hover: inset 0 var(--hairline) 0 0 var(--color-border-specular-strong), inset 0 0 0 var(--hairline) var(--color-border-strong), 0 2px 8px rgba(0, 0, 0, 0.34);
     --shadow-tooltip: 0 6px 20px rgba(0, 0, 0, 0.42);
     --shadow-switch-thumb: 0 1px 2px rgba(0, 0, 0, 0.36);
-    --shadow-seg-thumb:
-      inset 0 var(--hairline) 0 0 rgba(255, 255, 255, 0.05),
-      inset 0 0 0 var(--hairline) var(--color-border-hairline),
-      0 1px 3px rgba(0, 0, 0, 0.30);
-    --shadow-seg-floating:
-      inset 0 var(--hairline) 0 0 var(--color-border-specular),
-      inset 0 0 0 var(--hairline) var(--color-border-hairline),
-      0 1px 3px rgba(0, 0, 0, 0.26);
-    --shadow-seg-floating-thumb:
-      inset 0 var(--hairline) 0 0 rgba(255, 255, 255, 0.05);
-    --shadow-active-row:
-      inset 0 var(--hairline) 0 0 var(--color-border-specular),
-      inset 0 0 0 var(--hairline) var(--color-border-hairline);
+    --shadow-seg-thumb: inset 0 var(--hairline) 0 0 rgba(255, 255, 255, 0.06), inset 0 0 0 var(--hairline) var(--color-border-hairline), 0 1px 3px rgba(0, 0, 0, 0.30);
+    --shadow-seg-floating: inset 0 var(--hairline) 0 0 var(--color-border-specular), inset 0 0 0 var(--hairline) var(--color-border-hairline), 0 1px 3px rgba(0, 0, 0, 0.26);
+    --shadow-seg-floating-thumb: inset 0 var(--hairline) 0 0 rgba(255, 255, 255, 0.06);
+    --shadow-active-row: inset 0 var(--hairline) 0 0 var(--color-border-specular), inset 0 0 0 var(--hairline) var(--color-border-hairline);
     --shadow-input: inset 0 0 0 var(--hairline) rgba(242, 243, 246, 0.09);
     --shadow-input-hover: inset 0 0 0 var(--hairline) var(--color-control-border-hover);
-    --shadow-input-focus:
-      inset 0 0 0 var(--hairline) var(--color-control-border-focus),
-      0 0 0 3px var(--color-focus-glow);
+    --shadow-input-focus: inset 0 0 0 var(--hairline) var(--color-control-border-focus), 0 0 0 3px var(--color-focus-glow);
     --shadow-input-invalid: inset 0 0 0 var(--hairline) var(--color-danger-solid);
-    --shadow-input-invalid-focus:
-      inset 0 0 0 var(--hairline) var(--color-danger-solid),
-      0 0 0 3px var(--color-danger-glow);
-    --shadow-dark-focus-accent:
-      var(--shadow-sm),
-      0 0 0 1px var(--color-accent-border);
+    --shadow-input-invalid-focus: inset 0 0 0 var(--hairline) var(--color-danger-solid), 0 0 0 3px var(--color-danger-glow);
+    --shadow-dark-focus-accent: var(--shadow-sm), 0 0 0 1px var(--color-accent-border);
   }
 
-  /* ── Display P3 Progressive Enhancement (silan-cerulean preset only, color.md §4.3) ── */
+  /* Display P3 Progressive Enhancement */
   @media (color-gamut: p3) {
-    [data-accent="silan-cerulean"] {
-      --color-accent-solid: color(display-p3 0.155 0.405 0.605);
-    }
+    [data-accent="silan-cerulean"] { --color-accent-solid: color(display-p3 0.155 0.405 0.605); }
     [data-theme="dark"][data-accent="silan-cerulean"],
-    [data-theme="dark"] [data-accent="silan-cerulean"] {
-      --color-accent-solid: color(display-p3 0.180 0.425 0.628);
-    }
+    [data-theme="dark"] [data-accent="silan-cerulean"] { --color-accent-solid: color(display-p3 0.180 0.425 0.628); }
   }
 
-  /* ── 7 Flagship Micro-Accent Presets (Route A Default: pearl-cobalt #1D63ED / #2563EB) ── */
+  /* 7 Flagship Micro-Accent Presets (Default: pearl-cobalt #1D63ED / #2563EB) */
   [data-accent="pearl-cobalt"] {
     --color-accent-solid: #1D63ED;
     --color-accent-solid-hover: #1854CC;
@@ -930,7 +772,7 @@
     --color-switch-thumb-on: #FFFFFF;
   }
 
-  /* ── Reduced Transparency Fallback (Opaque Warm Pearl & Volcanic Obsidian Control Surfaces) ── */
+  /* Reduced Transparency, High Contrast & Reduced Motion Fallbacks */
   @media (prefers-reduced-transparency: reduce) {
     :root {
       --glass-filter-control: none;
@@ -954,14 +796,10 @@
     }
   }
 
-  /* ── High-Contrast Preference Reinforcement ── */
   @media (prefers-contrast: more) {
-    :root {
-      --color-border-strong: var(--color-neutral-7);
-    }
+    :root { --color-border-strong: var(--color-neutral-7); }
   }
 
-  /* ── Dual-Track Reduced Motion Degradation (motion.md §5) ── */
   @media (prefers-reduced-motion: reduce) {
     :root:not([data-motion="full"]) {
       --duration-press: 0ms;
@@ -992,11 +830,7 @@
 }
 
 @layer reset {
-  *,
-  *::before,
-  *::after {
-    box-sizing: border-box;
-  }
+  *, *::before, *::after { box-sizing: border-box; }
 }
 
 @layer base {
@@ -1023,24 +857,11 @@
     line-height: var(--type-body-lh);
   }
 
-  strong,
-  b {
-    font-weight: var(--weight-semibold);
-  }
-
-  code,
-  pre {
-    font-family: var(--font-mono);
-    font-variant-numeric: tabular-nums lining-nums;
-  }
+  strong, b { font-weight: var(--weight-semibold); }
+  code, pre { font-family: var(--font-mono); font-variant-numeric: tabular-nums lining-nums; }
 
   @keyframes silanPulse {
-    0%,
-    100% {
-      opacity: 1;
-    }
-    50% {
-      opacity: 0.35;
-    }
+    0%, 100% { opacity: 1; }
+    50% { opacity: 0.35; }
   }
 }

@@ -2183,6 +2183,29 @@ export function Button({ label, icon, children, onPress }: ButtonProps) {
     /JSX className forbids viewport height utility/,
   );
 
+  for (const [badLabel, badClass, expectedRx] of [
+    ["Tailwind arbitrary min-h-[100dvh] rejected", "min-h-[100dvh]", /JSX className forbids viewport height utility/],
+    ["Tailwind arbitrary md:h-[90vh] rejected", "md:h-[90vh]", /JSX className forbids viewport height utility/],
+    ["Tailwind arbitrary max-h-[calc(100svh-48px)] rejected", "max-h-[calc(100svh-48px)]", /JSX className forbids viewport height utility/],
+    ["Tailwind arbitrary [backdrop-filter:blur(20px)] rejected", "[backdrop-filter:blur(20px)]", /JSX className forbids backdrop blur utility/],
+    ["Tailwind arbitrary hover:[filter:blur(8px)] rejected", "hover:[filter:blur(8px)]", /JSX className forbids backdrop blur utility/],
+    ["Tailwind arbitrary bg-[#F6F5F2] rejected", "bg-[#F6F5F2]", /JSX className uses raw Tailwind color utility/],
+    ["Tailwind arbitrary text-[rgb(24,23,20)] rejected", "text-[rgb(24,23,20)]", /JSX className uses raw Tailwind color utility/],
+    ["Tailwind arbitrary border-[rgba(255,255,255,0.8)] rejected", "border-[rgba(255,255,255,0.8)]", /JSX className uses raw Tailwind color utility/],
+  ] as const) {
+    assert7LayerFails(
+      t,
+      badLabel,
+      (d) =>
+        writeFixtureFile(
+          d,
+          "packages/ui/src/components/Button.tsx",
+          `export function Button({ label }: { label: string }) { return <button className="${badClass}">{label}</button>; }\n`,
+        ),
+      expectedRx,
+    );
+  }
+
   assert7LayerFails(
     t,
     "unapproved external npm package in packages/ui rejected",

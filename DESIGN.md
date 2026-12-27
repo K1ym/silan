@@ -1,29 +1,29 @@
 ---
 name: Silan — Route A · Warm Pearl & Liquid Frosted Glass
-description: Warm pearl canvas (#F6F5F2) and volcanic obsidian dark (#0B0C0F / #14171D / #1B1F2A) with pure solid paper sheets (#FFFFFF / #14171D), liquid frosted glass strictly confined to floating control chrome, sapphire forget-me-not cobalt focus (#1D63ED / #2563EB), and mobile bottom thumb-zone horizontal navigation.
+description: Warm pearl canvas (#F6F5F2) and volcanic obsidian dark (#0B0C0F / #14171D / #191D26) with pure solid paper sheets (#FFFFFF / #14171D), liquid frosted glass strictly confined to floating control chrome, sapphire forget-me-not cobalt focus (#1D63ED / #2563EB), and mobile bottom thumb-zone horizontal navigation.
 colors:
   canvas: "#F6F5F2"
   surface: "#FFFFFF"
   surface-recessed: "#ECEAE4"
   ink-primary: "#181714"
-  ink-secondary: "#52504A"
-  ink-muted: "#6B6860"
+  ink-secondary: "#4A4740"
+  ink-muted: "#5E5B54"
   brand-accent: "#1D63ED"
   brand-accent-hover: "#1854CC"
   brand-accent-active: "#1447B3"
   accent-on-solid: "#FFFFFF"
-  border-hairline: "rgba(24, 23, 20, 0.055)"
-  glass-control-bg: "rgba(255, 255, 255, 0.74)"
-  glass-control-border: "rgba(255, 255, 255, 0.88)"
-  semantic-confirm: "#9A5800"
+  border-hairline: "rgba(24, 23, 20, 0.042)"
+  glass-control-bg: "rgba(255, 255, 255, 0.62)"
+  glass-control-border: "rgba(15, 23, 42, 0.055)"
+  semantic-confirm: "#A66000"
   semantic-danger: "#C9353B"
   dark-canvas: "#0B0C0F"
   dark-surface: "#14171D"
-  dark-surface-elevated: "#1B1F2A"
+  dark-surface-elevated: "#191D26"
   dark-ink: "#F3F4F6"
   dark-brand-accent: "#2563EB"
-  dark-glass-control-bg: "rgba(20, 23, 31, 0.78)"
-  dark-glass-control-border: "rgba(255, 255, 255, 0.085)"
+  dark-glass-control-bg: "rgba(22, 26, 36, 0.58)"
+  dark-glass-control-border: "rgba(255, 255, 255, 0.08)"
 typography:
   display:
     fontFamily: '"PingFang SC", "Hiragino Sans GB", "Noto Sans CJK SC", "Noto Sans SC", -apple-system, BlinkMacSystemFont, system-ui, sans-serif'
@@ -67,7 +67,7 @@ components:
 
 # Design System: Silan (Route A · Warm Pearl & Liquid Frosted Glass)
 
-> **Status**: Locked Production Art Direction (**路线 A · 珠光磨砂风** — Warm Pearl & Liquid Frosted Glass in Light Mode, Volcanic Obsidian `#0B0C0F / #14171D / #1B1F2A` in Dark Mode). Canonical machine tokens live in [tokens.css](packages/ui/src/foundation/tokens.css) and [tailwind-theme.css](packages/ui/src/foundation/tailwind-theme.css), enforced by Gate v2 ([DESIGN_SYSTEM.md](docs/design/DESIGN_SYSTEM.md)).
+> **Status**: Locked Production Art Direction (**路线 A · 珠光磨砂风** — Warm Pearl & Liquid Frosted Glass in Light Mode, Volcanic Obsidian `#0B0C0F / #14171D / #191D26` in Dark Mode). Canonical machine tokens live in [tokens.css](packages/ui/src/foundation/tokens.css) and [tailwind-theme.css](packages/ui/src/foundation/tailwind-theme.css), enforced by Gate v2 ([DESIGN_SYSTEM.md](docs/design/DESIGN_SYSTEM.md)).
 
 ## Overview
 
