@@ -172,24 +172,21 @@ export function SecondaryViews({
 
   if (tab === "feed") {
     return (
-      <Suspense fallback={<SecondaryLoadingShell tab="feed" title="今日计划" />}>
+      <Suspense fallback={<SecondaryLoadingShell tab="feed" title="今日" />}>
         <TodayView
           connectionMode={connectionMode}
           daemonClient={daemonClient}
           w3aClient={w3aClient}
-          w5w6Client={w5w6Client}
           onShredded410={onShredded410}
           activeSpace={activeSpace}
           spaces={spaces}
-          feedReceipts={feedReceipts}
           commitments={commitments}
           notes={notes}
-          onOpenReceipt={onOpenReceipt}
           onToggleDemoCommitment={onToggleCommitment}
           onOpenRightTab={onOpenRightTab}
           onOpenNoteById={onOpenNoteById}
+          onCreateQuickNote={onCreateQuickNote}
           onNotify={onNotify}
-          onReturnToChat={onReturnToChat}
         />
       </Suspense>
     );
@@ -197,21 +194,17 @@ export function SecondaryViews({
 
   if (tab === "memory") {
     return (
-      <Suspense fallback={<SecondaryLoadingShell tab="memory" title="文档与知识" />}>
+      <Suspense fallback={<SecondaryLoadingShell tab="memory" title="文档" />}>
         <WikiMemoryView
           connectionMode={connectionMode}
-          daemonClient={daemonClient}
           w3aClient={w3aClient}
-          w5w6Client={w5w6Client}
           activeSpace={activeSpace}
           spaces={spaces}
           notes={notes}
-          memories={memories}
           onOpenNoteById={onOpenNoteById}
           onSaveNoteOperations={onSaveNoteOperations}
           onCreateQuickNote={onCreateQuickNote}
           onNotify={onNotify}
-          onReturnToChat={onReturnToChat}
         />
       </Suspense>
     );
@@ -229,14 +222,13 @@ export function SecondaryViews({
         spaces={spaces}
         threads={threads}
         fiberDecisions={fiberDecisions}
-        commitments={commitments}
+        memories={memories}
         grants={grants}
         theme={theme}
         accent={accent}
         motion={motion}
         sessionPrincipal={sessionPrincipal}
         liveRunning={liveRunning}
-        onToggleCommitment={onToggleCommitment}
         onRevokeGrant={onRevokeGrant}
         onStopActiveRun={onStopActiveRun}
         onRequestUndoDemo={onRequestUndoDemo}
@@ -247,7 +239,6 @@ export function SecondaryViews({
         onUpdateApprovalPreset={onUpdateApprovalPreset}
         onDecideApproval={onDecideApproval}
         onLogoutSession={onLogoutSession}
-        onReturnToChat={onReturnToChat}
         onNotify={onNotify}
       />
     );
@@ -270,7 +261,6 @@ export function SecondaryViews({
       onOpenForgetSpace={onOpenForgetSpace}
       onCreatePersonalSpace={onCreatePersonalSpace}
       onRefreshSpaces={onRefreshSpaces}
-      onReturnToChat={onReturnToChat}
       onNotify={onNotify}
     />
   );

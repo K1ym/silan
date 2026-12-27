@@ -280,9 +280,15 @@ describe("Silan Main Workbench React 19 UI (Plan A Step 2 — Craft + Claude/Cod
     await user.click(container.querySelector<HTMLElement>('[data-accent-dot="apple-cobalt"]')!);
     expect(document.documentElement.dataset.accent).toBe("apple-cobalt");
 
-    // 3. SpacesView -> IrreversibleForgetDialog reversible Archive
+    // 3. SpacesView -> ··· menu -> IrreversibleForgetDialog reversible Archive
     await user.click(container.querySelector<HTMLElement>('[data-rail-tab="spaces"]')!);
-    await user.click(container.querySelector<HTMLElement>(`[data-space-forget-trigger="${DEMO_SPACE_STUDY}"]`)!);
+    await user.click(container.querySelector<HTMLElement>(`[data-space-menu="${DEMO_SPACE_STUDY}"]`)!);
+    const forgetMenuItem = await waitFor(() => {
+      const el = document.querySelector<HTMLElement>(`[data-space-forget-trigger="${DEMO_SPACE_STUDY}"]`);
+      expect(el).toBeTruthy();
+      return el!;
+    });
+    await user.click(forgetMenuItem);
     await waitFor(() => {
       expect(document.querySelector("[data-irreversible-forget-dialog]")).toBeTruthy();
     });
@@ -367,14 +373,14 @@ describe("Silan Main Workbench React 19 UI (Plan A Step 2 — Craft + Claude/Cod
     ]);
     expect(MOBILE_NAV_ITEMS.map((i) => i.id)).toEqual(SIDEBAR_NAV_ITEMS.map((i) => i.id));
 
-    // 3. [m2] All 4 secondary views render exact H1 titles matching sidebar/topbar copy
+    // 3. [m2] All 4 secondary views render exact serene Craft H1 titles
     const user = userEvent.setup();
     const { controller, container } = mountApp(1280);
     const expectedH1: ReadonlyArray<readonly [string, string]> = [
-      ["feed", "今日计划"],
-      ["memory", "文档与知识"],
-      ["spaces", "空间与画布"],
-      ["tasks", "设置与安全"],
+      ["feed", "Today"],
+      ["memory", "全部文档"],
+      ["spaces", "空间"],
+      ["tasks", "设置"],
     ];
     for (const [tabId, expectedTitle] of expectedH1) {
       await user.click(container.querySelector<HTMLElement>(`[data-rail-tab="${tabId}"]`)!);

@@ -225,8 +225,8 @@ export function OverlaysAndModals({
     const viewEntries: CommandEntry[] = [
       {
         id: "nav_chat",
-        title: "对话协同",
-        subtitle: "与 Silan 协同推进与审阅",
+        title: "对话",
+        subtitle: "与 Silan 协同沟通",
         icon: "message-square",
         shortcut: "⌘1",
         keywords: "对话 协同 chat",
@@ -234,8 +234,8 @@ export function OverlaysAndModals({
       },
       {
         id: "nav_feed",
-        title: "今日计划",
-        subtitle: "日程、待办与回执概览",
+        title: "今日",
+        subtitle: "今日待办、随笔与日程",
         icon: "calendar",
         shortcut: "⌘2",
         keywords: "今日 计划 today feed",
@@ -243,17 +243,17 @@ export function OverlaysAndModals({
       },
       {
         id: "nav_memory",
-        title: "文档与知识",
-        subtitle: "个人知识库、双链与记忆",
+        title: "文档",
+        subtitle: "全部文档与纸面阅读",
         icon: "book-open",
         shortcut: "⌘3",
-        keywords: "文档 知识 wiki memory",
+        keywords: "文档 笔记 docs memory",
         onSelect: () => runAndCloseCmd(() => onSelectPrimaryTab("memory")),
       },
       {
         id: "nav_spaces",
-        title: "空间与画布",
-        subtitle: "个人空间、协作边界与无边画布",
+        title: "空间",
+        subtitle: "个人空间、协作与无边画布",
         icon: "layers",
         shortcut: "⌘4",
         keywords: "空间 画布 spaces canvas",
@@ -261,11 +261,11 @@ export function OverlaysAndModals({
       },
       {
         id: "nav_tasks",
-        title: "设置与安全",
-        subtitle: "权限边界、撤销与预算治理",
+        title: "设置",
+        subtitle: "外观、记忆、权限与设备",
         icon: "shield-check",
         shortcut: "⌘5",
-        keywords: "安全 治理 权限 governance tasks",
+        keywords: "设置 记忆 权限 设备 settings tasks",
         onSelect: () => runAndCloseCmd(() => onSelectPrimaryTab("tasks")),
       },
     ];
@@ -273,7 +273,7 @@ export function OverlaysAndModals({
     const noteEntries: CommandEntry[] = Object.values(notes).map((note) => ({
       id: `note_${note.id}`,
       title: note.title,
-      subtitle: `动态笔记 · 第 ${note.revision} 版`,
+      subtitle: `文档 · ${note.updatedAtLabel}`,
       icon: "file-text",
       keywords: `笔记 文档 note ${note.title}`,
       onSelect: () => runAndCloseCmd(() => onOpenNoteById(note.id)),

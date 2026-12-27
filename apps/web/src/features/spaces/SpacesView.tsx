@@ -1,5 +1,5 @@
 import { Suspense, lazy, useMemo, useRef, useState } from "react";
-import { Badge, Button, Dialog, Icon, Input } from "@silan/ui";
+import { Badge, Button, Dialog, Icon, IconButton, Input, Menu } from "@silan/ui";
 import { ContentCard, type ContentCardTone } from "@silan/ui/components";
 import type { SilanDaemonClient } from "../../transport/daemon-client.ts";
 import type { SilanW3aClient } from "../../transport/w3a-client.ts";
@@ -13,7 +13,6 @@ import type {
 } from "../../workbench/types.ts";
 import { SpaceMediaVoiceSection } from "./SpaceMediaVoiceSection.tsx";
 import { SpaceRecipeDialog } from "./SpaceRecipeDialog.tsx";
-import { SHARED_ISOLATION_DISCLOSURE } from "./spaces-helpers.ts";
 
 const SharedSpacePanel = lazy(() =>
   import("./SharedSpacePanel.tsx").then((m) => ({ default: m.SharedSpacePanel })),
@@ -40,18 +39,16 @@ export interface SpacesViewProps {
   readonly onOpenForgetSpace: (spaceId: string) => void;
   readonly onCreatePersonalSpace: (input: { name: string; description?: string }) => Promise<boolean>;
   readonly onRefreshSpaces: () => Promise<void>;
-  readonly onReturnToChat: () => void;
   readonly onNotify: (message: string) => void;
 }
 
 const SPACE_TONES: readonly ContentCardTone[] = ["mist", "sage", "warm", "stone"];
 
 /**
- * Tab 4 · 空间与画布工作面:
- * - Craft-grade 3-column ContentCard gallery separating Personal Private Spaces & 3–5 Person Shared Spaces.
- * - Preserves `[data-space-card]`, `[data-space-open-canvas]`, `[data-space-forget-trigger]` for Gate G2 & UI tests.
- * - Integrates BE-W5 Portable Space Recipe export/import, AttachmentGallery + VoiceRecorderBar (ASR 503 honest notice).
- * - Entering canvas collapses all outer chrome into a 100% fullscreen `@xyflow/react` dot-grid canvas (strictly lazy).
+ * Tab 4 · 空间（Craft 极简空间画廊 + 100% 满屏无边画布）:
+ * - Minimalist top bar: `空间` + `+ 新建空间` + `···` menu (on-demand modals for Recipe, Voice, Attachments, Shared Spaces).
+ * - Breathing space card gallery: each card has ONLY `打开画布` + `···` menu (zero 4-button clutter!).
+ * - Entering canvas collapses outer chrome into a 100% fullscreen lazy-loaded `@xyflow/react` dot-grid canvas.
  */
 export function SpacesView({
   connectionMode,
@@ -70,7 +67,6 @@ export function SpacesView({
   onOpenForgetSpace,
   onCreatePersonalSpace,
   onRefreshSpaces,
-  onReturnToChat,
   onNotify,
 }: SpacesViewProps) {
   const onShredded410Ref = useRef(onShredded410);
@@ -89,11 +85,14 @@ export function SpacesView({
 
   const [createOpen, setCreateOpen] = useState(false);
   const [canvasOpen, setCanvasOpen] = useState(false);
+  const [sharedModalOpen, setSharedModalOpen] = useState(false);
+  const [mediaModalMode, setMediaModalMode] = useState<"voice" | "attachments" | null>(null);
   const [recipeDialog, setRecipeDialog] = useState<{
     open: boolean;
     mode: "export" | "import";
     space: WorkbenchSpaceItem | null;
   }>({ open: false, mode: "export", space: null });
+
   const [spaceName, setSpaceName] = useState("");
   const [spaceDesc, setSpaceDesc] = useState("");
   const [creating, setCreating] = useState(false);
@@ -128,7 +127,7 @@ export function SpacesView({
     }
   };
 
-  // 100% Fullscreen Infinite Canvas Mode — hides all surrounding forms & sidebars!
+  // 100% Fullscreen Infinite Canvas Mode
   if (canvasOpen && (w3bClient || daemonClient)) {
     return (
       <div
@@ -139,7 +138,7 @@ export function SpacesView({
         <Suspense
           fallback={
             <div className="flex flex-1 items-center justify-center bg-card-tray p-6 text-xs text-muted-foreground">
-              正在按需加载无边画布引擎…
+              正在加载无边画布…
             </div>
           }
         >
@@ -166,14 +165,14 @@ export function SpacesView({
       space.kind === "shared" ? "mist" : SPACE_TONES[idx % SPACE_TONES.length] ?? "sage";
 
     return (
-      <div key={space.id} data-space-card={space.id} className="flex flex-col">
+      <div key={space.id} data-space-card={space.id} className="flex min-w-0 flex-col">
         <ContentCard
           tone={tone}
           title={space.name}
           meta={
             space.kind === "shared"
-              ? `共享空间 · ${space.members.length} 人协作`
-              : "个人私人空间 · 仅本机加密"
+              ? `${space.members.length} 人协作 · ${docCount} 篇文档`
+              : `${docCount} 篇文档`
           }
           badge={
             isActive ? (
@@ -182,76 +181,103 @@ export function SpacesView({
               </Badge>
             ) : space.archived ? (
               <Badge variant="outline">已归档</Badge>
-            ) : (
-              <Badge variant="outline">{docCount} 篇</Badge>
-            )
+            ) : space.kind === "shared" ? (
+              <Badge variant="outline">共享</Badge>
+            ) : undefined
           }
           preview={
-            <div className="flex flex-col gap-2 text-xs leading-relaxed text-muted-foreground">
+            <div className="flex flex-col gap-2.5 text-xs leading-relaxed text-muted-foreground">
               <p className="m-0 line-clamp-2 text-foreground/85">
-                {space.description || "独立隔离的个人工作与生活资料空间。"}
+                {space.description || "独立的个人资料与想法空间。"}
               </p>
-              <p className="m-0 line-clamp-2 text-[11px] opacity-85">
-                {space.kind === "shared"
-                  ? space.isolationBoundaryNote || SHARED_ISOLATION_DISCLOSURE
-                  : space.isolationBoundaryNote || "仅保存在你的本机设备，不向任何协作者共享。"}
-              </p>
-              <div className="flex flex-wrap items-center gap-1 pt-0.5">
-                {space.members.slice(0, 3).map((m) => (
-                  <span
-                    key={m.id}
-                    className="inline-flex items-center rounded-md border border-border-hairline bg-card/80 px-1.5 py-0.5 text-[10.5px] text-muted-foreground"
-                  >
-                    {m.displayName}
-                  </span>
-                ))}
-              </div>
+              {space.members.length > 0 ? (
+                <div className="flex flex-wrap items-center gap-1">
+                  {space.members.slice(0, 3).map((m) => (
+                    <span
+                      key={m.id}
+                      className="inline-flex items-center rounded-md border border-border-hairline bg-card/80 px-1.5 py-0.5 text-[10.5px] text-muted-foreground"
+                    >
+                      {m.displayName}
+                    </span>
+                  ))}
+                </div>
+              ) : null}
             </div>
           }
           footer={
-            <div className="flex w-full flex-wrap items-center justify-between gap-1.5">
-              <div className="flex items-center gap-1">
-                {w3bClient || daemonClient ? (
-                  <Button
-                    size="sm"
-                    variant="ghost"
-                    leading={<Icon name="grid" size="xs" />}
-                    data-space-open-canvas={space.id}
-                    onClick={() => {
-                      (onSelectSpaceKeepTab ?? onSelectSpace)(space.id);
-                      setCanvasOpen(true);
-                    }}
-                  >
-                    画布
-                  </Button>
-                ) : null}
+            <div className="flex w-full items-center justify-between gap-2">
+              {w3bClient || daemonClient ? (
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  leading={<Icon name="grid" size="xs" />}
+                  data-space-open-canvas={space.id}
+                  onClick={() => {
+                    (onSelectSpaceKeepTab ?? onSelectSpace)(space.id);
+                    setCanvasOpen(true);
+                  }}
+                >
+                  打开画布
+                </Button>
+              ) : (
                 <Button size="sm" variant="secondary" onClick={() => onSelectSpace(space.id)}>
                   进入
                 </Button>
-                {w5w6Client ? (
-                  <Button
-                    size="sm"
-                    variant="ghost"
-                    data-space-export-recipe={space.id}
-                    onClick={() =>
-                      setRecipeDialog({ open: true, mode: "export", space })
-                    }
-                  >
-                    配方
-                  </Button>
-                ) : null}
-              </div>
-              <Button
-                size="sm"
-                variant="danger-ghost"
-                data-space-forget-trigger={space.id}
-                onClick={() => onOpenForgetSpace(space.id)}
-              >
-                彻底遗忘…
-              </Button>
+              )}
+
+              <Menu.Root>
+                <Menu.Trigger
+                  render={
+                    <IconButton
+                      size="sm"
+                      variant="ghost"
+                      aria-label={`${space.name} 更多操作`}
+                      data-space-menu={space.id}
+                    >
+                      <Icon name="more-horizontal" size="xs" />
+                    </IconButton>
+                  }
+                />
+                <Menu.Portal>
+                  <Menu.Content align="end" sideOffset={6} className="w-44">
+                    <Menu.Item
+                      leading={<Icon name="arrow-right" size="xs" />}
+                      onSelect={() => onSelectSpace(space.id)}
+                    >
+                      进入空间
+                    </Menu.Item>
+                    {space.kind === "shared" ? (
+                      <Menu.Item
+                        leading={<Icon name="layers" size="xs" />}
+                        onSelect={() => setSharedModalOpen(true)}
+                      >
+                        共享协作管理…
+                      </Menu.Item>
+                    ) : null}
+                    {w5w6Client ? (
+                      <Menu.Item
+                        leading={<Icon name="download" size="xs" />}
+                        data-space-export-recipe={space.id}
+                        onSelect={() => setRecipeDialog({ open: true, mode: "export", space })}
+                      >
+                        导出空间配方…
+                      </Menu.Item>
+                    ) : null}
+                    <Menu.Separator />
+                    <Menu.Item
+                      className="text-danger-text"
+                      leading={<Icon name="trash-2" size="xs" />}
+                      data-space-forget-trigger={space.id}
+                      onSelect={() => onOpenForgetSpace(space.id)}
+                    >
+                      彻底遗忘空间…
+                    </Menu.Item>
+                  </Menu.Content>
+                </Menu.Portal>
+              </Menu.Root>
             </div>
           }
-          className={isActive ? "h-full ring-1 ring-foreground/25" : "h-full"}
+          className="h-full"
         />
       </div>
     );
@@ -260,40 +286,14 @@ export function SpacesView({
   return (
     <div
       data-secondary-view="spaces"
-      className="flex flex-1 min-h-0 flex-col overflow-y-auto bg-card-tray px-4 py-6 sm:px-6"
+      className="flex flex-1 min-h-0 flex-col overflow-y-auto bg-card-tray"
     >
-      <div className="mx-auto flex w-full max-w-[1080px] flex-col gap-6">
-        {/* Clean Space Gallery Header */}
-        <header className="flex flex-wrap items-end justify-between gap-3">
-          <div className="flex flex-col gap-0.5">
-            <h1 className="wb-page-title">空间与画布</h1>
-            <p className="text-xs text-muted-foreground">
-              个人空间与 3–5 人共享空间严格隔离；支持无边白板画布与可移植零密钥空间配方。
-            </p>
-          </div>
-          <div className="flex flex-wrap items-center gap-2">
-            {w5w6Client ? (
-              <Button
-                size="sm"
-                variant="ghost"
-                leading={<Icon name="upload" size="xs" />}
-                data-space-import-recipe-btn=""
-                onClick={() => setRecipeDialog({ open: true, mode: "import", space: null })}
-              >
-                导入配方
-              </Button>
-            ) : null}
-            {w3bClient || daemonClient ? (
-              <Button
-                size="sm"
-                variant="secondary"
-                leading={<Icon name="grid" size="xs" />}
-                data-spaces-open-canvas-btn=""
-                onClick={() => setCanvasOpen(true)}
-              >
-                打开无边画布
-              </Button>
-            ) : null}
+      <div className="mx-auto flex w-full max-w-5xl flex-col gap-6 px-4 py-6 sm:px-7 sm:py-8">
+        {/* Minimalist Craft Spaces Header */}
+        <header className="flex items-center justify-between gap-3">
+          <h1 className="wb-page-title">空间</h1>
+
+          <div className="flex shrink-0 items-center gap-1.5">
             <Button
               size="sm"
               variant="primary"
@@ -301,166 +301,249 @@ export function SpacesView({
               data-create-personal-space-btn=""
               onClick={() => setCreateOpen(true)}
             >
-              新建个人空间
+              新建空间
             </Button>
-            <Button size="sm" variant="secondary" onClick={onReturnToChat}>
-              回到对话
-            </Button>
+
+            <Menu.Root>
+              <Menu.Trigger
+                render={
+                  <IconButton
+                    size="sm"
+                    variant="ghost"
+                    aria-label="空间更多功能"
+                    data-spaces-more-btn=""
+                  >
+                    <Icon name="more-horizontal" size="xs" />
+                  </IconButton>
+                }
+              />
+              <Menu.Portal>
+                <Menu.Content align="end" sideOffset={6} className="w-48">
+                  {w5w6Client ? (
+                    <Menu.Item
+                      leading={<Icon name="upload" size="xs" />}
+                      data-spaces-import-recipe-btn=""
+                      onSelect={() =>
+                        setRecipeDialog({ open: true, mode: "import", space: activeSpace })
+                      }
+                    >
+                      导入空间配方…
+                    </Menu.Item>
+                  ) : null}
+                  {w5w6Client ? (
+                    <Menu.Item
+                      leading={<Icon name="mic" size="xs" />}
+                      data-spaces-voice-memo-btn=""
+                      onSelect={() => setMediaModalMode("voice")}
+                    >
+                      语音备忘录入…
+                    </Menu.Item>
+                  ) : null}
+                  <Menu.Item
+                    leading={<Icon name="paperclip" size="xs" />}
+                    data-spaces-attachments-btn=""
+                    onSelect={() => setMediaModalMode("attachments")}
+                  >
+                    空间附件预览…
+                  </Menu.Item>
+                  <Menu.Separator />
+                  <Menu.Item
+                    leading={<Icon name="layers" size="xs" />}
+                    data-spaces-shared-manage-btn=""
+                    onSelect={() => setSharedModalOpen(true)}
+                  >
+                    管理共享协作…
+                  </Menu.Item>
+                </Menu.Content>
+              </Menu.Portal>
+            </Menu.Root>
           </div>
         </header>
 
-        {/* 1. Personal Private Spaces 3-Col Gallery */}
-        <section
-          aria-label="个人私人空间"
-          data-personal-spaces-section=""
-          className="flex flex-col gap-3"
-        >
-          <div className="flex flex-wrap items-center justify-between gap-2 px-0.5">
-            <h2 className="m-0 text-sm font-semibold text-foreground">
-              个人私人空间（{personalSpaces.length}）
-            </h2>
-            <span className="text-xs text-muted-foreground">
-              默认仅本机可见，绝不自动跨空间外传
-            </span>
-          </div>
+        {/* Personal Private Spaces */}
+        <section aria-label="个人空间" className="flex flex-col gap-3">
+          <h2 className="m-0 text-xs font-medium text-muted-foreground">
+            个人空间（{personalSpaces.length}）
+          </h2>
           {personalSpaces.length === 0 ? (
-            <div className="rounded-2xl border border-dashed border-border-hairline bg-card/70 px-6 py-8 text-center text-xs text-muted-foreground">
-              当前还没有个人私人空间，点击右上角即可新建。
+            <div className="rounded-2xl border border-dashed border-border-hairline bg-card/60 px-6 py-10 text-center text-xs text-muted-foreground">
+              还没有个人空间，点击右上角「新建空间」即可创建。
             </div>
           ) : (
-            <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
               {personalSpaces.map((sp, i) => renderSpaceCard(sp, i))}
             </div>
           )}
         </section>
 
-        {/* 2. Shared Spaces 3-Col Gallery */}
-        <section
-          aria-label="共享空间清单"
-          data-shared-spaces-section=""
-          className="flex flex-col gap-3"
-        >
-          <div className="flex flex-wrap items-center justify-between gap-2 px-0.5">
-            <h2 className="m-0 text-sm font-semibold text-foreground">
-              3–5 人共享空间（{sharedSpaces.length}）
+        {/* Shared Collaboration Spaces */}
+        {sharedSpaces.length > 0 ? (
+          <section aria-label="共享空间" className="flex flex-col gap-3">
+            <h2 className="m-0 text-xs font-medium text-muted-foreground">
+              共享空间（{sharedSpaces.length}）
             </h2>
-            <span className="text-xs text-muted-foreground">
-              仅共享约定交付物，个人记忆与私密信息默认隔离
-            </span>
-          </div>
-          {sharedSpaces.length === 0 ? (
-            <div className="rounded-2xl border border-dashed border-border-hairline bg-card/70 px-6 py-8 text-center text-xs text-muted-foreground">
-              还没有加入或创建共享空间，可在下方共享协作区随时建立。
-            </div>
-          ) : (
-            <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
               {sharedSpaces.map((sp, i) => renderSpaceCard(sp, i + 1))}
             </div>
-          )}
-        </section>
-
-        {/* 3. Space Attachments & Voice Memo ASR (BE-W5) */}
-        {w5w6Client ? (
-          <SpaceMediaVoiceSection
-            connectionMode={connectionMode}
-            w5w6Client={w5w6Client}
-            activeSpace={activeSpace}
-            files={files}
-            onNotify={onNotify}
-          />
+          </section>
         ) : null}
+      </div>
 
-        {/* 4. Shared Space Governance & Collaborations */}
-        <Suspense
-          fallback={
-            <div className="rounded-2xl border border-border-hairline bg-card p-5 text-xs text-muted-foreground">
-              正在加载共享空间成员与协作管理…
-            </div>
-          }
+      {/* Create Personal Space Dialog */}
+      <Dialog.Root open={createOpen} onOpenChange={setCreateOpen}>
+        <Dialog.Portal>
+          <Dialog.Content aria-label="新建空间" data-create-personal-space-dialog="">
+            <Dialog.Header>
+              <div>
+                <Dialog.Title>新建空间</Dialog.Title>
+                <Dialog.Description>独立保存于本机，与共享空间默认隔离。</Dialog.Description>
+              </div>
+            </Dialog.Header>
+            <Dialog.Body>
+              <div className="flex flex-col gap-3">
+                <div className="flex flex-col gap-1.5">
+                  <label className="text-xs font-medium text-foreground" htmlFor="w3a-new-space-name">
+                    空间名称
+                  </label>
+                  <Input
+                    id="w3a-new-space-name"
+                    size="sm"
+                    value={spaceName}
+                    onValueChange={setSpaceName}
+                    placeholder="例如：读书笔记、旅行规划"
+                    data-new-space-name-input=""
+                  />
+                </div>
+                <div className="flex flex-col gap-1.5">
+                  <label className="text-xs font-medium text-foreground" htmlFor="w3a-new-space-desc">
+                    简介（可选）
+                  </label>
+                  <Input
+                    id="w3a-new-space-desc"
+                    size="sm"
+                    value={spaceDesc}
+                    onValueChange={setSpaceDesc}
+                    placeholder="一句简短说明"
+                  />
+                </div>
+              </div>
+            </Dialog.Body>
+            <Dialog.Footer>
+              <Button size="sm" variant="ghost" onClick={() => setCreateOpen(false)}>
+                取消
+              </Button>
+              <Button
+                size="sm"
+                variant="primary"
+                loading={creating}
+                disabled={spaceName.trim().length === 0}
+                data-confirm-create-space=""
+                onClick={() => void handleCreatePersonal()}
+              >
+                创建
+              </Button>
+            </Dialog.Footer>
+          </Dialog.Content>
+        </Dialog.Portal>
+      </Dialog.Root>
+
+      {/* On-Demand Shared Space Management Dialog */}
+      <Dialog.Root open={sharedModalOpen} onOpenChange={setSharedModalOpen}>
+        <Dialog.Portal>
+          <Dialog.Content
+            aria-label="共享协作空间管理"
+            data-shared-space-dialog=""
+            className="max-w-3xl"
+          >
+            <Dialog.Header>
+              <div>
+                <Dialog.Title>共享协作空间</Dialog.Title>
+                <Dialog.Description>管理成员权限、邀请码与共享状态。</Dialog.Description>
+              </div>
+            </Dialog.Header>
+            <Dialog.Body className="max-h-[70%] overflow-y-auto">
+              <Suspense
+                fallback={
+                  <div className="py-8 text-center text-xs text-muted-foreground">正在加载…</div>
+                }
+              >
+                <SharedSpacePanel
+                  connectionMode={connectionMode}
+                  client={client}
+                  activeSpaceId={activeSpace?.id ?? ""}
+                  onRefreshSpaces={onRefreshSpaces}
+                  onNotify={onNotify}
+                />
+              </Suspense>
+            </Dialog.Body>
+            <Dialog.Footer>
+              <Button size="sm" variant="secondary" onClick={() => setSharedModalOpen(false)}>
+                完成
+              </Button>
+            </Dialog.Footer>
+          </Dialog.Content>
+        </Dialog.Portal>
+      </Dialog.Root>
+
+      {/* On-Demand Voice Memo / Attachments Dialog */}
+      {w5w6Client ? (
+        <Dialog.Root
+          open={mediaModalMode !== null}
+          onOpenChange={(o) => {
+            if (!o) setMediaModalMode(null);
+          }}
         >
-          <SharedSpacePanel
-            connectionMode={connectionMode}
-            client={client}
-            activeSpaceId={activeSpace?.id ?? ""}
-            onRefreshSpaces={onRefreshSpaces}
-            onNotify={onNotify}
-          />
-        </Suspense>
-
-        {/* Create Personal Space Dialog */}
-        <Dialog.Root open={createOpen} onOpenChange={setCreateOpen}>
           <Dialog.Portal>
-            <Dialog.Content aria-label="新建个人私人空间" data-create-personal-dialog="">
+            <Dialog.Content
+              aria-label={mediaModalMode === "voice" ? "语音备忘录入" : "空间附件预览"}
+              data-space-media-dialog=""
+              className="max-w-2xl"
+            >
               <Dialog.Header>
                 <div>
-                  <Dialog.Title>新建个人私人空间</Dialog.Title>
+                  <Dialog.Title>
+                    {mediaModalMode === "voice" ? "语音备忘" : "空间附件"}
+                  </Dialog.Title>
                   <Dialog.Description>
-                    为一段独立的生活、学习或主题建立本机隔离空间，资料与记忆默认互不混杂。
+                    {mediaModalMode === "voice"
+                      ? `录制或选择音频并沉淀到「${activeSpace?.name ?? "当前空间"}」。`
+                      : `查看「${activeSpace?.name ?? "当前空间"}」的本地参考附件。`}
                   </Dialog.Description>
                 </div>
               </Dialog.Header>
               <Dialog.Body>
-                <div className="flex flex-col gap-3.5">
-                  <div className="flex flex-col gap-1.5">
-                    <label className="text-xs font-medium text-foreground" htmlFor="w3a-personal-space-name">
-                      空间名称
-                    </label>
-                    <Input
-                      id="w3a-personal-space-name"
-                      size="sm"
-                      value={spaceName}
-                      onValueChange={setSpaceName}
-                      placeholder="例如：书单与写作笔记"
-                      data-personal-space-name-input=""
-                    />
-                  </div>
-                  <div className="flex flex-col gap-1.5">
-                    <label className="text-xs font-medium text-foreground" htmlFor="w3a-personal-space-desc">
-                      空间简介（选填）
-                    </label>
-                    <Input
-                      id="w3a-personal-space-desc"
-                      size="sm"
-                      value={spaceDesc}
-                      onValueChange={setSpaceDesc}
-                      placeholder="简单写下这个空间用来装什么"
-                      data-personal-space-desc-input=""
-                    />
-                  </div>
-                </div>
+                <SpaceMediaVoiceSection
+                  connectionMode={connectionMode}
+                  w5w6Client={w5w6Client}
+                  activeSpace={activeSpace}
+                  files={files}
+                  mode={mediaModalMode ?? "both"}
+                  onNotify={onNotify}
+                />
               </Dialog.Body>
-              <Dialog.Footer split>
-                <Button variant="secondary" onClick={() => setCreateOpen(false)}>
-                  取消
-                </Button>
-                <Button
-                  variant="primary"
-                  loading={creating}
-                  disabled={spaceName.trim().length === 0}
-                  data-confirm-create-personal-btn=""
-                  onClick={() => void handleCreatePersonal()}
-                >
-                  创建空间
+              <Dialog.Footer>
+                <Button size="sm" variant="secondary" onClick={() => setMediaModalMode(null)}>
+                  关闭
                 </Button>
               </Dialog.Footer>
             </Dialog.Content>
           </Dialog.Portal>
         </Dialog.Root>
+      ) : null}
 
-        {/* BE-W5 Portable Space Recipe Export / Import Dialog */}
-        {w5w6Client ? (
-          <SpaceRecipeDialog
-            open={recipeDialog.open}
-            mode={recipeDialog.mode}
-            connectionMode={connectionMode}
-            w5w6Client={w5w6Client}
-            targetSpace={recipeDialog.space}
-            onClose={() => setRecipeDialog((prev) => ({ ...prev, open: false }))}
-            onImported={onRefreshSpaces}
-            onNotify={onNotify}
-          />
-        ) : null}
-      </div>
+      {/* On-Demand Space Recipe Export / Import Dialog */}
+      {w5w6Client ? (
+        <SpaceRecipeDialog
+          open={recipeDialog.open}
+          mode={recipeDialog.mode}
+          connectionMode={connectionMode}
+          w5w6Client={w5w6Client}
+          targetSpace={recipeDialog.space}
+          onClose={() => setRecipeDialog((prev) => ({ ...prev, open: false }))}
+          onImported={onRefreshSpaces}
+          onNotify={onNotify}
+        />
+      ) : null}
     </div>
   );
 }

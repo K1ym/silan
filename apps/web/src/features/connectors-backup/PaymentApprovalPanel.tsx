@@ -459,7 +459,7 @@ export function PaymentApprovalPanel({
                 data-payment-card={req.id}
                 className="gap-2.5 rounded-xl border-border-hairline bg-card py-4 shadow-none"
               >
-                <CardHeader className="flex-row items-center justify-between gap-2 px-4 pb-0">
+                <CardHeader className="flex flex-row items-center justify-between gap-2 px-4 pb-0">
                   <CardTitle className="text-sm font-semibold text-foreground">
                     {req.recipientOrTarget}
                   </CardTitle>

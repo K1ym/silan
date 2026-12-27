@@ -207,13 +207,7 @@ export function SilanWorkbenchApp({ controller }: SilanWorkbenchAppProps) {
 
   const handleOpenNoteById = useCallback(
     (noteId: string) => {
-      const snap = controller.getSnapshot();
-      const existing = snap.rightTabs.find((t) => t.kind === "note" && t.entityId === noteId);
-      if (existing) {
-        controller.openRightTab(existing.id);
-      } else {
-        controller.openRightTabByKind("note");
-      }
+      controller.openNoteById(noteId);
     },
     [controller],
   );

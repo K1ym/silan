@@ -329,7 +329,11 @@ export function SharedSpacePanel({
         pubId: member.pubId,
         reason: "空间所有者主动移出",
       });
-      setEvictionDisclosure(res.honestEvictionDisclosure);
+      setEvictionDisclosure(
+        /[\u4e00-\u9fa5]/.test(res.honestEvictionDisclosure)
+          ? res.honestEvictionDisclosure
+          : `已将「${member.displayName}」移出共享空间并轮换新密钥，后续不再同步新内容；对方已保存的旧副本无法远程删除。`,
+      );
       await loadSharedSpaceDetail(detail.sharedSpace.spaceId);
       await onRefreshSpaces();
       onNotify(`已移出协作者「${member.displayName}」，共享密钥已轮换至第 ${res.keyEpoch} 代。`);
@@ -380,7 +384,12 @@ export function SharedSpacePanel({
         withdrawWholeSpace: true,
         reason: "空间所有者主动撤回共享",
       });
-      setWithdrawReceipt(res.receipt);
+      setWithdrawReceipt({
+        ...res.receipt,
+        honestBoundaryNote: /[\u4e00-\u9fa5]/.test(res.receipt.honestBoundaryNote)
+          ? res.receipt.honestBoundaryNote
+          : "已撤回共享并轮换密钥：后续增量同步已立即停止，你的本机历史副本完好保留；对方此前已接收的副本无法远程收回。",
+      });
       setLatestInvite(null);
       await onRefreshSpaces();
       await loadSharedSpaces();
@@ -425,7 +434,12 @@ export function SharedSpacePanel({
       }
 
       const res = await client.forgetSharedSpace(targetSpace.spaceId);
-      setForgetReceipt(res.receipt);
+      setForgetReceipt({
+        ...res.receipt,
+        honestForgetDisclosure: /[\u4e00-\u9fa5]/.test(res.receipt.honestForgetDisclosure)
+          ? res.receipt.honestForgetDisclosure
+          : "已停止同步并清理本机共享空间数据与密钥；其他协作者已保存的历史副本无法远程删除。",
+      });
       setLatestInvite(null);
       if (res.receipt.localPurgeStatus === "Shredded") {
         client.reportShredded410(
@@ -586,7 +600,7 @@ export function SharedSpacePanel({
                 <div className="grid gap-4 lg:grid-cols-2">
                   {/* Member Roster Compartmented Card */}
                   <Card className="gap-3 rounded-xl border-border-hairline bg-card py-4 shadow-none">
-                    <CardHeader className="flex-row items-center justify-between gap-2 px-4 pb-0">
+                    <CardHeader className="flex flex-row items-center justify-between gap-2 px-4 pb-0">
                       <CardTitle className="text-xs font-semibold text-foreground">
                         成员名册（{activeMembers.length} / {detail.sharedSpace.maxMembers} 人）
                       </CardTitle>
@@ -650,7 +664,7 @@ export function SharedSpacePanel({
 
                   {/* Deliverables & Withdrawal Compartmented Card */}
                   <Card className="gap-3 rounded-xl border-border-hairline bg-card py-4 shadow-none">
-                    <CardHeader className="flex-row items-center justify-between gap-2 px-4 pb-0">
+                    <CardHeader className="flex flex-row items-center justify-between gap-2 px-4 pb-0">
                       <CardTitle className="text-xs font-semibold text-foreground">
                         已约定共享的交付物
                       </CardTitle>

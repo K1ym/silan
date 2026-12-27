@@ -503,6 +503,29 @@ export class WorkspaceController {
     void this.addRightTab(kind);
   }
 
+  /** [M1] Opens an exact note in the right workbench, creating & activating its tab when absent. */
+  openNoteById(noteId: string): boolean {
+    const existing = this.state.rightTabs.find((t) => t.kind === "note" && t.entityId === noteId);
+    if (existing) {
+      this.openRightTab(existing.id);
+      return true;
+    }
+    const note = this.state.notes[noteId];
+    if (!note) return false;
+    const id = `tab_note_${note.id}`;
+    const nextTabs = [
+      ...this.state.rightTabs,
+      { id, kind: "note" as const, title: note.title.slice(0, 14), entityId: note.id, closable: true },
+    ];
+    this.patch({
+      rightWorkbenchOpen: true,
+      rightTabs: nextTabs,
+      activeRightTabId: id,
+      rightTabMruOrder: [id, ...this.state.rightTabMruOrder.filter((x) => x !== id)],
+    });
+    return true;
+  }
+
   async addRightTab(kind: RightWorkbenchTabKind): Promise<void> {
     if (kind === "note" && this.state.connectionMode === "live" && this.state.activeSpaceId) {
       try {

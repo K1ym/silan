@@ -156,7 +156,7 @@ describe("FE-W3b Capabilities UI (C1 Evolution · Lazy Canvas · B3 Cross-Device
     expect(container.querySelector("[data-infinite-canvas-view]")).toBeNull();
 
     await user.click(container.querySelector<HTMLElement>('[data-rail-tab="spaces"]')!);
-    await user.click(container.querySelector<HTMLElement>("[data-spaces-open-canvas-btn]")!);
+    await user.click(container.querySelector<HTMLElement>("[data-space-open-canvas]")!);
 
     const canvasRoot = await waitFor(
       () => {

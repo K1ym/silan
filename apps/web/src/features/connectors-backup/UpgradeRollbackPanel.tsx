@@ -251,7 +251,11 @@ export function UpgradeRollbackPanel({
             {
               id: "verify",
               title: "校验与选定回退",
-              description: latestSnap ? latestSnap.snapshotId : "等待快照",
+              description: latestSnap
+                ? latestSnap.snapshotId.length > 20
+                  ? `${latestSnap.snapshotId.slice(0, 18)}…`
+                  : latestSnap.snapshotId
+                : "等待快照",
               content: (
                 <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground">
                   <span>

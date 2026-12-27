@@ -35,19 +35,20 @@ export function SpaceRecipeDialog({
   const [importName, setImportName] = useState("");
 
   useEffect(() => {
-    if (!open || mode !== "export" || !targetSpace) return;
     setErrorMsg(null);
+    setExported(null);
+    if (!open || mode !== "export" || !targetSpace) return;
     if (!isLive) {
       setExported({
         recipe: {
           schemaVersion: 1,
           name: targetSpace.name,
-          description: targetSpace.description || "便携式可复用空间配方",
+          description: targetSpace.description || "可复用空间结构模板",
           tags: ["portable"],
           guidance: {
-            purpose: targetSpace.description || "可移植空间模板",
+            purpose: targetSpace.description || "空间结构模板",
             instructionFiles: [],
-            starterChecklist: ["确认行程/主题清单", "创建第一篇无框纸面笔记"],
+            starterChecklist: ["确认主题清单", "创建第一篇文档"],
           },
           capabilities: { verificationRecipes: [], reviewRecipes: [] },
           playbooks: [],
@@ -88,7 +89,7 @@ export function SpaceRecipeDialog({
     return () => {
       cancelled = true;
     };
-  }, [isLive, mode, open, targetSpace, w5w6Client]);
+  }, [isLive, mode, open, targetSpace?.id, targetSpace, w5w6Client]);
 
   const handleCopyRecipe = () => {
     if (!exported) return;
@@ -96,7 +97,7 @@ export function SpaceRecipeDialog({
     if (typeof navigator !== "undefined" && navigator.clipboard) {
       void navigator.clipboard.writeText(text).catch(() => {});
     }
-    onNotify("已复制可移植空间配方 JSON（零密钥、零私人记忆）。");
+    onNotify("已复制空间配方 JSON（不含密钥与私人记录）。");
   };
 
   const handleDownloadRecipe = () => {
@@ -111,7 +112,7 @@ export function SpaceRecipeDialog({
       a.click();
       URL.revokeObjectURL(url);
     }
-    onNotify("已下载可移植空间配方文件。");
+    onNotify("已下载空间配方文件。");
   };
 
   const handleImport = async () => {

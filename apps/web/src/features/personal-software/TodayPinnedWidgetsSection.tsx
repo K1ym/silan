@@ -22,6 +22,9 @@ export interface TodayPinnedWidgetsSectionProps {
   readonly w3bClient: SilanW3bClient;
   readonly activeSpace: WorkbenchSpaceItem | null;
   readonly spaces: readonly WorkbenchSpaceItem[];
+  readonly hideWhenEmpty?: boolean;
+  readonly externalPinOpen?: boolean;
+  readonly onExternalPinOpenChange?: (open: boolean) => void;
   readonly onOpenRightTab: (tabId: string) => void;
   readonly onNotify: (message: string) => void;
 }
@@ -37,6 +40,9 @@ export function TodayPinnedWidgetsSection({
   w3bClient,
   activeSpace,
   spaces,
+  hideWhenEmpty = false,
+  externalPinOpen,
+  onExternalPinOpenChange,
   onOpenRightTab,
   onNotify,
 }: TodayPinnedWidgetsSectionProps) {
@@ -49,7 +55,12 @@ export function TodayPinnedWidgetsSection({
   const [busyId, setBusyId] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
-  const [pinDialogOpen, setPinDialogOpen] = useState(false);
+  const [internalPinOpen, setInternalPinOpen] = useState(false);
+  const pinDialogOpen = externalPinOpen ?? internalPinOpen;
+  const setPinDialogOpen = (next: boolean) => {
+    setInternalPinOpen(next);
+    onExternalPinOpenChange?.(next);
+  };
   const [newTitle, setNewTitle] = useState(() => (isLive ? "" : "通用成本测算器"));
   const [newSummary, setNewSummary] = useState(() =>
     isLive ? "" : "单价 × 数量 × (1 + 浮动比例)，随时在今日页查看",
@@ -245,19 +256,23 @@ export function TodayPinnedWidgetsSection({
     }
   };
 
+  if (hideWhenEmpty && !loading && widgets.length === 0 && !errorMsg && !pinDialogOpen && !evolutionTarget) {
+    return null;
+  }
+
   return (
     <>
       <section aria-label="受控钉选小组件" data-today-pinned-widgets="" className="flex flex-col gap-3">
         <div className="flex flex-wrap items-center justify-between gap-2 px-0.5">
           <div className="flex items-center gap-2">
-            <h2 className="text-sm font-semibold text-foreground">钉选小组件</h2>
-            <Badge variant="outline" className="tabular-nums" data-today-widget-count="">
-              {widgets.length} / {TODAY_WIDGET_SOFT_CAP}
-            </Badge>
+            <h2 className="m-0 text-sm font-semibold text-foreground">小组件</h2>
+            <span className="text-xs text-muted-foreground tabular-nums" data-today-widget-count="">
+              {widgets.length}/{TODAY_WIDGET_SOFT_CAP}
+            </span>
           </div>
           <Button
             size="sm"
-            variant="secondary"
+            variant="ghost"
             leading={<Icon name="plus" size="xs" />}
             disabled={widgets.length >= TODAY_WIDGET_SOFT_CAP}
             data-today-add-widget-btn=""
@@ -269,7 +284,7 @@ export function TodayPinnedWidgetsSection({
               setPinDialogOpen(true);
             }}
           >
-            钉选小工具
+            添加
           </Button>
         </div>
 
@@ -323,7 +338,7 @@ export function TodayPinnedWidgetsSection({
                   data-pinned-widget={widget.id}
                   className="gap-3 rounded-2xl border-border-hairline bg-card py-4 shadow-xs"
                 >
-                  <CardHeader className="flex-row items-center justify-between gap-2 px-4 pb-0">
+                  <CardHeader className="flex flex-row items-center justify-between gap-2 px-4 pb-0">
                     <CardTitle className="truncate text-sm font-medium text-foreground">
                       {widget.title}
                     </CardTitle>

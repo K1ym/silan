@@ -20,6 +20,14 @@ export interface TodayCalendarBarProps {
   onChangeMonth: (monthKey: DailyMonthKey) => void;
 }
 
+const WEEKDAY_SHORT = ["日", "一", "二", "三", "四", "五", "六"] as const;
+
+function shiftDateKey(dateKey: DailyDateKey, deltaDays: number): DailyDateKey {
+  const d = parseDateKeyLocal(dateKey);
+  d.setDate(d.getDate() + deltaDays);
+  return toLocalDateKey(d);
+}
+
 function parseMonthStart(monthKey: DailyMonthKey): Date {
   const y = Number(monthKey.slice(0, 4));
   const m = Number(monthKey.slice(5, 7));
@@ -47,64 +55,107 @@ export function TodayCalendarBar({
     return out;
   }, [daySummaries]);
 
-  const activeDaysInMonth = useMemo(
-    () =>
-      Object.values(daySummaries).filter(
-        (d) =>
-          d.date.startsWith(visibleMonth) &&
-          (d.hasNote || d.memoryCount > 0 || d.wikiUpdateCount > 0 || d.followupCount > 0),
-      ).length,
-    [daySummaries, visibleMonth],
-  );
-
-  const selectedSummary = daySummaries[selectedDate];
+  const weekStrip = useMemo(() => {
+    return Array.from({ length: 7 }, (_, i) => {
+      const dateKey = shiftDateKey(selectedDate, i - 3);
+      const d = parseDateKeyLocal(dateKey);
+      const info = daySummaries[dateKey];
+      const hasActivity = Boolean(
+        info && (info.hasNote || info.memoryCount > 0 || info.wikiUpdateCount > 0 || info.followupCount > 0),
+      );
+      return {
+        dateKey,
+        dayNum: d.getDate(),
+        weekday: WEEKDAY_SHORT[d.getDay()] ?? "",
+        isToday: dateKey === todayKey,
+        isSelected: dateKey === selectedDate,
+        hasActivity,
+      };
+    });
+  }, [daySummaries, selectedDate, todayKey]);
 
   return (
     <aside
-      aria-label="日历与日迹回溯"
+      aria-label="日历"
       data-today-calendar=""
-      className="flex w-full flex-col gap-3 rounded-2xl border border-border-hairline bg-card p-4 shadow-xs lg:w-[296px] lg:shrink-0"
+      className="w-full min-w-0 lg:w-[292px] lg:shrink-0"
     >
-      <div className="flex items-center justify-between gap-2 px-1">
-        <span className="text-xs font-medium text-muted-foreground tabular-nums">
-          本月有记录 {activeDaysInMonth} 天
-        </span>
-        {selectedDate !== todayKey ? (
-          <Button size="sm" variant="ghost" onClick={() => onSelectDate(todayKey)}>
-            回到今天
-          </Button>
-        ) : (
-          <Badge variant="soft" tone="neutral">
-            今天
-          </Badge>
-        )}
+      {/* Compact horizontal 7-day strip on mobile & tablet (< lg) */}
+      <div className="flex flex-col gap-2 rounded-2xl border border-border-hairline bg-card p-3 shadow-xs lg:hidden">
+        <div className="flex items-center justify-between gap-2 px-1">
+          <span className="text-xs font-medium text-muted-foreground tabular-nums">
+            {formatDateHeading(selectedDate)}
+          </span>
+          {selectedDate !== todayKey ? (
+            <Button size="sm" variant="ghost" onClick={() => onSelectDate(todayKey)}>
+              回到今天
+            </Button>
+          ) : null}
+        </div>
+        <div className="grid grid-cols-7 gap-1">
+          {weekStrip.map((day) => (
+            <button
+              key={day.dateKey}
+              type="button"
+              onClick={() => onSelectDate(day.dateKey)}
+              aria-pressed={day.isSelected}
+              className={`flex cursor-pointer flex-col items-center gap-0.5 rounded-xl py-1.5 text-xs transition-colors ${
+                day.isSelected
+                  ? "bg-primary text-primary-foreground"
+                  : day.isToday
+                    ? "bg-accent text-foreground"
+                    : "text-muted-foreground hover:bg-muted/60 hover:text-foreground"
+              }`}
+            >
+              <span className="text-[10px] opacity-80">{day.weekday}</span>
+              <span className="font-medium tabular-nums">{day.dayNum}</span>
+              <span
+                aria-hidden="true"
+                className={`size-1 rounded-full ${
+                  day.hasActivity
+                    ? day.isSelected
+                      ? "bg-primary-foreground/85"
+                      : "bg-foreground/45"
+                    : "bg-transparent"
+                }`}
+              />
+            </button>
+          ))}
+        </div>
       </div>
 
-      <Calendar
-        mode="single"
-        selected={selectedDateObj}
-        month={monthObj}
-        onMonthChange={(nextMonth) => onChangeMonth(toMonthKey(toLocalDateKey(nextMonth)))}
-        onSelect={(date) => {
-          if (date) onSelectDate(toLocalDateKey(date));
-        }}
-        modifiers={{ hasActivity: activeDates }}
-        modifiersClassNames={{
-          hasActivity:
-            "relative after:pointer-events-none after:absolute after:bottom-1 after:start-1/2 after:size-1 after:-translate-x-1/2 after:rounded-full after:bg-foreground/45",
-        }}
-        className="w-full p-0"
-      />
+      {/* Desktop compact Chinese Calendar (>= lg) */}
+      <div className="hidden flex-col gap-3 rounded-2xl border border-border-hairline bg-card p-4 shadow-xs lg:flex">
+        <div className="flex items-center justify-between gap-2 px-1">
+          <span className="text-xs font-medium text-muted-foreground tabular-nums">
+            {visibleMonth.replace("-", " 年 ")} 月
+          </span>
+          {selectedDate !== todayKey ? (
+            <Button size="sm" variant="ghost" onClick={() => onSelectDate(todayKey)}>
+              回到今天
+            </Button>
+          ) : (
+            <Badge variant="soft" tone="neutral">
+              今天
+            </Badge>
+          )}
+        </div>
 
-      <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border-hairline pt-2.5 text-xs text-muted-foreground">
-        <span className="truncate font-medium text-foreground/85 tabular-nums">
-          {formatDateHeading(selectedDate)}
-        </span>
-        <span className="tabular-nums">
-          {selectedSummary
-            ? `${selectedSummary.blockCount} 随笔 · ${selectedSummary.followupCount} 跟进`
-            : "暂无日迹"}
-        </span>
+        <Calendar
+          mode="single"
+          selected={selectedDateObj}
+          month={monthObj}
+          onMonthChange={(nextMonth) => onChangeMonth(toMonthKey(toLocalDateKey(nextMonth)))}
+          onSelect={(date) => {
+            if (date) onSelectDate(toLocalDateKey(date));
+          }}
+          modifiers={{ hasActivity: activeDates }}
+          modifiersClassNames={{
+            hasActivity:
+              "relative after:pointer-events-none after:absolute after:bottom-1 after:start-1/2 after:size-1 after:-translate-x-1/2 after:rounded-full after:bg-foreground/45",
+          }}
+          className="w-full p-0"
+        />
       </div>
     </aside>
   );

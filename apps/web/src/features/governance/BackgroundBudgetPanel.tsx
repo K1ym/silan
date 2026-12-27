@@ -280,7 +280,7 @@ export function BackgroundBudgetPanel({
         <div>
           <FrameTitle>自主认知预算与运行策略</FrameTitle>
           <FrameDescription>
-            设定个人知识编译与空闲整理的提醒上限，到达阈值自动停下询问，绝不静默超支。
+            设定后台自动整理的提醒上限，到达上限自动停下询问。
           </FrameDescription>
         </div>
         <div className="flex items-center gap-2">
@@ -400,13 +400,13 @@ export function BackgroundBudgetPanel({
           <FramePanel className="divide-y divide-border-hairline p-0">
             <div className="px-4">
               <SettingsRow
-                title="启用后台整理与个人知识编译"
-                description="在预算策略内自动提炼记忆、更新双向关联与整理今日随手记。"
+                title="启用后台整理"
+                description="在预算上限内自动整理记忆与随笔。"
                 control={
                   <Switch
                     checked={draft.enabled}
                     onCheckedChange={(checked) => setDraft((prev) => ({ ...prev, enabled: checked }))}
-                    aria-label="启用后台整理与个人知识编译"
+                    aria-label="启用后台整理"
                     data-budget-enabled-switch=""
                   />
                 }
@@ -416,7 +416,7 @@ export function BackgroundBudgetPanel({
             <div className="px-4">
               <SettingsRow
                 title="运行节奏"
-                description="空闲自动整理仅在设备空闲且未达提醒阈值时低噪执行。"
+                description="仅在设备闲置且未达提醒上限时低噪运行。"
                 control={
                   <SegmentedControl
                     size="sm"
@@ -430,7 +430,7 @@ export function BackgroundBudgetPanel({
                     aria-label="后台整理运行方式"
                   >
                     <SegmentedControl.Item value="on_demand_only">按需手动</SegmentedControl.Item>
-                    <SegmentedControl.Item value="idle_auto">空闲自动</SegmentedControl.Item>
+                    <SegmentedControl.Item value="idle_auto">自动运行</SegmentedControl.Item>
                   </SegmentedControl>
                 }
               />
@@ -439,9 +439,9 @@ export function BackgroundBudgetPanel({
             <div className="px-4">
               <SettingsRow
                 title="模型与助手执行策略"
-                description="选择后台认知任务路由的本地或低成本模型方案。"
+                description="选择后台整理使用的本地或低成本模型方案。"
                 control={
-                  <div className="w-56">
+                  <div className="w-full sm:w-52">
                     <Select.Root
                       value={draft.routeMode}
                       onValueChange={(val) =>
@@ -529,7 +529,7 @@ export function BackgroundBudgetPanel({
                 title="账号计费方式"
                 description="区分按量 API 计费、固定订阅或本机离线模型。"
                 control={
-                  <div className="w-56">
+                  <div className="w-full sm:w-52">
                     <Select.Root
                       value={draft.billingSource}
                       onValueChange={(val) =>

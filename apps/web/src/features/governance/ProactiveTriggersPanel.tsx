@@ -184,8 +184,8 @@ export function ProactiveTriggersPanel({
             </div>
             <div className="px-4">
               <SettingsRow
-                title="日程变动轻边注提醒"
-                description="检测到已连接日历日程变化时，仅在纸边静默记录边注。"
+                title="日程变动轻量提醒"
+                description="检测到已连接日历日程变化时，仅在本地记录轻提醒。"
                 control={
                   <Switch
                     checked={config.calendarChangeEnabled}

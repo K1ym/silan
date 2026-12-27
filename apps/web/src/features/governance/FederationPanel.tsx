@@ -345,10 +345,10 @@ export function FederationPanel({
           {identity ? (
             <SettingsRow
               title={`本机联邦指纹 · ${identity.displayName}`}
-              description={`实例 ID：${identity.instanceId} · 仅公开公钥指纹，零私钥外泄。`}
+              description={`实例 ID：${identity.instanceId} · 仅公开完整 SHA-256 公钥指纹，零私钥外泄。`}
               control={
-                <div className="w-60">
-                  <CopyField value={identity.keyFingerprintSha256.slice(0, 24)} />
+                <div className="w-full min-w-0 sm:w-64">
+                  <CopyField value={identity.keyFingerprintSha256} />
                 </div>
               }
             />

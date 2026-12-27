@@ -196,7 +196,7 @@ export function EmailDraftPreviewPanel({
                 data-email-draft-card={draft.draftId}
                 className="gap-3 rounded-xl border-border-hairline bg-card py-4 shadow-none"
               >
-                <CardHeader className="flex-row flex-wrap items-center justify-between gap-2 px-4 pb-0">
+                <CardHeader className="flex flex-row flex-wrap items-center justify-between gap-2 px-4 pb-0">
                   <CardTitle className="text-sm font-semibold text-foreground">
                     {draft.subject || "（无主题邮件）"}
                   </CardTitle>

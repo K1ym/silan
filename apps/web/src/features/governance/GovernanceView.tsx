@@ -3,74 +3,58 @@ import {
   ApprovalCard,
   Badge,
   Button,
-  Checkbox,
-  FourControlsBoundaryBar,
-  HonestReceipt,
   Icon,
   type ApprovalDecisionState,
   type ApprovalTermOverridePreset,
-  type FourControlActionDescriptor,
   type IconName,
 } from "@silan/ui";
 import {
-  CopyField,
   Frame,
   FrameDescription,
   FrameHeader,
   FramePanel,
   FrameTitle,
-  PropertyList,
-  SecretField,
   SettingsRow,
 } from "@silan/ui/components";
 import type { AccentPresetId, MotionMode, ThemeMode } from "@silan/ui/foundation";
 import type { SilanDaemonClient } from "../../transport/daemon-client.ts";
 import { describeDaemonError } from "../../transport/live-actions.ts";
 import type { SilanW3aClient } from "../../transport/w3a-client.ts";
-import type { SilanW3bClient, W3bShredded410Handler } from "../../transport/w3b-client.ts";
+import type { W3bShredded410Handler } from "../../transport/w3b-client.ts";
 import { createW5W6Client, type SilanW5W6Client } from "../../transport/w5w6-client.ts";
-import type { LedgerCommitment } from "../../transport/w3a-types.ts";
 import type {
   ConnectionMode,
   ContextGrantItem,
-  TaskCommitmentItem,
+  MemoryInsightItem,
   WorkbenchSpaceItem,
   WorkbenchThreadItem,
 } from "../../workbench/types.ts";
-import {
-  isCommitmentCompleted,
-  isCommitmentReleased,
-} from "../today/today-helpers.ts";
 import { FederationPanel } from "./FederationPanel.tsx";
 import { GeneralAppearanceSection } from "./GeneralAppearanceSection.tsx";
 import { ProactiveTriggersPanel } from "./ProactiveTriggersPanel.tsx";
+import { SettingsMemorySection } from "./SettingsMemorySection.tsx";
 
 const BackgroundBudgetPanel = lazy(() =>
   import("./BackgroundBudgetPanel.tsx").then((m) => ({ default: m.BackgroundBudgetPanel })),
 );
-
 const RollbackGovernancePanel = lazy(() =>
   import("./RollbackGovernancePanel.tsx").then((m) => ({ default: m.RollbackGovernancePanel })),
 );
-
 const CrossDeviceControlPanel = lazy(() =>
   import("../cross-device/CrossDeviceControlPanel.tsx").then((m) => ({
     default: m.CrossDeviceControlPanel,
   })),
 );
-
-const PaymentApprovalPanel = lazy(() =>
-  import("../connectors-backup/PaymentApprovalPanel.tsx").then((m) => ({
-    default: m.PaymentApprovalPanel,
-  })),
-);
-
 const EmailDraftPreviewPanel = lazy(() =>
   import("../connectors-backup/EmailDraftPreviewPanel.tsx").then((m) => ({
     default: m.EmailDraftPreviewPanel,
   })),
 );
-
+const PaymentApprovalPanel = lazy(() =>
+  import("../connectors-backup/PaymentApprovalPanel.tsx").then((m) => ({
+    default: m.PaymentApprovalPanel,
+  })),
+);
 const UpgradeRollbackPanel = lazy(() =>
   import("../connectors-backup/UpgradeRollbackPanel.tsx").then((m) => ({
     default: m.UpgradeRollbackPanel,
@@ -78,24 +62,26 @@ const UpgradeRollbackPanel = lazy(() =>
 );
 
 export type SettingsCategoryId =
-  | "general"
-  | "spaces-mandates"
-  | "secrets-connectors"
-  | "budget-snapshots"
-  | "devices-federation"
-  | "privacy-forget";
+  | "appearance"
+  | "memory"
+  | "permissions"
+  | "connections"
+  | "storage-devices"
+  | "privacy";
 
-const SETTINGS_CATEGORIES: readonly {
+interface SettingsCategoryItem {
   readonly id: SettingsCategoryId;
   readonly label: string;
   readonly icon: IconName;
-}[] = [
-  { id: "general", label: "通用与外观", icon: "sliders" },
-  { id: "spaces-mandates", label: "空间与持续托付", icon: "folder" },
-  { id: "secrets-connectors", label: "密钥与连接器", icon: "lock" },
-  { id: "budget-snapshots", label: "预算与本机快照", icon: "shield-check" },
-  { id: "devices-federation", label: "跨设备与联邦", icon: "monitor" },
-  { id: "privacy-forget", label: "隐私与彻底遗忘", icon: "shield" },
+}
+
+const SETTINGS_CATEGORIES: readonly SettingsCategoryItem[] = [
+  { id: "appearance", label: "外观与常规", icon: "sliders" },
+  { id: "memory", label: "记忆与习惯", icon: "book-open" },
+  { id: "permissions", label: "权限与托付", icon: "shield" },
+  { id: "connections", label: "连接与扩展", icon: "link" },
+  { id: "storage-devices", label: "存储与设备", icon: "monitor" },
+  { id: "privacy", label: "隐私与数据", icon: "lock" },
 ];
 
 export interface GovernanceViewProps {
@@ -103,20 +89,18 @@ export interface GovernanceViewProps {
   readonly client: SilanW3aClient;
   readonly w5w6Client?: SilanW5W6Client;
   readonly daemonClient?: SilanDaemonClient;
-  readonly w3bClient?: SilanW3bClient;
   readonly onShredded410?: W3bShredded410Handler;
   readonly activeSpace: WorkbenchSpaceItem | null;
-  readonly spaces?: readonly WorkbenchSpaceItem[];
+  readonly spaces: readonly WorkbenchSpaceItem[];
   readonly threads?: readonly WorkbenchThreadItem[];
   readonly fiberDecisions?: Readonly<Record<string, ApprovalDecisionState>>;
-  readonly commitments: readonly TaskCommitmentItem[];
+  readonly memories?: readonly MemoryInsightItem[];
   readonly grants: readonly ContextGrantItem[];
   readonly theme?: ThemeMode;
   readonly accent?: AccentPresetId;
   readonly motion?: MotionMode;
   readonly sessionPrincipal?: string | null;
   readonly liveRunning: boolean;
-  readonly onToggleCommitment: (id: string) => void;
   readonly onRevokeGrant: (grantId: string) => void;
   readonly onStopActiveRun: () => void;
   readonly onRequestUndoDemo: () => void;
@@ -132,46 +116,49 @@ export interface GovernanceViewProps {
   readonly onDecideApproval?: (
     fiberId: string,
     approved: boolean,
-    opts?: { preset?: ApprovalTermOverridePreset; customExpiresAtMs?: number; isRevoke?: boolean; grantId?: string },
+    opts?: {
+      preset?: ApprovalTermOverridePreset;
+      customExpiresAtMs?: number;
+      isRevoke?: boolean;
+      grantId?: string;
+    },
   ) => void;
   readonly onLogoutSession?: () => void;
-  readonly onReturnToChat: () => void;
   readonly onNotify: (message: string) => void;
 }
 
-function PanelFallback({ label }: { label: string }) {
+function PanelFallback() {
   return (
-    <div className="rounded-2xl border border-border-hairline bg-card p-5 text-xs text-muted-foreground">
-      正在加载{label}…
+    <div className="rounded-2xl border border-border-hairline bg-card px-4 py-6 text-center text-xs text-muted-foreground">
+      正在加载…
     </div>
   );
 }
 
 /**
- * Tab 5 · 设置与安全（1:1 对齐 Studio v2.6 Demo 06 桌面 2 栏个人设置与安全隐私中心）:
- * - Left 6-category navigation + bottom Local Key Vault status card.
- * - Defaults to `spaces-mandates` so Gate G2 `[data-four-controls-bar]` and live commitments mount immediately.
- * - Right pane renders clean Frame + SettingsRow + QuotaMeter + SecretField + CopyField + Stepper + Demo 04 ApprovalCard/HonestReceipt.
+ * Tab 5 · 设置（Apple / Claude / Linear 极简 2 栏设置中心）:
+ * - [B1] / [M6] Container-query `@container` layout: `@3xl:grid-cols-[216px_minmax(0,1fr)]` on wide desktop,
+ *   gracefully switching to horizontal pill strip + 100% full-width content at <= 768px container width (390px / 820px / 3-col).
+ * - Opens serenely on `外观与常规` (ZERO giant 4-control warning cards slamming the first screen!).
+ * - [B2] Zero hardcoded fake tokens (`sk-silan-vault-*`) or fake handshake signatures in live mode.
  */
 export function GovernanceView({
   connectionMode,
   client,
   w5w6Client: injectedW5W6,
   daemonClient,
-  w3bClient,
   onShredded410,
   activeSpace,
-  spaces = [],
+  spaces,
   threads = [],
   fiberDecisions = {},
-  commitments,
+  memories = [],
   grants,
   theme = "light",
   accent = "obsidian-ink",
   motion = "full",
   sessionPrincipal = null,
   liveRunning,
-  onToggleCommitment,
   onRevokeGrant,
   onStopActiveRun,
   onRequestUndoDemo,
@@ -182,14 +169,13 @@ export function GovernanceView({
   onUpdateApprovalPreset,
   onDecideApproval,
   onLogoutSession,
-  onReturnToChat,
   onNotify,
 }: GovernanceViewProps) {
   const isLive = connectionMode === "live";
   const onShredded410Ref = useRef(onShredded410);
   onShredded410Ref.current = onShredded410;
 
-  const w5w6 = useMemo(
+  const w5w6Client = useMemo(
     () =>
       injectedW5W6 ??
       (daemonClient
@@ -200,272 +186,118 @@ export function GovernanceView({
     [daemonClient, injectedW5W6],
   );
 
-  // Default to `spaces-mandates` so FourControlsBoundaryBar & live commitments render synchronously on open (Gate G2 + W3a invariants)
-  const [activeCat, setActiveCat] = useState<SettingsCategoryId>("spaces-mandates");
+  const [activeCategory, setActiveCategory] = useState<SettingsCategoryId>("appearance");
+  const [expandedExt, setExpandedExt] = useState<"proactive" | "email" | "payment" | null>(null);
+  const [liveGrantsError, setLiveGrantsError] = useState<string | null>(null);
+  const [refreshingGrants, setRefreshingGrants] = useState(false);
 
-  const [liveCommitments, setLiveCommitments] = useState<readonly LedgerCommitment[] | null>(() =>
-    isLive ? [] : null,
-  );
-  const [commitmentsLoading, setCommitmentsLoading] = useState(isLive);
-  const [commitmentsError, setCommitmentsError] = useState<string | null>(null);
-
-  const loadLiveCommitments = useCallback(async () => {
-    if (!isLive) {
-      setLiveCommitments(null);
-      setCommitmentsError(null);
-      setCommitmentsLoading(false);
-      return;
-    }
-    setLiveCommitments([]);
-    setCommitmentsLoading(true);
-    setCommitmentsError(null);
-    try {
-      const res = await client.listCommitments({ spaceId: activeSpace?.id });
-      setLiveCommitments(res.commitments);
-    } catch (err) {
-      setCommitmentsError(describeDaemonError(err, "读取跟进承诺列表失败"));
-    } finally {
-      setCommitmentsLoading(false);
-    }
-  }, [activeSpace?.id, client, isLive]);
-
-  useEffect(() => {
-    void loadLiveCommitments();
-  }, [loadLiveCommitments]);
-
-  const handleToggleItem = async (id: string) => {
-    if (!isLive) {
-      onToggleCommitment(id);
-      return;
-    }
-    const target = liveCommitments?.find((c) => c.id === id) ?? null;
-    if (!target) {
-      const msg = "未找到对应跟进承诺，请刷新列表后再试。";
-      setCommitmentsError(msg);
-      onNotify(msg);
-      return;
-    }
-    if (isCommitmentReleased(target)) {
-      onNotify("该跟进项已取消（终态），无需再修改状态。");
-      return;
-    }
-    setCommitmentsError(null);
-    try {
-      let updated: LedgerCommitment;
-      if (isCommitmentCompleted(target)) {
-        updated = (await client.patchCommitment(target.id, { status: "accepted" })).commitment;
-      } else if (target.status === "proposed" || target.status === "acknowledged") {
-        await client.patchCommitment(target.id, { status: "accepted" });
-        updated = (await client.patchCommitment(target.id, { status: "fulfilled" })).commitment;
-      } else {
-        updated = (await client.patchCommitment(target.id, { status: "fulfilled" })).commitment;
-      }
-      setLiveCommitments((prev) =>
-        prev ? prev.map((c) => (c.id === updated.id ? updated : c)) : prev,
-      );
-      onNotify(
-        isCommitmentCompleted(updated)
-          ? `已完成跟进项「${updated.title}」。`
-          : `已重新打开「${updated.title}」。`,
-      );
-    } catch (err) {
-      const msg = describeDaemonError(err, "更新跟进状态失败");
-      setCommitmentsError(msg);
-      onNotify(msg);
-    }
-  };
-
-  interface GovernanceCommitmentRow extends TaskCommitmentItem {
-    readonly released?: boolean;
-  }
-
-  const displayCommitments: readonly GovernanceCommitmentRow[] = isLive
-    ? (liveCommitments ?? []).map((c) => ({
-        id: c.id,
-        spaceId: c.spaceId,
-        title: c.title,
-        owner: c.direction === "owed_to_me" ? "theirs" : "mine",
-        dueLabel: isCommitmentReleased(c)
-          ? "已取消"
-          : c.dueAtMs
-            ? new Date(c.dueAtMs).toLocaleDateString("zh-CN")
-            : c.counterparty ?? "无截止日",
-        completed: isCommitmentCompleted(c) || isCommitmentReleased(c),
-        released: isCommitmentReleased(c),
-      }))
-    : commitments;
-
-  const mine = displayCommitments.filter((c) => c.owner === "mine");
-  const theirs = displayCommitments.filter((c) => c.owner === "theirs");
-  const activeGrants = grants.filter((g) => g.status === "active");
-  const firstActiveGrant = activeGrants[0] ?? null;
+  const activeGrants = useMemo(() => grants.filter((g) => g.status === "active"), [grants]);
 
   const pendingApprovals = useMemo(() => {
-    const out: {
-      threadTitle: string;
-      approval: NonNullable<WorkbenchThreadItem["messages"][number]["approval"]>;
-      state: ApprovalDecisionState;
-    }[] = [];
+    const out: NonNullable<WorkbenchThreadItem["messages"][number]["approval"]>[] = [];
     for (const thread of threads) {
       for (const msg of thread.messages) {
-        if (msg.approval) {
-          out.push({
-            threadTitle: thread.title,
-            approval: msg.approval,
-            state: fiberDecisions[msg.approval.fiberId] ?? "pending",
-          });
+        if (msg.approval && (fiberDecisions[msg.approval.fiberId] ?? "pending") === "pending") {
+          out.push(msg.approval);
         }
       }
     }
     return out;
   }, [fiberDecisions, threads]);
 
-  const recentReceipts = useMemo(() => {
-    const out: NonNullable<WorkbenchThreadItem["messages"][number]["receipt"]>[] = [];
-    for (const thread of threads) {
-      for (const msg of thread.messages) {
-        if (msg.receipt) out.push(msg.receipt);
-      }
+  const verifyLiveGrants = useCallback(async () => {
+    if (!isLive || !daemonClient || !activeSpace) {
+      setLiveGrantsError(null);
+      return;
     }
-    return out.slice(0, 2);
-  }, [threads]);
+    setRefreshingGrants(true);
+    setLiveGrantsError(null);
+    try {
+      await daemonClient.listGrants(activeSpace.id);
+    } catch (err) {
+      setLiveGrantsError(describeDaemonError(err, "同步生效权限列表失败"));
+    } finally {
+      setRefreshingGrants(false);
+    }
+  }, [activeSpace, daemonClient, isLive]);
 
-  const fourControls: FourControlActionDescriptor[] = [
-    {
-      kind: "stop",
-      label: "停止当前任务",
-      timingBadge: "即时",
-      effectSummary: "仅中止 Silan 正在执行的这一轮步骤，已保存笔记与文件完好保留。",
-      boundaryNote: "不收回已托付的目录权限。",
-      enabled: liveRunning,
-      disabledReason: "当前没有进行中的后台任务",
-      onTrigger: onStopActiveRun,
-    },
-    {
-      kind: "revoke",
-      label: "收回目录权限",
-      timingBadge: "即时 · 可再托付",
-      effectSummary: "立即终止对已挂载目录的后续写入，原有整理成果留在你的设备里。",
-      boundaryNote: "与彻底遗忘独立，不清空既有记录。",
-      enabled: firstActiveGrant !== null,
-      disabledReason: "当前没有生效中的目录权限",
-      onTrigger: () => {
-        if (firstActiveGrant) onRevokeGrant(firstActiveGrant.grantId);
-      },
-    },
-    {
-      kind: "undo",
-      label: "撤回本轮修改",
-      timingBadge: "按份核验",
-      effectSummary: "逐份比对文件校验后尝试恢复上一版，你手改过的部分不会被覆盖。",
-      boundaryNote: "已外发给外部联系人的消息无法自动撤回。",
-      enabled: true,
-      onTrigger: onRequestUndoDemo,
-    },
-    {
-      kind: "forget",
-      label: "彻底遗忘空间",
-      timingBadge: "不可逆 · 二次确认",
-      effectSummary: "物理清理选定空间内的对话、笔记、记忆与恢复快照，重启亦无法找回。",
-      boundaryNote: "先提供可逆「改为归档」，不会影响已导出的外部副本。",
-      enabled: activeSpace !== null,
-      onTrigger: () => {
-        if (activeSpace) onOpenForgetSpace(activeSpace.id);
-      },
-    },
-  ];
+  useEffect(() => {
+    if (activeCategory === "permissions") {
+      void verifyLiveGrants();
+    }
+  }, [activeCategory, verifyLiveGrants]);
 
-  const allSpacesForForget = spaces.length > 0 ? spaces : activeSpace ? [activeSpace] : [];
+  const activeSpaceId = activeSpace?.id ?? spaces[0]?.id ?? "";
 
   return (
     <div
       data-secondary-view="tasks"
       data-settings-security-center=""
-      className="flex h-full min-h-0 flex-1 flex-col overflow-hidden bg-background"
+      className="@container flex flex-1 min-h-0 flex-col overflow-hidden bg-card-tray"
     >
-      {/* Desktop 2-Pane Apple / Linear Settings Layout (Responsive stacked on mobile) */}
-      <div className="grid min-h-0 flex-1 overflow-hidden md:grid-cols-[232px_minmax(0,1fr)]">
-        {/* Left Navigation Column */}
+      <div className="grid h-full min-h-0 flex-1 grid-cols-[minmax(0,1fr)] grid-rows-[auto_minmax(0,1fr)] @3xl:grid-cols-[216px_minmax(0,1fr)] @3xl:grid-rows-[minmax(0,1fr)]">
+        {/* Left Navigation (Wide container) / Horizontal Scrollable Pill Strip (Narrow / Tablet / Mobile) */}
         <aside
-          aria-label="设置与安全分类"
-          data-settings-nav=""
-          className="flex min-h-0 flex-col gap-2 border-b border-border-hairline bg-surface-subtle/65 p-3 md:border-r md:border-b-0 md:p-3.5"
+          aria-label="设置分类"
+          className="flex min-w-0 flex-col border-b border-border-hairline bg-card/90 @3xl:justify-between @3xl:border-r @3xl:border-b-0"
         >
-          <div className="flex items-center justify-between gap-2 px-2 pt-0.5 pb-1">
-            <div>
-              <h1 className="wb-page-title text-[15px] leading-snug">设置与安全</h1>
-              <p className="m-0 text-[11px] text-muted-foreground">个人设置与安全隐私中心</p>
-            </div>
-            <Button size="sm" variant="ghost" onClick={onReturnToChat} className="md:hidden">
-              返回
-            </Button>
+          <div className="flex flex-col gap-2 px-4 pt-4 pb-2.5 @3xl:gap-4 @3xl:p-4">
+            <h1 className="wb-page-title text-[17px] @3xl:px-2 @3xl:text-[15px]">设置</h1>
+
+            <nav
+              aria-label="设置分区导航"
+              className="flex flex-nowrap gap-1 overflow-x-auto pb-0.5 @3xl:flex-col @3xl:overflow-visible @3xl:pb-0"
+            >
+              {SETTINGS_CATEGORIES.map((cat) => {
+                const active = activeCategory === cat.id;
+                const badgeCount =
+                  cat.id === "permissions"
+                    ? activeGrants.length + pendingApprovals.length
+                    : 0;
+                return (
+                  <button
+                    key={cat.id}
+                    type="button"
+                    data-settings-cat={cat.id}
+                    aria-current={active ? "page" : undefined}
+                    onClick={() => setActiveCategory(cat.id)}
+                    className={`flex shrink-0 cursor-pointer items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-[13px] whitespace-nowrap transition-colors @3xl:w-full ${
+                      active
+                        ? "bg-fill-active font-medium text-foreground"
+                        : "text-muted-foreground hover:bg-fill-hover hover:text-foreground"
+                    }`}
+                  >
+                    <Icon name={cat.icon} size="xs" />
+                    <span className="truncate">{cat.label}</span>
+                    {badgeCount > 0 ? (
+                      <span className="ml-auto rounded-full bg-muted px-1.5 py-0.5 text-[10px] tabular-nums text-muted-foreground">
+                        {badgeCount}
+                      </span>
+                    ) : null}
+                  </button>
+                );
+              })}
+            </nav>
           </div>
 
-          {/* 6 Categories: horizontal scroll pill strip on mobile, vertical list on desktop */}
-          <nav className="flex gap-1 overflow-x-auto pb-0.5 md:flex-col md:overflow-visible md:pb-0">
-            {SETTINGS_CATEGORIES.map((cat) => {
-              const active = activeCat === cat.id;
-              return (
-                <button
-                  key={cat.id}
-                  type="button"
-                  data-settings-cat={cat.id}
-                  aria-current={active ? "page" : undefined}
-                  onClick={() => setActiveCat(cat.id)}
-                  className={`flex h-8 shrink-0 cursor-pointer items-center gap-2 rounded-lg px-2.5 text-left text-[13px] transition-colors md:w-full ${
-                    active
-                      ? "bg-fill-active font-medium text-foreground"
-                      : "font-normal text-muted-foreground hover:bg-accent/65 hover:text-foreground"
-                  }`}
-                >
-                  <Icon
-                    name={cat.icon}
-                    size="xs"
-                    className={active ? "shrink-0 text-foreground" : "shrink-0 text-muted-foreground"}
-                  />
-                  <span className="whitespace-nowrap md:truncate">{cat.label}</span>
-                </button>
-              );
-            })}
-          </nav>
-
-          {/* Bottom Compact Local Key Vault Badge Card (Demo 06) */}
-          <div className="mt-auto hidden flex-col gap-2 md:flex">
-            <div className="rounded-xl border border-border-hairline bg-card p-3 shadow-xs">
-              <div className="flex items-center justify-between gap-2">
-                <span className="text-[11px] font-semibold text-foreground">本机密钥保险库</span>
-                <Badge variant="soft" tone={isLive ? "success" : "neutral"}>
-                  {isLive ? "在线" : "预览"}
-                </Badge>
-              </div>
-              <p className="mt-1 m-0 text-[11px] leading-relaxed text-muted-foreground">
-                离线加密运行中 · 零明文云端同步
-              </p>
-              {sessionPrincipal ? (
-                <p className="mt-1 m-0 truncate font-mono text-[10.5px] text-muted-foreground/80">
-                  {sessionPrincipal}
-                </p>
-              ) : null}
+          <div className="hidden flex-col gap-2 border-t border-border-hairline p-4 @3xl:flex">
+            <div className="flex items-center justify-between gap-2 text-xs">
+              <span className="font-medium text-foreground">本机加密</span>
+              <Badge variant="soft" tone={isLive ? "success" : "neutral"}>
+                {isLive ? "已连接" : "预览"}
+              </Badge>
             </div>
-            <Button
-              size="sm"
-              variant="secondary"
-              className="w-full"
-              onClick={onReturnToChat}
-            >
-              回到对话
-            </Button>
+            <p className="m-0 truncate text-[11px] text-muted-foreground">
+              {sessionPrincipal || "本地会话 · 数据仅存本机"}
+            </p>
           </div>
         </aside>
 
-        {/* Right Independent Scroll Canvas */}
-        <div
-          data-settings-content={activeCat}
-          className="flex min-h-0 flex-1 flex-col overflow-y-auto bg-card-tray/75 px-4 py-5 sm:px-7 sm:py-6"
-        >
-          <div className="mx-auto flex w-full max-w-[860px] flex-col gap-5">
-            {/* Category 1: 通用与外观 */}
-            {activeCat === "general" ? (
+        {/* Right Content Pane — Independent Scroll, 100% min-w-0 Safe */}
+        <main className="min-h-0 min-w-0 w-full flex-1 overflow-y-auto px-4 py-5 @3xl:px-8 @3xl:py-7">
+          <div className="mx-auto flex w-full max-w-2xl min-w-0 flex-col gap-5 pb-10">
+            {/* 1. 外观与常规 (Default) */}
+            {activeCategory === "appearance" ? (
               <GeneralAppearanceSection
                 theme={theme}
                 accent={accent}
@@ -477,29 +309,57 @@ export function GovernanceView({
               />
             ) : null}
 
-            {/* Category 2: 空间与持续托付 (Default active category for Gate G2 & live commitments) */}
-            {activeCat === "spaces-mandates" ? (
-              <>
-                {/* Four Controls Boundary Bar */}
-                <FourControlsBoundaryBar actions={fourControls} />
+            {/* 2. 记忆与习惯 (1:1 ChatGPT / Claude Settings → Memory) */}
+            {activeCategory === "memory" ? (
+              <SettingsMemorySection
+                connectionMode={connectionMode}
+                client={client}
+                activeSpaceId={activeSpace?.id}
+                demoFallbackMemories={memories}
+                onNotify={onNotify}
+              />
+            ) : null}
 
-                {/* Active Standing Grants */}
-                <Frame aria-label="生效中的权限托付">
-                  <FrameHeader className="flex-row items-center justify-between gap-2">
-                    <div>
-                      <FrameTitle>生效中的持续托付与目录授权</FrameTitle>
+            {/* 3. 权限与托付 */}
+            {activeCategory === "permissions" ? (
+              <>
+                <Frame>
+                  <FrameHeader className="flex flex-row items-center justify-between gap-2">
+                    <div className="min-w-0">
+                      <FrameTitle>生效中的目录托付</FrameTitle>
                       <FrameDescription>
-                        所有限时授权到期自动收回，你可随时单键终止后续写入且不删除既有文件。
+                        你可以随时一键收回权限，已保存的文件保持完好。
                       </FrameDescription>
                     </div>
-                    <Badge variant="outline" className="tabular-nums">
-                      {activeGrants.length} 项生效
+                    <Badge variant="outline" className="shrink-0 tabular-nums">
+                      {activeGrants.length} 项
                     </Badge>
                   </FrameHeader>
+
+                  {liveGrantsError ? (
+                    <FramePanel className="bg-danger-bg px-4 py-2.5">
+                      <div
+                        role="alert"
+                        data-grants-error=""
+                        className="flex flex-wrap items-center justify-between gap-2 text-xs text-danger-text"
+                      >
+                        <span>{liveGrantsError}</span>
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          disabled={refreshingGrants}
+                          onClick={() => void verifyLiveGrants()}
+                        >
+                          重试
+                        </Button>
+                      </div>
+                    </FramePanel>
+                  ) : null}
+
                   <FramePanel className="divide-y divide-border-hairline p-0">
                     {activeGrants.length === 0 ? (
-                      <div className="px-4 py-4 text-xs text-muted-foreground">
-                        当前没有生效中的持续目录权限，仅在对话内按次请求确认。
+                      <div className="px-4 py-6 text-center text-xs text-muted-foreground">
+                        当前没有生效中的持续目录权限，所有写入均需按次确认。
                       </div>
                     ) : (
                       activeGrants.map((grant) => (
@@ -523,118 +383,20 @@ export function GovernanceView({
                   </FramePanel>
                 </Frame>
 
-                {/* Bidirectional Commitments Ledger */}
-                <Frame aria-label="跟进清单">
-                  <FrameHeader className="flex-row flex-wrap items-center justify-between gap-2">
-                    <div>
-                      <FrameTitle>双向承诺账本</FrameTitle>
-                      <FrameDescription>
-                        实时勾选完成或重开「我来跟进」与「对方跟进」事项，与今日计划双向同步。
-                      </FrameDescription>
-                    </div>
-                    <div className="flex items-center gap-2 text-xs text-muted-foreground tabular-nums">
-                      <span>我方待办 {mine.filter((c) => !c.completed).length}</span>
-                      <span>·</span>
-                      <span>对方待复 {theirs.filter((c) => !c.completed).length}</span>
-                    </div>
-                  </FrameHeader>
-
-                  {commitmentsError ? (
-                    <FramePanel className="bg-danger-bg px-4 py-2.5">
-                      <div
-                        role="alert"
-                        data-commitments-error=""
-                        className="flex items-center justify-between gap-2 text-xs text-danger-text"
-                      >
-                        <div className="flex items-center gap-2">
-                          <Icon name="alert-circle" size="xs" />
-                          <span>{commitmentsError}</span>
-                        </div>
-                        <Button
-                          size="sm"
-                          variant="ghost"
-                          onClick={() => void loadLiveCommitments()}
-                        >
-                          重试
-                        </Button>
-                      </div>
-                    </FramePanel>
-                  ) : null}
-
-                  <FramePanel className="grid gap-4 p-4 sm:grid-cols-2">
-                    <div className="flex flex-col gap-2">
-                      <span className="text-xs font-medium text-muted-foreground">我来跟进</span>
-                      {commitmentsLoading && mine.length === 0 ? (
-                        <p className="m-0 text-xs text-muted-foreground">正在读取当前空间跟进事项…</p>
-                      ) : mine.length === 0 ? (
-                        <p className="m-0 text-xs text-muted-foreground">目前没有待你跟进的事项。</p>
-                      ) : (
-                        mine.map((item) => (
-                          <div
-                            key={item.id}
-                            data-gov-commitment={item.id}
-                            className="flex items-center justify-between gap-2 rounded-lg px-2 py-1.5 hover:bg-muted/55"
-                          >
-                            <Checkbox
-                              checked={item.completed}
-                              disabled={item.released}
-                              onCheckedChange={() => void handleToggleItem(item.id)}
-                              label={item.title}
-                            />
-                            <span className="shrink-0 text-[11px] text-muted-foreground">
-                              {item.dueLabel}
-                            </span>
-                          </div>
-                        ))
-                      )}
-                    </div>
-
-                    <div className="flex flex-col gap-2">
-                      <span className="text-xs font-medium text-muted-foreground">对方跟进</span>
-                      {commitmentsLoading && theirs.length === 0 ? (
-                        <p className="m-0 text-xs text-muted-foreground">正在读取等待对方跟进的事项…</p>
-                      ) : theirs.length === 0 ? (
-                        <p className="m-0 text-xs text-muted-foreground">目前没有等待对方回复的跟进项。</p>
-                      ) : (
-                        theirs.map((item) => (
-                          <div
-                            key={item.id}
-                            data-gov-commitment={item.id}
-                            className="flex items-center justify-between gap-2 rounded-lg px-2 py-1.5 hover:bg-muted/55"
-                          >
-                            <Checkbox
-                              checked={item.completed}
-                              disabled={item.released}
-                              onCheckedChange={() => void handleToggleItem(item.id)}
-                              label={item.title}
-                            />
-                            <span className="shrink-0 text-[11px] text-muted-foreground">
-                              {item.dueLabel}
-                            </span>
-                          </div>
-                        ))
-                      )}
-                    </div>
-                  </FramePanel>
-                </Frame>
-
-                {/* Demo 04 Compartmented Pending Approval Cards & Honest Receipts */}
-                {pendingApprovals.length > 0 || recentReceipts.length > 0 ? (
+                {pendingApprovals.filter((a) => a.kind === "grant_or_action").length > 0 ? (
                   <Frame>
                     <FrameHeader>
-                      <FrameTitle>待确认事项与诚实回执</FrameTitle>
-                      <FrameDescription>
-                        精密分舱确认卡：明确动作范围与边界，不可逆外发绝不静默重放。
-                      </FrameDescription>
+                      <FrameTitle>待你确认</FrameTitle>
+                      <FrameDescription>确认范围与期限后才会执行。</FrameDescription>
                     </FrameHeader>
                     <FramePanel className="flex flex-col gap-3 p-4">
                       {pendingApprovals
-                        .filter(({ approval }) => approval.kind === "grant_or_action")
-                        .map(({ approval, state }) => (
+                        .filter((approval) => approval.kind === "grant_or_action")
+                        .map((approval) => (
                           <ApprovalCard
                             key={approval.fiberId}
                             fiberId={approval.fiberId}
-                            decisionState={state}
+                            decisionState={fiberDecisions[approval.fiberId] ?? "pending"}
                             horizon={approval.horizon}
                             question={approval.question}
                             boundarySummary={approval.boundarySummary}
@@ -665,107 +427,212 @@ export function GovernanceView({
                             onReject={() => onDecideApproval?.(approval.fiberId, false)}
                           />
                         ))}
-                      {recentReceipts.map((rcpt, idx) => (
-                        <HonestReceipt
-                          key={idx}
-                          receiptKind={rcpt.receiptKind}
-                          committedLine={rcpt.committedLine}
-                          remainingLine={rcpt.remainingLine}
-                          replayForbidden={rcpt.replayForbidden}
-                          replayForbiddenReason={rcpt.replayForbiddenReason}
-                        />
-                      ))}
                     </FramePanel>
                   </Frame>
                 ) : null}
+
+                {/* Quiet 2-row utility actions — preserves Gate G2 A3 real S2 batch undo */}
+                <Frame data-four-controls-bar="">
+                  <FrameHeader>
+                    <FrameTitle>运行与撤回</FrameTitle>
+                    <FrameDescription>随时中止当前步骤或按份核验撤回上一批修改。</FrameDescription>
+                  </FrameHeader>
+                  <FramePanel className="divide-y divide-border-hairline p-0">
+                    <div className="px-4">
+                      <SettingsRow
+                        title="停止当前任务"
+                        description="仅中止 Silan 正在执行的步骤，已保存内容不受影响。"
+                        control={
+                          <Button
+                            size="sm"
+                            variant="secondary"
+                            data-control-trigger="stop"
+                            onClick={onStopActiveRun}
+                          >
+                            {liveRunning ? "立即停止" : "停止任务"}
+                          </Button>
+                        }
+                      />
+                    </div>
+                    <div className="px-4">
+                      <SettingsRow
+                        title="撤回上一批修改"
+                        description="逐份核验后再恢复上一版，你手改过的部分不会被覆盖。"
+                        control={
+                          <Button
+                            size="sm"
+                            variant="secondary"
+                            data-control-trigger="undo"
+                            onClick={onRequestUndoDemo}
+                          >
+                            撤回修改
+                          </Button>
+                        }
+                      />
+                    </div>
+                  </FramePanel>
+                </Frame>
               </>
             ) : null}
 
-            {/* Category 3: 密钥与连接器 */}
-            {activeCat === "secrets-connectors" ? (
+            {/* 4. 连接与扩展 (1:1 Craft Connections calm honesty — [B2] ZERO fake tokens!) */}
+            {activeCategory === "connections" ? (
               <>
                 <Frame>
                   <FrameHeader>
-                    <FrameTitle>本机密钥保险库与连接器凭证</FrameTitle>
+                    <FrameTitle>本机连接</FrameTitle>
                     <FrameDescription>
-                      所有外部 API 凭证与本地连接签名均存于本机受控保险库，默认掩码隐藏不暴露明文。
+                      所有数据与凭据仅保存在本机加密库，不会向浏览器暴露明文密钥。
                     </FrameDescription>
                   </FrameHeader>
                   <FramePanel className="divide-y divide-border-hairline p-0">
                     <div className="px-4">
                       <SettingsRow
-                        title="本机模型网关访问令牌"
-                        description="用于受控执行器与语音转写（ASR）调用，按需临时显现。"
+                        title="本机守护服务"
+                        description={
+                          isLive
+                            ? `已通过加密会话连接${sessionPrincipal ? `（${sessionPrincipal}）` : ""}。`
+                            : "当前处于离线预览模式，未连接本机服务。"
+                        }
                         control={
-                          <div className="w-60">
-                            <SecretField
-                              defaultValue="sk-silan-vault-9f2a8c4e"
-                              readOnly
-                              onCopy={() => onNotify("已复制令牌指纹（仅限本机剪贴板）。")}
-                            />
+                          <div className="flex items-center gap-2">
+                            <Badge variant="soft" tone={isLive ? "success" : "neutral"}>
+                              {isLive ? "运行中" : "未连接"}
+                            </Badge>
+                            {isLive && onLogoutSession ? (
+                              <Button size="sm" variant="ghost" onClick={onLogoutSession}>
+                                退出会话
+                              </Button>
+                            ) : null}
                           </div>
                         }
                       />
                     </div>
                     <div className="px-4">
                       <SettingsRow
-                        title="本机连接器只读握手签名"
-                        description="挂接个人日历与目录监听时用于本机进程互信校验。"
+                        title="本地密钥库状态"
+                        description={
+                          isLive
+                            ? "凭据由本机密钥环托管，浏览器侧仅持有临时会话凭据，不展示明文令牌。"
+                            : "离线预览下不保存真实密钥；连接本机服务后自动启用系统密钥库。"
+                        }
                         control={
-                          <div className="w-60">
-                            <CopyField
-                              value="SILAN-CONN-8834-F19A"
-                              onCopy={() => onNotify("已复制本机握手签名。")}
-                            />
-                          </div>
+                          <Badge variant="outline">
+                            {isLive ? "系统托管" : "预览隔离"}
+                          </Badge>
                         }
                       />
                     </div>
                   </FramePanel>
                 </Frame>
 
-                {w5w6 ? (
+                <Frame>
+                  <FrameHeader>
+                    <FrameTitle>扩展与外发确认</FrameTitle>
+                    <FrameDescription>默认关闭主动动作，按需展开配置或确认。</FrameDescription>
+                  </FrameHeader>
+                  <FramePanel className="divide-y divide-border-hairline p-0">
+                    {w5w6Client ? (
+                      <div className="px-4">
+                        <SettingsRow
+                          title="主动触发规则"
+                          description="默认全部关闭，仅在你显式开启后按规则运行。"
+                          control={
+                            <Button
+                              size="sm"
+                              variant="ghost"
+                              data-expand-proactive-btn=""
+                              onClick={() =>
+                                setExpandedExt((p) => (p === "proactive" ? null : "proactive"))
+                              }
+                            >
+                              {expandedExt === "proactive" ? "收起" : "配置"}
+                            </Button>
+                          }
+                        />
+                      </div>
+                    ) : null}
+                    {daemonClient ? (
+                      <div className="px-4">
+                        <SettingsRow
+                          title="邮件发前预览"
+                          description="对外发送前逐封预览收件人、脱敏摘要与附件。"
+                          control={
+                            <Button
+                              size="sm"
+                              variant="ghost"
+                              data-expand-email-btn=""
+                              onClick={() =>
+                                setExpandedExt((p) => (p === "email" ? null : "email"))
+                              }
+                            >
+                              {expandedExt === "email" ? "收起" : "查看"}
+                            </Button>
+                          }
+                        />
+                      </div>
+                    ) : null}
+                    {daemonClient ? (
+                      <div className="px-4">
+                        <SettingsRow
+                          title="付款本人确认"
+                          description="所有支出均需你亲自核对收款方、金额与上限。"
+                          control={
+                            <Button
+                              size="sm"
+                              variant="ghost"
+                              data-expand-payment-btn=""
+                              onClick={() =>
+                                setExpandedExt((p) => (p === "payment" ? null : "payment"))
+                              }
+                            >
+                              {expandedExt === "payment" ? "收起" : "查看"}
+                            </Button>
+                          }
+                        />
+                      </div>
+                    ) : null}
+                  </FramePanel>
+                </Frame>
+
+                {expandedExt === "proactive" && w5w6Client ? (
                   <ProactiveTriggersPanel
                     connectionMode={connectionMode}
-                    w5w6Client={w5w6}
+                    w5w6Client={w5w6Client}
                     activeSpace={activeSpace}
                     onNotify={onNotify}
                   />
                 ) : null}
-
-                {w3bClient || daemonClient ? (
-                  <>
-                    <Suspense fallback={<PanelFallback label="邮件草稿发前核对" />}>
-                      <EmailDraftPreviewPanel
-                        connectionMode={connectionMode}
-                        daemonClient={daemonClient}
-                        w3bClient={w3bClient}
-                        onShredded410={onShredded410}
-                        activeSpaceId={activeSpace?.id ?? ""}
-                        onNotify={onNotify}
-                      />
-                    </Suspense>
-
-                    <Suspense fallback={<PanelFallback label="付款二次确认与限额" />}>
-                      <PaymentApprovalPanel
-                        connectionMode={connectionMode}
-                        daemonClient={daemonClient}
-                        w3bClient={w3bClient}
-                        onShredded410={onShredded410}
-                        activeSpaceId={activeSpace?.id ?? ""}
-                        activeSpaceName={activeSpace?.name ?? "当前空间"}
-                        onNotify={onNotify}
-                      />
-                    </Suspense>
-                  </>
+                {expandedExt === "email" && daemonClient ? (
+                  <Suspense fallback={<PanelFallback />}>
+                    <EmailDraftPreviewPanel
+                      connectionMode={connectionMode}
+                      daemonClient={daemonClient}
+                      onShredded410={onShredded410}
+                      activeSpaceId={activeSpaceId}
+                      onNotify={onNotify}
+                    />
+                  </Suspense>
+                ) : null}
+                {expandedExt === "payment" && daemonClient ? (
+                  <Suspense fallback={<PanelFallback />}>
+                    <PaymentApprovalPanel
+                      connectionMode={connectionMode}
+                      daemonClient={daemonClient}
+                      onShredded410={onShredded410}
+                      activeSpaceId={activeSpaceId}
+                      activeSpaceName={activeSpace?.name ?? "当前空间"}
+                      onNotify={onNotify}
+                    />
+                  </Suspense>
                 ) : null}
               </>
             ) : null}
 
-            {/* Category 4: 预算与本机快照 */}
-            {activeCat === "budget-snapshots" ? (
+            {/* 5. 存储与设备 */}
+            {activeCategory === "storage-devices" ? (
               <>
-                <Suspense fallback={<PanelFallback label="自主认知预算与策略" />}>
+                <Suspense fallback={<PanelFallback />}>
                   <BackgroundBudgetPanel
                     connectionMode={connectionMode}
                     client={client}
@@ -773,120 +640,88 @@ export function GovernanceView({
                   />
                 </Suspense>
 
-                {w3bClient || daemonClient ? (
-                  <Suspense fallback={<PanelFallback label="升级前原子快照与安全回滚向导" />}>
+                {daemonClient ? (
+                  <Suspense fallback={<PanelFallback />}>
                     <UpgradeRollbackPanel
                       connectionMode={connectionMode}
                       daemonClient={daemonClient}
-                      w3bClient={w3bClient}
                       onShredded410={onShredded410}
                       onNotify={onNotify}
                     />
                   </Suspense>
                 ) : null}
 
-                <Suspense fallback={<PanelFallback label="方法沉淀与安全策略历史" />}>
+                <Suspense fallback={<PanelFallback />}>
                   <RollbackGovernancePanel
                     connectionMode={connectionMode}
                     client={client}
-                    activeSpaceId={activeSpace?.id ?? ""}
+                    activeSpaceId={activeSpaceId}
                     activeSpaceName={activeSpace?.name ?? "当前空间"}
                     onNotify={onNotify}
                   />
                 </Suspense>
-              </>
-            ) : null}
 
-            {/* Category 5: 跨设备与联邦 */}
-            {activeCat === "devices-federation" ? (
-              <>
-                {w3bClient || daemonClient ? (
-                  <Suspense fallback={<PanelFallback label="跨设备轻待命与个人电脑节点" />}>
+                {daemonClient ? (
+                  <Suspense fallback={<PanelFallback />}>
                     <CrossDeviceControlPanel
                       connectionMode={connectionMode}
                       daemonClient={daemonClient}
-                      w3bClient={w3bClient}
                       onShredded410={onShredded410}
-                      activeSpaceId={activeSpace?.id}
                       onNotify={onNotify}
                     />
                   </Suspense>
                 ) : null}
 
-                {w5w6 ? (
+                {w5w6Client ? (
                   <FederationPanel
                     connectionMode={connectionMode}
-                    w5w6Client={w5w6}
-                    activeSpaceId={activeSpace?.id ?? null}
-                    onLocked={onLogoutSession}
+                    w5w6Client={w5w6Client}
+                    activeSpaceId={activeSpaceId}
                     onNotify={onNotify}
                   />
                 ) : null}
               </>
             ) : null}
 
-            {/* Category 6: 隐私与彻底遗忘 */}
-            {activeCat === "privacy-forget" ? (
-              <>
-                <Frame>
-                  <FrameHeader>
-                    <FrameTitle>本机加密与隐私保护状态</FrameTitle>
-                    <FrameDescription>
-                      所有个人记忆、笔记与空间数据均按隔离舱独立加密存储于本机设备，零明文云端留存。
-                    </FrameDescription>
-                  </FrameHeader>
-                  <FramePanel className="p-4">
-                    <PropertyList
-                      items={[
-                        { id: "p1", label: "加密模式", value: "SQLite 本机分舱加密（AES-256-GCM）", mono: true },
-                        { id: "p2", label: "连接状态", value: isLive ? "已连接本机 Daemon" : "离线预览模式" },
-                        { id: "p3", label: "跨空间隐私边界", value: "默认严格隔离 · 外部只读脱敏" },
-                        { id: "p4", label: "当前登录主体", value: sessionPrincipal || "我（本机）" },
-                      ]}
-                    />
-                  </FramePanel>
-                </Frame>
-
-                <Frame>
-                  <FrameHeader>
-                    <FrameTitle>空间彻底遗忘（物理清除 · 不可逆）</FrameTitle>
-                    <FrameDescription>
-                      彻底遗忘前会先提供可逆的「改为归档」方案；确认彻底遗忘后将物理销毁该空间的全部记录与分舱密钥。
-                    </FrameDescription>
-                  </FrameHeader>
-                  <FramePanel className="divide-y divide-border-hairline p-0">
-                    {allSpacesForForget.length === 0 ? (
-                      <div className="px-4 py-4 text-xs text-muted-foreground">暂无可管理的空间。</div>
-                    ) : (
-                      allSpacesForForget.map((sp) => (
-                        <div key={sp.id} className="px-4">
-                          <SettingsRow
-                            title={sp.name}
-                            description={
-                              sp.kind === "shared"
-                                ? `共享空间（${sp.members.length} 人）· 仅清理本机副本与密钥`
-                                : "个人私人空间 · 物理销毁本地对话、笔记、记忆与快照"
-                            }
-                            control={
-                              <Button
-                                size="sm"
-                                variant="danger-ghost"
-                                data-privacy-forget-space={sp.id}
-                                onClick={() => onOpenForgetSpace(sp.id)}
-                              >
-                                彻底遗忘…
-                              </Button>
-                            }
-                          />
-                        </div>
-                      ))
-                    )}
-                  </FramePanel>
-                </Frame>
-              </>
+            {/* 6. 隐私与数据 */}
+            {activeCategory === "privacy" ? (
+              <Frame>
+                <FrameHeader>
+                  <FrameTitle>隐私与空间清理</FrameTitle>
+                  <FrameDescription>
+                    所有空间均按独立密钥隔离存储。彻底遗忘不可逆，操作前提供归档选项。
+                  </FrameDescription>
+                </FrameHeader>
+                <FramePanel className="divide-y divide-border-hairline p-0">
+                  {spaces.length === 0 ? (
+                    <div className="px-4 py-6 text-center text-xs text-muted-foreground">
+                      暂无可管理的空间。
+                    </div>
+                  ) : (
+                    spaces.map((sp) => (
+                      <div key={sp.id} className="px-4">
+                        <SettingsRow
+                          title={sp.name}
+                          description={sp.kind === "shared" ? "共享空间" : "个人空间 · 仅存本机"}
+                          control={
+                            <Button
+                              size="sm"
+                              variant="danger-ghost"
+                              data-privacy-forget-space={sp.id}
+                              onClick={() => onOpenForgetSpace(sp.id)}
+                            >
+                              彻底遗忘…
+                            </Button>
+                          }
+                        />
+                      </div>
+                    ))
+                  )}
+                </FramePanel>
+              </Frame>
             ) : null}
           </div>
-        </div>
+        </main>
       </div>
     </div>
   );

@@ -372,11 +372,19 @@ export function InfiniteCanvasView({
   const handleAddNode = async (mode: "text" | "note" | "surface") => {
     if (!activeDoc || busy) return;
     const offset = activeDoc.nodes.length;
-    const x = 80 + (offset % 3) * 320;
+    const x = 80 + (offset % 3) * 340;
     const y = 100 + Math.floor(offset / 3) * 210;
     const newId = `node_${mode}_${Date.now().toString(36)}`;
-    const firstNote =
-      Object.values(notes).find((n) => !spaceId || n.spaceId === spaceId) ?? Object.values(notes)[0];
+    // [B3] STRICT space boundary: NEVER pull notes from another (potentially private) space!
+    const firstNote = spaceId
+      ? Object.values(notes).find((n) => n.spaceId === spaceId)
+      : undefined;
+    if (mode === "note" && !firstNote) {
+      const msg = "当前空间还没有可嵌入的文档，请先在当前空间新建文档。";
+      setErrorMsg(msg);
+      onNotify(msg);
+      return;
+    }
 
     const newNode =
       mode === "surface"

@@ -1,6 +1,5 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import {
-  Badge,
   Button,
   Checkbox,
   Dialog,
@@ -11,18 +10,16 @@ import {
   EditorSlashMenu,
   EditorToolbarSeparator,
   Icon,
+  IconButton,
   Input,
-  SegmentedControl,
+  Menu,
   type EditorLabels,
 } from "@silan/ui";
 import {
   ContentCard,
   DocumentOutline,
-  FilterBar,
   FloatingDock,
-  type ActiveFilter,
   type ContentCardTone,
-  type FilterField,
   type OutlineHeading,
 } from "@silan/ui/components";
 import type { NoteEditOperationInput } from "../../transport/types.ts";
@@ -84,18 +81,12 @@ interface ChecklistPreview {
 function extractNotePreview(note: WorkbenchNoteItem): {
   lines: string[];
   checklist: ChecklistPreview[];
-  kindKey: "note" | "collection";
-  kindLabel: string;
 } {
   const lines: string[] = [];
   const checklist: ChecklistPreview[] = [];
-  let hasSurface = false;
 
   for (const blk of note.blocks) {
-    if (blk.kind === "surface") {
-      hasSurface = true;
-      continue;
-    }
+    if (blk.kind === "surface") continue;
     if (blk.kind === "list") {
       for (const rawLine of blk.content.split(/\r?\n/)) {
         const m = rawLine.trim().match(/^[-*]\s+\[([ xX])\]\s+(.+)$/);
@@ -114,17 +105,13 @@ function extractNotePreview(note: WorkbenchNoteItem): {
   }
 
   return {
-    lines: lines.slice(0, 2),
-    checklist: checklist.slice(0, 2),
-    kindKey: hasSurface ? "collection" : "note",
-    kindLabel: hasSurface ? "结构化合集" : "动态笔记",
+    lines: lines.slice(0, 3),
+    checklist: checklist.slice(0, 3),
   };
 }
 
 function buildOutlineForNote(note: WorkbenchNoteItem): OutlineHeading[] {
-  const headings: OutlineHeading[] = [
-    { id: "doc-top", label: note.title, level: 1, meta: `v${note.revision}` },
-  ];
+  const headings: OutlineHeading[] = [{ id: "doc-top", label: note.title, level: 1 }];
   for (const blk of note.blocks) {
     if (blk.kind === "heading") {
       const lvl = blk.headingLevel === 1 ? 1 : blk.headingLevel === 3 ? 3 : 2;
@@ -135,7 +122,6 @@ function buildOutlineForNote(note: WorkbenchNoteItem): OutlineHeading[] {
         label: blk.surfaceMeta.title,
         level: 2,
         kind: "subpage",
-        meta: blk.surfaceMeta.totalLabel,
       });
     }
   }
@@ -145,7 +131,9 @@ function buildOutlineForNote(note: WorkbenchNoteItem): OutlineHeading[] {
 interface CraftPaperReaderProps {
   note: WorkbenchNoteItem;
   spaceName: string;
+  relatedNotes: readonly WorkbenchNoteItem[];
   onBack: () => void;
+  onSelectRelatedNote: (noteId: string) => void;
   onOpenInSidepane?: () => void;
   onSaveOperations?: (
     noteId: string,
@@ -158,7 +146,9 @@ interface CraftPaperReaderProps {
 function CraftPaperReader({
   note,
   spaceName,
+  relatedNotes,
   onBack,
+  onSelectRelatedNote,
   onOpenInSidepane,
   onSaveOperations,
   onNotify,
@@ -178,6 +168,24 @@ function CraftPaperReader({
     [drafts, initialDrafts],
   );
 
+  const handleSelectOutline = (headingId: string) => {
+    setActiveOutlineId(headingId);
+    const target = document.getElementById(`doc-anchor-${headingId}`);
+    if (target) {
+      target.scrollIntoView({ behavior: "smooth", block: "start" });
+      return;
+    }
+    // Fallback: match heading text inside rendered Tiptap prose for multi-block markdown segments
+    const heading = outlineItems.find((item) => item.id === headingId);
+    if (!heading) return;
+    const article = document.querySelector<HTMLElement>(`[data-docs-paper-reader="${note.id}"] article`);
+    if (!article) return;
+    const match = Array.from(article.querySelectorAll("h1, h2, h3")).find(
+      (el) => el.textContent?.trim() === heading.label,
+    );
+    match?.scrollIntoView({ behavior: "smooth", block: "start" });
+  };
+
   const handleSave = () => {
     const ops = buildNoteEditOperations(segments, drafts, initialDrafts);
     if (ops.length === 0) {
@@ -192,8 +200,9 @@ function CraftPaperReader({
   };
 
   return (
-    <div data-docs-paper-reader={note.id} className="flex flex-col gap-4">
-      <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-border-hairline bg-card px-4 py-2.5 shadow-xs">
+    <div data-docs-paper-reader={note.id} className="flex flex-col gap-5">
+      {/* Ultra-minimal paper top bar */}
+      <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex min-w-0 items-center gap-2 text-xs text-muted-foreground">
           <Button
             size="sm"
@@ -206,43 +215,47 @@ function CraftPaperReader({
           </Button>
           <span aria-hidden="true">/</span>
           <span className="truncate">{spaceName}</span>
-          <span aria-hidden="true">/</span>
-          <span className="truncate font-medium text-foreground">{note.title}</span>
         </div>
 
         <div className="flex items-center gap-2">
-          <Badge variant="outline" className="tabular-nums">
-            第 {note.revision} 版
-          </Badge>
           {isDirty ? (
             <Button size="sm" variant="primary" data-docs-paper-save="" onClick={handleSave}>
-              保存修改
+              保存
             </Button>
           ) : null}
           {onOpenInSidepane ? (
-            <Button size="sm" variant="secondary" onClick={onOpenInSidepane}>
+            <Button
+              size="sm"
+              variant="ghost"
+              data-docs-open-sidepane=""
+              onClick={onOpenInSidepane}
+            >
               在右侧栏打开
             </Button>
           ) : null}
         </div>
       </div>
 
-      <div className="grid items-start gap-5 lg:grid-cols-[216px_minmax(0,1fr)]">
-        <aside className="rounded-2xl border border-border-hairline bg-card p-3 shadow-xs lg:sticky lg:top-4">
-          <DocumentOutline
-            title="文档大纲"
-            items={outlineItems}
-            activeId={activeOutlineId}
-            onSelect={(id) => setActiveOutlineId(id)}
-          />
-        </aside>
+      <div className="grid items-start gap-6 lg:grid-cols-[204px_minmax(0,1fr)]">
+        {outlineItems.length > 1 ? (
+          <aside className="hidden lg:sticky lg:top-4 lg:block">
+            <DocumentOutline
+              title="大纲"
+              items={outlineItems}
+              activeId={activeOutlineId}
+              onSelect={handleSelectOutline}
+            />
+          </aside>
+        ) : (
+          <div className="hidden lg:block" aria-hidden="true" />
+        )}
 
-        <article className="mx-auto w-full max-w-[780px] rounded-2xl border border-border-hairline bg-card px-6 py-7 shadow-xs sm:px-10 sm:py-9">
-          <div className="mb-6 flex flex-col gap-1.5 border-b border-border-hairline pb-4">
+        <article className="mx-auto w-full max-w-[760px] rounded-2xl border border-border-hairline bg-card px-6 py-8 shadow-xs sm:px-11 sm:py-10">
+          <div id="doc-anchor-doc-top" className="mb-7 flex flex-col gap-1.5">
             <span className="text-xs text-muted-foreground">
-              {spaceName} · {note.updatedAtLabel}更新 · 无框纸面协同编辑
+              {spaceName} · {note.updatedAtLabel}
             </span>
-            <h2 className="m-0 text-2xl font-semibold tracking-tight text-foreground">
+            <h2 className="m-0 text-2xl font-semibold tracking-tight text-foreground sm:text-[26px]">
               {note.title}
             </h2>
           </div>
@@ -254,49 +267,75 @@ function CraftPaperReader({
                 return (
                   <div
                     key={seg.block.id}
-                    className="rounded-xl border border-border-hairline bg-muted/40 p-4"
+                    id={`doc-anchor-${seg.block.id}`}
+                    className="rounded-xl border border-border-hairline bg-muted/35 px-4 py-3.5"
                   >
                     <div className="flex items-center justify-between gap-2">
-                      <span className="text-sm font-semibold text-foreground">
-                        {meta?.title ?? seg.block.content}
+                      <span className="text-sm font-medium text-foreground">
+                        {meta?.title ?? "嵌入式小工具"}
                       </span>
-                      <Badge variant="soft" tone="neutral" className="tabular-nums">
-                        {meta?.totalLabel ?? "声明式测算模块"}
-                      </Badge>
+                      {meta?.totalLabel ? (
+                        <span className="font-mono text-sm font-semibold text-foreground tabular-nums">
+                          {meta.totalLabel}
+                        </span>
+                      ) : null}
                     </div>
                     {meta?.formulaSummary ? (
-                      <p className="mt-1 text-xs text-muted-foreground">{meta.formulaSummary}</p>
+                      <p className="mt-1 mb-0 text-xs text-muted-foreground">{meta.formulaSummary}</p>
                     ) : null}
                   </div>
                 );
               }
 
-              const value = drafts[seg.key] ?? "";
+              const firstHeading = seg.blocks.find((b) => b.kind === "heading");
               return (
-                <Editor
-                  key={`${note.id}-${note.revision}-${seg.key}`}
-                  defaultValue={value}
-                  format="markdown"
-                  labels={EDITOR_LABELS}
-                  placeholder="直接输入正文，输入 / 插入标题、待办或引用块，划选文字呼出轻格式条…"
-                  onValueChange={(nextMd) => {
-                    setDrafts((prev) => ({ ...prev, [seg.key]: nextMd }));
-                  }}
-                  className="border-0 bg-transparent shadow-none"
+                <div
+                  key={seg.key}
+                  id={firstHeading ? `doc-anchor-${firstHeading.id}` : undefined}
+                  className="min-w-0"
                 >
-                  <EditorBubbleMenu>
-                    <EditorMark mark="bold" />
-                    <EditorMark mark="italic" />
-                    <EditorMark mark="underline" />
-                    <EditorToolbarSeparator />
-                    <EditorMark mark="code" />
-                  </EditorBubbleMenu>
-                  <EditorSlashMenu />
-                  <EditorContent className="min-h-[120px] p-0 text-[15px] leading-relaxed" />
-                </Editor>
+                  <Editor
+                    defaultValue={initialDrafts[seg.key] ?? ""}
+                    format="markdown"
+                    onValueChange={(md) => setDrafts((prev) => ({ ...prev, [seg.key]: md }))}
+                    placeholder="直接书写内容，输入 / 插入结构块…"
+                    labels={EDITOR_LABELS}
+                    className="border-0 bg-transparent shadow-none"
+                  >
+                    <EditorContent className="min-h-[120px] px-0 py-0 text-[15px] leading-[1.78]" />
+                    <EditorBubbleMenu>
+                      <EditorMark mark="bold" />
+                      <EditorMark mark="italic" />
+                      <EditorMark mark="underline" />
+                      <EditorMark mark="strike" />
+                      <EditorToolbarSeparator />
+                      <EditorMark mark="code" />
+                    </EditorBubbleMenu>
+                    <EditorSlashMenu />
+                  </Editor>
+                </div>
               );
             })}
           </div>
+
+          {relatedNotes.length > 0 ? (
+            <footer
+              data-docs-related-footer=""
+              className="mt-10 flex flex-wrap items-center gap-x-2 gap-y-1 border-t border-border-hairline/70 pt-4 text-xs text-muted-foreground"
+            >
+              <span>相关文档</span>
+              {relatedNotes.map((rel) => (
+                <button
+                  key={rel.id}
+                  type="button"
+                  onClick={() => onSelectRelatedNote(rel.id)}
+                  className="cursor-pointer rounded px-1 py-0.5 text-xs text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+                >
+                  · {rel.title}
+                </button>
+              ))}
+            </footer>
+          ) : null}
         </article>
       </div>
     </div>
@@ -313,46 +352,32 @@ export function AllDocsGallerySection({
   onNotify,
 }: AllDocsGallerySectionProps) {
   const [docView, setDocView] = useState<"gallery" | "list">("gallery");
+  const [searchOpen, setSearchOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState("");
-  const [docFilters, setDocFilters] = useState<ActiveFilter[]>([]);
+  const [spaceFilterId, setSpaceFilterId] = useState<string>("all");
   const [selectedDocIds, setSelectedDocIds] = useState<string[]>([]);
   const [openedNoteId, setOpenedNoteId] = useState<string | null>(null);
   const [createDialogOpen, setCreateDialogOpen] = useState(false);
   const [newTitle, setNewTitle] = useState("");
   const [creating, setCreating] = useState(false);
 
+  // Clear deleted note selections if notes dictionary shrinks
+  useEffect(() => {
+    setSelectedDocIds((prev) => prev.filter((id) => Boolean(notes[id])));
+  }, [notes]);
+
   const spaceNameMap = useMemo(() => {
     const map = new Map<string, string>();
-    for (const s of spaces) map.set(s.id, s.name);
+    for (const sp of spaces) map.set(sp.id, sp.name);
     return map;
   }, [spaces]);
 
-  const filterFields = useMemo<FilterField[]>(
-    () => [
-      {
-        key: "space",
-        label: "空间",
-        options: spaces.map((s) => ({ value: s.id, label: s.name })),
-      },
-      {
-        key: "kind",
-        label: "形态",
-        options: [
-          { value: "note", label: "动态笔记" },
-          { value: "collection", label: "结构化合集" },
-        ],
-      },
-    ],
-    [spaces],
-  );
-
-  const noteCards = useMemo(() => {
+  const docEntries = useMemo(() => {
     return Object.values(notes).map((note, idx) => {
       const preview = extractNotePreview(note);
-      const spaceLabel = spaceNameMap.get(note.spaceId) ?? activeSpace?.name ?? "个人空间";
       return {
         note,
-        spaceLabel,
+        spaceLabel: spaceNameMap.get(note.spaceId) ?? activeSpace?.name ?? "个人空间",
         tone: CARD_TONES[idx % CARD_TONES.length] ?? "none",
         ...preview,
       };
@@ -361,22 +386,40 @@ export function AllDocsGallerySection({
 
   const visibleDocs = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
-    return noteCards.filter((item) => {
+    return docEntries.filter((entry) => {
+      if (spaceFilterId !== "all" && entry.note.spaceId !== spaceFilterId) return false;
       if (q) {
-        const hitTitle = item.note.title.toLowerCase().includes(q);
-        const hitBody = item.note.blocks.some((b) => b.content.toLowerCase().includes(q));
-        if (!hitTitle && !hitBody) return false;
+        const hay = `${entry.note.title} ${entry.lines.join(" ")} ${entry.spaceLabel}`.toLowerCase();
+        if (!hay.includes(q)) return false;
       }
-      return docFilters.every((f) =>
-        f.key === "space" ? item.note.spaceId === f.value : item.kindKey === f.value,
-      );
+      return true;
     });
-  }, [docFilters, noteCards, searchQuery]);
+  }, [docEntries, searchQuery, spaceFilterId]);
 
-  const toggleDocSelect = (id: string) => {
+  const toggleDocSelect = (noteId: string) => {
     setSelectedDocIds((prev) =>
-      prev.includes(id) ? prev.filter((item) => item !== id) : [...prev, id],
+      prev.includes(noteId) ? prev.filter((id) => id !== noteId) : [...prev, noteId],
     );
+  };
+
+  const handleCopySelectedMarkdown = () => {
+    const selectedNotes = selectedDocIds
+      .map((id) => notes[id])
+      .filter((n): n is WorkbenchNoteItem => Boolean(n));
+    if (selectedNotes.length === 0) return;
+    const md = selectedNotes
+      .map(
+        (n) =>
+          `# ${n.title}\n\n${n.blocks
+            .filter((b) => b.kind !== "surface")
+            .map((b) => b.content)
+            .join("\n\n")}`,
+      )
+      .join("\n\n---\n\n");
+    if (typeof navigator !== "undefined" && navigator.clipboard) {
+      void navigator.clipboard.writeText(md).catch(() => {});
+    }
+    onNotify(`已复制 ${selectedNotes.length} 篇文档。`);
   };
 
   const handleCreateDoc = async () => {
@@ -397,11 +440,17 @@ export function AllDocsGallerySection({
 
   const openedNote = openedNoteId ? notes[openedNoteId] ?? null : null;
   if (openedNote) {
+    const relatedNotes = Object.values(notes)
+      .filter((n) => n.id !== openedNote.id && n.spaceId === openedNote.spaceId)
+      .slice(0, 4);
     return (
       <CraftPaperReader
+        key={`${openedNote.id}:${openedNote.revision}`}
         note={openedNote}
         spaceName={spaceNameMap.get(openedNote.spaceId) ?? activeSpace?.name ?? "个人空间"}
+        relatedNotes={relatedNotes}
         onBack={() => setOpenedNoteId(null)}
+        onSelectRelatedNote={(nextId) => setOpenedNoteId(nextId)}
         onOpenInSidepane={
           onOpenNoteInSidepane ? () => onOpenNoteInSidepane(openedNote.id) : undefined
         }
@@ -411,42 +460,57 @@ export function AllDocsGallerySection({
     );
   }
 
+  const activeFilterSpaceName =
+    spaceFilterId !== "all" ? spaceNameMap.get(spaceFilterId) ?? null : null;
+
   return (
-    <div data-all-docs-gallery="" className="relative flex flex-col gap-5 pb-14">
-      {/* Demo 05 Toolbar: Search + FilterBar + Gallery/List SegmentedControl + New Doc */}
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="flex flex-wrap items-center gap-2.5">
-          <div className="w-56 sm:w-64">
-            <Input
-              size="sm"
-              value={searchQuery}
-              onValueChange={setSearchQuery}
-              placeholder="搜索文档标题或正文…"
-              leading={<Icon name="search" size="xs" />}
-              clearable
-              aria-label="搜索全部文档"
-            />
-          </div>
-          <FilterBar
-            fields={filterFields}
-            value={docFilters}
-            onValueChange={setDocFilters}
-          />
+    <div data-all-docs-gallery="" className="relative flex flex-col gap-5 pb-16">
+      {/* 1:1 Craft All Docs Header — ONLY title + view toggle + New + ··· menu */}
+      <header className="flex items-center justify-between gap-3">
+        <div className="flex min-w-0 items-center gap-2.5">
+          <h1 className="wb-page-title">全部文档</h1>
+          {activeFilterSpaceName ? (
+            <button
+              type="button"
+              onClick={() => setSpaceFilterId("all")}
+              className="inline-flex cursor-pointer items-center gap-1 rounded-full bg-accent px-2.5 py-0.5 text-xs text-foreground transition-colors hover:bg-accent/80"
+            >
+              <span>{activeFilterSpaceName}</span>
+              <Icon name="x" size="xs" />
+            </button>
+          ) : null}
         </div>
 
-        <div className="flex items-center gap-2">
-          <span className="hidden font-mono text-xs text-muted-foreground tabular-nums sm:inline">
-            {visibleDocs.length} 篇本机文档
-          </span>
-          <SegmentedControl
-            size="sm"
-            aria-label="文档视图切换"
-            value={docView}
-            onValueChange={(v) => setDocView(v === "list" ? "list" : "gallery")}
+        <div className="flex shrink-0 items-center gap-1.5">
+          <div
+            role="group"
+            aria-label="视图方式"
+            className="inline-flex items-center rounded-lg border border-border-hairline bg-card p-0.5"
           >
-            <SegmentedControl.Item value="gallery">画廊</SegmentedControl.Item>
-            <SegmentedControl.Item value="list">列表</SegmentedControl.Item>
-          </SegmentedControl>
+            <IconButton
+              size="sm"
+              variant="ghost"
+              aria-label="画廊视图"
+              aria-pressed={docView === "gallery"}
+              data-docs-view-gallery=""
+              className={docView === "gallery" ? "bg-fill-active text-foreground" : ""}
+              onClick={() => setDocView("gallery")}
+            >
+              <Icon name="grid" size="xs" />
+            </IconButton>
+            <IconButton
+              size="sm"
+              variant="ghost"
+              aria-label="列表视图"
+              aria-pressed={docView === "list"}
+              data-docs-view-list=""
+              className={docView === "list" ? "bg-fill-active text-foreground" : ""}
+              onClick={() => setDocView("list")}
+            >
+              <Icon name="align-left" size="xs" />
+            </IconButton>
+          </div>
+
           <Button
             size="sm"
             variant="primary"
@@ -456,33 +520,109 @@ export function AllDocsGallerySection({
           >
             新建
           </Button>
+
+          <Menu.Root>
+            <Menu.Trigger
+              render={
+                <IconButton
+                  size="sm"
+                  variant="ghost"
+                  aria-label="更多文档选项"
+                  data-all-docs-more-btn=""
+                >
+                  <Icon name="more-horizontal" size="xs" />
+                </IconButton>
+              }
+            />
+            <Menu.Portal>
+              <Menu.Content align="end" sideOffset={6} className="w-48">
+                <Menu.Item
+                  leading={<Icon name="search" size="xs" />}
+                  onSelect={() => setSearchOpen((prev) => !prev)}
+                >
+                  {searchOpen ? "收起搜索栏" : "筛选文档…"}
+                </Menu.Item>
+                <Menu.Separator />
+                <Menu.Group>
+                  <Menu.GroupLabel>按空间查看</Menu.GroupLabel>
+                  <Menu.Item
+                    shortcut={spaceFilterId === "all" ? "✓" : undefined}
+                    onSelect={() => setSpaceFilterId("all")}
+                  >
+                    全部空间
+                  </Menu.Item>
+                  {spaces
+                    .filter((s) => !s.archived)
+                    .map((sp) => (
+                      <Menu.Item
+                        key={sp.id}
+                        shortcut={spaceFilterId === sp.id ? "✓" : undefined}
+                        onSelect={() => setSpaceFilterId(sp.id)}
+                      >
+                        {sp.name}
+                      </Menu.Item>
+                    ))}
+                </Menu.Group>
+              </Menu.Content>
+            </Menu.Portal>
+          </Menu.Root>
         </div>
-      </div>
+      </header>
+
+      {/* On-demand search bar — hidden by default (zero permanent inputs!) */}
+      {searchOpen ? (
+        <div className="flex items-center gap-2">
+          <div className="w-full max-w-sm">
+            <Input
+              size="sm"
+              value={searchQuery}
+              onValueChange={setSearchQuery}
+              placeholder="输入标题或关键词…"
+              leading={<Icon name="search" size="xs" />}
+              clearable
+              aria-label="搜索全部文档"
+            />
+          </div>
+          <Button
+            size="sm"
+            variant="ghost"
+            onClick={() => {
+              setSearchQuery("");
+              setSearchOpen(false);
+            }}
+          >
+            收起
+          </Button>
+        </div>
+      ) : null}
 
       {visibleDocs.length === 0 ? (
-        <div className="flex flex-col items-center justify-center gap-2 rounded-2xl border border-dashed border-border-hairline bg-card/60 px-6 py-12 text-center">
+        <div className="flex flex-col items-center justify-center gap-2 rounded-2xl border border-dashed border-border-hairline bg-card/60 px-6 py-14 text-center">
           <Icon name="file-text" size="md" />
-          <p className="text-sm font-medium text-foreground">当前筛选条件下暂无文档</p>
-          <p className="text-xs text-muted-foreground">点击右上角「新建」即可创建一篇无框纸面文档。</p>
+          <p className="m-0 text-sm font-medium text-foreground">这里还没有文档</p>
+          <p className="m-0 text-xs text-muted-foreground">点击右上角「新建」写下第一篇。</p>
         </div>
       ) : docView === "gallery" ? (
-        <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
-          {visibleDocs.map(({ note, spaceLabel, tone, lines, checklist, kindLabel }) => {
+        <div
+          data-docs-gallery-grid=""
+          className="grid grid-cols-2 gap-3.5 sm:gap-4 lg:grid-cols-3"
+        >
+          {visibleDocs.map(({ note, spaceLabel, tone, lines, checklist }) => {
             const selected = selectedDocIds.includes(note.id);
             return (
               <div
                 key={note.id}
                 data-doc-gallery-card={note.id}
-                className="group/card relative flex flex-col"
+                className="group/card relative flex min-w-0 flex-col"
               >
                 <ContentCard
                   tone={tone}
                   title={note.title}
-                  meta={`${kindLabel} · ${note.updatedAtLabel}`}
+                  meta={note.updatedAtLabel}
                   badge={<span aria-hidden="true" className="block size-5 shrink-0" />}
                   fadePreview
                   preview={
-                    <div className="flex flex-col gap-2 text-[11.5px] leading-[1.6] text-muted-foreground">
+                    <div className="flex flex-col gap-2 text-[12px] leading-[1.65] text-muted-foreground">
                       {lines.map((line, i) => (
                         <p key={i} className="m-0 line-clamp-3">
                           {line}
@@ -491,7 +631,7 @@ export function AllDocsGallerySection({
                       {checklist.length > 0 ? (
                         <div className="flex flex-col gap-1.5 pt-0.5">
                           {checklist.map((item, i) => (
-                            <div key={i} className="flex items-center gap-1.5 text-[11px]">
+                            <div key={i} className="flex items-center gap-1.5 text-[11.5px]">
                               <span
                                 aria-hidden="true"
                                 className={`inline-flex size-3.5 shrink-0 items-center justify-center rounded-[3px] border ${
@@ -501,12 +641,16 @@ export function AllDocsGallerySection({
                                 }`}
                               >
                                 {item.done ? (
-                                  <Icon name="check" size="xs" className="size-2.5 text-primary-foreground" />
+                                  <Icon
+                                    name="check"
+                                    size="xs"
+                                    className="size-2.5 text-primary-foreground"
+                                  />
                                 ) : null}
                               </span>
                               <span
                                 className={`truncate ${
-                                  item.done ? "line-through opacity-65" : "text-foreground/85"
+                                  item.done ? "line-through opacity-60" : "text-foreground/85"
                                 }`}
                               >
                                 {item.text}
@@ -517,18 +661,12 @@ export function AllDocsGallerySection({
                       ) : null}
                     </div>
                   }
-                  footer={
-                    <>
-                      <span className="truncate">{spaceLabel}</span>
-                      <span className="shrink-0 font-mono tabular-nums">
-                        v{note.revision} · {note.blocks.length} 段
-                      </span>
-                    </>
-                  }
+                  footer={<span className="truncate text-[11px] opacity-80">{spaceLabel}</span>}
                   onClick={() => setOpenedNoteId(note.id)}
                   className={selected ? "h-full ring-2 ring-foreground/45" : "h-full"}
                 />
 
+                {/* [m1] Accessible & touch-discoverable multi-select circle */}
                 <button
                   type="button"
                   data-doc-select-btn={note.id}
@@ -538,10 +676,10 @@ export function AllDocsGallerySection({
                     e.stopPropagation();
                     toggleDocSelect(note.id);
                   }}
-                  className={`absolute right-3.5 top-3.5 z-10 inline-flex size-5 cursor-pointer items-center justify-center rounded-full border transition-all ${
+                  className={`absolute right-3 top-3 z-10 inline-flex size-5 cursor-pointer items-center justify-center rounded-full border transition-all focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${
                     selected
                       ? "border-primary bg-primary text-primary-foreground opacity-100"
-                      : "border-border-strong bg-card/90 text-transparent opacity-0 group-hover/card:opacity-100"
+                      : "border-border-strong/80 bg-card/90 text-transparent opacity-65 hover:border-foreground/50 md:opacity-0 md:group-hover/card:opacity-100"
                   }`}
                 >
                   <Icon name="check" size="xs" />
@@ -553,36 +691,34 @@ export function AllDocsGallerySection({
       ) : (
         <div className="overflow-hidden rounded-2xl border border-border-hairline bg-card shadow-xs">
           <div className="divide-y divide-border/60">
-            {visibleDocs.map(({ note, spaceLabel, kindLabel }) => {
+            {visibleDocs.map(({ note, spaceLabel }) => {
               const selected = selectedDocIds.includes(note.id);
               return (
                 <div
                   key={note.id}
                   data-doc-list-row={note.id}
-                  onClick={() => setOpenedNoteId(note.id)}
-                  className="flex cursor-pointer items-center justify-between gap-4 px-4 py-3 transition-colors hover:bg-accent/45"
+                  className="flex items-center justify-between gap-3 px-4 py-3 transition-colors hover:bg-muted/35"
                 >
-                  <div className="flex min-w-0 items-center gap-3">
-                    <div onClick={(e) => e.stopPropagation()}>
-                      <Checkbox
-                        checked={selected}
-                        onCheckedChange={() => toggleDocSelect(note.id)}
-                        aria-label={`选择 ${note.title}`}
-                      />
-                    </div>
-                    <div className="min-w-0">
-                      <div className="truncate text-[13.5px] font-medium text-foreground">
+                  <div className="flex min-w-0 flex-1 items-center gap-3">
+                    <Checkbox
+                      checked={selected}
+                      onCheckedChange={() => toggleDocSelect(note.id)}
+                      aria-label={`选中 ${note.title}`}
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setOpenedNoteId(note.id)}
+                      className="flex min-w-0 flex-1 cursor-pointer flex-col text-left"
+                    >
+                      <span className="truncate text-sm font-medium text-foreground">
                         {note.title}
-                      </div>
-                      <div className="truncate text-xs text-muted-foreground">
-                        {kindLabel} · {note.updatedAtLabel}
-                      </div>
-                    </div>
+                      </span>
+                      <span className="truncate text-xs text-muted-foreground">{spaceLabel}</span>
+                    </button>
                   </div>
-                  <div className="flex shrink-0 items-center gap-4 text-xs text-muted-foreground">
-                    <span>{spaceLabel}</span>
-                    <span className="font-mono tabular-nums">v{note.revision}</span>
-                  </div>
+                  <span className="shrink-0 text-xs text-muted-foreground">
+                    {note.updatedAtLabel}
+                  </span>
                 </div>
               );
             })}
@@ -590,64 +726,62 @@ export function AllDocsGallerySection({
         </div>
       )}
 
-      {/* Demo 05 FloatingDock Bulk Actions Bar */}
+      {/* Batch FloatingDock */}
       {selectedDocIds.length > 0 ? (
         <div className="sticky bottom-3 z-20 flex justify-center">
           <FloatingDock
             data-docs-floating-dock=""
             count={selectedDocIds.length}
+            onClear={() => setSelectedDocIds([])}
             actions={[
+              ...(selectedDocIds.length === 1
+                ? [
+                    {
+                      id: "open",
+                      label: "打开阅读",
+                      icon: <Icon name="book-open" size="xs" />,
+                      onClick: () => {
+                        const id = selectedDocIds[0];
+                        if (id) {
+                          setSelectedDocIds([]);
+                          setOpenedNoteId(id);
+                        }
+                      },
+                    },
+                  ]
+                : []),
+              ...(onOpenNoteInSidepane && selectedDocIds[0]
+                ? [
+                    {
+                      id: "sidepane",
+                      label: "侧栏打开",
+                      icon: <Icon name="panel-right" size="xs" />,
+                      onClick: () => {
+                        const id = selectedDocIds[0];
+                        if (id) onOpenNoteInSidepane(id);
+                      },
+                    },
+                  ]
+                : []),
               {
-                id: "open",
-                label: "打开阅读",
-                icon: <Icon name="book-open" size="xs" />,
-                onClick: () => {
-                  const first = selectedDocIds[0];
-                  if (first) setOpenedNoteId(first);
-                },
-              },
-              {
-                id: "sidepane",
-                label: "侧栏对照",
-                icon: <Icon name="panel-right" size="xs" />,
-                onClick: () => {
-                  const first = selectedDocIds[0];
-                  if (first && onOpenNoteInSidepane) onOpenNoteInSidepane(first);
-                  else onNotify(`已选中 ${selectedDocIds.length} 篇文档。`);
-                },
-              },
-              {
-                id: "export",
-                label: "复制 Markdown",
+                id: "copy",
+                label: "复制文本",
                 icon: <Icon name="copy" size="xs" />,
-                onClick: () => {
-                  const md = selectedDocIds
-                    .map((id) => notes[id])
-                    .filter((n): n is WorkbenchNoteItem => Boolean(n))
-                    .map((n) => `# ${n.title}\n\n${n.blocks.map((b) => b.content).join("\n\n")}`)
-                    .join("\n\n---\n\n");
-                  if (typeof navigator !== "undefined" && navigator.clipboard) {
-                    void navigator.clipboard.writeText(md).catch(() => {});
-                  }
-                  onNotify(`已复制 ${selectedDocIds.length} 篇文档的 Markdown 内容。`);
-                  setSelectedDocIds([]);
-                },
+                onClick: handleCopySelectedMarkdown,
               },
             ]}
-            onClear={() => setSelectedDocIds([])}
           />
         </div>
       ) : null}
 
+      {/* New Document Dialog */}
       <Dialog.Root open={createDialogOpen} onOpenChange={setCreateDialogOpen}>
         <Dialog.Portal>
-          <Dialog.Content aria-label="新建无框纸面文档">
+          <Dialog.Content aria-label="新建文档" data-all-docs-create-dialog="">
             <Dialog.Header>
               <div>
                 <Dialog.Title>新建文档</Dialog.Title>
-                <Dialog.Description>
-                  将在「{activeSpace?.name ?? "当前空间"}」中创建一篇无框纸面动态笔记。
-                </Dialog.Description>
+                <Dialog.Description>保存于「{activeSpace?.name ?? "当前空间"}」。</Dialog.Description>
               </div>
             </Dialog.Header>
             <Dialog.Body>
@@ -655,8 +789,9 @@ export function AllDocsGallerySection({
                 size="sm"
                 value={newTitle}
                 onValueChange={setNewTitle}
-                placeholder="例如：周末阅读清单、旅行行前核对…"
+                placeholder="输入文档标题…"
                 aria-label="新文档标题"
+                data-all-docs-title-input=""
                 onKeyDown={(e) => {
                   if (e.key === "Enter") {
                     e.preventDefault();
@@ -665,17 +800,19 @@ export function AllDocsGallerySection({
                 }}
               />
             </Dialog.Body>
-            <Dialog.Footer split>
-              <Button variant="secondary" onClick={() => setCreateDialogOpen(false)}>
+            <Dialog.Footer>
+              <Button size="sm" variant="ghost" onClick={() => setCreateDialogOpen(false)}>
                 取消
               </Button>
               <Button
+                size="sm"
                 variant="primary"
                 loading={creating}
                 disabled={newTitle.trim().length === 0}
+                data-all-docs-create-confirm=""
                 onClick={() => void handleCreateDoc()}
               >
-                创建并编辑
+                创建
               </Button>
             </Dialog.Footer>
           </Dialog.Content>

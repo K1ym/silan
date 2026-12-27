@@ -172,7 +172,7 @@ export function createInitialWorkbenchState(daemonUrl = ""): WorkbenchState {
               kind: "plan",
               statusLabel: "第 5 版 · ¥8,600",
               summary: "涵盖岚山清晨步行、东山寺社与宇治半日行程，点击可在右侧纸面直接核对并编辑。",
-              metaLabel: "动态笔记 · 已自动留存本机可回滚草稿",
+              metaLabel: "已更新文档草稿",
               targetTabId: "tab_note_kyoto",
             },
           },
