@@ -338,9 +338,8 @@ export function MultimodalUploadDialog({
           </Dialog.Header>
 
           <Dialog.Body>
-            <div className="w3b-panel-stack">
+            <div className="flex flex-col gap-3">
               <div
-                className="w3b-dropzone"
                 role="button"
                 tabIndex={0}
                 data-upload-dropzone=""
@@ -351,13 +350,14 @@ export function MultimodalUploadDialog({
                     fileInputRef.current?.click();
                   }
                 }}
+                className="flex cursor-pointer flex-col items-center justify-center gap-1.5 rounded-xl border border-dashed border-border-strong bg-muted/35 px-4 py-6 text-center transition-colors hover:bg-muted/60"
               >
                 <input
                   ref={fileInputRef}
                   type="file"
                   accept=".pdf,.csv,.tsv,.png,.jpg,.jpeg,.webp,.gif,.txt,.md,.xlsx,.xls"
                   aria-label="选择要上传的 PDF、表格或图片文件"
-                  className="w3b-dropzone-input"
+                  className="hidden"
                   data-upload-file-input=""
                   onChange={(e) => {
                     void handleFileChange(e.target.files?.[0]);
@@ -365,13 +365,17 @@ export function MultimodalUploadDialog({
                   }}
                 />
                 <Icon name="upload" size="md" />
-                <span className="w3a-card-title">点击选择本地文件</span>
-                <span className="w3a-muted">支持 PDF 文档 · CSV / TSV 表格 · PNG / JPG / WebP / GIF 图片 · 文本</span>
+                <span className="text-sm font-semibold text-foreground">点击选择本地文件</span>
+                <span className="text-xs text-muted-foreground">
+                  支持 PDF 文档 · CSV / TSV 表格 · PNG / JPG / WebP / GIF 图片 · 文本
+                </span>
               </div>
 
-              <div className="w3b-subcard">
-                <div className="w3a-row">
-                  <span className="w3a-card-title">或直接粘贴 CSV / 表格内容快速解析</span>
+              <div className="flex flex-col gap-2 rounded-xl border border-border-hairline bg-muted/30 p-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="text-xs font-semibold text-foreground">
+                    或直接粘贴 CSV / 表格内容快速解析
+                  </span>
                   <Button
                     size="sm"
                     variant="secondary"
@@ -394,19 +398,26 @@ export function MultimodalUploadDialog({
               </div>
 
               {errorMsg ? (
-                <div className="w3a-banner w3a-banner-danger" role="alert" data-upload-error="">
-                  <div className="w3a-banner-left">
-                    <Icon name="alert-circle" size="xs" />
-                    <span>{errorMsg}</span>
-                  </div>
+                <div
+                  role="alert"
+                  data-upload-error=""
+                  className="flex items-center gap-2 rounded-xl border border-danger-border bg-danger-bg px-3.5 py-2.5 text-xs text-danger-text"
+                >
+                  <Icon name="alert-circle" size="xs" />
+                  <span>{errorMsg}</span>
                 </div>
               ) : null}
 
               {parsedResult ? (
-                <div className="w3b-elevated-card" data-upload-parsed-result="">
-                  <div className="w3a-row">
-                    <span className="w3a-card-title">解析结果 · {lastFilename}</span>
-                    <div className="w3b-pill-strip">
+                <div
+                  data-upload-parsed-result=""
+                  className="flex flex-col gap-2.5 rounded-xl border border-border-hairline bg-card p-3.5 shadow-xs"
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="text-xs font-semibold text-foreground">
+                      解析结果 · {lastFilename}
+                    </span>
+                    <div className="flex flex-wrap items-center gap-1.5">
                       {parsedResult.attachments.map((att, idx) => (
                         <Badge key={`${att.kind}_${idx}`} variant="soft" tone="accent">
                           {att.kind === "table"
@@ -423,11 +434,14 @@ export function MultimodalUploadDialog({
                     </div>
                   </div>
 
-                  <pre className="w3b-preview-pre" data-upload-summary-preview="">
+                  <pre
+                    data-upload-summary-preview=""
+                    className="max-h-44 overflow-auto rounded-lg border border-border-hairline bg-muted/40 p-2.5 font-mono text-[11px] leading-relaxed whitespace-pre-wrap text-foreground"
+                  >
                     {summaryBlock}
                   </pre>
 
-                  <div className="w3b-action-group">
+                  <div className="flex flex-wrap items-center gap-2">
                     <Button
                       size="sm"
                       variant="primary"

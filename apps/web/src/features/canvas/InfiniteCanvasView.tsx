@@ -13,12 +13,17 @@ import {
   type Connection,
   type Edge,
   type NodeTypes,
+  type ReactFlowInstance,
 } from "@xyflow/react";
 import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Badge, Button, Dialog, Icon, Input, Textarea } from "@silan/ui";
 import { describeDaemonError } from "../../transport/live-actions.ts";
 import type { SilanDaemonClient } from "../../transport/daemon-client.ts";
-import { createW3bClient, type SilanW3bClient, type W3bShredded410Handler } from "../../transport/w3b-client.ts";
+import {
+  createW3bClient,
+  type SilanW3bClient,
+  type W3bShredded410Handler,
+} from "../../transport/w3b-client.ts";
 import type {
   CanvasDocument,
   CanvasSummary,
@@ -59,11 +64,10 @@ export interface InfiniteCanvasViewProps {
 }
 
 /**
- * On-demand Lazy Infinite Canvas backed by `@xyflow/react` (MIT) & BE-W3 JSON Canvas 1.0 routes:
+ * 100% Fullscreen Lazy Infinite Canvas backed by `@xyflow/react` (MIT) & JSON Canvas 1.0:
  * - Zero KB in initial `index` chunk (loaded strictly via `React.lazy`).
- * - 1:1 wired to GET/POST/PATCH `/api/spaces/:spaceId/canvases*`, `/import`, `/export.canvas`.
- * - Supports dragging/connecting persistence, embedded dynamic note cards, live C1 personal
- *   software nodes with direct rule evolution, and Obsidian `.canvas` one-click import/export.
+ * - Floating minimalist pill toolbar over full-bleed dot-grid canvas (`compact` adapts smoothly for sidepane).
+ * - Preserves drag/connect persistence, C1 personal software nodes, and `.canvas` import/export.
  */
 export function InfiniteCanvasView({
   connectionMode,
@@ -105,8 +109,10 @@ export function InfiniteCanvasView({
   const [importOpen, setImportOpen] = useState(false);
   const [importJsonDraft, setImportJsonDraft] = useState("");
   const [evolutionNodeId, setEvolutionNodeId] = useState<string | null>(null);
+
   const importFileInputRef = useRef<HTMLInputElement | null>(null);
   const demoDocsByIdRef = useRef<Record<string, CanvasDocument>>({});
+  const rfInstanceRef = useRef<ReactFlowInstance<SilanFlowNode, Edge> | null>(null);
 
   const handleOpenRefNote = useCallback(
     (noteId: string) => {
@@ -184,7 +190,6 @@ export function InfiniteCanvasView({
     [handleDeleteNode, handleOpenRefNote, setEdges, setNodes],
   );
 
-  // Project canonical CanvasDocument into @xyflow/react nodes & edges
   useEffect(() => {
     projectCanonicalDocToFlow(activeDoc, refNotes);
   }, [activeDoc, projectCanonicalDocToFlow, refNotes]);
@@ -287,7 +292,7 @@ export function InfiniteCanvasView({
               id: `node_calc_${now}`,
               type: "text",
               x: 80,
-              y: 80,
+              y: 100,
               width: 300,
               height: 190,
               text: initialSpec.title,
@@ -332,7 +337,7 @@ export function InfiniteCanvasView({
             id: `node_intro_${Date.now().toString(36)}`,
             type: "text",
             x: 60,
-            y: 60,
+            y: 90,
             width: 280,
             height: 150,
             text: `${title}\n拖拽卡片整理思路，也可嵌入动态笔记或个人小工具。`,
@@ -341,7 +346,7 @@ export function InfiniteCanvasView({
             id: `node_tool_${Date.now().toString(36)}`,
             type: "text",
             x: 400,
-            y: 60,
+            y: 90,
             width: 300,
             height: 190,
             text: initialSpec.title,
@@ -367,10 +372,19 @@ export function InfiniteCanvasView({
   const handleAddNode = async (mode: "text" | "note" | "surface") => {
     if (!activeDoc || busy) return;
     const offset = activeDoc.nodes.length;
-    const x = 60 + (offset % 3) * 320;
-    const y = 60 + Math.floor(offset / 3) * 210;
+    const x = 80 + (offset % 3) * 340;
+    const y = 100 + Math.floor(offset / 3) * 210;
     const newId = `node_${mode}_${Date.now().toString(36)}`;
-    const firstNote = Object.values(notes).find((n) => !spaceId || n.spaceId === spaceId) ?? Object.values(notes)[0];
+    // [B3] STRICT space boundary: NEVER pull notes from another (potentially private) space!
+    const firstNote = spaceId
+      ? Object.values(notes).find((n) => n.spaceId === spaceId)
+      : undefined;
+    if (mode === "note" && !firstNote) {
+      const msg = "当前空间还没有可嵌入的文档，请先在当前空间新建文档。";
+      setErrorMsg(msg);
+      onNotify(msg);
+      return;
+    }
 
     const newNode =
       mode === "surface"
@@ -382,7 +396,9 @@ export function InfiniteCanvasView({
             width: 300,
             height: 190,
             text: "通用成本测算器",
-            silan: { surfaceSpec: buildDefaultPricingSurfaceSpec(`surf_${Date.now().toString(36)}`) },
+            silan: {
+              surfaceSpec: buildDefaultPricingSurfaceSpec(`surf_${Date.now().toString(36)}`),
+            },
           }
         : mode === "note" && firstNote
           ? {
@@ -402,7 +418,7 @@ export function InfiniteCanvasView({
               y,
               width: 260,
               height: 140,
-              text: `新思路卡片 #${offset + 1}\n双击整理你的要点，拖动连线建立关联。`,
+              text: `新思路卡片 #${offset + 1}\n拖拽整理你的要点，拖动圆点建立关联。`,
             };
 
     if (!isLive) {
@@ -411,7 +427,13 @@ export function InfiniteCanvasView({
         revision: activeDoc.revision + 1,
         nodes: [...activeDoc.nodes, newNode],
       });
-      onNotify(mode === "surface" ? "已在画布加入个人小工具节点。" : mode === "note" ? "已嵌入动态笔记卡片。" : "已新增画布卡片。");
+      onNotify(
+        mode === "surface"
+          ? "已在画布加入个人小工具节点。"
+          : mode === "note"
+            ? "已嵌入动态笔记卡片。"
+            : "已新增画布卡片。",
+      );
       return;
     }
 
@@ -458,7 +480,6 @@ export function InfiniteCanvasView({
         });
         setActiveDoc(patched.canvas);
       } catch (err) {
-        // [M-5] Roll back ReactFlow coordinates to canonical persisted document on PATCH failure
         projectCanonicalDocToFlow(activeDocRef.current, refNotesRef.current);
         const msg = describeDaemonError(err, "保存节点拖拽位置失败，已恢复原位置");
         setErrorMsg(msg);
@@ -500,7 +521,6 @@ export function InfiniteCanvasView({
         setActiveDoc(patched.canvas);
         onNotify("已保存节点连线到本机画布。");
       } catch (err) {
-        // [M-5] Roll back speculative edge in ReactFlow when PATCH fails
         projectCanonicalDocToFlow(activeDocRef.current, refNotesRef.current);
         const msg = describeDaemonError(err, "保存画布连线失败，已撤销未落盘连线");
         setErrorMsg(msg);
@@ -551,7 +571,9 @@ export function InfiniteCanvasView({
 
     const validated = JsonCanvas10FileSchema.safeParse(parsedJson);
     if (!validated.success) {
-      setErrorMsg("导入内容不符合 JSON Canvas 1.0 结构规范，请检查 nodes / edges 字段是否完整合法。");
+      setErrorMsg(
+        "导入内容不符合 JSON Canvas 1.0 结构规范，请检查 nodes / edges 字段是否完整合法。",
+      );
       return;
     }
 
@@ -624,158 +646,201 @@ export function InfiniteCanvasView({
     }
   };
 
-  const flowDefaultViewport = useMemo(() => ({ x: 16, y: 16, zoom: compact ? 0.8 : 0.92 }), [compact]);
+  const flowDefaultViewport = useMemo(
+    () => ({ x: 24, y: 80, zoom: compact ? 0.78 : 0.92 }),
+    [compact],
+  );
 
   return (
-    <div className="w3b-canvas-shell" data-infinite-canvas-view="">
-      <div className="w3b-canvas-toolbar">
-        <div className="w3b-canvas-toolbar-group">
-          {onClose ? (
-            <Button size="sm" variant="ghost" leading={<Icon name="arrow-left" size="xs" />} onClick={onClose}>
-              返回空间
+    <div
+      data-infinite-canvas-view=""
+      className={`w3b-canvas-shell ${compact ? "is-compact" : ""}`}
+    >
+      {/* Floating Minimalist Pill Toolbar */}
+      <div className="w3b-canvas-floating-top">
+        <div className="w3b-canvas-pill-bar">
+          <div className="flex flex-wrap items-center gap-1.5">
+            {onClose ? (
+              <Button
+                size="sm"
+                variant="ghost"
+                leading={<Icon name="arrow-left" size="xs" />}
+                onClick={onClose}
+              >
+                返回空间
+              </Button>
+            ) : null}
+            <span className="px-1 text-xs font-semibold text-foreground">{spaceName}</span>
+            {activeDoc ? (
+              <Badge variant="outline" className="tabular-nums" data-canvas-revision="">
+                第 {activeDoc.revision} 版 · {activeDoc.nodes.length} 卡片
+              </Badge>
+            ) : null}
+          </div>
+
+          <div className="flex flex-wrap items-center gap-1">
+            <Button
+              size="sm"
+              variant="secondary"
+              disabled={!activeDoc || busy}
+              data-canvas-add-text=""
+              onClick={() => void handleAddNode("text")}
+            >
+              + 思路卡片
             </Button>
-          ) : null}
-          <span className="w3a-card-title">无边画布 · {spaceName}</span>
-          {activeDoc ? (
-            <Badge variant="outline" className="w3a-tabular" data-canvas-revision="">
-              第 {activeDoc.revision} 版 · {activeDoc.nodes.length} 卡片
-            </Badge>
-          ) : null}
-        </div>
-
-        <div className="w3b-canvas-toolbar-group">
-          <Button
-            size="sm"
-            variant="secondary"
-            disabled={!activeDoc || busy}
-            data-canvas-add-text=""
-            onClick={() => void handleAddNode("text")}
-          >
-            + 思路卡片
-          </Button>
-          <Button
-            size="sm"
-            variant="secondary"
-            disabled={!activeDoc || busy}
-            data-canvas-add-note=""
-            onClick={() => void handleAddNode("note")}
-          >
-            + 嵌入笔记
-          </Button>
-          <Button
-            size="sm"
-            variant="secondary"
-            disabled={!activeDoc || busy}
-            data-canvas-add-surface=""
-            onClick={() => void handleAddNode("surface")}
-          >
-            + 个人小工具
-          </Button>
-          <Button
-            size="sm"
-            variant="ghost"
-            leading={<Icon name="upload" size="xs" />}
-            data-canvas-import-btn=""
-            onClick={() => setImportOpen(true)}
-          >
-            导入 .canvas
-          </Button>
-          <Button
-            size="sm"
-            variant="ghost"
-            leading={<Icon name="download" size="xs" />}
-            disabled={!activeDoc || busy}
-            data-canvas-export-btn=""
-            onClick={() => void handleExportObsidianCanvas()}
-          >
-            导出 .canvas
-          </Button>
-          <Button
-            size="sm"
-            variant="primary"
-            disabled={busy}
-            data-canvas-new-btn=""
-            onClick={() => {
-              if (isLive) setNewCanvasTitle("");
-              setNewCanvasOpen(true);
-            }}
-          >
-            新建画布
-          </Button>
-        </div>
-      </div>
-
-      {canvases.length > 0 ? (
-        <div className="w3b-canvas-picker-strip" role="tablist" aria-label="空间画布列表">
-          {canvases.map((item) => (
-            <button
-              key={item.id}
-              type="button"
-              role="tab"
-              aria-selected={activeDoc?.id === item.id}
-              className={`w3b-canvas-tab-btn${activeDoc?.id === item.id ? " is-active" : ""}`}
-              data-canvas-tab={item.id}
+            <Button
+              size="sm"
+              variant="secondary"
+              disabled={!activeDoc || busy}
+              data-canvas-add-note=""
+              onClick={() => void handleAddNode("note")}
+            >
+              + 嵌入笔记
+            </Button>
+            <Button
+              size="sm"
+              variant="secondary"
+              disabled={!activeDoc || busy}
+              data-canvas-add-surface=""
+              onClick={() => void handleAddNode("surface")}
+            >
+              + 小工具
+            </Button>
+            <Button
+              size="sm"
+              variant="ghost"
+              disabled={!activeDoc}
+              onClick={() =>
+                rfInstanceRef.current?.fitView({ padding: 0.36, maxZoom: 0.94, duration: 240 })
+              }
+            >
+              适应视图
+            </Button>
+            <Button
+              size="sm"
+              variant="ghost"
+              leading={<Icon name="upload" size="xs" />}
+              data-canvas-import-btn=""
+              onClick={() => setImportOpen(true)}
+            >
+              导入
+            </Button>
+            <Button
+              size="sm"
+              variant="ghost"
+              leading={<Icon name="download" size="xs" />}
+              disabled={!activeDoc || busy}
+              data-canvas-export-btn=""
+              onClick={() => void handleExportObsidianCanvas()}
+            >
+              导出
+            </Button>
+            <Button
+              size="sm"
+              variant="primary"
+              disabled={busy}
+              data-canvas-new-btn=""
               onClick={() => {
-                if (isLive) {
-                  void loadCanvasById(item.id);
-                } else {
-                  const found = demoDocsByIdRef.current[item.id];
-                  if (found) setActiveDoc(found);
-                }
+                if (isLive) setNewCanvasTitle("");
+                setNewCanvasOpen(true);
               }}
             >
-              {item.title}
-            </button>
-          ))}
-        </div>
-      ) : null}
-
-      {errorMsg ? (
-        <div className="w3a-banner w3a-banner-danger" role="alert" data-canvas-error="">
-          <div className="w3a-banner-left">
-            <Icon name="alert-circle" size="xs" />
-            <span>{errorMsg}</span>
+              新建画布
+            </Button>
           </div>
-          <Button size="sm" variant="ghost" onClick={() => setErrorMsg(null)}>
-            知道了
-          </Button>
         </div>
-      ) : null}
 
+        {canvases.length > 0 ? (
+          <div
+            className="w3b-canvas-picker-strip"
+            role="tablist"
+            aria-label="空间画布列表"
+          >
+            {canvases.map((item) => (
+              <button
+                key={item.id}
+                type="button"
+                role="tab"
+                aria-selected={activeDoc?.id === item.id}
+                className={`w3b-canvas-tab-btn${activeDoc?.id === item.id ? " is-active" : ""}`}
+                data-canvas-tab={item.id}
+                onClick={() => {
+                  if (isLive) {
+                    void loadCanvasById(item.id);
+                  } else {
+                    const found = demoDocsByIdRef.current[item.id];
+                    if (found) setActiveDoc(found);
+                  }
+                }}
+              >
+                {item.title}
+              </button>
+            ))}
+          </div>
+        ) : null}
+
+        {errorMsg ? (
+          <div
+            role="alert"
+            data-canvas-error=""
+            className="pointer-events-auto flex items-center justify-between gap-3 rounded-xl border border-danger-border bg-danger-bg px-3.5 py-2 text-xs text-danger-text shadow-sm"
+          >
+            <div className="flex items-center gap-2">
+              <Icon name="alert-circle" size="xs" />
+              <span>{errorMsg}</span>
+            </div>
+            <Button size="sm" variant="ghost" onClick={() => setErrorMsg(null)}>
+              知道了
+            </Button>
+          </div>
+        ) : null}
+      </div>
+
+      {/* 100% Fullscreen Canvas Stage */}
       {loading ? (
-        <div className="w3a-empty-box">正在加载空间无边画布…</div>
+        <div className="flex flex-1 items-center justify-center bg-surface-subtle text-xs text-muted-foreground">
+          正在加载空间无边画布…
+        </div>
       ) : !activeDoc ? (
-        <div className="w3a-empty-box" data-canvas-empty="">
+        <div
+          data-canvas-empty=""
+          className="flex flex-1 flex-col items-center justify-center gap-2 bg-surface-subtle px-6 text-center text-xs text-muted-foreground"
+        >
           <Icon name="grid" size="md" />
-          <span>当前空间尚未建立无边画布；点击「新建画布」或导入 Obsidian `.canvas` 即可开始。</span>
+          <span>当前空间尚未建立无边画布；点击上方「新建画布」或导入 Obsidian `.canvas` 即可开始。</span>
         </div>
       ) : (
-        <div className="w3b-canvas-frame">
-          <div className="w3b-canvas-stage" data-canvas-stage={activeDoc.id}>
-            <ReactFlow
-              nodes={nodes}
-              edges={edges}
-              nodeTypes={NODE_TYPES}
-              onNodesChange={onNodesChange}
-              onEdgesChange={onEdgesChange}
-              onNodeDragStop={handleNodeDragStop}
-              onConnect={handleConnect}
-              defaultViewport={flowDefaultViewport}
-              proOptions={{ hideAttribution: true }}
-              fitView
-              fitViewOptions={{ padding: 0.28 }}
-            >
-              <Background variant={BackgroundVariant.Dots} gap={20} size={1.2} />
-              <Controls className="w3b-canvas-controls" showInteractive={false} />
-              {!compact ? (
-                <MiniMap position="top-right" className="w3b-canvas-minimap" pannable zoomable />
-              ) : null}
-            </ReactFlow>
-          </div>
+        <div className="w3b-canvas-stage" data-canvas-stage={activeDoc.id}>
+          <ReactFlow
+            nodes={nodes}
+            edges={edges}
+            nodeTypes={NODE_TYPES}
+            onInit={(inst) => {
+              rfInstanceRef.current = inst;
+              requestAnimationFrame(() => {
+                void inst.fitView({ padding: 0.36, maxZoom: 0.94 });
+              });
+            }}
+            onNodesChange={onNodesChange}
+            onEdgesChange={onEdgesChange}
+            onNodeDragStop={handleNodeDragStop}
+            onConnect={handleConnect}
+            defaultViewport={flowDefaultViewport}
+            proOptions={{ hideAttribution: true }}
+            fitView
+            fitViewOptions={{ padding: 0.36, maxZoom: 0.94 }}
+          >
+            <Background variant={BackgroundVariant.Dots} gap={20} size={1.2} />
+            <Controls className="w3b-canvas-controls" showInteractive={false} />
+            {!compact ? (
+              <MiniMap position="bottom-right" className="w3b-canvas-minimap" pannable zoomable />
+            ) : null}
+          </ReactFlow>
+
           <div className="w3b-canvas-footer-bar">
             <span className="w3b-canvas-footer-hint">拖拽卡片整理思路，拖动圆点建立关联连线</span>
             <span className="w3b-canvas-attribution" data-xyflow-attribution="">
-              画布引擎：@xyflow/react (MIT) · 兼容 JSON Canvas 1.0
+              画布引擎：@xyflow/react (MIT) · JSON Canvas 1.0
             </span>
           </div>
         </div>
@@ -794,8 +859,8 @@ export function InfiniteCanvasView({
               </div>
             </Dialog.Header>
             <Dialog.Body>
-              <div className="w3b-field-col">
-                <label className="w3b-field-label" htmlFor="w3b-new-canvas-title">
+              <div className="flex flex-col gap-1.5">
+                <label className="text-xs font-medium text-foreground" htmlFor="w3b-new-canvas-title">
                   画布名称
                 </label>
                 <Input
@@ -839,12 +904,12 @@ export function InfiniteCanvasView({
               </div>
             </Dialog.Header>
             <Dialog.Body>
-              <div className="w3b-panel-stack">
+              <div className="flex flex-col gap-3">
                 <input
                   ref={importFileInputRef}
                   type="file"
                   accept=".canvas,.json,application/json"
-                  className="w3b-dropzone-input"
+                  className="hidden"
                   onChange={async (e) => {
                     const inputEl = e.currentTarget;
                     const file = inputEl.files?.[0];
@@ -895,7 +960,7 @@ export function InfiniteCanvasView({
         </Dialog.Portal>
       </Dialog.Root>
 
-      {/* C1 Rule Evolution Dialog launched directly from a Personal Software canvas node */}
+      {/* C1 Rule Evolution Dialog */}
       {evolutionNodeId && activeDoc ? (
         <Suspense fallback={null}>
           <PersonalSoftwareEvolutionPanel

@@ -1,9 +1,27 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Badge, Button, Dialog, Icon, Input } from "@silan/ui";
+import {
+  Card,
+  CardFooter,
+  CardHeader,
+  CardPanel,
+  CardTitle,
+  Frame,
+  FrameDescription,
+  FrameHeader,
+  FramePanel,
+  FrameTitle,
+  PropertyList,
+  QuotaMeter,
+} from "@silan/ui/components";
 import type { SilanDaemonClient } from "../../transport/daemon-client.ts";
 import { describeDaemonError } from "../../transport/live-actions.ts";
 import { DaemonApiError } from "../../transport/types.ts";
-import { createW3bClient, type SilanW3bClient, type W3bShredded410Handler } from "../../transport/w3b-client.ts";
+import {
+  createW3bClient,
+  type SilanW3bClient,
+  type W3bShredded410Handler,
+} from "../../transport/w3b-client.ts";
 import type {
   PaymentApprovalRequestView,
   PaymentBudgetSnapshotView,
@@ -22,13 +40,7 @@ export interface PaymentApprovalPanelProps {
 }
 
 /**
- * Payment 2PC Human Secondary Confirmation & Spending Limits Panel:
- * 1:1 wired to BE-W3 `/api/connectors/payments`, `/api/connectors/payments/propose`,
- * and `/api/connectors/payments/:id/resolve`.
- *
- * - Strictly enforces human explicit confirmation: never pre-authorizes auto-debit.
- * - Rejection guarantees 0 external dispatch and 0 debit.
- * - Single focus Silan Cerulean primary CTA, zero traffic-light pill clutter.
+ * Payment 2PC Human Secondary Confirmation & Spending Limits Panel (Demo 06 Frame + QuotaMeter + Compartmented Card).
  */
 export function PaymentApprovalPanel({
   connectionMode,
@@ -150,7 +162,10 @@ export function PaymentApprovalPanel({
             setBudget({
               ...budget,
               globalDailySpentUsd: nextSpent,
-              globalRemainingDailyUsd: Math.max(0, Number((budget.globalDailyLimitUsd - nextSpent).toFixed(2))),
+              globalRemainingDailyUsd: Math.max(
+                0,
+                Number((budget.globalDailyLimitUsd - nextSpent).toFixed(2)),
+              ),
             });
           }
         }
@@ -241,7 +256,7 @@ export function PaymentApprovalPanel({
         const mockReq: PaymentApprovalRequestView = {
           id: `pay_demo_${now}`,
           spaceId: targetSpaceId,
-          compartmentId: "cmp_flower_shop",
+          compartmentId: "cmp_travel_kyoto",
           actionKind: payload.actionKind,
           recipientOrTarget: payload.recipientOrTarget,
           amountUsd: payload.amountUsd,
@@ -250,8 +265,10 @@ export function PaymentApprovalPanel({
           recurrence: payload.recurrence,
           memo: payload.memo,
           budgetScope: payload.budgetScope,
-          targetDailyLimitUsd: payload.actionKind === "budget_increase" ? payload.targetDailyLimitUsd : null,
-          targetMonthlyLimitUsd: payload.actionKind === "budget_increase" ? payload.targetMonthlyLimitUsd : null,
+          targetDailyLimitUsd:
+            payload.actionKind === "budget_increase" ? payload.targetDailyLimitUsd : null,
+          targetMonthlyLimitUsd:
+            payload.actionKind === "budget_increase" ? payload.targetMonthlyLimitUsd : null,
           approvalHorizon: {
             kind: "irreversible_immediate",
             actionKind: payload.actionKind,
@@ -302,19 +319,15 @@ export function PaymentApprovalPanel({
   const historyPayments = payments.filter((p) => p.status !== "prepared");
 
   return (
-    <section
-      className="wb-section-card"
-      aria-label="付款二次确认与消费限额"
-      data-payment-approval-panel=""
-    >
-      <div className="w3a-row">
+    <Frame aria-label="付款二次确认与消费限额" data-payment-approval-panel="">
+      <FrameHeader className="flex-row flex-wrap items-center justify-between gap-2">
         <div>
-          <h2 className="w3a-card-title">付款确认与消费限额</h2>
-          <p className="w3a-card-sub">
-            每笔付款、订阅或限额调整均需你本人逐次确认；绝不预授权自动扣款。
-          </p>
+          <FrameTitle>本人主权 2PC 付款确认与限额</FrameTitle>
+          <FrameDescription>
+            每笔付款、订阅或限额调整均需本人逐次确认；拒绝即 0 外发、0 扣款，超限（402）诚实拦截。
+          </FrameDescription>
         </div>
-        <div className="w3b-action-group">
+        <div className="flex items-center gap-1.5">
           <Button
             size="sm"
             variant="secondary"
@@ -338,8 +351,12 @@ export function PaymentApprovalPanel({
             onClick={() => {
               setProposeKind("budget_increase");
               if (isLive) {
-                setDailyCapDraft(budget ? String(budget.spaceDailyLimitUsd ?? budget.globalDailyLimitUsd) : "");
-                setMonthlyCapDraft(budget ? String(budget.spaceMonthlyLimitUsd ?? budget.globalMonthlyLimitUsd) : "");
+                setDailyCapDraft(
+                  budget ? String(budget.spaceDailyLimitUsd ?? budget.globalDailyLimitUsd) : "",
+                );
+                setMonthlyCapDraft(
+                  budget ? String(budget.spaceMonthlyLimitUsd ?? budget.globalMonthlyLimitUsd) : "",
+                );
               }
               setProposeOpen(true);
             }}
@@ -347,154 +364,179 @@ export function PaymentApprovalPanel({
             调整限额
           </Button>
         </div>
-      </div>
+      </FrameHeader>
 
-      <div className="w3b-boundary-note" data-payment-boundary-note="">
-        <Icon name="shield-check" size="xs" />
-        <span>
-          安全边界：绝不预授权或静默自动扣款。拒绝后确认 0 外发、0 扣款，并立即释放本次付款请求。
-        </span>
-      </div>
+      <FramePanel className="flex flex-col gap-3.5 p-4">
+        <div
+          data-payment-boundary-note=""
+          className="flex items-center gap-2 rounded-xl border border-border-hairline bg-muted/40 px-3.5 py-2 text-xs text-muted-foreground"
+        >
+          <Icon name="shield-check" size="xs" />
+          <span>
+            安全边界：绝不预授权或静默自动扣款。拒绝后确认 0 外发、0 扣款，并立即释放本次付款请求。
+          </span>
+        </div>
 
-      {errorMsg ? (
-        <div className="w3a-banner w3a-banner-danger" role="alert" data-payment-error="">
-          <div className="w3a-banner-left">
+        {errorMsg ? (
+          <div
+            role="alert"
+            data-payment-error=""
+            className="flex items-center gap-2 rounded-xl border border-danger-border bg-danger-bg px-3.5 py-2.5 text-xs text-danger-text"
+          >
             <Icon name="alert-circle" size="xs" />
             <span>{errorMsg}</span>
           </div>
-        </div>
-      ) : null}
+        ) : null}
 
-      {receiptBanner ? (
-        <div className="w3a-banner w3a-banner-success" role="status" data-payment-receipt="">
-          <div className="w3a-banner-left">
+        {receiptBanner ? (
+          <div
+            role="status"
+            data-payment-receipt=""
+            className="flex items-center gap-2 rounded-xl border border-success-border bg-success-bg px-3.5 py-2.5 text-xs text-success-text"
+          >
             <Icon name="check-circle" size="xs" />
             <span>{receiptBanner}</span>
           </div>
-        </div>
-      ) : null}
+        ) : null}
 
-      {/* Budget Cap Overview */}
-      {budget ? (
-        <div className="w3b-subcard" data-payment-budget-card="">
-          <div className="w3a-row">
-            <span className="w3a-card-title">当前付款安全限额</span>
-            <span className="w3a-muted w3a-tabular">
-              今日剩余 ${budget.effectiveRemainingUsd.toFixed(2)}
-            </span>
-          </div>
-          <div className="w3b-meter-bar" aria-hidden="true">
-            <div className="w3b-meter-fill" style={{ width: `${dailyPct}%` }} />
-          </div>
-          <div className="w3b-kv-list">
-            <div className="w3b-kv-row">
-              <span className="w3b-kv-key">单日总限额</span>
-              <span className="w3b-kv-val">
-                已用 ${budget.globalDailySpentUsd.toFixed(2)} / ${budget.globalDailyLimitUsd.toFixed(2)}
-              </span>
-            </div>
-            <div className="w3b-kv-row">
-              <span className="w3b-kv-key">月度总限额</span>
-              <span className="w3b-kv-val">
-                已用 ${budget.globalMonthlySpentUsd.toFixed(2)} / ${budget.globalMonthlyLimitUsd.toFixed(2)}
-              </span>
-            </div>
-            {budget.spaceDailyLimitUsd !== null ? (
-              <div className="w3b-kv-row">
-                <span className="w3b-kv-key">本空间日限额</span>
-                <span className="w3b-kv-val">
-                  已用 ${budget.spaceDailySpentUsd.toFixed(2)} / ${budget.spaceDailyLimitUsd.toFixed(2)}
-                </span>
-              </div>
-            ) : null}
-            {budget.spaceMonthlyLimitUsd !== null ? (
-              <div className="w3b-kv-row">
-                <span className="w3b-kv-key">本空间月限额</span>
-                <span className="w3b-kv-val">
-                  已用 ${budget.spaceMonthlySpentUsd.toFixed(2)} / ${budget.spaceMonthlyLimitUsd.toFixed(2)}
-                </span>
-              </div>
+        {budget ? (
+          <div
+            data-payment-budget-card=""
+            className="flex flex-col gap-3 rounded-xl border border-border-hairline bg-card p-3.5"
+          >
+            <QuotaMeter
+              label="单日付款安全限额"
+              usedLabel={`$${budget.globalDailySpentUsd.toFixed(2)}`}
+              totalLabel={`$${budget.globalDailyLimitUsd.toFixed(2)}`}
+              percent={dailyPct}
+              hint={`今日有效剩余 $${budget.effectiveRemainingUsd.toFixed(2)} · 月度已用 $${budget.globalMonthlySpentUsd.toFixed(2)} / $${budget.globalMonthlyLimitUsd.toFixed(2)}`}
+            />
+            {budget.spaceDailyLimitUsd !== null || budget.spaceMonthlyLimitUsd !== null ? (
+              <PropertyList
+                items={[
+                  ...(budget.spaceDailyLimitUsd !== null
+                    ? [
+                        {
+                          id: "spd",
+                          label: "本空间日限额",
+                          value: `$${budget.spaceDailySpentUsd.toFixed(2)} / $${budget.spaceDailyLimitUsd.toFixed(2)}`,
+                          mono: true,
+                        },
+                      ]
+                    : []),
+                  ...(budget.spaceMonthlyLimitUsd !== null
+                    ? [
+                        {
+                          id: "spm",
+                          label: "本空间月限额",
+                          value: `$${budget.spaceMonthlySpentUsd.toFixed(2)} / $${budget.spaceMonthlyLimitUsd.toFixed(2)}`,
+                          mono: true,
+                        },
+                      ]
+                    : []),
+                ]}
+              />
             ) : null}
           </div>
-        </div>
-      ) : null}
+        ) : null}
 
-      {/* Pending Human Confirmations */}
-      {loading && payments.length === 0 ? (
-        <div className="w3a-empty-box">正在读取待确认付款清单…</div>
-      ) : pendingPayments.length === 0 ? (
-        <div className="w3a-empty-box" data-payment-empty="">
-          <span>当前没有等待你确认的付款或限额请求。</span>
-        </div>
-      ) : (
-        <div className="w3b-panel-stack">
-          {pendingPayments.map((req) => (
-            <article key={req.id} className="w3b-elevated-card" data-payment-card={req.id}>
-              <div className="w3a-row">
-                <span className="w3a-card-title">{req.recipientOrTarget}</span>
-                <Badge variant="outline">
-                  {req.actionKind === "budget_increase"
-                    ? "限额调整 · 待确认"
-                    : req.recurrence === "recurring"
-                      ? "周期订阅 · 待确认"
-                      : "单次付款 · 待确认"}
-                </Badge>
-              </div>
-
-              <div className="w3b-amount-hero">{req.amountDisplay}</div>
-              {req.memo ? <p className="w3a-muted">{req.memo}</p> : null}
-
-              <div className="w3b-action-bar">
-                <span className="w3a-muted">需要你本人明确确认后才会执行</span>
-                <div className="w3b-action-group">
-                  <Button
-                    size="sm"
-                    variant="secondary"
-                    disabled={busyId !== null}
-                    data-payment-reject-btn={req.id}
-                    onClick={() => void handleResolve(req, "reject")}
-                  >
-                    拒绝（0 扣款）
-                  </Button>
-                  <Button
-                    size="sm"
-                    variant="accent"
-                    loading={busyId === req.id}
-                    disabled={busyId !== null && busyId !== req.id}
-                    data-payment-approve-btn={req.id}
-                    onClick={() => void handleResolve(req, "approve")}
-                  >
-                    {req.actionKind === "budget_increase" ? "确认调整限额" : "本人确认付款"}
-                  </Button>
-                </div>
-              </div>
-            </article>
-          ))}
-        </div>
-      )}
-
-      {/* Historical Resolved Decisions */}
-      {historyPayments.length > 0 ? (
-        <div className="w3b-subcard" data-payment-history="">
-          <span className="w3a-card-title">最近确认与拒绝记录</span>
-          <div className="w3b-kv-list">
-            {historyPayments.slice(0, 4).map((item) => (
-              <div key={item.id} className="w3b-kv-row" data-payment-history-row={item.id}>
-                <span className="w3b-kv-key">
-                  {item.recipientOrTarget} · {item.amountDisplay}
-                </span>
-                <span className="w3b-kv-val">
-                  {item.status === "settled"
-                    ? "已人工确认"
-                    : item.status === "rejected"
-                      ? "已拒绝（0 扣款）"
-                      : "未完成"}
-                </span>
-              </div>
+        {loading && payments.length === 0 ? (
+          <p className="m-0 py-3 text-center text-xs text-muted-foreground">
+            正在读取待确认付款清单…
+          </p>
+        ) : pendingPayments.length === 0 ? (
+          <p
+            data-payment-empty=""
+            className="m-0 rounded-xl border border-dashed border-border-hairline py-4 text-center text-xs text-muted-foreground"
+          >
+            当前没有等待你确认的付款或限额请求。
+          </p>
+        ) : (
+          <div className="flex flex-col gap-3">
+            {pendingPayments.map((req) => (
+              <Card
+                key={req.id}
+                data-payment-card={req.id}
+                className="gap-2.5 rounded-xl border-border-hairline bg-card py-4 shadow-none"
+              >
+                <CardHeader className="flex flex-row items-center justify-between gap-2 px-4 pb-0">
+                  <CardTitle className="text-sm font-semibold text-foreground">
+                    {req.recipientOrTarget}
+                  </CardTitle>
+                  <Badge variant="outline">
+                    {req.actionKind === "budget_increase"
+                      ? "限额调整 · 待确认"
+                      : req.recurrence === "recurring"
+                        ? "周期订阅 · 待确认"
+                        : "单次付款 · 待确认"}
+                  </Badge>
+                </CardHeader>
+                <CardPanel className="flex flex-col gap-1 px-4 py-0">
+                  <div className="text-xl font-semibold tracking-tight text-foreground tabular-nums">
+                    {req.amountDisplay}
+                  </div>
+                  {req.memo ? <p className="m-0 text-xs text-muted-foreground">{req.memo}</p> : null}
+                </CardPanel>
+                <CardFooter className="flex-wrap items-center justify-between gap-2 border-t border-border-hairline px-4 pt-2.5 pb-0">
+                  <span className="text-[11px] text-muted-foreground">需由你本人明确确认后才会执行</span>
+                  <div className="flex items-center gap-2">
+                    <Button
+                      size="sm"
+                      variant="secondary"
+                      disabled={busyId !== null}
+                      data-payment-reject-btn={req.id}
+                      onClick={() => void handleResolve(req, "reject")}
+                    >
+                      拒绝（0 扣款）
+                    </Button>
+                    <Button
+                      size="sm"
+                      variant="primary"
+                      loading={busyId === req.id}
+                      disabled={busyId !== null && busyId !== req.id}
+                      data-payment-approve-btn={req.id}
+                      onClick={() => void handleResolve(req, "approve")}
+                    >
+                      {req.actionKind === "budget_increase" ? "确认调整限额" : "本人确认付款"}
+                    </Button>
+                  </div>
+                </CardFooter>
+              </Card>
             ))}
           </div>
-        </div>
-      ) : null}
+        )}
+
+        {historyPayments.length > 0 ? (
+          <div
+            data-payment-history=""
+            className="rounded-xl border border-border-hairline bg-muted/25 px-3.5 py-2.5"
+          >
+            <div className="mb-1.5 text-[11px] font-medium text-muted-foreground">
+              最近确认与拒绝记录
+            </div>
+            <div className="flex flex-col gap-1.5">
+              {historyPayments.slice(0, 4).map((item) => (
+                <div
+                  key={item.id}
+                  data-payment-history-row={item.id}
+                  className="flex items-center justify-between gap-2 text-xs"
+                >
+                  <span className="truncate text-foreground/85">
+                    {item.recipientOrTarget} · {item.amountDisplay}
+                  </span>
+                  <span className="shrink-0 text-muted-foreground">
+                    {item.status === "settled"
+                      ? "已人工确认"
+                      : item.status === "rejected"
+                        ? "已拒绝（0 扣款）"
+                        : "未完成"}
+                  </span>
+                </div>
+              ))}
+            </div>
+          </div>
+        ) : null}
+      </FramePanel>
 
       {/* Propose Payment / Budget Increase Dialog */}
       <Dialog.Root open={proposeOpen} onOpenChange={setProposeOpen}>
@@ -506,7 +548,9 @@ export function PaymentApprovalPanel({
             <Dialog.Header>
               <div>
                 <Dialog.Title>
-                  {proposeKind === "budget_increase" ? "调整空间付款安全限额" : "发起一笔待确认付款"}
+                  {proposeKind === "budget_increase"
+                    ? "调整空间付款安全限额"
+                    : "发起一笔待确认付款"}
                 </Dialog.Title>
                 <Dialog.Description>
                   提交后仅生成待确认草单，不会立即扣款；仍需你在列表中明确点击确认。
@@ -514,11 +558,11 @@ export function PaymentApprovalPanel({
               </div>
             </Dialog.Header>
             <Dialog.Body>
-              <div className="w3b-panel-stack">
+              <div className="flex flex-col gap-3">
                 {proposeKind === "budget_increase" ? (
-                  <div className="w3b-form-grid">
-                    <div className="w3b-field-col">
-                      <label className="w3b-field-label" htmlFor="pay-daily-cap">
+                  <div className="grid gap-3 sm:grid-cols-2">
+                    <div className="flex flex-col gap-1.5">
+                      <label className="text-xs font-medium text-foreground" htmlFor="pay-daily-cap">
                         目标单日限额 (USD)
                       </label>
                       <Input
@@ -529,8 +573,8 @@ export function PaymentApprovalPanel({
                         placeholder="例如：50"
                       />
                     </div>
-                    <div className="w3b-field-col">
-                      <label className="w3b-field-label" htmlFor="pay-monthly-cap">
+                    <div className="flex flex-col gap-1.5">
+                      <label className="text-xs font-medium text-foreground" htmlFor="pay-monthly-cap">
                         目标月度限额 (USD)
                       </label>
                       <Input
@@ -544,8 +588,8 @@ export function PaymentApprovalPanel({
                   </div>
                 ) : (
                   <>
-                    <div className="w3b-field-col">
-                      <label className="w3b-field-label" htmlFor="pay-recipient">
+                    <div className="flex flex-col gap-1.5">
+                      <label className="text-xs font-medium text-foreground" htmlFor="pay-recipient">
                         收款方
                       </label>
                       <Input
@@ -556,9 +600,9 @@ export function PaymentApprovalPanel({
                         placeholder="例如：云存储服务 / 合作方名称"
                       />
                     </div>
-                    <div className="w3b-form-grid">
-                      <div className="w3b-field-col">
-                        <label className="w3b-field-label" htmlFor="pay-amount">
+                    <div className="grid gap-3 sm:grid-cols-2">
+                      <div className="flex flex-col gap-1.5">
+                        <label className="text-xs font-medium text-foreground" htmlFor="pay-amount">
                           金额 (USD)
                         </label>
                         <Input
@@ -569,8 +613,8 @@ export function PaymentApprovalPanel({
                           placeholder="例如：15.00"
                         />
                       </div>
-                      <div className="w3b-field-col">
-                        <label className="w3b-field-label" htmlFor="pay-memo">
+                      <div className="flex flex-col gap-1.5">
+                        <label className="text-xs font-medium text-foreground" htmlFor="pay-memo">
                           用途备注
                         </label>
                         <Input
@@ -602,7 +646,7 @@ export function PaymentApprovalPanel({
           </Dialog.Content>
         </Dialog.Portal>
       </Dialog.Root>
-    </section>
+    </Frame>
   );
 }
 

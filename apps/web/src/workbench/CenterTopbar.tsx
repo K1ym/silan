@@ -17,11 +17,11 @@ export interface CenterTopbarProps {
 }
 
 const PRIMARY_TAB_TITLES: Readonly<Record<PrimaryNavTabId, string>> = {
-  chat: "对话协同",
-  feed: "今日计划",
-  memory: "文档与知识",
-  tasks: "设置与安全",
-  spaces: "空间与画布",
+  chat: "对话",
+  feed: "今日",
+  memory: "文档",
+  tasks: "设置",
+  spaces: "空间",
 };
 
 /**

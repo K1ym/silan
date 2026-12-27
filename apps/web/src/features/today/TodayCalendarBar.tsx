@@ -1,15 +1,11 @@
-import { Button, Icon, IconButton, SegmentedControl } from "@silan/ui";
-import { cx } from "@silan/ui/foundation";
+import { useMemo } from "react";
+import { Badge, Button, Calendar } from "@silan/ui/components";
 import type { DailyCalendarDaySummary, DailyDateKey, DailyMonthKey } from "../../transport/w3a-types.ts";
 import {
   formatDateHeading,
-  formatMonthHeading,
-  formatWeekdayShort,
-  getMonthGridDates,
-  getSurroundingDates,
-  getWeekDates,
-  shiftDateKey,
-  shiftMonthKey,
+  parseDateKeyLocal,
+  toLocalDateKey,
+  toMonthKey,
   type TodayCalendarGranularity,
 } from "./today-helpers.ts";
 
@@ -17,160 +13,150 @@ export interface TodayCalendarBarProps {
   todayKey: DailyDateKey;
   selectedDate: DailyDateKey;
   visibleMonth: DailyMonthKey;
-  granularity: TodayCalendarGranularity;
+  granularity?: TodayCalendarGranularity;
   daySummaries: Readonly<Record<string, DailyCalendarDaySummary>>;
-  onGranularityChange: (granularity: TodayCalendarGranularity) => void;
+  onGranularityChange?: (granularity: TodayCalendarGranularity) => void;
   onSelectDate: (dateKey: DailyDateKey) => void;
   onChangeMonth: (monthKey: DailyMonthKey) => void;
 }
 
-const WEEKDAY_HEADERS = ["一", "二", "三", "四", "五", "六", "日"] as const;
+const WEEKDAY_SHORT = ["日", "一", "二", "三", "四", "五", "六"] as const;
+
+function shiftDateKey(dateKey: DailyDateKey, deltaDays: number): DailyDateKey {
+  const d = parseDateKeyLocal(dateKey);
+  d.setDate(d.getDate() + deltaDays);
+  return toLocalDateKey(d);
+}
+
+function parseMonthStart(monthKey: DailyMonthKey): Date {
+  const y = Number(monthKey.slice(0, 4));
+  const m = Number(monthKey.slice(5, 7));
+  return new Date(y, m - 1, 1);
+}
 
 export function TodayCalendarBar({
   todayKey,
   selectedDate,
   visibleMonth,
-  granularity,
   daySummaries,
-  onGranularityChange,
   onSelectDate,
   onChangeMonth,
 }: TodayCalendarBarProps) {
-  const handleStep = (direction: -1 | 1) => {
-    if (granularity === "month") {
-      onChangeMonth(shiftMonthKey(visibleMonth, direction));
-      return;
+  const selectedDateObj = useMemo(() => parseDateKeyLocal(selectedDate), [selectedDate]);
+  const monthObj = useMemo(() => parseMonthStart(visibleMonth), [visibleMonth]);
+
+  const activeDates = useMemo(() => {
+    const out: Date[] = [];
+    for (const [dateKey, info] of Object.entries(daySummaries)) {
+      if (info.hasNote || info.memoryCount > 0 || info.wikiUpdateCount > 0 || info.followupCount > 0) {
+        out.push(parseDateKeyLocal(dateKey));
+      }
     }
-    const delta = granularity === "week" ? direction * 7 : direction;
-    const nextDate = shiftDateKey(selectedDate, delta);
-    onSelectDate(nextDate);
-  };
+    return out;
+  }, [daySummaries]);
 
-  const renderActivityDots = (dateKey: DailyDateKey) => {
-    const info = daySummaries[dateKey];
-    if (!info) return <span className="w3a-cal-dots" aria-hidden="true" />;
-    const hasNoteOrWiki = info.hasNote || info.wikiUpdateCount > 0;
-    const hasMemoryOrFollowup = info.memoryCount > 0 || info.followupCount > 0;
-    return (
-      <span className="w3a-cal-dots" aria-hidden="true">
-        {hasNoteOrWiki ? <span className="w3a-cal-dot w3a-cal-dot-accent" /> : null}
-        {hasMemoryOrFollowup ? <span className="w3a-cal-dot" /> : null}
-      </span>
-    );
-  };
-
-  const stripDates =
-    granularity === "day"
-      ? getSurroundingDates(selectedDate)
-      : granularity === "week"
-        ? getWeekDates(selectedDate)
-        : [];
-  const monthCells = granularity === "month" ? getMonthGridDates(visibleMonth) : [];
+  const weekStrip = useMemo(() => {
+    return Array.from({ length: 7 }, (_, i) => {
+      const dateKey = shiftDateKey(selectedDate, i - 3);
+      const d = parseDateKeyLocal(dateKey);
+      const info = daySummaries[dateKey];
+      const hasActivity = Boolean(
+        info && (info.hasNote || info.memoryCount > 0 || info.wikiUpdateCount > 0 || info.followupCount > 0),
+      );
+      return {
+        dateKey,
+        dayNum: d.getDate(),
+        weekday: WEEKDAY_SHORT[d.getDay()] ?? "",
+        isToday: dateKey === todayKey,
+        isSelected: dateKey === selectedDate,
+        hasActivity,
+      };
+    });
+  }, [daySummaries, selectedDate, todayKey]);
 
   return (
-    <section className="wb-section-card" aria-label="日历与日迹回溯" data-today-calendar="">
-      <div className="w3a-cal-head">
-        <div className="w3a-row-nowrap">
-          <div className="w3a-cal-nav">
-            <IconButton
-              size="sm"
-              aria-label={granularity === "month" ? "上个月" : granularity === "week" ? "上一周" : "前一天"}
-              onClick={() => handleStep(-1)}
-            >
-              <Icon name="arrow-left" size="xs" />
-            </IconButton>
-            <IconButton
-              size="sm"
-              aria-label={granularity === "month" ? "下个月" : granularity === "week" ? "下一周" : "后一天"}
-              onClick={() => handleStep(1)}
-            >
-              <Icon name="arrow-right" size="xs" />
-            </IconButton>
-          </div>
-          <span className="w3a-card-title w3a-tabular">
-            {granularity === "month" ? formatMonthHeading(visibleMonth) : formatDateHeading(selectedDate)}
+    <aside
+      aria-label="日历"
+      data-today-calendar=""
+      className="w-full min-w-0 lg:w-[292px] lg:shrink-0"
+    >
+      {/* Compact horizontal 7-day strip on mobile & tablet (< lg) */}
+      <div className="flex flex-col gap-2 rounded-2xl border border-border-hairline bg-card p-3 shadow-xs lg:hidden">
+        <div className="flex items-center justify-between gap-2 px-1">
+          <span className="text-xs font-medium text-muted-foreground tabular-nums">
+            {formatDateHeading(selectedDate)}
           </span>
-        </div>
-
-        <div className="w3a-row-nowrap">
           {selectedDate !== todayKey ? (
             <Button size="sm" variant="ghost" onClick={() => onSelectDate(todayKey)}>
               回到今天
             </Button>
           ) : null}
-          <SegmentedControl
-            size="sm"
-            variant="floating"
-            value={granularity}
-            onValueChange={(v) => {
-              if (v === "day" || v === "week" || v === "month") onGranularityChange(v);
-            }}
-            aria-label="日历回溯视图"
-          >
-            <SegmentedControl.Item value="day">日</SegmentedControl.Item>
-            <SegmentedControl.Item value="week">周</SegmentedControl.Item>
-            <SegmentedControl.Item value="month">月</SegmentedControl.Item>
-          </SegmentedControl>
+        </div>
+        <div className="grid grid-cols-7 gap-1">
+          {weekStrip.map((day) => (
+            <button
+              key={day.dateKey}
+              type="button"
+              onClick={() => onSelectDate(day.dateKey)}
+              aria-pressed={day.isSelected}
+              className={`flex cursor-pointer flex-col items-center gap-0.5 rounded-xl py-1.5 text-xs transition-colors ${
+                day.isSelected
+                  ? "bg-primary text-primary-foreground"
+                  : day.isToday
+                    ? "bg-accent text-foreground"
+                    : "text-muted-foreground hover:bg-muted/60 hover:text-foreground"
+              }`}
+            >
+              <span className="text-[10px] opacity-80">{day.weekday}</span>
+              <span className="font-medium tabular-nums">{day.dayNum}</span>
+              <span
+                aria-hidden="true"
+                className={`size-1 rounded-full ${
+                  day.hasActivity
+                    ? day.isSelected
+                      ? "bg-primary-foreground/85"
+                      : "bg-foreground/45"
+                    : "bg-transparent"
+                }`}
+              />
+            </button>
+          ))}
         </div>
       </div>
 
-      {granularity !== "month" ? (
-        <div className="w3a-cal-strip" role="listbox" aria-label="按日选择日期">
-          {stripDates.map((dateKey) => {
-            const isSelected = dateKey === selectedDate;
-            const isToday = dateKey === todayKey;
-            const dayNum = Number(dateKey.slice(8, 10));
-            return (
-              <button
-                key={dateKey}
-                type="button"
-                role="option"
-                aria-selected={isSelected}
-                data-cal-date={dateKey}
-                className={cx("w3a-cal-day", isToday && "is-today", isSelected && "is-selected")}
-                onClick={() => onSelectDate(dateKey)}
-              >
-                <span className="w3a-cal-day-weekday">{formatWeekdayShort(dateKey)}</span>
-                <span>{dayNum}</span>
-                {renderActivityDots(dateKey)}
-              </button>
-            );
-          })}
+      {/* Desktop compact Chinese Calendar (>= lg) */}
+      <div className="hidden flex-col gap-3 rounded-2xl border border-border-hairline bg-card p-4 shadow-xs lg:flex">
+        <div className="flex items-center justify-between gap-2 px-1">
+          <span className="text-xs font-medium text-muted-foreground tabular-nums">
+            {visibleMonth.replace("-", " 年 ")} 月
+          </span>
+          {selectedDate !== todayKey ? (
+            <Button size="sm" variant="ghost" onClick={() => onSelectDate(todayKey)}>
+              回到今天
+            </Button>
+          ) : (
+            <Badge variant="soft" tone="neutral">
+              今天
+            </Badge>
+          )}
         </div>
-      ) : (
-        <div className="w3a-stack-sm">
-          <div className="w3a-cal-weekdays" aria-hidden="true">
-            {WEEKDAY_HEADERS.map((w) => (
-              <span key={w}>{w}</span>
-            ))}
-          </div>
-          <div className="w3a-cal-strip" role="group" aria-label="月度日迹日期">
-            {monthCells.map(({ dateKey, inMonth }) => {
-              const isSelected = dateKey === selectedDate;
-              const isToday = dateKey === todayKey;
-              const dayNum = Number(dateKey.slice(8, 10));
-              return (
-                <button
-                  key={dateKey}
-                  type="button"
-                  data-cal-date={dateKey}
-                  aria-pressed={isSelected}
-                  className={cx(
-                    "w3a-cal-day",
-                    !inMonth && "is-outside",
-                    isToday && "is-today",
-                    isSelected && "is-selected",
-                  )}
-                  onClick={() => onSelectDate(dateKey)}
-                >
-                  <span>{dayNum}</span>
-                  {renderActivityDots(dateKey)}
-                </button>
-              );
-            })}
-          </div>
-        </div>
-      )}
-    </section>
+
+        <Calendar
+          mode="single"
+          selected={selectedDateObj}
+          month={monthObj}
+          onMonthChange={(nextMonth) => onChangeMonth(toMonthKey(toLocalDateKey(nextMonth)))}
+          onSelect={(date) => {
+            if (date) onSelectDate(toLocalDateKey(date));
+          }}
+          modifiers={{ hasActivity: activeDates }}
+          modifiersClassNames={{
+            hasActivity:
+              "relative after:pointer-events-none after:absolute after:bottom-1 after:start-1/2 after:size-1 after:-translate-x-1/2 after:rounded-full after:bg-foreground/45",
+          }}
+          className="w-full p-0"
+        />
+      </div>
+    </aside>
   );
 }

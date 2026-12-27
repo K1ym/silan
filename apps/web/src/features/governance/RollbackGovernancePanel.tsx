@@ -1,5 +1,13 @@
 import { useCallback, useEffect, useState } from "react";
 import { AlertDialog, Badge, Button, Icon } from "@silan/ui";
+import {
+  Frame,
+  FrameDescription,
+  FrameHeader,
+  FramePanel,
+  FrameTitle,
+  SettingsRow,
+} from "@silan/ui/components";
 import { describeDaemonError } from "../../transport/live-actions.ts";
 import type { SilanW3aClient } from "../../transport/w3a-client.ts";
 import type {
@@ -28,14 +36,7 @@ type PendingRollbackAction =
   | null;
 
 /**
- * Playbook V2 Version Rollback & S2 Policy Snapshot Rollback Governance Panel.
- * 1:1 wired to:
- * - GET `/api/spaces/:spaceId/playbooks/v2?allVersions=true&includeUpcastV1=true`
- * - GET `/api/spaces/:spaceId/playbooks/v2/:slug/versions`
- * - POST `/api/spaces/:spaceId/playbooks/v2/:slug/rollback`
- * - POST `/api/spaces/:spaceId/playbooks/v2/upcast-v1`
- * - GET `/api/s2/policy/snapshots`
- * - POST `/api/s2/policy/rollback`
+ * Playbook V2 Version Rollback & S2 Policy Snapshot Rollback Governance Panel (Demo 06 Frame + SettingsRow).
  */
 export function RollbackGovernancePanel({
   connectionMode,
@@ -146,7 +147,11 @@ export function RollbackGovernancePanel({
           onNotify(`已将方法「${action.name}」回滚至 v${action.targetVersion}。`);
           return;
         }
-        const res = await client.rollbackPlaybookVersion(activeSpaceId, action.slug, action.targetVersion);
+        const res = await client.rollbackPlaybookVersion(
+          activeSpaceId,
+          action.slug,
+          action.targetVersion,
+        );
         setPlaybooks((prev) =>
           prev.map((group) =>
             group.slug === res.slug
@@ -154,7 +159,9 @@ export function RollbackGovernancePanel({
               : group,
           ),
         );
-        onNotify(`已将方法「${res.playbook.name}」从 v${res.previousVersion} 回滚至 v${res.activeVersion}。`);
+        onNotify(
+          `已将方法「${res.playbook.name}」从 v${res.previousVersion} 回滚至 v${res.activeVersion}。`,
+        );
       } else {
         if (!isLive) {
           setPolicyData((prev) =>
@@ -177,7 +184,9 @@ export function RollbackGovernancePanel({
           return;
         }
         await loadGovernanceVersions();
-        onNotify(`安全策略已回滚至快照 ${res.rolledBackToSnapshotId ?? action.snapshotId}（当前第 ${res.versionSeq} 版）。`);
+        onNotify(
+          `安全策略已回滚至快照 ${res.rolledBackToSnapshotId ?? action.snapshotId}（当前第 ${res.versionSeq} 版）。`,
+        );
       }
     } catch (err) {
       const msg = describeDaemonError(err, "执行版本回滚失败");
@@ -189,172 +198,148 @@ export function RollbackGovernancePanel({
   };
 
   return (
-    <section
-      className="wb-section-card"
-      aria-label="方法沉淀与安全策略回滚"
-      data-rollback-governance-panel=""
-    >
-      <div className="w3a-row">
+    <Frame aria-label="方法沉淀与安全策略回滚" data-rollback-governance-panel="">
+      <FrameHeader className="flex-row flex-wrap items-center justify-between gap-2">
         <div>
-          <h2 className="w3a-card-title">方法沉淀与安全策略版本回滚</h2>
-          <p className="w3a-card-sub">
-            查看「{activeSpaceName}」的方法版本与本机安全策略快照，随时单步回退到任一稳定历史版本。
-          </p>
+          <FrameTitle>方法沉淀与安全策略版本回滚</FrameTitle>
+          <FrameDescription>
+            查看「{activeSpaceName}」的方法历史与安全策略快照，随时单步回退到任一稳定版本。
+          </FrameDescription>
         </div>
-        <Button size="sm" variant="ghost" disabled={loading || busy} onClick={() => void loadGovernanceVersions()}>
+        <Button
+          size="sm"
+          variant="ghost"
+          disabled={loading || busy}
+          onClick={() => void loadGovernanceVersions()}
+        >
           刷新历史
         </Button>
-      </div>
+      </FrameHeader>
 
       {errorMsg ? (
-        <div className="w3a-banner w3a-banner-danger" role="alert" data-rollback-error="">
-          <div className="w3a-banner-left">
+        <FramePanel className="bg-danger-bg px-4 py-2.5">
+          <div role="alert" data-rollback-error="" className="flex items-center gap-2 text-xs text-danger-text">
             <Icon name="alert-circle" size="xs" />
             <span>{errorMsg}</span>
           </div>
-        </div>
+        </FramePanel>
       ) : null}
 
-      <div className="w3a-grid-2">
-        {/* Left: Playbook V2 Versions */}
-        <div className="w3a-stack" data-playbook-versions-section="">
-          <div className="w3a-row">
-            <span className="w3a-field-label">方法沉淀版本（当前空间）</span>
-            {isLive && playbooks.length === 0 && activeSpaceId ? (
-              <Button size="sm" variant="ghost" disabled={busy} onClick={() => void handleUpcastBuiltin()}>
-                导入默认范例
-              </Button>
-            ) : null}
+      {/* Playbook V2 Versions */}
+      <FramePanel className="divide-y divide-border-hairline p-0" data-playbook-versions-section="">
+        <div className="flex items-center justify-between bg-muted/25 px-4 py-2 text-[11px] font-medium text-muted-foreground">
+          <span>方法沉淀版本（当前空间）</span>
+          {isLive && playbooks.length === 0 && activeSpaceId ? (
+            <Button size="sm" variant="ghost" disabled={busy} onClick={() => void handleUpcastBuiltin()}>
+              导入默认范例
+            </Button>
+          ) : null}
+        </div>
+        {loading && playbooks.length === 0 ? (
+          <div className="px-4 py-4 text-xs text-muted-foreground">正在读取方法版本记录…</div>
+        ) : playbooks.length === 0 ? (
+          <div className="px-4 py-4 text-xs text-muted-foreground">
+            当前空间还没有可回滚的方法沉淀版本；保存常用协作流程后每次迭代都会保留历史快照。
           </div>
-
-          {loading && playbooks.length === 0 ? (
-            <p className="w3a-muted">正在读取方法版本记录…</p>
-          ) : playbooks.length === 0 ? (
-            <div className="w3a-empty-box">
-              <Icon name="book-open" size="sm" />
-              <span>当前空间还没有可回滚的方法沉淀版本。</span>
-              <span>当你把常用协作流程保存为方法后，每次迭代都会自动保留历史快照。</span>
-            </div>
-          ) : (
-            playbooks.map((group) => (
-              <div key={group.slug} className="w3a-stack-sm" data-playbook-group={group.slug}>
-                <div className="w3a-row">
-                  <span className="w3a-card-title">
-                    {group.versions.find((v) => v.isActive)?.name ?? group.versions[0]?.name ?? group.slug}
-                  </span>
-                  <Badge variant="soft" tone="accent">
-                    当前生效 v{group.activeVersion}
-                  </Badge>
-                </div>
-                {group.versions.map((ver) => (
-                  <div
-                    key={ver.id}
-                    className={`w3a-version-row${ver.isActive ? " is-active" : ""}`}
-                    data-playbook-version={`${group.slug}@${ver.version}`}
-                  >
-                    <div className="w3a-stack-sm">
-                      <div className="w3a-row-nowrap">
-                        <Badge variant={ver.isActive ? "soft" : "outline"} tone={ver.isActive ? "success" : "neutral"}>
-                          v{ver.version}
+        ) : (
+          playbooks.map((group) => (
+            <div key={group.slug} data-playbook-group={group.slug} className="divide-y divide-border-hairline">
+              {group.versions.map((ver) => (
+                <div
+                  key={ver.id}
+                  data-playbook-version={`${group.slug}@${ver.version}`}
+                  className="px-4"
+                >
+                  <SettingsRow
+                    title={`${ver.name} · v${ver.version}`}
+                    description={`更新于 ${formatSnapshotTime(ver.updatedAtMs)} · ${ver.playbook.steps.length} 个步骤`}
+                    control={
+                      ver.isActive ? (
+                        <Badge variant="soft" tone="success">
+                          当前生效 v{ver.version}
                         </Badge>
-                        <span className="w3a-body-text">{ver.name}</span>
-                      </div>
-                      <span className="w3a-muted">
-                        更新于 {formatSnapshotTime(ver.updatedAtMs)} · {ver.playbook.steps.length} 个步骤
-                      </span>
-                    </div>
-                    {ver.isActive ? (
-                      <Badge variant="outline">使用中</Badge>
+                      ) : (
+                        <Button
+                          size="sm"
+                          variant="secondary"
+                          disabled={busy}
+                          data-playbook-rollback-btn={`${group.slug}@${ver.version}`}
+                          onClick={() =>
+                            setPendingRollback({
+                              kind: "playbook",
+                              slug: group.slug,
+                              name: ver.name,
+                              targetVersion: ver.version,
+                            })
+                          }
+                        >
+                          回滚至此版
+                        </Button>
+                      )
+                    }
+                  />
+                </div>
+              ))}
+            </div>
+          ))
+        )}
+      </FramePanel>
+
+      {/* S2 Policy Snapshots */}
+      <FramePanel className="divide-y divide-border-hairline p-0" data-policy-snapshots-section="">
+        <div className="flex items-center justify-between bg-muted/25 px-4 py-2 text-[11px] font-medium text-muted-foreground">
+          <span>安全策略历史快照</span>
+          {policyData ? (
+            <Badge variant="outline" data-active-policy-seq="">
+              第 {policyData.versionSeq} 版 · 指纹 {shortFingerprint(policyData.activePolicyHash)}
+            </Badge>
+          ) : null}
+        </div>
+        {loading && !policyData ? (
+          <div className="px-4 py-4 text-xs text-muted-foreground">正在读取安全策略快照…</div>
+        ) : !policyData || policyData.snapshots.length === 0 ? (
+          <div className="px-4 py-4 text-xs text-muted-foreground">
+            当前使用初始默认安全策略，尚未生成历史回滚快照。
+          </div>
+        ) : (
+          policyData.snapshots.map((snap) => {
+            const isCurrent = snap.policyHash === policyData.activePolicyHash;
+            return (
+              <div key={snap.snapshotId} data-policy-snapshot={snap.snapshotId} className="px-4">
+                <SettingsRow
+                  title={`${formatPolicySourceLabel(snap.source)} · ${shortFingerprint(snap.policyHash)}`}
+                  description={`保存于 ${formatSnapshotTime(snap.savedAtMs)}`}
+                  control={
+                    isCurrent ? (
+                      <Badge variant="soft" tone="success">
+                        当前生效
+                      </Badge>
                     ) : (
                       <Button
                         size="sm"
                         variant="secondary"
                         disabled={busy}
-                        data-playbook-rollback-btn={`${group.slug}@${ver.version}`}
+                        data-policy-rollback-btn={snap.snapshotId}
                         onClick={() =>
                           setPendingRollback({
-                            kind: "playbook",
-                            slug: group.slug,
-                            name: ver.name,
-                            targetVersion: ver.version,
+                            kind: "policy",
+                            snapshotId: snap.snapshotId,
+                            policyHash: snap.policyHash,
+                            savedAtMs: snap.savedAtMs,
                           })
                         }
                       >
-                        回滚至此版
+                        回滚此快照
                       </Button>
-                    )}
-                  </div>
-                ))}
+                    )
+                  }
+                />
               </div>
-            ))
-          )}
-        </div>
+            );
+          })
+        )}
+      </FramePanel>
 
-        {/* Right: S2 Policy Snapshots */}
-        <div className="w3a-stack" data-policy-snapshots-section="">
-          <div className="w3a-row">
-            <span className="w3a-field-label">安全策略历史快照</span>
-            {policyData ? (
-              <Badge variant="outline" data-active-policy-seq="">
-                第 {policyData.versionSeq} 版 · 指纹 {shortFingerprint(policyData.activePolicyHash)}
-              </Badge>
-            ) : null}
-          </div>
-
-          {loading && !policyData ? (
-            <p className="w3a-muted">正在读取安全策略快照…</p>
-          ) : !policyData || policyData.snapshots.length === 0 ? (
-            <div className="w3a-empty-box">
-              <Icon name="shield" size="sm" />
-              <span>当前使用初始默认安全策略，尚未生成历史回滚快照。</span>
-              <span>当安全规则发生调整后，系统会自动留存可一键恢复的历史快照。</span>
-            </div>
-          ) : (
-            policyData.snapshots.map((snap) => {
-              const isCurrent = snap.policyHash === policyData.activePolicyHash;
-              return (
-                <div
-                  key={snap.snapshotId}
-                  className={`w3a-version-row${isCurrent ? " is-active" : ""}`}
-                  data-policy-snapshot={snap.snapshotId}
-                >
-                  <div className="w3a-stack-sm">
-                    <div className="w3a-row-nowrap">
-                      <Badge variant={isCurrent ? "soft" : "outline"} tone={isCurrent ? "success" : "neutral"}>
-                        {formatPolicySourceLabel(snap.source)}
-                      </Badge>
-                      <span className="w3a-mono-chip">{shortFingerprint(snap.policyHash)}</span>
-                    </div>
-                    <span className="w3a-muted">保存于 {formatSnapshotTime(snap.savedAtMs)}</span>
-                  </div>
-                  {isCurrent ? (
-                    <Badge variant="outline">当前生效</Badge>
-                  ) : (
-                    <Button
-                      size="sm"
-                      variant="secondary"
-                      disabled={busy}
-                      data-policy-rollback-btn={snap.snapshotId}
-                      onClick={() =>
-                        setPendingRollback({
-                          kind: "policy",
-                          snapshotId: snap.snapshotId,
-                          policyHash: snap.policyHash,
-                          savedAtMs: snap.savedAtMs,
-                        })
-                      }
-                    >
-                      回滚此快照
-                    </Button>
-                  )}
-                </div>
-              );
-            })
-          )}
-        </div>
-      </div>
-
-      {/* Single-step safe confirmation dialog (focus defaults to Cancel) */}
       <AlertDialog.Root
         open={pendingRollback !== null}
         onOpenChange={(open) => {
@@ -393,6 +378,6 @@ export function RollbackGovernancePanel({
           </AlertDialog.Content>
         </AlertDialog.Portal>
       </AlertDialog.Root>
-    </section>
+    </Frame>
   );
 }

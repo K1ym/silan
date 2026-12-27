@@ -56,7 +56,7 @@ export const BILLING_SOURCE_OPTIONS: readonly OptionItem<BackgroundCognitionBill
 
 export const SCHEDULE_LABELS: Readonly<Record<"idle_auto" | "on_demand_only", string>> = {
   on_demand_only: "按需手动运行",
-  idle_auto: "空闲自动整理",
+  idle_auto: "自动运行",
 };
 
 export function formatPromptStateLabel(state: BackgroundCognitionPromptState): {

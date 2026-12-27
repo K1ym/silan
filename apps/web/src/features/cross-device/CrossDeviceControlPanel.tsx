@@ -10,9 +10,20 @@ import {
   type RevokedDeviceReceipt,
   type StandbyQueuedItem,
 } from "@silan/ui";
+import {
+  Frame,
+  FrameDescription,
+  FrameHeader,
+  FramePanel,
+  FrameTitle,
+} from "@silan/ui/components";
 import type { SilanDaemonClient } from "../../transport/daemon-client.ts";
 import { describeDaemonError } from "../../transport/live-actions.ts";
-import { createW3bClient, type SilanW3bClient, type W3bShredded410Handler } from "../../transport/w3b-client.ts";
+import {
+  createW3bClient,
+  type SilanW3bClient,
+  type W3bShredded410Handler,
+} from "../../transport/w3b-client.ts";
 import type {
   ExecutionNode,
   NodeTaskLease,
@@ -39,15 +50,7 @@ export interface CrossDeviceControlPanelProps {
 }
 
 /**
- * B3 Cross-Device Standby Relay & Execution Node Control Panel:
- * 1:1 wired to BE-W3 `/api/nodes`, `/api/nodes/:id/revoke`, `/api/nodes/relay-status`,
- * `/api/nodes/relay/reclaim`, `/api/nodes/standby-inbox`, and `/api/spaces/:id/nodes/leases`.
- *
- * Reuses all 4 locked Stage-4 `@silan/ui` CrossDevice patterns with zero ops/protocol jargon:
- * - RemoteExecutionAttributionBar
- * - StandbyOfflineQueueCard ("尚未开始执行" honest queue)
- * - RelayTakeoverNoticeCard (#P4 = A non-blocking dual-desktop `replaced` notice)
- * - AuthorizedDeviceListPanel (single-step safe-focus AlertDialog revoke)
+ * B3 Cross-Device Standby Relay & Execution Node Control Panel (Demo 06 Frame layout).
  */
 export function CrossDeviceControlPanel({
   connectionMode,
@@ -76,7 +79,9 @@ export function CrossDeviceControlPanel({
     isLive ? null : demoSeed.relayStatus,
   );
   const [liveStandbyItems, setLiveStandbyItems] = useState<readonly StandbyInboxItemView[]>([]);
-  const [demoStandbyItems, setDemoStandbyItems] = useState<readonly StandbyQueuedItem[]>(demoSeed.standbyItems);
+  const [demoStandbyItems, setDemoStandbyItems] = useState<readonly StandbyQueuedItem[]>(
+    demoSeed.standbyItems,
+  );
   const [leases, setLeases] = useState<readonly NodeTaskLease[]>([]);
   const [readOnlyMode, setReadOnlyMode] = useState(false);
   const [demoStoppedRemote, setDemoStoppedRemote] = useState(false);
@@ -244,19 +249,15 @@ export function CrossDeviceControlPanel({
   };
 
   return (
-    <section
-      className="wb-section-card"
-      aria-label="跨设备协同与轻待命控制"
-      data-cross-device-panel=""
-    >
-      <div className="w3a-row">
+    <Frame aria-label="跨设备协同与轻待命控制" data-cross-device-panel="">
+      <FrameHeader className="flex-row flex-wrap items-center justify-between gap-2">
         <div>
-          <h2 className="w3a-card-title">跨设备轻待命与个人电脑节点</h2>
-          <p className="w3a-card-sub">
-            查看当前哪台个人电脑正在处理任务、合盖离线加密暂存队列，或随时一键收回某台设备的授权。
-          </p>
+          <FrameTitle>跨设备轻待命与个人电脑节点</FrameTitle>
+          <FrameDescription>
+            掌握当前执行任务的个人电脑、合盖离线加密暂存队列，或一键收回某台设备授权。
+          </FrameDescription>
         </div>
-        <div className="w3b-action-group">
+        <div className="flex items-center gap-2">
           <Badge variant="outline" data-cross-device-count="">
             {authorizedDevices.length} 台设备
           </Badge>
@@ -271,90 +272,92 @@ export function CrossDeviceControlPanel({
             </Button>
           ) : null}
         </div>
-      </div>
+      </FrameHeader>
 
-      {errorMsg ? (
-        <div className="w3a-banner w3a-banner-danger" role="alert" data-cross-device-error="">
-          <div className="w3a-banner-left">
-            <Icon name="alert-circle" size="xs" />
-            <span>{errorMsg}</span>
+      <FramePanel className="flex flex-col gap-4 p-4">
+        {errorMsg ? (
+          <div
+            role="alert"
+            data-cross-device-error=""
+            className="flex items-center justify-between gap-3 rounded-xl border border-danger-border bg-danger-bg px-3.5 py-2.5 text-xs text-danger-text"
+          >
+            <div className="flex items-center gap-2">
+              <Icon name="alert-circle" size="xs" />
+              <span>{errorMsg}</span>
+            </div>
+            <Button size="sm" variant="ghost" onClick={() => setErrorMsg(null)}>
+              知道了
+            </Button>
           </div>
-          <Button size="sm" variant="ghost" onClick={() => setErrorMsg(null)}>
-            知道了
-          </Button>
-        </div>
-      ) : null}
+        ) : null}
 
-      {/* 1. #P4 = A Non-Blocking Dual-Desktop Replaced Honest Notice */}
-      {replacedSession ? (
-        <RelayTakeoverNoticeCard
-          presentation="banner"
-          replacedByDeviceName={replacedSession.replacedByDeviceLabel ?? "你的另一台电脑"}
-          replacedAtLabel={formatReplacedTime(replacedSession.updatedAtMs)}
-          autoReconnectStopped={true}
-          readOnlyActive={readOnlyMode}
-          reclaimLabel={reclaiming ? "正在接管…" : "切换回本机接管"}
-          onKeepReadOnly={() => {
-            setReadOnlyMode(true);
-            onNotify("已保持本地只读查看，本机不会自动抢回连接。");
-          }}
-          onReclaimThisDevice={() => void handleReclaimPrimaryHost()}
-        />
-      ) : null}
+        {replacedSession ? (
+          <RelayTakeoverNoticeCard
+            presentation="banner"
+            replacedByDeviceName={replacedSession.replacedByDeviceLabel ?? "你的另一台电脑"}
+            replacedAtLabel={formatReplacedTime(replacedSession.updatedAtMs)}
+            autoReconnectStopped={true}
+            readOnlyActive={readOnlyMode}
+            reclaimLabel={reclaiming ? "正在接管…" : "切换回本机接管"}
+            onKeepReadOnly={() => {
+              setReadOnlyMode(true);
+              onNotify("已保持本地只读查看，本机不会自动抢回连接。");
+            }}
+            onReclaimThisDevice={() => void handleReclaimPrimaryHost()}
+          />
+        ) : null}
 
-      {/* 2. Remote Execution Attribution Bar */}
-      {!isLive ? (
-        <RemoteExecutionAttributionBar
-          executorDeviceName={demoSeed.activeExecutorName}
-          executorDeviceKind="desktop"
-          runStatus={demoSeed.activeRunStatus}
-          taskSummary={demoSeed.activeTaskSummary}
-          elapsedLabel="00:42"
-          dataLocalityNote="资料仅保存在你的个人设备内，不留存至公共云端"
-          stopped={demoStoppedRemote}
-          onStopRemote={() => {
-            setDemoStoppedRemote(true);
-            onNotify(`已停止「${demoSeed.activeExecutorName}」上的当前处理。`);
-          }}
-        />
-      ) : liveRunningLease ? (
-        <RemoteExecutionAttributionBar
-          executorDeviceName={liveRunningLease.deviceName}
-          executorDeviceKind={liveRunningLease.kind}
-          runStatus="working"
-          taskSummary={liveRunningLease.summary}
-          dataLocalityNote="资料仅保存在你的个人设备内，重要外发与删除仍由本机确认"
-        />
-      ) : (
-        <RemoteExecutionAttributionBar
-          executorDeviceName="当前这台个人电脑"
-          executorDeviceKind="laptop"
-          runStatus="done"
-          taskSummary="当前所有日常对话与笔记整理都在本机直接完成，未向其他设备分派远端处理。"
-          dataLocalityNote="文件与记忆全程留在当前设备本地"
-        />
-      )}
+        {!isLive ? (
+          <RemoteExecutionAttributionBar
+            executorDeviceName={demoSeed.activeExecutorName}
+            executorDeviceKind="desktop"
+            runStatus={demoSeed.activeRunStatus}
+            taskSummary={demoSeed.activeTaskSummary}
+            elapsedLabel="00:42"
+            dataLocalityNote="资料仅保存在你的个人设备内，不留存至公共云端"
+            stopped={demoStoppedRemote}
+            onStopRemote={() => {
+              setDemoStoppedRemote(true);
+              onNotify(`已停止「${demoSeed.activeExecutorName}」上的当前处理。`);
+            }}
+          />
+        ) : liveRunningLease ? (
+          <RemoteExecutionAttributionBar
+            executorDeviceName={liveRunningLease.deviceName}
+            executorDeviceKind={liveRunningLease.kind}
+            runStatus="working"
+            taskSummary={liveRunningLease.summary}
+            dataLocalityNote="资料仅保存在你的个人设备内，重要外发与删除仍由本机确认"
+          />
+        ) : (
+          <RemoteExecutionAttributionBar
+            executorDeviceName="当前这台个人电脑"
+            executorDeviceKind="laptop"
+            runStatus="done"
+            taskSummary="当前所有日常对话与笔记整理都在本机直接完成，未向其他设备分派远端处理。"
+            dataLocalityNote="文件与记忆全程留在当前设备本地"
+          />
+        )}
 
-      {/* 3. Lid-Closed / Offline Encrypted Standby Queue Card */}
-      {!compact ? (
-        <StandbyOfflineQueueCard
-          targetDeviceName={standbyTargetName}
-          queuedItems={queuedItems}
-          statusBadgeLabel="尚未开始执行"
-          emptyLabel="当前没有合盖离线暂存的请求；手机发来的离线消息会先加密暂存，等你的电脑唤醒后再开始处理。"
-          onCancelQueuedItem={handleCancelQueuedItem}
-        />
-      ) : null}
+        {!compact ? (
+          <StandbyOfflineQueueCard
+            targetDeviceName={standbyTargetName}
+            queuedItems={queuedItems}
+            statusBadgeLabel="尚未开始执行"
+            emptyLabel="当前没有合盖离线暂存的请求；手机发来的离线消息会先加密暂存，等你的电脑唤醒后再开始处理。"
+            onCancelQueuedItem={handleCancelQueuedItem}
+          />
+        ) : null}
 
-      {/* 4. Authorized Devices & Single-Step Safe-Focus Revoke */}
-      <AuthorizedDeviceListPanel
-        devices={authorizedDevices}
-        headerTitle={`已授权个人设备（${authorizedDevices.length}）`}
-        privacyCaption="仅在你的个人设备间端到端加密协同"
-        recentlyRevokedReceipt={revokedReceipt}
-        onRequestRevokeDevice={(deviceId) => void handleRevokeNode(deviceId)}
-      />
-    </section>
+        <AuthorizedDeviceListPanel
+          devices={authorizedDevices}
+          headerTitle={`已授权个人设备（${authorizedDevices.length}）`}
+          privacyCaption="仅在你的个人设备间端到端加密协同"
+          recentlyRevokedReceipt={revokedReceipt}
+          onRequestRevokeDevice={(deviceId) => void handleRevokeNode(deviceId)}
+        />
+      </FramePanel>
+    </Frame>
   );
 }
 

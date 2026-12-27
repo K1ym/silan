@@ -1,5 +1,5 @@
 import { Suspense, lazy, useCallback, useEffect, useRef, useState } from "react";
-import { Badge, Button, Dialog, Icon, IconButton, Input } from "@silan/ui";
+import { Badge, Button, Card, CardFooter, CardHeader, CardPanel, CardTitle, Dialog, Icon, IconButton, Input } from "@silan/ui";
 import { describeDaemonError } from "../../transport/live-actions.ts";
 import type { SilanW3bClient } from "../../transport/w3b-client.ts";
 import type { TodayPinnedWidget } from "../../transport/w3b-types.ts";
@@ -22,6 +22,9 @@ export interface TodayPinnedWidgetsSectionProps {
   readonly w3bClient: SilanW3bClient;
   readonly activeSpace: WorkbenchSpaceItem | null;
   readonly spaces: readonly WorkbenchSpaceItem[];
+  readonly hideWhenEmpty?: boolean;
+  readonly externalPinOpen?: boolean;
+  readonly onExternalPinOpenChange?: (open: boolean) => void;
   readonly onOpenRightTab: (tabId: string) => void;
   readonly onNotify: (message: string) => void;
 }
@@ -29,7 +32,7 @@ export interface TodayPinnedWidgetsSectionProps {
 /**
  * Today Persistent Pinned Widgets Section (BE-W3 `/api/today/widgets` 1:1):
  * - Loads, pins, reorders, and unpins real persisted widgets via GET/POST/PATCH/DELETE `/api/today/widgets`.
- * - Enforces <= 4 recommended soft cap with clear cross-space ownership attribution.
+ * - Enforces <= 4 recommended soft cap with clean `@silan/ui` Card presentation.
  * - Opens C1 Personal Software Three-Layer Rule Evolution Panel directly from evolvable widgets.
  */
 export function TodayPinnedWidgetsSection({
@@ -37,6 +40,9 @@ export function TodayPinnedWidgetsSection({
   w3bClient,
   activeSpace,
   spaces,
+  hideWhenEmpty = false,
+  externalPinOpen,
+  onExternalPinOpenChange,
   onOpenRightTab,
   onNotify,
 }: TodayPinnedWidgetsSectionProps) {
@@ -49,7 +55,12 @@ export function TodayPinnedWidgetsSection({
   const [busyId, setBusyId] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
-  const [pinDialogOpen, setPinDialogOpen] = useState(false);
+  const [internalPinOpen, setInternalPinOpen] = useState(false);
+  const pinDialogOpen = externalPinOpen ?? internalPinOpen;
+  const setPinDialogOpen = (next: boolean) => {
+    setInternalPinOpen(next);
+    onExternalPinOpenChange?.(next);
+  };
   const [newTitle, setNewTitle] = useState(() => (isLive ? "" : "通用成本测算器"));
   const [newSummary, setNewSummary] = useState(() =>
     isLive ? "" : "单价 × 数量 × (1 + 浮动比例)，随时在今日页查看",
@@ -93,7 +104,6 @@ export function TodayPinnedWidgetsSection({
     }
   }, [w3bClient]);
 
-  // [m-1] Live `/api/today/widgets` is global across spaces — decoupled from activeSpace?.id with sequence guard.
   useEffect(() => {
     if (!isLive) return;
     void loadLiveWidgets();
@@ -246,41 +256,45 @@ export function TodayPinnedWidgetsSection({
     }
   };
 
+  if (hideWhenEmpty && !loading && widgets.length === 0 && !errorMsg && !pinDialogOpen && !evolutionTarget) {
+    return null;
+  }
+
   return (
     <>
-      <section className="wb-section-card" aria-label="受控钉选小组件" data-today-pinned-widgets="">
-        <div className="w3a-row">
-          <div>
-            <span className="w3a-card-title">钉选小组件</span>
-            <p className="w3a-card-sub">
-              持久化保存在本机，仅保留最常看的实时测算与日程卡片（建议不超过 {TODAY_WIDGET_SOFT_CAP} 张）。
-            </p>
+      <section aria-label="受控钉选小组件" data-today-pinned-widgets="" className="flex flex-col gap-3">
+        <div className="flex flex-wrap items-center justify-between gap-2 px-0.5">
+          <div className="flex items-center gap-2">
+            <h2 className="m-0 text-sm font-semibold text-foreground">小组件</h2>
+            <span className="text-xs text-muted-foreground tabular-nums" data-today-widget-count="">
+              {widgets.length}/{TODAY_WIDGET_SOFT_CAP}
+            </span>
           </div>
-          <div className="w3b-action-group">
-            <Badge variant="outline" className="w3a-tabular" data-today-widget-count="">
-              {widgets.length} / {TODAY_WIDGET_SOFT_CAP}
-            </Badge>
-            <Button
-              size="sm"
-              variant="secondary"
-              disabled={widgets.length >= TODAY_WIDGET_SOFT_CAP}
-              data-today-add-widget-btn=""
-              onClick={() => {
-                if (isLive) {
-                  setNewTitle("");
-                  setNewSummary("");
-                }
-                setPinDialogOpen(true);
-              }}
-            >
-              钉选小工具
-            </Button>
-          </div>
+          <Button
+            size="sm"
+            variant="ghost"
+            leading={<Icon name="plus" size="xs" />}
+            disabled={widgets.length >= TODAY_WIDGET_SOFT_CAP}
+            data-today-add-widget-btn=""
+            onClick={() => {
+              if (isLive) {
+                setNewTitle("");
+                setNewSummary("");
+              }
+              setPinDialogOpen(true);
+            }}
+          >
+            添加
+          </Button>
         </div>
 
         {errorMsg ? (
-          <div className="w3a-banner w3a-banner-danger" role="alert" data-today-widgets-error="">
-            <div className="w3a-banner-left">
+          <div
+            role="alert"
+            data-today-widgets-error=""
+            className="flex items-center justify-between gap-3 rounded-xl border border-danger-border bg-danger-bg px-3.5 py-2.5 text-xs text-danger-text"
+          >
+            <div className="flex items-center gap-2">
               <Icon name="alert-circle" size="xs" />
               <span>{errorMsg}</span>
             </div>
@@ -291,31 +305,44 @@ export function TodayPinnedWidgetsSection({
         ) : null}
 
         {softCapHint ? (
-          <div className="w3a-banner w3a-banner-warn" role="status" data-today-soft-cap-hint="">
-            <div className="w3a-banner-left">
-              <Icon name="info" size="xs" />
-              <span>{softCapHint}</span>
-            </div>
+          <div
+            role="status"
+            data-today-soft-cap-hint=""
+            className="flex items-center gap-2 rounded-xl border border-warning-border bg-warning-bg px-3.5 py-2 text-xs text-warning-text"
+          >
+            <Icon name="info" size="xs" />
+            <span>{softCapHint}</span>
           </div>
         ) : null}
 
         {loading && widgets.length === 0 ? (
-          <div className="w3a-empty-box">正在读取已钉选的小组件…</div>
+          <div className="rounded-xl border border-dashed border-border-hairline bg-card/60 px-4 py-5 text-center text-xs text-muted-foreground">
+            正在读取已钉选的小组件…
+          </div>
         ) : widgets.length === 0 ? (
-          <div className="w3a-empty-box" data-today-widgets-empty="">
-            <span>尚未钉选小组件；点击右上角「钉选小工具」可将当前空间的声明式小工具固定在这里。</span>
+          <div
+            data-today-widgets-empty=""
+            className="rounded-xl border border-dashed border-border-hairline bg-card/60 px-4 py-5 text-center text-xs text-muted-foreground"
+          >
+            尚未钉选小组件；点击「钉选小工具」可将当前空间的声明式测算卡固定在今日页（最多 {TODAY_WIDGET_SOFT_CAP} 张）。
           </div>
         ) : (
-          <div className="w3a-grid-2">
+          <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
             {widgets.map((widget, idx) => {
               const summary = summarizeSurfaceSpecForWidget(widget.surfaceSpec);
               const ownerSpaceName = spaceNameOf(widget.spaceId);
               const isCrossSpace = Boolean(activeSpace && widget.spaceId !== activeSpace.id);
               return (
-                <article key={widget.id} className="w3a-widget-card" data-pinned-widget={widget.id}>
-                  <div className="w3a-row">
-                    <span className="wb-surface-title">{widget.title}</span>
-                    <div className="w3b-widget-head-actions">
+                <Card
+                  key={widget.id}
+                  data-pinned-widget={widget.id}
+                  className="gap-3 rounded-2xl border-border-hairline bg-card py-4 shadow-xs"
+                >
+                  <CardHeader className="flex flex-row items-center justify-between gap-2 px-4 pb-0">
+                    <CardTitle className="truncate text-sm font-medium text-foreground">
+                      {widget.title}
+                    </CardTitle>
+                    <div className="flex shrink-0 items-center gap-0.5">
                       <IconButton
                         size="sm"
                         aria-label={`上移 ${widget.title}`}
@@ -344,20 +371,29 @@ export function TodayPinnedWidgetsSection({
                         <Icon name="pin" size="xs" weight="solid" />
                       </IconButton>
                     </div>
-                  </div>
+                  </CardHeader>
 
-                  <div className="w3a-widget-value">{summary.valueLabel}</div>
-                  <p className="w3a-muted">{summary.summary}</p>
+                  <CardPanel className="flex flex-col gap-1 px-4 py-0">
+                    <div className="text-lg font-semibold tracking-tight text-foreground tabular-nums">
+                      {summary.valueLabel}
+                    </div>
+                    <p className="line-clamp-2 text-xs leading-relaxed text-muted-foreground">
+                      {summary.summary}
+                    </p>
+                  </CardPanel>
 
-                  <div className="wb-ctx-grant-foot">
-                    <span className="w3b-widget-space-tag" data-widget-space-origin={widget.spaceId}>
+                  <CardFooter className="items-center justify-between gap-2 border-t border-border-hairline px-4 pt-2.5 pb-0">
+                    <span
+                      data-widget-space-origin={widget.spaceId}
+                      className="inline-flex min-w-0 items-center gap-1 text-[11px] text-muted-foreground"
+                    >
                       <Icon name="folder" size="xs" />
-                      <span>
-                        归属：{ownerSpaceName}
-                        {isCrossSpace ? "（跨空间只读）" : ""}
+                      <span className="truncate">
+                        {ownerSpaceName}
+                        {isCrossSpace ? " · 只读" : ""}
                       </span>
                     </span>
-                    <div className="w3b-action-group">
+                    <div className="flex shrink-0 items-center gap-1">
                       {summary.isEvolvable && widget.canvasId && widget.nodeId ? (
                         <Button
                           size="sm"
@@ -390,15 +426,14 @@ export function TodayPinnedWidgetsSection({
                         </Button>
                       ) : null}
                     </div>
-                  </div>
-                </article>
+                  </CardFooter>
+                </Card>
               );
             })}
           </div>
         )}
       </section>
 
-      {/* Pin New Personal Widget Dialog */}
       <Dialog.Root open={pinDialogOpen} onOpenChange={setPinDialogOpen}>
         <Dialog.Portal>
           <Dialog.Content aria-label="钉选个人小工具到今日页" data-pin-widget-dialog="">
@@ -411,9 +446,9 @@ export function TodayPinnedWidgetsSection({
               </div>
             </Dialog.Header>
             <Dialog.Body>
-              <div className="w3b-panel-stack">
-                <div className="w3b-field-col">
-                  <label className="w3b-field-label" htmlFor="w3b-pin-title">
+              <div className="flex flex-col gap-3.5">
+                <div className="flex flex-col gap-1.5">
+                  <label className="text-xs font-medium text-foreground" htmlFor="w3b-pin-title">
                     小组件标题
                   </label>
                   <Input
@@ -425,8 +460,8 @@ export function TodayPinnedWidgetsSection({
                     data-pin-widget-title-input=""
                   />
                 </div>
-                <div className="w3b-field-col">
-                  <label className="w3b-field-label" htmlFor="w3b-pin-summary">
+                <div className="flex flex-col gap-1.5">
+                  <label className="text-xs font-medium text-foreground" htmlFor="w3b-pin-summary">
                     一句话说明
                   </label>
                   <Input
@@ -457,7 +492,6 @@ export function TodayPinnedWidgetsSection({
         </Dialog.Portal>
       </Dialog.Root>
 
-      {/* Lazy-Loaded C1 Personal Software Three-Layer Evolution Dialog */}
       {evolutionTarget ? (
         <Suspense fallback={null}>
           <PersonalSoftwareEvolutionPanel

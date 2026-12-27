@@ -58,41 +58,41 @@ export function canvasNodeToFlowNode(
     const sum = summarizeSurfaceSpecForWidget(surfaceSpec);
     title = surfaceSpec.title;
     body = sum.summary;
-    badgeLabel = "个人小工具";
+    badgeLabel = "小工具";
     surfaceValueLabel = sum.valueLabel;
     surfaceSummary = sum.summary;
     isEvolvableSurface = sum.isEvolvable;
   } else if (refNote) {
     title = refNote.title;
-    body = `第 ${refNote.revision} 版 · ${refNote.blockCount} 个内容块${refNote.tags.length > 0 ? ` · ${refNote.tags.join(" / ")}` : ""}`;
-    badgeLabel = "动态笔记";
+    body = refNote.tags.length > 0 ? refNote.tags.join(" · ") : "已关联空间文档";
+    badgeLabel = "文档";
   } else if (node.type === "text") {
     const lines = node.text.split("\n");
-    const firstLine = lines[0]?.replace(/^#+\s*/, "").trim() || "文本卡片";
+    const firstLine = lines[0]?.replace(/^#+\s*/, "").trim() || "思路卡片";
     title = firstLine.slice(0, 48);
     body = lines.length > 1 ? lines.slice(1).join("\n").trim() : node.text;
-    badgeLabel = refNoteId ? "引用笔记" : "思路便签";
+    badgeLabel = refNoteId ? "引用文档" : "便签";
   } else if (node.type === "group") {
-    title = node.label || "主题分组";
-    body = "将相关卡片归纳到同一组";
+    title = node.label || "分组";
+    body = "将相关卡片归纳在一起";
     badgeLabel = "分组";
   } else if (node.type === "link") {
-    title = "外部参考链接";
+    title = "参考链接";
     body = node.url;
     linkUrl = node.url;
-    badgeLabel = "网页链接";
+    badgeLabel = "链接";
   } else if (node.type === "file") {
     title = node.file.split("/").pop() || node.file;
     body = node.subpath ? `${node.file}${node.subpath}` : node.file;
     filePath = node.file;
-    badgeLabel = "关联文件";
+    badgeLabel = "文件";
   }
 
   return {
     id: node.id,
     type: "silanCard",
     position: { x: Math.round(node.x), y: Math.round(node.y) },
-    style: { width: Math.max(220, Math.min(380, Math.round(node.width))) },
+    style: { width: Math.max(220, Math.min(360, Math.round(node.width))) },
     data: {
       nodeId: node.id,
       nodeType: node.type,
@@ -137,11 +137,139 @@ export function canvasDocToJsonCanvas10(doc: CanvasDocument): JsonCanvas10File {
   };
 }
 
+/**
+ * [m4] Space-tailored offline demo canvas with generous column spacing (`x: 430`)
+ * so orthogonal edge labels never touch card borders.
+ */
 export function createDemoCanvasDocument(spaceId = "sp_travel_kyoto"): {
   readonly canvas: CanvasDocument;
   readonly refNotes: Readonly<Record<string, ResolvedRefNoteSummaryView>>;
 } {
   const now = Date.now();
+
+  if (spaceId === "sp_study_notes" || spaceId === "sp_study_cog") {
+    const canvas: CanvasDocument = {
+      id: "cnv_demo_study",
+      spaceId,
+      compartmentId: "cmp_study_cog",
+      title: "认知科学核心概念脉络",
+      kind: "evidence_board",
+      revision: 2,
+      tags: ["学习", "概念图"],
+      createdAtMs: now - 86_400_000,
+      updatedAtMs: now - 1_200_000,
+      nodes: [
+        {
+          id: "node_study_note",
+          type: "text",
+          x: 40,
+          y: 50,
+          width: 280,
+          height: 155,
+          text: "认知科学第 4 讲 · 示能性与心智模型\n示能性描述主体与环境之间自然成立的行动可能，意符把这种可能清晰呈现出来。",
+          silan: {
+            refNoteId: "note_study_cog_01",
+            author: "user",
+            actorId: "human:local",
+            nodeRevision: 1,
+          },
+        },
+        {
+          id: "node_study_model",
+          type: "text",
+          x: 430,
+          y: 50,
+          width: 290,
+          height: 155,
+          text: "心智模型与反馈闭环\n清晰的即时反馈让用户在第一次使用时就能建立正确预期，降低理解负担。",
+          silan: { author: "user", actorId: "human:local", nodeRevision: 1 },
+        },
+        {
+          id: "node_study_review",
+          type: "text",
+          x: 40,
+          y: 295,
+          width: 280,
+          height: 130,
+          text: "周末复习自测问题\n对比桌面与移动端的视觉层级差异，整理 3 个代表性案例。",
+          silan: { author: "user", actorId: "human:local", nodeRevision: 1 },
+        },
+      ],
+      edges: [
+        { id: "edge_study_1", fromNode: "node_study_note", toNode: "node_study_model", label: "延伸框架" },
+        { id: "edge_study_2", fromNode: "node_study_note", toNode: "node_study_review", label: "复习卡片" },
+      ],
+    };
+    const refNotes: Record<string, ResolvedRefNoteSummaryView> = {
+      note_study_cog_01: {
+        id: "note_study_cog_01",
+        spaceId,
+        title: "认知科学第 4 讲 · 示能性与心智模型",
+        revision: 3,
+        blockCount: 4,
+        tags: ["公开课", "笔记"],
+        updatedAtMs: now - 3_600_000,
+      },
+    };
+    return { canvas, refNotes };
+  }
+
+  if (spaceId === "sp_personal_life" || spaceId === "sp_life_health") {
+    const canvas: CanvasDocument = {
+      id: "cnv_demo_life",
+      spaceId,
+      compartmentId: "cmp_life_health",
+      title: "季度健康与作息看板",
+      kind: "freeform",
+      revision: 1,
+      tags: ["健康", "习惯"],
+      createdAtMs: now - 86_400_000,
+      updatedAtMs: now - 1_800_000,
+      nodes: [
+        {
+          id: "node_life_note",
+          type: "text",
+          x: 40,
+          y: 60,
+          width: 280,
+          height: 150,
+          text: "年度体检与日常习惯备忘\n保持每周三次 30 分钟快走与 23:30 前入睡，下月初复查维生素 D。",
+          silan: {
+            refNoteId: "note_life_health_01",
+            author: "user",
+            actorId: "human:local",
+            nodeRevision: 1,
+          },
+        },
+        {
+          id: "node_life_routine",
+          type: "text",
+          x: 430,
+          y: 60,
+          width: 290,
+          height: 150,
+          text: "晚间舒缓清单\n22:30 远离强光屏幕，阅读纸质书 20 分钟。",
+          silan: { author: "user", actorId: "human:local", nodeRevision: 1 },
+        },
+      ],
+      edges: [
+        { id: "edge_life_1", fromNode: "node_life_note", toNode: "node_life_routine", label: "日常落实" },
+      ],
+    };
+    const refNotes: Record<string, ResolvedRefNoteSummaryView> = {
+      note_life_health_01: {
+        id: "note_life_health_01",
+        spaceId,
+        title: "年度体检与日常习惯备忘",
+        revision: 2,
+        blockCount: 2,
+        tags: ["健康"],
+        updatedAtMs: now - 7_200_000,
+      },
+    };
+    return { canvas, refNotes };
+  }
+
   const calcSpec = createDemoPricingSurfaceSpec("surf_canvas_demo_calc");
   const canvas: CanvasDocument = {
     id: "cnv_demo_kyoto",
@@ -172,7 +300,7 @@ export function createDemoCanvasDocument(spaceId = "sp_travel_kyoto"): {
       {
         id: "node_surface_calc",
         type: "text",
-        x: 380,
+        x: 430,
         y: 40,
         width: 300,
         height: 190,
@@ -201,7 +329,7 @@ export function createDemoCanvasDocument(spaceId = "sp_travel_kyoto"): {
       {
         id: "node_transit_cmp",
         type: "text",
-        x: 380,
+        x: 430,
         y: 305,
         width: 300,
         height: 130,

@@ -498,6 +498,7 @@ async function main(): Promise<void> {
     assert.equal(noteBeforeUndo.data.note.blocks.length, 2);
 
     await page.locator('[data-rail-tab="tasks"]').click();
+    await page.locator('[data-settings-cat="permissions"]').click();
     await page.locator("[data-four-controls-bar]").waitFor({ state: "visible" });
     await page.locator('[data-control-trigger="undo"]').click();
     await page.locator("[data-wb-toast]").filter({ hasText: "撤回上一轮批量修改" }).waitFor({ state: "visible" });
@@ -514,6 +515,7 @@ async function main(): Promise<void> {
     await page.locator('[data-rail-tab="spaces"]').click();
     await page.locator(`[data-space-card="${HELD_SPACE_ID}"]`).waitFor({ state: "visible" });
 
+    await page.locator(`[data-space-menu="${HELD_SPACE_ID}"]`).click();
     await page.locator(`[data-space-forget-trigger="${HELD_SPACE_ID}"]`).click();
     const forgetDialog = page.locator("[data-irreversible-forget-dialog]");
     await forgetDialog.waitFor({ state: "visible" });
@@ -537,6 +539,7 @@ async function main(): Promise<void> {
 
     // Release Ring-0 Legal Hold -> confirm forget again -> receive real WS compartment.shredded -> zero-byte purge!
     await controlCall("POST", "/release-hold");
+    await page.locator(`[data-space-menu="${HELD_SPACE_ID}"]`).click();
     await page.locator(`[data-space-forget-trigger="${HELD_SPACE_ID}"]`).click();
     await forgetDialog.waitFor({ state: "visible" });
     await page.locator('[data-forget-action="confirm"]').click();

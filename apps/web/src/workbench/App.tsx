@@ -207,13 +207,7 @@ export function SilanWorkbenchApp({ controller }: SilanWorkbenchAppProps) {
 
   const handleOpenNoteById = useCallback(
     (noteId: string) => {
-      const snap = controller.getSnapshot();
-      const existing = snap.rightTabs.find((t) => t.kind === "note" && t.entityId === noteId);
-      if (existing) {
-        controller.openRightTab(existing.id);
-      } else {
-        controller.openRightTabByKind("note");
-      }
+      controller.openNoteById(noteId);
     },
     [controller],
   );
@@ -417,17 +411,29 @@ export function SilanWorkbenchApp({ controller }: SilanWorkbenchAppProps) {
           daemonClient={controller.client}
           activeSpace={activeSpace}
           spaces={state.spaces}
+          threads={state.threads}
+          fiberDecisions={state.fiberDecisions}
           feedReceipts={state.feedReceipts}
           memories={state.memories}
           commitments={state.commitments}
           grants={state.grants}
           notes={state.notes}
+          files={state.files}
+          theme={state.theme}
+          accent={state.accent}
+          motion={state.motion}
+          sessionPrincipal={state.sessionPrincipal}
           liveRunning={state.liveActivity.status === "working" && !state.liveActivity.paused}
           onOpenReceipt={(threadId, tabId) => {
             controller.selectThread(threadId);
             if (tabId) controller.openRightTab(tabId);
           }}
           onOpenRightTab={(tabId) => controller.openRightTab(tabId)}
+          onOpenNoteById={handleOpenNoteById}
+          onSaveNoteOperations={(noteId, ops, baseRevision) =>
+            void controller.saveNoteOperations(noteId, ops, baseRevision)
+          }
+          onCreateQuickNote={(title, spaceId) => controller.createQuickNote(title, spaceId)}
           onToggleCommitment={(id) => controller.toggleCommitment(id)}
           onSelectSpace={(spaceId) => controller.selectSpace(spaceId)}
           onSelectSpaceKeepTab={(spaceId) =>
@@ -439,6 +445,23 @@ export function SilanWorkbenchApp({ controller }: SilanWorkbenchAppProps) {
           onStopActiveRun={() => void controller.stopActiveRun()}
           onRequestUndoDemo={() => void controller.undoLastBatch()}
           onOpenForgetSpace={(spaceId) => controller.openForgetSpaceDialog(spaceId)}
+          onThemeChange={(theme) => controller.setTheme(theme)}
+          onAccentChange={(accent) => controller.setAccent(accent)}
+          onMotionChange={(motion) => controller.setMotion(motion)}
+          onUpdateApprovalPreset={(fiberId, preset, customMs) =>
+            controller.updateApprovalTermPreset(fiberId, preset, customMs)
+          }
+          onDecideApproval={(fiberId, approved, opts) =>
+            void controller.decideApproval(fiberId, approved, opts)
+          }
+          onLogoutSession={() => {
+            setAuthBypassedForPreview(false);
+            if (state.connectionMode === "live") {
+              void controller.logoutSession();
+            } else {
+              controller.setAuthModalOpen(true);
+            }
+          }}
           onShredded410={handleShredded410}
           onNotify={(message) => controller.showToast(message)}
           onReturnToChat={() => controller.setPrimaryTab("chat")}
