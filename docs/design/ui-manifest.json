@@ -9108,7 +9108,17 @@
           "required": true
         },
         {
+          "name": "deleteButtonProps",
+          "type": "ButtonHTMLAttributes<HTMLButtonElement> & Record<string, unknown>",
+          "required": false
+        },
+        {
           "name": "deleteLabel",
+          "type": "string",
+          "required": false
+        },
+        {
+          "name": "deleteText",
           "type": "string",
           "required": false
         },
@@ -9376,8 +9386,18 @@
           "required": false
         },
         {
+          "name": "isRunning",
+          "type": "boolean",
+          "required": false
+        },
+        {
           "name": "items",
           "type": "readonly MobileThumbNavItem[]",
+          "required": false
+        },
+        {
+          "name": "onOpenLiveClick",
+          "type": "() => void",
           "required": false
         },
         {
@@ -9392,6 +9412,11 @@
         },
         {
           "name": "onSettingsClick",
+          "type": "() => void",
+          "required": false
+        },
+        {
+          "name": "onStopClick",
           "type": "() => void",
           "required": false
         },
@@ -9418,6 +9443,11 @@
         {
           "name": "ref",
           "type": "Ref<HTMLDivElement>",
+          "required": false
+        },
+        {
+          "name": "runningLabel",
+          "type": "string",
           "required": false
         },
         {
@@ -9511,6 +9541,11 @@
       "exportName": "ModelKeySetupCard",
       "props": [
         {
+          "name": "apiKey",
+          "type": "string",
+          "required": false
+        },
+        {
           "name": "defaultApiKey",
           "type": "string",
           "required": false
@@ -9526,6 +9561,41 @@
           "required": false
         },
         {
+          "name": "isSaved",
+          "type": "boolean",
+          "required": false
+        },
+        {
+          "name": "isSaving",
+          "type": "boolean",
+          "required": false
+        },
+        {
+          "name": "isTesting",
+          "type": "boolean",
+          "required": false
+        },
+        {
+          "name": "model",
+          "type": "string",
+          "required": false
+        },
+        {
+          "name": "onApiKeyChange",
+          "type": "(apiKey: string) => void",
+          "required": false
+        },
+        {
+          "name": "onModelChange",
+          "type": "(modelId: string, provider: ModelProviderId) => void",
+          "required": false
+        },
+        {
+          "name": "onProviderChange",
+          "type": "(provider: ModelProviderId) => void",
+          "required": false
+        },
+        {
           "name": "onSaveKey",
           "type": "(payload: { provider: ModelProviderId; model: string; apiKey: string }) => void",
           "required": false
@@ -9536,6 +9606,11 @@
           "required": false
         },
         {
+          "name": "provider",
+          "type": "ModelProviderId",
+          "required": false
+        },
+        {
           "name": "providers",
           "type": "readonly ModelProviderPreset[]",
           "required": false
@@ -9543,6 +9618,16 @@
         {
           "name": "ref",
           "type": "Ref<HTMLDivElement>",
+          "required": false
+        },
+        {
+          "name": "statusText",
+          "type": "string",
+          "required": false
+        },
+        {
+          "name": "statusTone",
+          "type": "\"saved\" | \"neutral\" | \"warning\"",
           "required": false
         },
         {

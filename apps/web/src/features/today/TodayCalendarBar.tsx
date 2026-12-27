@@ -81,7 +81,7 @@ export function TodayCalendarBar({
       className="w-full min-w-0 lg:w-[292px] lg:shrink-0"
     >
       {/* Compact horizontal 7-day strip on mobile & tablet (< lg) */}
-      <div className="flex flex-col gap-2 rounded-2xl border border-border-hairline bg-card p-3 shadow-xs lg:hidden">
+      <div className="flex flex-col gap-2 rounded-card bg-card p-3 shadow-card lg:hidden">
         <div className="flex items-center justify-between gap-2 px-1">
           <span className="text-xs font-medium text-muted-foreground tabular-nums">
             {formatDateHeading(selectedDate)}
@@ -107,7 +107,7 @@ export function TodayCalendarBar({
                     : "text-muted-foreground hover:bg-muted/60 hover:text-foreground"
               }`}
             >
-              <span className="text-[10px] opacity-80">{day.weekday}</span>
+              <span className="text-[11px] opacity-80">{day.weekday}</span>
               <span className="font-medium tabular-nums">{day.dayNum}</span>
               <span
                 aria-hidden="true"
@@ -125,7 +125,7 @@ export function TodayCalendarBar({
       </div>
 
       {/* Desktop compact Chinese Calendar (>= lg) */}
-      <div className="hidden flex-col gap-3 rounded-2xl border border-border-hairline bg-card p-4 shadow-xs lg:flex">
+      <div className="hidden flex-col gap-3 rounded-card bg-card p-4 shadow-card lg:flex">
         <div className="flex items-center justify-between gap-2 px-1">
           <span className="text-xs font-medium text-muted-foreground tabular-nums">
             {visibleMonth.replace("-", " 年 ")} 月

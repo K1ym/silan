@@ -3,12 +3,19 @@ import {
   lazy,
   useCallback,
   useEffect,
+  useLayoutEffect,
+  useMemo,
   useRef,
   useState,
   useSyncExternalStore,
 } from "react";
 import type { CompartmentShreddedError } from "@silan/contracts";
 import {
+  Button,
+  DEFAULT_MOBILE_THUMB_ITEMS,
+  Dialog,
+  MobileBottomThumbDock,
+  MobileCleanHeader,
   ResizableHandle,
   ResizablePanel,
   ResizablePanelGroup,
@@ -19,9 +26,11 @@ import {
   ToastProvider,
   Tooltip,
   toastManager,
+  useSidebar,
 } from "@silan/ui";
 import { describeDaemonError } from "../transport/live-actions.ts";
 import { DaemonApiError } from "../transport/types.ts";
+import { createW5W6Client } from "../transport/w5w6-client.ts";
 import { WorkspaceController } from "../transport/workspace-controller.ts";
 import { AuthGate } from "./AuthGate.tsx";
 import { BottomCommandDock } from "./BottomCommandDock.tsx";
@@ -30,8 +39,26 @@ import { ConversationStream } from "./ConversationStream.tsx";
 import { OverlaysAndModals } from "./OverlaysAndModals.tsx";
 import { RightWorkbench } from "./RightWorkbench.tsx";
 import { SecondaryViews } from "./SecondaryViews.tsx";
-import { MobilePillNav, WorkbenchSidebar } from "./WorkbenchSidebar.tsx";
+import { WorkbenchSidebar } from "./WorkbenchSidebar.tsx";
 import type { PrimaryNavTabId } from "./types.ts";
+
+function MobileTopHeader({
+  spaceName,
+  onOpenSpaces,
+}: {
+  spaceName: string;
+  onOpenSpaces: () => void;
+}) {
+  const { setOpenMobile } = useSidebar();
+  return (
+    <MobileCleanHeader
+      spaceName={spaceName}
+      onSpaceClick={onOpenSpaces}
+      onMoreClick={() => setOpenMobile(true)}
+      moreLabel="打开导航与空间抽屉"
+    />
+  );
+}
 
 const MultimodalUploadDialog = lazy(() =>
   import("../features/connectors-backup/MultimodalUploadDialog.tsx").then((m) => ({
@@ -42,6 +69,12 @@ const MultimodalUploadDialog = lazy(() =>
 const PersonalSoftwareEvolutionPanel = lazy(() =>
   import("../features/personal-software/PersonalSoftwareEvolutionPanel.tsx").then((m) => ({
     default: m.PersonalSoftwareEvolutionPanel,
+  })),
+);
+
+const SpaceMediaVoiceSection = lazy(() =>
+  import("../features/spaces/SpaceMediaVoiceSection.tsx").then((m) => ({
+    default: m.SpaceMediaVoiceSection,
   })),
 );
 
@@ -64,12 +97,49 @@ export function SilanWorkbenchApp({ controller }: SilanWorkbenchAppProps) {
   );
   const [authBypassedForPreview, setAuthBypassedForPreview] = useState(false);
   const [uploadDialogOpen, setUploadDialogOpen] = useState(false);
+  const [voiceDialogOpen, setVoiceDialogOpen] = useState(false);
   const [c1EvolutionOpen, setC1EvolutionOpen] = useState(false);
   const [createSpaceOpen, setCreateSpaceOpen] = useState(false);
+  const [mobileNoteMode, setMobileNoteMode] = useState(false);
+  const [desktopDockHeightPx, setDesktopDockHeightPx] = useState(140);
+  const [mobileDockHeightPx, setMobileDockHeightPx] = useState(152);
+  const mobileDockRef = useRef<HTMLDivElement | null>(null);
+  const mobilePaneWrapRef = useRef<HTMLDivElement | null>(null);
   const lastToastSeqRef = useRef<number>(state.toastSeq ?? 0);
 
   const canDockRight = viewportWidth >= DESKTOP_DOCK_MIN_PX;
   const isMobileViewport = viewportWidth <= MOBILE_NAV_MAX_PX;
+
+  useEffect(() => {
+    if (!isMobileViewport && mobileNoteMode) {
+      setMobileNoteMode(false);
+    }
+  }, [isMobileViewport, mobileNoteMode]);
+
+  useLayoutEffect(() => {
+    if (!isMobileViewport) return;
+    const el = mobileDockRef.current;
+    if (!el) return;
+    const measure = () => {
+      const h = Math.round(el.getBoundingClientRect().height);
+      if (h > 0) setMobileDockHeightPx(h);
+    };
+    measure();
+    if (typeof ResizeObserver === "undefined") return;
+    const ro = new ResizeObserver(measure);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [isMobileViewport, mobileNoteMode, state.activePrimaryTab, state.liveActivity.visible]);
+
+  useLayoutEffect(() => {
+    const pane = mobilePaneWrapRef.current;
+    if (!pane) return;
+    if (!isMobileViewport) {
+      pane.style.removeProperty("padding-bottom");
+      return;
+    }
+    pane.style.setProperty("padding-bottom", `${Math.max(84, mobileDockHeightPx)}px`);
+  }, [isMobileViewport, mobileDockHeightPx, mobileNoteMode, state.activePrimaryTab]);
 
   // Keep DOM theme, micro-accent & motion attributes synchronized + persisted
   useEffect(() => {
@@ -156,6 +226,7 @@ export function SilanWorkbenchApp({ controller }: SilanWorkbenchAppProps) {
           snap.authModalOpen ||
           snap.forgetDialogSpaceId !== null ||
           uploadDialogOpen ||
+          voiceDialogOpen ||
           c1EvolutionOpen ||
           createSpaceOpen
         ) {
@@ -170,7 +241,7 @@ export function SilanWorkbenchApp({ controller }: SilanWorkbenchAppProps) {
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [controller, canDockRight, uploadDialogOpen, c1EvolutionOpen, createSpaceOpen]);
+  }, [controller, canDockRight, uploadDialogOpen, voiceDialogOpen, c1EvolutionOpen, createSpaceOpen]);
 
   const activeThread = controller.getActiveThread();
   const activeSpace = controller.getActiveSpace();
@@ -193,6 +264,7 @@ export function SilanWorkbenchApp({ controller }: SilanWorkbenchAppProps) {
 
   const handleTogglePrimaryTab = useCallback(
     (tab: PrimaryNavTabId) => {
+      setMobileNoteMode(false);
       controller.setPrimaryTab(tab);
     },
     [controller],
@@ -200,16 +272,32 @@ export function SilanWorkbenchApp({ controller }: SilanWorkbenchAppProps) {
 
   const handleSelectThread = useCallback(
     (threadId: string) => {
+      setMobileNoteMode(false);
       controller.selectThread(threadId);
     },
     [controller],
   );
 
+  const handleOpenRightTabAdaptive = useCallback(
+    (tabId: string) => {
+      controller.openRightTab(tabId);
+      if (isMobileViewport) {
+        controller.toggleRightWorkbench(false);
+        setMobileNoteMode(true);
+      }
+    },
+    [controller, isMobileViewport],
+  );
+
   const handleOpenNoteById = useCallback(
     (noteId: string) => {
       controller.openNoteById(noteId);
+      if (isMobileViewport) {
+        controller.toggleRightWorkbench(false);
+        setMobileNoteMode(true);
+      }
     },
-    [controller],
+    [controller, isMobileViewport],
   );
 
   const handleShredded410 = useCallback(
@@ -220,6 +308,27 @@ export function SilanWorkbenchApp({ controller }: SilanWorkbenchAppProps) {
       controller.ledger.reconcileShredded410(shredded, hint);
     },
     [controller],
+  );
+
+  const w5w6Client = useMemo(
+    () =>
+      createW5W6Client(controller.client, {
+        onShredded410: (s, h) => handleShredded410(s, h),
+      }),
+    [controller.client, handleShredded410],
+  );
+
+  const isLiveRunning =
+    state.liveActivity.visible &&
+    (state.liveActivity.status === "thinking" || state.liveActivity.status === "working") &&
+    !state.liveActivity.paused;
+
+  const mobileThumbItems = useMemo(
+    () =>
+      DEFAULT_MOBILE_THUMB_ITEMS.map((item) =>
+        item.id === "today" ? { ...item, badge: pendingApprovalsCount > 0 } : item,
+      ),
+    [pendingApprovalsCount],
   );
 
   const handleWriteUploadSummaryToNote = useCallback(
@@ -273,7 +382,7 @@ export function SilanWorkbenchApp({ controller }: SilanWorkbenchAppProps) {
 
   const rightWorkbenchNode = (
     <RightWorkbench
-      open={state.rightWorkbenchOpen}
+      open={state.rightWorkbenchOpen || (isMobileViewport && mobileNoteMode)}
       isOfflineDemo={isOfflineDemo}
       connectionMode={state.connectionMode}
       daemonClient={controller.client}
@@ -300,7 +409,10 @@ export function SilanWorkbenchApp({ controller }: SilanWorkbenchAppProps) {
       onAddTab={(kind) => controller.addRightTab(kind)}
       onOpenNoteById={handleOpenNoteById}
       onCloseTab={(tabId) => controller.closeRightTab(tabId)}
-      onCloseWorkbench={() => controller.toggleRightWorkbench(false)}
+      onCloseWorkbench={() => {
+        setMobileNoteMode(false);
+        controller.toggleRightWorkbench(false);
+      }}
       onNoteSubTabChange={(noteId, tab) => controller.setNoteSubTab(noteId, tab)}
       onSaveNoteOperations={(noteId, ops, baseRevision) =>
         void controller.saveNoteOperations(noteId, ops, baseRevision)
@@ -330,31 +442,48 @@ export function SilanWorkbenchApp({ controller }: SilanWorkbenchAppProps) {
 
   const centerColumnNode = (
     <div className="flex h-full min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-background">
-      <CenterTopbar
-        activePrimaryTab={state.activePrimaryTab}
-        spaceName={activeSpace?.name ?? "Silan"}
-        threadTitle={activeThread?.title ?? "对话协同"}
-        isMainInbox={activeThread?.kind === "main_inbox"}
-        isMobile={viewportWidth < 640}
-        connectionMode={state.connectionMode}
-        observerDisconnected={state.observerDisconnected}
-        rightWorkbenchOpen={state.rightWorkbenchOpen}
-        onSelectSpaceHome={() => controller.setPrimaryTab("spaces")}
-        onOpenCommandPalette={() => controller.setCommandPaletteOpen(true)}
-        onToggleRightWorkbench={() => controller.toggleRightWorkbench()}
-        onOpenAuthOrReconnect={() => {
-          if (state.connectionMode === "live") {
-            controller.retryObserverConnection();
-          } else if (state.connectionMode === "auth_required") {
-            setAuthBypassedForPreview(false);
-          } else {
-            controller.setAuthModalOpen(true);
-          }
-        }}
-      />
+      {isMobileViewport ? (
+        <MobileTopHeader
+          spaceName={activeSpace?.name ?? "Silan"}
+          onOpenSpaces={() => {
+            setMobileNoteMode(false);
+            controller.setPrimaryTab("spaces");
+          }}
+        />
+      ) : (
+        <CenterTopbar
+          activePrimaryTab={state.activePrimaryTab}
+          spaceName={activeSpace?.name ?? "Silan"}
+          threadTitle={activeThread?.title ?? "对话协同"}
+          isMainInbox={activeThread?.kind === "main_inbox"}
+          isMobile={viewportWidth < 640}
+          connectionMode={state.connectionMode}
+          observerDisconnected={state.observerDisconnected}
+          rightWorkbenchOpen={state.rightWorkbenchOpen}
+          onSelectSpaceHome={() => controller.setPrimaryTab("spaces")}
+          onOpenCommandPalette={() => controller.setCommandPaletteOpen(true)}
+          onToggleRightWorkbench={() => controller.toggleRightWorkbench()}
+          onOpenAuthOrReconnect={() => {
+            if (state.connectionMode === "live") {
+              controller.retryObserverConnection();
+            } else if (state.connectionMode === "auth_required") {
+              setAuthBypassedForPreview(false);
+            } else {
+              controller.setAuthModalOpen(true);
+            }
+          }}
+        />
+      )}
 
-      {state.activePrimaryTab === "chat" ? (
-        <>
+      {isMobileViewport && mobileNoteMode ? (
+        <div
+          ref={mobilePaneWrapRef}
+          className="flex min-h-0 flex-1 flex-col overflow-hidden"
+        >
+          {rightWorkbenchNode}
+        </div>
+      ) : state.activePrimaryTab === "chat" ? (
+        <div className="relative flex min-h-0 flex-1 flex-col overflow-hidden">
           <ConversationStream
             thread={activeThread}
             activeRightTabId={state.activeRightTabId}
@@ -362,8 +491,9 @@ export function SilanWorkbenchApp({ controller }: SilanWorkbenchAppProps) {
             isOfflineDemo={isOfflineDemo}
             observerDisconnected={state.observerDisconnected}
             fiberDecisions={state.fiberDecisions}
+            bottomInsetPx={isMobileViewport ? mobileDockHeightPx : desktopDockHeightPx}
             onRetryConnection={() => controller.retryObserverConnection()}
-            onOpenRightTab={(tabId) => controller.openRightTab(tabId)}
+            onOpenRightTab={handleOpenRightTabAdaptive}
             onUpdateApprovalPreset={(fiberId, preset, customMs) =>
               controller.updateApprovalTermPreset(fiberId, preset, customMs)
             }
@@ -376,96 +506,108 @@ export function SilanWorkbenchApp({ controller }: SilanWorkbenchAppProps) {
           />
 
           {/* HARD REDLINE: PromptBar / Composer ONLY appears on the `chat` view! */}
-          <BottomCommandDock
-            promptDraft={state.promptDraft}
-            activeExecutorId={state.activeExecutorId}
-            activeSpaceName={activeSpace?.name ?? "Silan"}
-            notes={state.notes}
-            liveActivity={state.liveActivity}
-            liveDockMode={state.liveDockMode}
-            canDockRight={canDockRight}
-            contextPopoverOpen={state.contextPopoverOpen}
-            contextSnapshot={contextSnapshot}
-            onPromptDraftChange={(v) => controller.setPromptDraft(v)}
-            onSelectExecutor={(id) => {
-              controller.setActiveExecutor(id);
-              controller.showToast(`已切换当前会话执行器：${id}`);
-            }}
-            onSubmitPrompt={(text) => void controller.submitPrompt(text)}
-            onStopActiveRun={() => void controller.stopActiveRun()}
-            onLiveDockModeChange={(mode) => controller.setLiveDockMode(mode)}
-            onDismissLiveActivity={() => controller.dismissLiveActivity()}
-            onOpenArtifactTab={(tabId) => controller.openRightTab(tabId)}
-            onOpenRightTabByKind={(kind) => controller.openRightTabByKind(kind)}
-            onOpenMultimodalUpload={() => setUploadDialogOpen(true)}
-            onNewSidechat={() => controller.createNewSidechat()}
-            onContextPopoverOpenChange={(open) => controller.setContextPopoverOpen(open)}
-            onInspectGrantScope={() => controller.openRightTabByKind("files")}
-            onRevokeGrant={(grantId) => void controller.revokeGrantDirectly(grantId)}
-          />
-        </>
+          {!isMobileViewport ? (
+            <BottomCommandDock
+              promptDraft={state.promptDraft}
+              activeExecutorId={state.activeExecutorId}
+              activeSpaceName={activeSpace?.name ?? "Silan"}
+              notes={state.notes}
+              liveActivity={state.liveActivity}
+              liveDockMode={state.liveDockMode}
+              canDockRight={canDockRight}
+              contextPopoverOpen={state.contextPopoverOpen}
+              contextSnapshot={contextSnapshot}
+              onHeightChange={setDesktopDockHeightPx}
+              onPromptDraftChange={(v) => controller.setPromptDraft(v)}
+              onSelectExecutor={(id) => {
+                controller.setActiveExecutor(id);
+                controller.showToast(`已切换当前会话执行器：${id}`);
+              }}
+              onSubmitPrompt={(text) => void controller.submitPrompt(text)}
+              onStopActiveRun={() => void controller.stopActiveRun()}
+              onLiveDockModeChange={(mode) => controller.setLiveDockMode(mode)}
+              onDismissLiveActivity={() => controller.dismissLiveActivity()}
+              onOpenArtifactTab={handleOpenRightTabAdaptive}
+              onOpenRightTabByKind={(kind) => controller.openRightTabByKind(kind)}
+              onOpenMultimodalUpload={() => setUploadDialogOpen(true)}
+              onNewSidechat={() => controller.createNewSidechat()}
+              onContextPopoverOpenChange={(open) => controller.setContextPopoverOpen(open)}
+              onInspectGrantScope={() => controller.openRightTabByKind("files")}
+              onRevokeGrant={(grantId) => void controller.revokeGrantDirectly(grantId)}
+            />
+          ) : null}
+        </div>
       ) : (
-        <SecondaryViews
-          tab={state.activePrimaryTab}
-          connectionMode={state.connectionMode}
-          daemonClient={controller.client}
-          activeSpace={activeSpace}
-          spaces={state.spaces}
-          threads={state.threads}
-          fiberDecisions={state.fiberDecisions}
-          feedReceipts={state.feedReceipts}
-          memories={state.memories}
-          commitments={state.commitments}
-          grants={state.grants}
-          notes={state.notes}
-          files={state.files}
-          theme={state.theme}
-          accent={state.accent}
-          motion={state.motion}
-          sessionPrincipal={state.sessionPrincipal}
-          liveRunning={state.liveActivity.status === "working" && !state.liveActivity.paused}
-          onOpenReceipt={(threadId, tabId) => {
-            controller.selectThread(threadId);
-            if (tabId) controller.openRightTab(tabId);
-          }}
-          onOpenRightTab={(tabId) => controller.openRightTab(tabId)}
-          onOpenNoteById={handleOpenNoteById}
-          onSaveNoteOperations={(noteId, ops, baseRevision) =>
-            void controller.saveNoteOperations(noteId, ops, baseRevision)
-          }
-          onCreateQuickNote={(title, spaceId) => controller.createQuickNote(title, spaceId)}
-          onToggleCommitment={(id) => controller.toggleCommitment(id)}
-          onSelectSpace={(spaceId) => controller.selectSpace(spaceId)}
-          onSelectSpaceKeepTab={(spaceId) =>
-            controller.selectSpace(spaceId, { keepPrimaryTab: true })
-          }
-          onCreatePersonalSpace={(input) => controller.createPersonalSpace(input)}
-          onRefreshSpaces={() => controller.refreshSpaces()}
-          onRevokeGrant={(grantId) => void controller.revokeGrantDirectly(grantId)}
-          onStopActiveRun={() => void controller.stopActiveRun()}
-          onRequestUndoDemo={() => void controller.undoLastBatch()}
-          onOpenForgetSpace={(spaceId) => controller.openForgetSpaceDialog(spaceId)}
-          onThemeChange={(theme) => controller.setTheme(theme)}
-          onAccentChange={(accent) => controller.setAccent(accent)}
-          onMotionChange={(motion) => controller.setMotion(motion)}
-          onUpdateApprovalPreset={(fiberId, preset, customMs) =>
-            controller.updateApprovalTermPreset(fiberId, preset, customMs)
-          }
-          onDecideApproval={(fiberId, approved, opts) =>
-            void controller.decideApproval(fiberId, approved, opts)
-          }
-          onLogoutSession={() => {
-            setAuthBypassedForPreview(false);
-            if (state.connectionMode === "live") {
-              void controller.logoutSession();
-            } else {
-              controller.setAuthModalOpen(true);
+        <div
+          ref={mobilePaneWrapRef}
+          className="flex min-h-0 flex-1 flex-col overflow-hidden"
+        >
+          <SecondaryViews
+            tab={state.activePrimaryTab}
+            connectionMode={state.connectionMode}
+            daemonClient={controller.client}
+            activeSpace={activeSpace}
+            spaces={state.spaces}
+            threads={state.threads}
+            fiberDecisions={state.fiberDecisions}
+            feedReceipts={state.feedReceipts}
+            memories={state.memories}
+            commitments={state.commitments}
+            grants={state.grants}
+            notes={state.notes}
+            files={state.files}
+            theme={state.theme}
+            accent={state.accent}
+            motion={state.motion}
+            sessionPrincipal={state.sessionPrincipal}
+            liveRunning={state.liveActivity.status === "working" && !state.liveActivity.paused}
+            onOpenReceipt={(threadId, tabId) => {
+              setMobileNoteMode(false);
+              controller.selectThread(threadId);
+              if (tabId) handleOpenRightTabAdaptive(tabId);
+            }}
+            onOpenRightTab={handleOpenRightTabAdaptive}
+            onOpenNoteById={handleOpenNoteById}
+            onSaveNoteOperations={(noteId, ops, baseRevision) =>
+              void controller.saveNoteOperations(noteId, ops, baseRevision)
             }
-          }}
-          onShredded410={handleShredded410}
-          onNotify={(message) => controller.showToast(message)}
-          onReturnToChat={() => controller.setPrimaryTab("chat")}
-        />
+            onCreateQuickNote={(title, spaceId) => controller.createQuickNote(title, spaceId)}
+            onToggleCommitment={(id) => controller.toggleCommitment(id)}
+            onSelectSpace={(spaceId) => {
+              setMobileNoteMode(false);
+              controller.selectSpace(spaceId);
+            }}
+            onSelectSpaceKeepTab={(spaceId) =>
+              controller.selectSpace(spaceId, { keepPrimaryTab: true })
+            }
+            onCreatePersonalSpace={(input) => controller.createPersonalSpace(input)}
+            onRefreshSpaces={() => controller.refreshSpaces()}
+            onRevokeGrant={(grantId) => void controller.revokeGrantDirectly(grantId)}
+            onStopActiveRun={() => void controller.stopActiveRun()}
+            onRequestUndoDemo={() => void controller.undoLastBatch()}
+            onOpenForgetSpace={(spaceId) => controller.openForgetSpaceDialog(spaceId)}
+            onThemeChange={(theme) => controller.setTheme(theme)}
+            onAccentChange={(accent) => controller.setAccent(accent)}
+            onMotionChange={(motion) => controller.setMotion(motion)}
+            onUpdateApprovalPreset={(fiberId, preset, customMs) =>
+              controller.updateApprovalTermPreset(fiberId, preset, customMs)
+            }
+            onDecideApproval={(fiberId, approved, opts) =>
+              void controller.decideApproval(fiberId, approved, opts)
+            }
+            onLogoutSession={() => {
+              setAuthBypassedForPreview(false);
+              if (state.connectionMode === "live") {
+                void controller.logoutSession();
+              } else {
+                controller.setAuthModalOpen(true);
+              }
+            }}
+            onShredded410={handleShredded410}
+            onNotify={(message) => controller.showToast(message)}
+            onReturnToChat={() => handleTogglePrimaryTab("chat")}
+          />
+        </div>
       )}
     </div>
   );
@@ -504,6 +646,7 @@ export function SilanWorkbenchApp({ controller }: SilanWorkbenchAppProps) {
                 theme={state.theme}
                 accent={state.accent}
                 connectionMode={state.connectionMode}
+                observerDisconnected={state.observerDisconnected}
                 onSelectPrimaryTab={handleTogglePrimaryTab}
                 onSelectSpace={(spaceId) => controller.selectSpace(spaceId)}
                 onSelectThread={handleSelectThread}
@@ -512,7 +655,6 @@ export function SilanWorkbenchApp({ controller }: SilanWorkbenchAppProps) {
                 onToggleTheme={() =>
                   controller.setTheme(state.theme === "dark" ? "light" : "dark")
                 }
-                onSelectAccent={(accent) => controller.setAccent(accent)}
                 onOpenSettings={() => controller.setSettingsOpen(true)}
                 onLockOrLogout={() => {
                   setAuthBypassedForPreview(false);
@@ -524,7 +666,7 @@ export function SilanWorkbenchApp({ controller }: SilanWorkbenchAppProps) {
                 }}
               />
 
-              <SidebarInset className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-background">
+              <SidebarInset className="relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-background">
                 <div className="flex min-h-0 min-w-0 flex-1 overflow-hidden">
                   {canDockRight && state.rightWorkbenchOpen ? (
                     <ResizablePanelGroup
@@ -549,6 +691,15 @@ export function SilanWorkbenchApp({ controller }: SilanWorkbenchAppProps) {
                           aria-hidden="true"
                           hidden
                         />
+                      ) : isMobileViewport ? (
+                        !mobileNoteMode ? (
+                          <div
+                            data-right-workbench=""
+                            data-open="false"
+                            aria-hidden="true"
+                            hidden
+                          />
+                        ) : null
                       ) : (
                         <>
                           {!state.rightWorkbenchOpen ? (
@@ -578,10 +729,49 @@ export function SilanWorkbenchApp({ controller }: SilanWorkbenchAppProps) {
                 </div>
 
                 {isMobileViewport ? (
-                  <MobilePillNav
-                    activeTab={state.activePrimaryTab}
-                    hasUnreadFeed={pendingApprovalsCount > 0}
-                    onSelectTab={handleTogglePrimaryTab}
+                  <MobileBottomThumbDock
+                    ref={mobileDockRef}
+                    items={mobileThumbItems}
+                    className="absolute inset-x-0 bottom-0 z-30 bg-gradient-to-t from-background via-background/80 to-transparent pt-5"
+                    activeTab={
+                      mobileNoteMode
+                        ? "note"
+                        : state.activePrimaryTab === "chat"
+                          ? "chat"
+                          : state.activePrimaryTab === "memory"
+                            ? "docs"
+                            : state.activePrimaryTab === "feed"
+                              ? "today"
+                              : ""
+                    }
+                    showComposer={!mobileNoteMode && state.activePrimaryTab === "chat"}
+                    isRunning={isLiveRunning}
+                    runningLabel={state.liveActivity.stepLabel || state.liveActivity.title || "正在后台整理…"}
+                    onStopClick={() => void controller.stopActiveRun()}
+                    onOpenLiveClick={() => {
+                      controller.openRightTabByKind("live_view");
+                      controller.toggleRightWorkbench(false);
+                      setMobileNoteMode(true);
+                    }}
+                    promptValue={state.promptDraft}
+                    promptPlaceholder="向 Silan 提问..."
+                    onPromptChange={(v) => controller.setPromptDraft(v)}
+                    onPromptSubmit={(text) => void controller.submitPrompt(text)}
+                    onVoiceClick={() => setVoiceDialogOpen(true)}
+                    onTabChange={(tabId) => {
+                      if (tabId === "note") {
+                        setMobileNoteMode(true);
+                        return;
+                      }
+                      setMobileNoteMode(false);
+                      if (tabId === "chat") controller.setPrimaryTab("chat");
+                      else if (tabId === "docs") controller.setPrimaryTab("memory");
+                      else if (tabId === "today") controller.setPrimaryTab("feed");
+                    }}
+                    onSettingsClick={() => {
+                      setMobileNoteMode(false);
+                      controller.setPrimaryTab("tasks");
+                    }}
                   />
                 ) : null}
               </SidebarInset>
@@ -661,6 +851,40 @@ export function SilanWorkbenchApp({ controller }: SilanWorkbenchAppProps) {
                   onNotify={(message) => controller.showToast(message)}
                 />
               </Suspense>
+            ) : null}
+
+            {voiceDialogOpen ? (
+              <Dialog.Root open={true} onOpenChange={(o) => !o && setVoiceDialogOpen(false)}>
+                <Dialog.Portal>
+                  <Dialog.Content aria-label="语音备忘录入" data-mobile-voice-dialog="">
+                    <Dialog.Header>
+                      <div>
+                        <Dialog.Title>语音备忘</Dialog.Title>
+                        <Dialog.Description>
+                          录制或上传语音备忘至「{activeSpace?.name ?? "当前空间"}」。
+                        </Dialog.Description>
+                      </div>
+                    </Dialog.Header>
+                    <Dialog.Body>
+                      <Suspense fallback={null}>
+                        <SpaceMediaVoiceSection
+                          connectionMode={state.connectionMode}
+                          w5w6Client={w5w6Client}
+                          activeSpace={activeSpace}
+                          files={state.files}
+                          mode="voice"
+                          onNotify={(message) => controller.showToast(message)}
+                        />
+                      </Suspense>
+                    </Dialog.Body>
+                    <Dialog.Footer>
+                      <Button size="sm" variant="secondary" onClick={() => setVoiceDialogOpen(false)}>
+                        关闭
+                      </Button>
+                    </Dialog.Footer>
+                  </Dialog.Content>
+                </Dialog.Portal>
+              </Dialog.Root>
             ) : null}
 
             {c1EvolutionOpen ? (

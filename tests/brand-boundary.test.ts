@@ -65,8 +65,6 @@ test("BOUNDARY-5: Active design/product docs, retained logos, CLI, plans, S2 ass
     "apps/web/public": [".svg"],
     "apps/cli/src": [".ts"],
     "docs/design": [".md"],
-    "docs/plans": [".md"],
-    "docs/archive/plans": [".md"],
     "docs/product": [".md"],
     "config/s2": [".md", ".json"],
   };
@@ -75,6 +73,8 @@ test("BOUNDARY-5: Active design/product docs, retained logos, CLI, plans, S2 ass
     "apps/web/src": [".ts", ".tsx", ".css"],
     "apps/ui-docs/src": [".ts", ".tsx", ".css"],
     "docs/design/prototypes": [".html"],
+    "docs/plans": [".md"],
+    "docs/archive/plans": [".md"],
   };
 
   const targetSet = new Set<string>();
@@ -96,8 +96,13 @@ test("BOUNDARY-5: Active design/product docs, retained logos, CLI, plans, S2 ass
   for (const rel of ["docs/design/DESIGN_SYSTEM.md", "docs/product/JOURNEYS.md", "docs/product/NOW.md"]) {
     assert.ok(targetSet.has(path.join(ROOT, rel)), `Missing required active design/product doc: ${rel}`);
   }
-  for (const name of ["PRODUCT_DIRECTION.md", "DEV_WORKFLOW.md", "architecture/ARCHITECTURE.md", "architecture/ROADMAP.md"]) {
+  for (const name of ["PRODUCT_DIRECTION.md", "DEV_WORKFLOW.md", "RELEASE.md", "architecture/ARCHITECTURE.md", "architecture/ROADMAP.md"]) {
     targetSet.add(path.join(ROOT, "docs", name));
+  }
+  for (const rootDoc of ["PRODUCT.md", "DESIGN.md"]) {
+    if (fs.existsSync(path.join(ROOT, rootDoc))) {
+      targetSet.add(path.join(ROOT, rootDoc));
+    }
   }
 
   const targets = [...targetSet].sort();

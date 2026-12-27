@@ -562,41 +562,58 @@ async function main(): Promise<void> {
     console.log("  ✓ A4 AlertDialog focus/backdrop guards, 409 Legal Hold fidelity, physical shred & anti-resurrection verified.");
 
     // =========================================================================
-    // STAGE 6: Mobile 390×844 @2x Live Light & Dark Verification (Muse 5 Pill Tabs)
+    // STAGE 6: Foldable 700×1120 & Mobile 390×844 @2x Live Route A Thumb-Zone Verification
     // =========================================================================
-    console.log("[G2-Mobile] Capturing 390×844 @2x live light & dark Muse 5-tab pill screenshots...");
+    console.log("[G2-Mobile] Capturing 700×1120 foldable & 390×844 mobile @2x live Route A thumb-zone screenshots...");
     await page.locator('[data-rail-tab="chat"]').click();
     await page.locator(`[data-space-row="${GRANT_SPACE_ID}"]`).click();
 
-    // [m4] Explicitly restore Light theme before capturing 06-mobile-390-light-live-2x.png!
+    // [m4] Explicitly restore Light theme before capturing foldable/mobile light shots!
     await page.locator('[data-rail-action="settings"]').click();
     await page.locator("[data-settings-dialog]").waitFor({ state: "visible" });
     await page.getByRole("radio", { name: "浅色纸面" }).click();
     await page.getByRole("button", { name: "完成" }).click();
     await page.locator("[data-settings-dialog]").waitFor({ state: "detached" });
 
+    // 6A: Foldable inner screen 700×1120 @2x
+    await page.setViewportSize({ width: 700, height: 1120 });
+    await page.waitForTimeout(250);
+    await page.locator('[data-slot="mobile-clean-header"]').waitFor({ state: "visible" });
+    await page.locator('[data-slot="mobile-bottom-thumb-dock"]').waitFor({ state: "visible" });
+    assert.equal(await page.locator("[data-center-topbar]").count(), 0, "Desktop CenterTopbar must hide at <=767px");
+    screenshots.push(await captureAndVerifyScreenshot(page, "06a-foldable-700-light-live-2x.png"));
+
+    // 6B: Mobile phone 390×844 @2x Light & Dark
     await page.setViewportSize({ width: 390, height: 844 });
     await page.waitForTimeout(250);
 
-    const mobilePill = page.locator("[data-mobile-pill-nav]");
-    await mobilePill.waitFor({ state: "visible" });
+    const mobileDock = page.locator('[data-slot="mobile-bottom-thumb-dock"]');
+    await mobileDock.waitFor({ state: "visible" });
     const mobileTabMetrics = await page.evaluate(() => {
       const btns = Array.from(document.querySelectorAll("[data-mobile-tab]"));
+      const settingsBtn = document.querySelector("[data-mobile-thumb-settings]");
+      const sRect = settingsBtn?.getBoundingClientRect();
       return {
         count: btns.length,
         tabs: btns.map((b) => b.getAttribute("data-mobile-tab")),
         theme: document.documentElement.dataset.theme ?? "",
         minWidth: Math.min(...btns.map((b) => Math.round(b.getBoundingClientRect().width))),
         minHeight: Math.min(...btns.map((b) => Math.round(b.getBoundingClientRect().height))),
+        settingsWidth: sRect ? Math.round(sRect.width) : 0,
+        settingsHeight: sRect ? Math.round(sRect.height) : 0,
       };
     });
-    assert.deepEqual(mobileTabMetrics.tabs, ["chat", "feed", "memory", "spaces", "tasks"]);
+    assert.deepEqual(mobileTabMetrics.tabs, ["note", "chat", "docs", "today"]);
     assert.equal(mobileTabMetrics.theme, "light", "Stage 6 shot 06 must be captured in light theme");
-    assert.ok(mobileTabMetrics.minWidth >= 44 && mobileTabMetrics.minHeight >= 44, "Mobile pill targets must be >=44x44px");
+    assert.ok(mobileTabMetrics.minWidth >= 44 && mobileTabMetrics.minHeight >= 44, "Mobile thumb tabs must be >=44x44px");
+    assert.ok(
+      mobileTabMetrics.settingsWidth >= 44 && mobileTabMetrics.settingsHeight >= 44,
+      "Detached mobile settings button must be >=44x44px",
+    );
 
     screenshots.push(await captureAndVerifyScreenshot(page, "06-mobile-390-light-live-2x.png"));
 
-    await page.locator("#mobileMenuBtn").click();
+    await page.locator("[data-mobile-header-more]").click();
     await page.getByRole("button", { name: "设备与偏好设置" }).click();
     await page.locator("[data-settings-dialog]").waitFor({ state: "visible" });
     await page.getByRole("radio", { name: "深邃炭黑" }).click();

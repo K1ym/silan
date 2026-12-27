@@ -20,7 +20,7 @@ export interface RelayTakeoverNoticeCardProps extends HTMLAttributes<HTMLElement
 
 /**
  * Pattern 4C: Dual-desktop `replaced` non-blocking honest takeover notice
- * (docs/design/patterns/detached-cross-device.md §2, locked #P4 = A, C-5 RelaySessionControlDraft).
+ * (DESIGN.md & docs/design/DESIGN_SYSTEM.md, locked #P4 = A, C-5 RelaySessionControlDraft).
  * - Non-blocking card allowing uninterrupted offline reading of local notes (blocking modal B retired).
  * - Clearly informs user that auto-reconnect has stopped and offers "保持只读查看" or "切换回本机接管".
  */

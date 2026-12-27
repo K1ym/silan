@@ -41,7 +41,7 @@ export interface AwayReturnPyramidBridgeProps extends HTMLAttributes<HTMLElement
 
 /**
  * Pattern 3D: Away-return three-layer pyramid report bridged directly to live artifacts
- * (docs/design/patterns/detached-cross-device.md §1, C-2 PyramidSummary + Outbox immediate_approval).
+ * (DESIGN.md & docs/design/DESIGN_SYSTEM.md, C-2 PyramidSummary + Outbox immediate_approval).
  * - Zero artificial 450-character truncation cap and zero model runtime cost display.
  * - Composes ai/PyramidReport + compact ArtifactRefCard (silent-hide sourceIcon).
  */

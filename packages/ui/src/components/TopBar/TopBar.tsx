@@ -71,6 +71,7 @@ export function TopBar({
                       aria-current={isLast ? "page" : undefined}
                       className={cn(
                         "truncate px-1",
+                        isLast && crumb.label.length <= 6 && "shrink-0",
                         isLast ? "font-medium text-foreground" : "text-muted-foreground",
                       )}
                     >
@@ -91,21 +92,21 @@ export function TopBar({
           type="button"
           onClick={onSearchClick}
           data-slot="top-bar-search"
-          className="inline-flex h-8 w-64 max-w-full cursor-pointer items-center justify-between gap-2 rounded-lg border border-border/80 bg-surface-subtle/65 px-2.5 text-xs text-muted-foreground transition-colors hover:border-border-strong hover:bg-surface-subtle hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          className="inline-flex h-8 w-64 max-w-full cursor-pointer items-center justify-between gap-2 rounded-control border border-border/80 bg-surface-subtle/65 px-2.5 text-xs text-muted-foreground transition-colors hover:border-border-strong hover:bg-surface-subtle hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
         >
           <span className="inline-flex min-w-0 items-center gap-1.5">
             <Search className="size-3.5 shrink-0" aria-hidden="true" />
             <span className="truncate">{searchPlaceholder}</span>
           </span>
           {searchShortcut ? (
-            <kbd className="shrink-0 rounded-[5px] border border-border/75 bg-card px-1.5 py-0.5 font-mono text-[11px] leading-none text-muted-foreground">
+            <kbd className="shrink-0 rounded-md border border-border/75 bg-card px-1.5 py-0.5 font-mono text-[11px] leading-none text-muted-foreground">
               {searchShortcut}
             </kbd>
           ) : null}
         </button>
       ) : null}
 
-      <div className="flex min-w-0 flex-1 items-center justify-end gap-1.5">{right}</div>
+      <div className="flex shrink-0 items-center justify-end gap-1.5 lg:min-w-0 lg:flex-1">{right}</div>
     </header>
   );
 }

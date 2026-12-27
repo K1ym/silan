@@ -38,7 +38,7 @@ function dockAnnouncement(mode: DockableLiveActivityMode): string {
 
 /**
  * Pattern 3C: Same-width unified LiveActivityBar + PromptBar shell with explicit right-dock hook
- * (docs/design/patterns/detached-cross-device.md §1, locked #P3 = A).
+ * (DESIGN.md & docs/design/DESIGN_SYSTEM.md, locked #P3 = A).
  * - Guarantees 0px width difference between LiveActivityBar and PromptBar inside LiveActivityBar.Dock.
  * - Never auto-docks on long runs; only switches to `docked_right` when user explicitly clicks "停靠右侧".
  * - Below 1024px, upper shells pass `canDockRight={false}` and CSS hides `.dockControlStrip` + `.dockedRightPane`;

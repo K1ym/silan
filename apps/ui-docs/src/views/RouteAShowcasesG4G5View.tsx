@@ -436,7 +436,7 @@ export function ShowcaseG4CanvasAndSettingsView() {
                   onChange={(e) => setNewMemory(e.target.value)}
                   placeholder="补充一条希望 Silan 记住的习惯或偏好…"
                   aria-label="新增一条记忆"
-                  className="h-9 min-w-0 flex-1 rounded-xl border border-border-strong/75 bg-background px-3 text-[13.5px] text-foreground placeholder:text-muted-foreground outline-none focus-visible:border-ring"
+                  className="h-9 min-w-0 flex-1 rounded-[9px] bg-background px-3 text-[13.5px] text-foreground shadow-keycap-secondary placeholder:text-muted-foreground/80 outline-none focus-visible:ring-2 focus-visible:ring-ring"
                 />
                 <Button size="sm" variant="secondary" type="submit">
                   添加
@@ -561,16 +561,20 @@ function MobileThumbDeviceStage({
 
               <div
                 data-mobile-itinerary-card=""
-                className="flex flex-col gap-2.5 overflow-hidden rounded-2xl bg-card p-4 shadow-card"
+                className="flex flex-col gap-2.5 overflow-hidden rounded-[14px] bg-card p-4 shadow-card"
               >
-                <div className="h-36 w-full rounded-xl silan-cover-sage" />
-                <span className="pt-1 text-xs font-semibold text-brand-text">
-                  第一日行程速览（向下滚动透过底部液态玻璃）
-                </span>
+                <div className="flex items-center justify-between pb-0.5">
+                  <span className="text-xs font-semibold text-foreground">
+                    第一日行程速览 · 岚山与东山
+                  </span>
+                  <span className="font-mono text-[11.5px] tabular-nums text-muted-foreground">
+                    11 月 14 日
+                  </span>
+                </div>
                 {tasks.map((t) => (
                   <div
                     key={t.id}
-                    className="flex items-center justify-between border-t border-border py-2 font-mono text-[13px] tabular-nums text-foreground"
+                    className="flex items-center justify-between border-t border-border/75 py-2 font-mono text-[13px] tabular-nums text-foreground"
                   >
                     <span>{t.label}</span>
                     <span className="text-xs text-muted-foreground">
@@ -579,18 +583,11 @@ function MobileThumbDeviceStage({
                   </div>
                 ))}
               </div>
-
-              <div
-                data-mobile-watercolor-strip=""
-                aria-hidden="true"
-                className="h-36 w-full rounded-2xl silan-cover-mist shadow-card"
-              />
             </>
           ) : null}
 
           {tab === "note" ? (
-            <div className="flex flex-col gap-4 rounded-2xl bg-card p-5 shadow-card">
-              <div className="h-28 w-full rounded-xl silan-cover-sage" />
+            <div className="flex flex-col gap-4 rounded-[14px] bg-card p-5 shadow-card">
               <div className="flex flex-col gap-1">
                 <h2 className="m-0 text-lg font-semibold tracking-[-0.02em] text-foreground">
                   京都秋日五日慢行手册

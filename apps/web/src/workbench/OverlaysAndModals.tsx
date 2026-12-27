@@ -205,9 +205,9 @@ export function OverlaysAndModals({
             {
               id: "act_demo_conflict",
               title: "演练共写双版本合并",
-              subtitle: "体验 409 DiffPreview 三方合并",
+              subtitle: "体验手改与建议并存时的段落保留决策",
               icon: "git-compare" as const,
-              keywords: "冲突 合并 409 diff conflict",
+              keywords: "冲突 合并 双版本 共写 conflict",
               onSelect: () => runAndCloseCmd(onTriggerSampleConflict),
             },
           ]
@@ -460,7 +460,7 @@ export function OverlaysAndModals({
               <div>
                 <Dialog.Title>偏好与设备</Dialog.Title>
                 <Dialog.Description>
-                  外观明暗、6 套微点缀色、动效偏好、已授权个人设备与本机连接状态。
+                  外观明暗、强调色、动效偏好、已授权个人设备与本机连接状态。
                 </Dialog.Description>
               </div>
             </Dialog.Header>
@@ -623,7 +623,16 @@ export function OverlaysAndModals({
                 </div>
               </div>
             </Dialog.Body>
-            <Dialog.Footer className="shrink-0">
+            <Dialog.Footer split className="shrink-0">
+              <Button
+                variant="ghost"
+                onClick={() => {
+                  onCloseSettings();
+                  onSelectPrimaryTab("tasks");
+                }}
+              >
+                模型密钥与完整设置
+              </Button>
               <Button variant="secondary" onClick={onCloseSettings}>
                 完成
               </Button>

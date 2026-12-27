@@ -868,7 +868,7 @@ export const STUDIO_NAV_GROUPS: readonly StudioNavGroup[] = [
         id: "demo-g3-docs-today",
         group: "demos",
         groupLabel: "路线 A · 产品样板间",
-        title: "G3 · 水彩文档画廊与今日概览",
+        title: "G3 · 纸页文档画廊与今日概览",
         subtitle: "文档与日程",
         summary: "4 套水彩与草木等高线无框雕塑文档卡画廊 + 今日日程概览与悬浮液态玻璃提问胶囊",
         icon: "folder-open",

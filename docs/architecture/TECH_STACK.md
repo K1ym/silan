@@ -112,7 +112,7 @@ To prevent Ring-0 cryptographic erasure from conflicting with fast Ring-1.5 rela
 
 ### 3.3 Pi components and S2 evaluation
 
-**2026-12-22** · [Local execution and recovery trials](../research/execution-recovery.md) support evaluating an S2 extension first. Before A2, verify effect reconciliation, revocation, selective deletion and exit costs. Keep the [earlier fork lessons](../plans/authorization-journey.md#如何避免再次继承整套产品假设) in scope.
+**2026-12-22** · Local execution and recovery trials support evaluating an S2 extension first. Before A2, verify effect reconciliation, revocation, selective deletion and exit costs. Keep earlier fork lessons in scope (Silan owns truth, grants, effects, and 0-byte Forget; external components stay behind thin replaceable ports).
 
 | Component | Status from [manifest](../../package.json), [lockfile](../../package-lock.json) and source | Responsibility |
 | --- | --- | --- |

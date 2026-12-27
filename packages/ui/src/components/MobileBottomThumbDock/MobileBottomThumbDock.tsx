@@ -8,6 +8,7 @@ import {
   Mic,
   MoreHorizontal,
   Settings,
+  Square,
 } from "lucide-react";
 import type { FormEvent, HTMLAttributes, ReactNode, Ref } from "react";
 import { useState } from "react";
@@ -25,12 +26,12 @@ export interface MobileCleanHeaderProps extends HTMLAttributes<HTMLElement> {
 
 /**
  * Route A C6 Mobile & Foldable Clean Top Header (`<= 767px`).
- * Left: frozen quarter forget-me-not SVG mark (`SilanLogo`) + Space Switcher (`京都秋行 ⌄`).
+ * Left: frozen quarter forget-me-not SVG mark (`SilanLogo`) + Space Switcher (`个人空间 ⌄`).
  * Right: circular frosted `•••` button (`44×44px` hit target). Zero top horizontal tabs.
  */
 export function MobileCleanHeader({
   ref,
-  spaceName = "京都秋行",
+  spaceName = "个人空间",
   onSpaceClick,
   onMoreClick,
   moreLabel = "空间更多操作",
@@ -84,6 +85,7 @@ export interface MobileThumbNavItem {
   readonly id: MobileThumbTabId;
   readonly label: string;
   readonly icon?: ReactNode;
+  readonly badge?: boolean;
 }
 
 export const DEFAULT_MOBILE_THUMB_ITEMS: readonly MobileThumbNavItem[] = [
@@ -114,6 +116,10 @@ export interface MobileBottomThumbDockProps extends Omit<HTMLAttributes<HTMLDivE
   onPromptChange?: (value: string) => void;
   onPromptSubmit?: (value: string) => void;
   onVoiceClick?: () => void;
+  isRunning?: boolean;
+  runningLabel?: string;
+  onStopClick?: () => void;
+  onOpenLiveClick?: () => void;
   showSettingsButton?: boolean;
   settingsLabel?: string;
   onSettingsClick?: () => void;
@@ -139,6 +145,10 @@ export function MobileBottomThumbDock({
   onPromptChange,
   onPromptSubmit,
   onVoiceClick,
+  isRunning = false,
+  runningLabel = "正在后台整理…",
+  onStopClick,
+  onOpenLiveClick,
   showSettingsButton = true,
   settingsLabel = "打开设置",
   onSettingsClick,
@@ -175,11 +185,37 @@ export function MobileBottomThumbDock({
       ref={ref}
       data-slot="mobile-bottom-thumb-dock"
       className={cn(
-        "pointer-events-none flex w-full shrink-0 flex-col gap-2.5 px-3 pt-2 pb-[max(12px,env(safe-area-inset-bottom))]",
+        "pointer-events-none flex w-full shrink-0 flex-col gap-2 px-3 pt-2 pb-[max(12px,env(safe-area-inset-bottom))]",
         className,
       )}
       {...rest}
     >
+      {isRunning ? (
+        <div
+          data-mobile-live-pill=""
+          className="silan-liquid-glass-pill pointer-events-auto flex min-h-10 w-full items-center justify-between gap-2 rounded-full px-3.5 py-1 text-xs"
+        >
+          <button
+            type="button"
+            onClick={onOpenLiveClick}
+            className="inline-flex min-w-0 flex-1 cursor-pointer items-center gap-2 border-0 bg-transparent p-0 text-left text-foreground"
+          >
+            <span className="size-2 shrink-0 rounded-full bg-brand animate-pulse" aria-hidden="true" />
+            <span className="truncate font-medium">{runningLabel}</span>
+          </button>
+          {onStopClick ? (
+            <button
+              type="button"
+              data-mobile-live-stop=""
+              onClick={onStopClick}
+              className="inline-flex h-7 shrink-0 cursor-pointer items-center justify-center rounded-full bg-surface-subtle px-2.5 text-xs font-medium text-foreground transition-colors hover:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            >
+              停止
+            </button>
+          ) : null}
+        </div>
+      ) : null}
+
       {showComposer ? (
         <form
           onSubmit={handleFormSubmit}
@@ -204,16 +240,30 @@ export function MobileBottomThumbDock({
             <Mic className="size-4" aria-hidden="true" />
           </button>
 
-          <button
-            type="submit"
-            aria-label="发送提问"
-            data-mobile-thumb-send=""
-            className="group inline-flex size-11 shrink-0 cursor-pointer items-center justify-center rounded-full focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-          >
-            <span className="inline-flex size-9 items-center justify-center rounded-full bg-accent-depth text-brand-foreground shadow-accent-button transition-transform group-hover:bg-accent-depth-hover group-active:scale-95">
-              <ArrowUp className="size-4 stroke-[2.25]" aria-hidden="true" />
-            </span>
-          </button>
+          {isRunning && !currentPrompt.trim() && onStopClick ? (
+            <button
+              type="button"
+              aria-label="立即停止任务"
+              data-mobile-thumb-stop=""
+              onClick={onStopClick}
+              className="group inline-flex size-11 shrink-0 cursor-pointer items-center justify-center rounded-full focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            >
+              <span className="inline-flex size-9 items-center justify-center rounded-full bg-keycap-primary text-primary-foreground shadow-keycap-primary transition-transform group-active:scale-95">
+                <Square className="size-3.5 fill-current" aria-hidden="true" />
+              </span>
+            </button>
+          ) : (
+            <button
+              type="submit"
+              aria-label="发送提问"
+              data-mobile-thumb-send=""
+              className="group inline-flex size-11 shrink-0 cursor-pointer items-center justify-center rounded-full focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            >
+              <span className="inline-flex size-9 items-center justify-center rounded-full bg-accent-depth text-brand-foreground shadow-accent-button transition-transform group-hover:bg-accent-depth-hover group-active:scale-95">
+                <ArrowUp className="size-4 stroke-[2.25]" aria-hidden="true" />
+              </span>
+            </button>
+          )}
         </form>
       ) : null}
 
@@ -240,8 +290,15 @@ export function MobileBottomThumbDock({
                     : "font-medium text-muted-foreground hover:text-foreground",
                 )}
               >
-                <span className={cn("inline-flex shrink-0", active && "text-brand")}>
+                <span className={cn("relative inline-flex shrink-0", active && "text-brand")}>
                   {renderDefaultMobileTabIcon(item.id, item.icon)}
+                  {item.badge ? (
+                    <span
+                      aria-hidden="true"
+                      data-mobile-tab-badge={item.id}
+                      className="absolute -top-0.5 -right-1 size-1.5 rounded-full bg-warning"
+                    />
+                  ) : null}
                 </span>
                 <span className="truncate text-[11px] leading-tight">{item.label}</span>
               </button>

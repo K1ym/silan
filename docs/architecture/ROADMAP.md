@@ -2,7 +2,7 @@
 
 [产品方向](../PRODUCT_DIRECTION.md) · [用户旅程](../product/JOURNEYS.md) · [当前可用](../product/NOW.md) · [架构取舍](ARCHITECTURE.md) · [研发与验收](../DEV_WORKFLOW.md)
 
-这里决定下一件事和停止条件。按[功能地图](FEATURE_MAP.md)核对交付证据，按[执行页](../plans/agentic-os.md#先试一次交接)复现实例，最新演进统筹见[演进实施计划](../plans/silan-evolution-plan.md)与[2026-12 标杆综合报告](../research/agentic-os-benchmarks-synthesis-2026-12.md)。旧计划保留测试条件、设计依据和历史审批，排期与授权方向以本页和产品方向为准。
+这里决定下一件事和停止条件。按[功能地图](FEATURE_MAP.md)核对交付证据，按[用户旅程](../product/JOURNEYS.md)复现真实任务，视觉与产品信息架构遵循 [`DESIGN.md`](../../DESIGN.md) 与 [`PRODUCT.md`](../../PRODUCT.md)。历史计划与归档文档已从工作树清除（可通过 `git log` 查阅），排期与授权方向以本页和产品方向为准。
 
 ## Direction review
 
@@ -10,9 +10,9 @@
 
 | 顺序 | 最小交付与当前状态 | 什么会阻止进入下一步 |
 | --- | --- | --- |
-| A1-1 · 已完成历史取证 | `930c732` 基线[交接脚本](../research/handoff.mjs)与已退役[冬季刊原型（`fd0f6d0` 历史）](https://github.com/K1ym/silan/blob/fd0f6d0/docs/design/prototypes/agentic-os-handoff.html)完成断点取证（见下文基线） | 历史基线仅作回归对照；旧原型已退役，新前端交互与 Lev 体验复核待新前端建立后单记 |
+| A1-1 · 已完成历史取证 | `930c732` 历史基线断点取证已完成（见下文基线） | 历史基线仅作回归对照；旧原型已退役，新前端交互与 Lev 体验复核按路线 A 新前端验收 |
 | A1-2 · 后端事件层保留，旧 Web 层已退役 | 后端 `note.updated` 广播保留（[a1-note-events.test.ts](../../tests/a1-note-events.test.ts)）；旧 Web 回执与笔记保真修复（`fd0f6d0` 历史：[a1-receipts.test.ts](https://github.com/K1ym/silan/blob/fd0f6d0/apps/web/tests/a1-receipts.test.ts)、[a1-note-integrity.test.ts](https://github.com/K1ym/silan/blob/fd0f6d0/apps/web/tests/a1-note-integrity.test.ts)）随旧 Web 退役 | 新前端须延续回执诚实、单次决定与块保真门槛（拒绝/失败/未知不得报整项成功，批次撤回保留手改）；旧 Web 回归不得冒绿 |
-| P0-PoC · 已有本地对照 | [三方案实测](../research/execution-recovery.md)支持优先扩展 S2；暂缓引入 Pi Env 与 Pi Durable 1.11.0 | 无生产接入决定；保持可核对未知效果、撤权、遗忘与可逆回退 |
+| P0-PoC · 已有本地对照 | 本地执行恢复实测支持优先扩展 S2；暂缓引入 Pi Env 与 Pi Durable 1.11.0 | 无生产接入决定；保持可核对未知效果、撤权、遗忘与可逆回退 |
 | A2 · 后端单批恢复保留（旧 Web 入口已退役） | 个人空间本人主智能体单 `batch_coedit` 暂停点的后端只读找回（`includeRecovery=1`）、一次确认提交与原地回写完整正文已过隔离验收（[a2-turn-recovery.test.ts](../../tests/a2-turn-recovery.test.ts)；旧 Web 历史对照见 [Web a2-turn-recovery.test.ts（`fd0f6d0`）](https://github.com/K1ym/silan/blob/fd0f6d0/apps/web/tests/a2-turn-recovery.test.ts)） | 仅覆盖个人单 `batch_coedit`（不含 `mcp_effect`/Bot/共享空间/跨标签推送）；结果未知禁自动重放；新前端接入须重验 |
 | A3 · 已隔离，第一战役产品未走通（生产策略未切，旧 Web 已退役） | **仅临时测试配置启用（模拟模型与 4 篇合成稿、本地受限工具）**：后端 A3-1 显式托付/`until_revoked`/撤权与 A3-2 离页继续、停止、重启对账（`interrupted` 不自动继续）均保留；`fd0f6d0` 旧浏览器实测与末轮补修仅作历史证据（详据见[当前可用](../product/NOW.md#31-交接回执笔记保真与续跑断点)） | **未测与不承诺**：真实云模型 A3、通用外网/宿主终端、崩溃自动续跑、两台真机、新前端交互闭环与真实验用。生产维持 `legacy_trust_cell` + `enableDetachedRuns=false`、零存量迁移，[F-01.07](FEATURE_MAP.md) 保持 `[~]` |
 | A4 · `FE-W2`（`W2a + W2b @ 69e4d73`）确定性隔离真服务 + 真浏览器 Gate G2 已全绿合入，真模型 1 次冒烟与 Lev 切换放行单列 | 目标不变：从正常界面完整走通「交代任务 → 回执直达原笔记 → 手改核心判断 → 再委托重读新稿 → 离页/跨日」，覆盖 **Lev 研究**与**编辑/店主**两类旅程，不得靠部署者预塞资料。**后端 `BE-W1` 已合入并过 L2 双签**：离页续跑 `touchedNotes`、延迟快照清理、批准附言透传、手改增量提示、`C-3` 卡内原位改期、Outbox 连续前缀单调水位线（60s 自动冲刷 + `immediate_approval` 0ms 直通）与单调游标/防自删墓碑（[a3-outbox-delivery.test.ts](../../tests/a3-outbox-delivery.test.ts)、[a4-detached-resume.test.ts](../../tests/a4-detached-resume.test.ts)、[be-w1-integration.test.ts](../../tests/be-w1-integration.test.ts)）；**前端 `FE-W2`（`W2a + W2b @ 69e4d73`，独立反假绿评审 `APPROVE`）**已在 `apps/web` 完成真实 React 19 + Vite 8 主窗口并通过真实 Chromium + 真实隔离 Daemon Gate G2（A1–A4）全链路验收（修 12 项真实联调 Bug 清零 4 项 Minor，`46/46 + 8/8 + 2/2` + `test:e2e:g2` PASS，构建输出 `.silan/dist-next/` `0 chunk warnings`） | 真实云模型实时推理 1 次冒烟（待配置 LLM Key）、macOS 实机视觉复核与 Lev 明确放行切换前，不切换线上 `apps/web/dist/`、`:4731` 或生产默认开关（`legacy_trust_cell` + `enableDetachedRuns=false`），[F-01.07](FEATURE_MAP.md#L42) 保持 `[~]` |
@@ -21,11 +21,11 @@
 
 **授权与发布前提**　按[产品方向](../PRODUCT_DIRECTION.md#方向与边界)执行。Default B、对话内按需确认产品语义与未指定期限持续托付为显式 `until_revoked`（持续有效，直到你撤销，有限期优先）已获 Lev 批准（旧确认卡原型已退役，未来视觉实现须遵循[设计系统](../design/DESIGN_SYSTEM.md)分层并经原型评审与 Lev 批准）。**明确区分「已部署 `fd0f6d0` 不动」「工作树旧前端退役」与「生产策略未切」**：`fd0f6d0` 代码已发布至 GitHub `main` 与本地 VPS（仅健康与静态资源通过，无线上登录日用验收），本次前端清空仅作用于工作树源资产；旧文档所称「未准正式发布」仅指新托付默认策略切换（`legacy_trust_cell`）、后台开关切换（`enableDetachedRuns=false`）、存量库迁移与正式打标尚未批准，保留兼容与回退。
 
-**验收控制权**　保留[未授权对照](../plans/authorization-journey.md#可复查的基线)，再按[用户旅程](../product/JOURNEYS.md)检验受托与撤权后的相同行为。分开统计批次暂停、实际点击和完整任务成功率。显式授权与撤权端到端验收前，[F-01.07](FEATURE_MAP.md) 保持部分交付。
+**验收控制权**　保留[未授权对照测试](../../tests/authorization-journey.test.ts)，再按[用户旅程](../product/JOURNEYS.md)检验受托与撤权后的相同行为。分开统计批次暂停、实际点击和完整任务成功率。显式授权与撤权端到端验收前，[F-01.07](FEATURE_MAP.md) 保持部分交付。
 
 ### A1 验收基线
 
-[复现脚本](../research/handoff.mjs)记录的是 **`930c732` 历史基线**（临时文件、随机端口、真实 daemon、脚本模型）。以下第 3 项后端 `note.updated` 广播仍在工作区生效；第 1、2、4 项原属于 `fd0f6d0` 旧 Web 层的修复已随旧 Web 退役（历史链接指向 `fd0f6d0`），其验收门槛（诚实两行回执、`surface` 块保真、三方并发冲突保护）继续约束未来新前端。详见[执行页](../plans/agentic-os.md#今天能派什么)与[授权复盘](../plans/authorization-journey.md)。
+`930c732` 历史基线（临时文件、随机端口、真实 daemon、脚本模型）确立的四项交接门槛中，第 3 项后端 `note.updated` 广播仍在工作区生效；第 1、2、4 项验收门槛（诚实两行回执、`surface` 块保真、三方并发冲突保护）继续约束新前端。详见[用户旅程](../product/JOURNEYS.md)。
 
 1. **批改与续跑（`930c732` 历史断点 · `fd0f6d0` 旧 Web 曾修，新前端须延续门槛）**　沿用[脚本模型测试](../../tests/s2-v2-wave3.test.ts#L830)，`930c732` 下对两篇初稿发起 `files_patch_batch`，在省略 `continueRun`、续跑抛错、再触发新暂停点三种情况下，原时间线三次均误报已继续，批改卡仅报批次完成。`fd0f6d0` 曾以两行回执与三入口共享状态修复（历史参考：[a1-receipts.test.ts（`fd0f6d0`）](https://github.com/K1ym/silan/blob/fd0f6d0/apps/web/tests/a1-receipts.test.ts)），撤回仍保留手改。
 2. **相邻内容保护（`930c732` 历史断点 · `fd0f6d0` 旧 Web 曾修，新前端须延续门槛）**　`930c732` 下将含日期段落和参数报价 `surface` 块的笔记经旧 Web [编辑器转换（`fd0f6d0`）](https://github.com/K1ym/silan/blob/fd0f6d0/apps/web/src/features/notes/noteBlockAdapter.ts#L70)与[保存差异（`fd0f6d0`）](https://github.com/K1ym/silan/blob/fd0f6d0/apps/web/src/features/notes/noteBlockDiff.ts#L55)仅改日期后保存（[笔记接口](../../apps/daemon/src/routes/notes.ts#L429)），`surface` 块曾降级为 `paragraph`；`fd0f6d0` 历史测试见 [a1-note-integrity.test.ts（`fd0f6d0`）](https://github.com/K1ym/silan/blob/fd0f6d0/apps/web/tests/a1-note-integrity.test.ts)。
@@ -50,11 +50,11 @@
 | 多端与数据主权 | 战役二 **B3 两台真机**：后端 `BE-W3 @ e8490d1` 已双签合入零落盘盲中继单活 `replaced`（close `4001`）、离线盲密 `STANDBY_MESSAGE`/`STANDBY_STOP`/`STANDBY_ACK`、节点持久化单调硬拦、新令牌秒级撤租与沙箱真实产物执行器（[w3a-relay-takeover-node-artifacts.test.ts](../../tests/w3a-relay-takeover-node-artifacts.test.ts)）；仍须在两台物理真机跨网条件下从手机交办给获授权设备并实测断连、接管与撤权，未过两台真机实测前 `F-06.06` 保持 `[~]` |
 | 执行、个人软件与协作 | **B1** 后端确定性闭环已合入；战役三 **C1 个人软件成长**：后端 `BE-W3 @ 2185432` 与前端 **`FE-W3a` + `FE-W3b @ ef6eecf`**（R2 `APPROVE` 0/0/0）均已双签/终审合入——覆盖零 JS `SurfaceDataBindingSchema`、三层分离演化（`ruleLayer` × `humanOverrideLayer` × 不可变 `historicalRecordsLayer` 240/360/375）、`Today` 持久化钉选小组件、懒加载 `@xyflow/react@13.1.0`（MIT）无边画布与 `.canvas` 导入导出、共享空间 `withdraw-share` 及付款 2PC/邮件草稿预览（[w3b-personal-software-c1.test.ts](../../tests/w3b-personal-software-c1.test.ts)、[quote-tool-journey.test.ts](../../tests/quote-tool-journey.test.ts)）；真模型/真机离网重开、真实邮件与真实支付通道留待实机日用验收 |
 
-当前按[演进实施计划](../plans/silan-evolution-plan.md)双轨协同，**`origin/main` 已合入后端七波（`G1 + BE-W1..W6 @ bf5901f`，`Carbon (High)` 务实评审 R2 `APPROVE` 0/0/0，根目录 `npm test` `557/557` PASS，累计 7 波 0 行改 Ring-0/1）与 Web 功能基线（`FE-W1..W3b @ ef6eecf`，`packages/ui` `65/65`、`apps/web` `80/80` + `test:e2e:g2` PASS）**；当前未合入主线为 **前端方案 A 重装在 `feat/fe-v2-coss-studio` 进行中**（`Tailwind CSS v4` + `coss ui` + `shadcn Base` + `Dice UI` 原生 Base UI + `Tiptap v3` + `prompt-kit` + `Streamdown/Shiki` + `SmoothUI / Motion Primitives`，不用 `Vercel AI Elements`、零 `@radix-ui/*`，参考 Craft 3.x；尚未合入 `main`）。`v0.6` 桌面薄壳评估 **`Tauri v2`**（Rust 高性能薄壳复用 `apps/web`；锁屏/托盘后端桥接已在 `BE-W6` 就绪）替代重型 Electron（不以纯 GPUI 重写主 UI，GPUI 仅作未来极速全局呼出条候选），零依赖交互式 TUI（`silan tui`）已在 `BE-W6` 交付；单次真云模型冒烟、Lev 切流决策与真机实测（macOS Retina/120Hz、B2 真模型盲测、B3 双真机跨网、真实邮件/付款通道、Android `silan-ime` M5 与 14 天日常自用）保留原承诺与诚实边界。技术选项见[技术栈](TECH_STACK.md)、[工作流与记忆](WORKSTREAMS_AND_MEMORY_EVOLUTION.md)、[2026-12 标杆综合报告](../research/agentic-os-benchmarks-synthesis-2026-12.md)、[记忆研究](../research/memory-v2-personal-wiki-research.md)和[画布研究](../research/v055-craft-canvas-surface-oss-research.md)。
+当前前后端双轨收口：**`origin/main` 已合入后端七波（`G1 + BE-W1..W6 @ bf5901f`，`Carbon (High)` 务实评审 R2 `APPROVE` 0/0/0，根目录 `npm test` `557/557` PASS，累计 7 波 0 行改 Ring-0/1）与 Plan A 主工作台**；当前推进 **路线 A（[`DESIGN.md`](../../DESIGN.md)）质感精修与 `apps/web` 全工作面统一收口**。`v0.6` 桌面薄壳评估 **`Tauri v2`**（Rust 高性能薄壳复用 `apps/web`；锁屏/托盘后端桥接已在 `BE-W6` 就绪）替代重型 Electron（不以纯 GPUI 重写主 UI，GPUI 仅作未来极速全局呼出条候选），零依赖交互式 TUI（`silan tui`）已在 `BE-W6` 交付；单次真云模型冒烟、Lev 切流决策与真机实测（macOS Retina/120Hz、B2 真模型盲测、B3 双真机跨网、真实邮件/付款通道、Android `silan-ime` M5 与 14 天日常自用）保留原承诺与诚实边界。技术选项见[技术栈](TECH_STACK.md)与[工作流与记忆](WORKSTREAMS_AND_MEMORY_EVOLUTION.md)。
 
 ## 2. Milestone Schedule (`v0.1` → `v1.0` + Data-Gated `S3`)
 
-[历史索引](../archive/README.md)保留内核冻结、认知与笔记、Bot 与 Web、S2、共享空间和后续改造的计划与依据。完整的旧版路线图可用 `git show 930c732:docs/architecture/ROADMAP.md` 查阅。
+历史规划与归档文档已清理，必要时可通过 `git log` 追溯早期版本记录。
 
 - **v0.5.5 · 后端 `BE-W6` 主线补齐与联邦/桌面桥接基座收官，前端方案 A 重装推进中**　后端 W2、W2.5、W3-BE 与治理已有合入记录；`fd0f6d0` 线上 staging 保持不动；**`origin/main` 已合入后端七波（`G1 + BE-W1..W6 @ bf5901f`，`557/557` PASS，累计 7 波 0 改 Ring-0/1）与 Web 功能基线（`FE-W1..W3b @ ef6eecf`，`packages/ui` `65/65`、`apps/web` `80/80` + `test:e2e:g2` PASS）**；当前推进 **前端方案 A 成熟组件重装（独立分支 `feat/fe-v2-coss-studio`，尚未合入 `main`）**，待方案 A 验收、单次真云模型冒烟与 Lev 切流决策及 `v0.6` 桌面薄壳（评估 `Tauri v2` 替代 Electron，锁屏/托盘后端桥接已在 `BE-W6` 就绪），是否可用见[当前证据](../product/NOW.md)。
 - **v0.6 · 日用**　以连续 14 天真实使用检验交接、长期理解、个人工具、远程执行与移动接续，记录回到外部工具的原因。另验云模型盲测、Android M5 实机配对、网页采集、桌面薄壳（评估 `Tauri v2` Rust 薄壳替代 Electron，GPUI 仅作未来极速全局呼出条候选；可选交互式 `silan tui`）与快捷唤起、跨平台安装、升级快照与回退、双语、无障碍和离线。

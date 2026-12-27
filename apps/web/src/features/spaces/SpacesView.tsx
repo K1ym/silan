@@ -11,7 +11,9 @@ import type {
   WorkbenchNoteItem,
   WorkbenchSpaceItem,
 } from "../../workbench/types.ts";
-import { SpaceMediaVoiceSection } from "./SpaceMediaVoiceSection.tsx";
+const SpaceMediaVoiceSection = lazy(() =>
+  import("./SpaceMediaVoiceSection.tsx").then((m) => ({ default: m.SpaceMediaVoiceSection })),
+);
 import { SpaceRecipeDialog } from "./SpaceRecipeDialog.tsx";
 
 const SharedSpacePanel = lazy(() =>
@@ -195,7 +197,7 @@ export function SpacesView({
                   {space.members.slice(0, 3).map((m) => (
                     <span
                       key={m.id}
-                      className="inline-flex items-center rounded-md border border-border-hairline bg-card/80 px-1.5 py-0.5 text-[10.5px] text-muted-foreground"
+                      className="inline-flex items-center rounded-md bg-surface-subtle px-1.5 py-0.5 text-[11px] text-muted-foreground"
                     >
                       {m.displayName}
                     </span>
@@ -512,14 +514,16 @@ export function SpacesView({
                 </div>
               </Dialog.Header>
               <Dialog.Body>
-                <SpaceMediaVoiceSection
-                  connectionMode={connectionMode}
-                  w5w6Client={w5w6Client}
-                  activeSpace={activeSpace}
-                  files={files}
-                  mode={mediaModalMode ?? "both"}
-                  onNotify={onNotify}
-                />
+                <Suspense fallback={null}>
+                  <SpaceMediaVoiceSection
+                    connectionMode={connectionMode}
+                    w5w6Client={w5w6Client}
+                    activeSpace={activeSpace}
+                    files={files}
+                    mode={mediaModalMode ?? "both"}
+                    onNotify={onNotify}
+                  />
+                </Suspense>
               </Dialog.Body>
               <Dialog.Footer>
                 <Button size="sm" variant="secondary" onClick={() => setMediaModalMode(null)}>

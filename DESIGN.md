@@ -8,13 +8,13 @@ colors:
   ink-primary: "#181714"
   ink-secondary: "#4A4740"
   ink-muted: "#5E5B54"
-  brand-accent: "#1D63ED"
-  brand-accent-hover: "#1854CC"
-  brand-accent-active: "#1447B3"
+  brand-accent: "#1B5AE0"
+  brand-accent-hover: "#174EC7"
+  brand-accent-active: "#1342AD"
   accent-on-solid: "#FFFFFF"
-  border-hairline: "rgba(24, 23, 20, 0.042)"
-  glass-control-bg: "rgba(255, 255, 255, 0.62)"
-  glass-control-border: "rgba(15, 23, 42, 0.055)"
+  border-hairline: "rgba(24, 23, 20, 0.076)"
+  glass-control-bg: "rgba(255, 255, 255, 0.76)"
+  glass-control-border: "rgba(24, 23, 20, 0.085)"
   semantic-confirm: "#A66000"
   semantic-danger: "#C9353B"
   dark-canvas: "#0B0C0F"
@@ -122,7 +122,7 @@ We permanently ban three failure modes:
 | :--- | :--- | :--- |
 | **G1 · Standalone Dialogue & Slip** | ChatGPT / Codex × Route A | Full-height calm pearl/obsidian stream: lifted white/obsidian user bubble, frameless assistant prose, single-line silent tool trace (`✓ 已核对 3 项营业时间 · 0.4s`), 8-ray staggered `ThinkingLoader`, inline ceramic `ApprovalCard` (`variant="slip"`), single-line `HonestReceipt` with underlined `撤回`, and floating frosted `PromptBar` capsule with human-readable model selector (`Claude Sonnet 4.5 ⌄`). |
 | **G2 · Living Co-Authored Document** | Craft / Notion × Route A | Solid `#FFFFFF` / `#14171D` paper sheet with atmospheric cover header, liquid frosted `FloatingFormatToolbar` (`B / I / H2 / 链接 / 批注 / 问 Silan`), 3px cobalt `HumanEditCallout` (`你刚手改 · 已保留`), zero-red/green `InlineMergeStrip` (`合并两版 / 保留我的 / 忽略`), compact `DecisionQueue`, and floating frosted `RightInspector` (`样式 \| 大纲`, 4 paper backdrop rings, 3 `Aa` typography tiles, cobalt-dot vertical outline). |
-| **G3 · Document Gallery & Today** | Craft / Things 3 × Route A | Frameless sculpted `ContentCard` gallery featuring 4 soft SVG/CSS watercolor & geometric cover headers (`sage-wash`, `mist-wash`, `warm-topography`, `twilight-ink` — zero thick 3px colored card borders) paired with clean `Today` circular-checkbox rows. |
+| **G3 · Document Gallery & Today** | Craft / Things 3 × Route A | Tactile `ContentCard` gallery featuring recessed warm-mineral studio wells with crisp miniature floating paper top-sheets (`sage-wash`, `mist-wash`, `warm-topography`, `twilight-ink` — zero thick 3px colored card borders, zero amateur SVG scribbles) paired with clean `Today` circular-checkbox rows. |
 | **G4 · Infinite Space Canvas & Settings** | Apple / Craft Canvas × Linear Clarity | Dot-grid infinite canvas with live interactive budget/checklist cards and bottom frosted canvas bar; 2-column calm Settings featuring `ModelKeySetupCard` (`Anthropic \| OpenAI \| Gemini` segmented switch, model dropdown, masked key input, `测试` / cobalt `保存`, green vault dot `已加密保存在本机保险库`) and badge-free `MemoryPlainRow` list with quiet hover delete. |
 | **G5 · Foldable & Mobile Thumb Zone** | iOS Liquid Frosted Thumb Ergonomics (`<= 767px`) | **Top horizontal tabs permanently moved down to the bottom thumb zone**: `MobileCleanHeader` renders only left `[Silan Logo + 空间切换 ⌄]` and right circular frosted `•••` (`0` top tabs). `MobileBottomThumbDock` anchors a slim floating frosted `向 Silan 提问...` input capsule above a frosted horizontal icon+label segmented capsule `[ 文稿 \| 对话 \| 文档 \| 今日 ]` plus a detached circular frosted settings button (`>= 44px` hit targets, `env(safe-area-inset-bottom)`). |
 

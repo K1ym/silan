@@ -468,18 +468,8 @@ export function OverviewView({
       <section
         aria-label="纸实而器透光学透射实景与底置拇指坞预览"
         data-liquid-glass-refraction-stage=""
-        className="relative overflow-hidden rounded-3xl bg-card p-6 shadow-card sm:p-7"
+        className="relative overflow-hidden rounded-[18px] bg-card p-6 shadow-card sm:p-7"
       >
-        {/* Miniature Watercolor Header Wash Dissolving Into Solid Paper */}
-        <div
-          aria-hidden="true"
-          className="pointer-events-none absolute inset-x-0 top-0 h-28 silan-cover-sage"
-        />
-        <div
-          aria-hidden="true"
-          className="pointer-events-none absolute inset-x-0 top-12 h-20 bg-gradient-to-b from-transparent to-card"
-        />
-
         <div className="relative grid grid-cols-1 items-end gap-6 lg:grid-cols-[1.15fr_0.85fr]">
           <div className="flex flex-col gap-4">
             <div className="flex flex-col gap-1">
@@ -530,13 +520,16 @@ export function OverviewView({
             <div className="relative pt-8">
               <div
                 aria-hidden="true"
-                className="pointer-events-none absolute inset-x-3 top-0.5 flex flex-col gap-2 text-xs leading-relaxed text-muted-foreground/85"
+                className="pointer-events-none absolute inset-x-3 top-0.5 flex flex-col gap-1.5 border-b border-border/65 pb-2 text-xs leading-relaxed text-muted-foreground/85"
               >
                 <div className="flex items-center justify-between font-mono tabular-nums">
                   <span>11:30 哲学之道红叶漫步 · 手改已保留</span>
                   <span className="text-brand-text">免费</span>
                 </div>
-                <div className="h-16 rounded-xl silan-cover-warm" />
+                <div className="flex items-center justify-between font-mono tabular-nums">
+                  <span>12:30 天龙寺「筛月」精进料理 · 已核对席位</span>
+                  <span>¥3,800</span>
+                </div>
               </div>
 
               <MobileBottomThumbDock

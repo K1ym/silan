@@ -94,7 +94,7 @@ function SecondaryLoadingShell({ tab, title }: { tab: string; title: string }) {
       className="flex flex-1 min-h-0 flex-col overflow-y-auto bg-card-tray p-6"
       data-secondary-view={tab}
     >
-      <div className="mx-auto w-full max-w-5xl rounded-2xl border border-border-hairline bg-card p-6 shadow-xs">
+      <div className="mx-auto w-full max-w-5xl rounded-card bg-card p-6 shadow-card">
         <p className="text-sm text-muted-foreground">正在加载{title}工作面…</p>
       </div>
     </div>
@@ -123,7 +123,7 @@ export function SecondaryViews({
   notes,
   files = [],
   theme = "light",
-  accent = "obsidian-ink",
+  accent = "pearl-cobalt",
   motion = "full",
   sessionPrincipal = null,
   liveRunning,

@@ -7,15 +7,11 @@ const root = path.resolve(import.meta.dirname, "..");
 const read = (name: string) => fs.readFileSync(path.join(root, name), "utf8");
 const contents = (name: string) => read(name).replace(/^```[^\n]*\n[\s\S]*?^```\s*$/gm, "");
 const entryPoints = [
-  "AGENTS.md", "README.md", "README.zh-CN.md",
-  "docs/PRODUCT_DIRECTION.md", "docs/DEV_WORKFLOW.md",
+  "AGENTS.md", "PRODUCT.md", "DESIGN.md", "README.md", "README.zh-CN.md",
+  "docs/PRODUCT_DIRECTION.md", "docs/DEV_WORKFLOW.md", "docs/RELEASE.md",
   "docs/brand/BRAND_GUIDELINES.md", "docs/design/DESIGN_SYSTEM.md",
   "docs/product/JOURNEYS.md", "docs/product/NOW.md",
   "docs/architecture/ROADMAP.md", "docs/architecture/ARCHITECTURE.md",
-  "docs/plans/agentic-os.md", "docs/plans/authorization-journey.md",
-  "docs/archive/README.md", "docs/research/execution-recovery.md",
-  "docs/research/memory-v2-personal-wiki-research.md",
-  "docs/research/v055-craft-canvas-surface-oss-research.md",
 ];
 
 function hasTarget(name: string, fragment: string): boolean {
@@ -38,18 +34,14 @@ function hasTarget(name: string, fragment: string): boolean {
 test("Documentation entry points, local Markdown links and archive index resolve", () => {
   const docs = new Set(entryPoints);
   if (fs.existsSync(path.join(root, "apps/web/README.md"))) docs.add("apps/web/README.md");
-  for (const dir of ["architecture", "archive", "brand", "design", "plans", "product"]) {
+  for (const dir of ["architecture", "brand", "design", "product"]) {
     for (const file of fs.readdirSync(path.join(root, "docs", dir), { recursive: true, encoding: "utf8" })) {
       if (file.endsWith(".md")) docs.add(path.posix.join("docs", dir, file));
     }
   }
   const broken: string[] = [];
-  const index = contents("docs/archive/README.md");
   let count = 0;
   for (const name of docs) {
-    if (name.startsWith("docs/archive/") && name !== "docs/archive/README.md") {
-      assert.ok(index.includes(`](${name.slice("docs/archive/".length)})`), `Unindexed archive: ${name}`);
-    }
     // Inline Markdown links only. Historical commands and external URLs are not live references.
     for (const [, href] of contents(name).replace(/`[^`\n]*`/g, "code").matchAll(/\]\(([^\s)]+)\)/g)) {
       if (/^(?:[a-z]+:|\/\/)/i.test(href)) continue;

@@ -45,7 +45,7 @@ const DEVICE_ICON: Readonly<Record<PersonalDeviceKind, IconName>> = {
 
 /**
  * Pattern 4D: Apple macOS 27 grouped authorized device list + single-device light revoke confirmation
- * (docs/design/patterns/detached-cross-device.md §2, locked #P4 = A, JOURNEYS J4).
+ * (DESIGN.md & docs/design/DESIGN_SYSTEM.md, locked #P4 = A, JOURNEYS J4).
  * - Uses 52px inset hairlines between grouped device rows and zero ops jargon.
  * - Clicking "移除授权" opens a lightweight AlertDialog with initial focus LOCKED on "取消"
  *   and explicitly states that existing local copies on the removed device must be cleared locally.

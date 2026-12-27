@@ -559,7 +559,7 @@ export function RightNoteView({
                 返回纸面正文
               </Button>
             </div>
-            <div className="flex flex-col divide-y divide-border/70 rounded-xl border border-border/80 bg-card shadow-card">
+            <div className="flex flex-col divide-y divide-border/70 rounded-card bg-card shadow-card">
               {note.history.map((h) => (
                 <div key={h.revision} className="flex flex-col gap-1 px-4 py-3">
                   <div className="flex items-center justify-between gap-2 text-xs">
@@ -606,7 +606,7 @@ export function RightNoteView({
                   paperWidth === "wide" ? "max-w-3xl" : "max-w-xl"
                 }`}
               >
-                <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-border/80 bg-card px-4 py-2.5 text-xs shadow-xs">
+                <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-card px-4 py-2.5 text-xs shadow-card">
                   <span className="font-medium text-foreground">
                     检测到并发编辑冲突（已安全保留两版，未覆盖任何段落）
                   </span>
@@ -640,7 +640,7 @@ export function RightNoteView({
                     <div
                       key={blk.blockId}
                       data-conflict-block={blk.blockId}
-                      className="flex flex-col gap-2.5 rounded-xl border border-border/75 bg-card/95 px-4 py-2.5 shadow-xs"
+                      className="flex flex-col gap-2.5 rounded-lg bg-card px-4 py-2.5 shadow-card"
                     >
                       <div className="flex flex-wrap items-center justify-between gap-2">
                         <span className="text-xs font-medium text-muted-foreground">
@@ -716,11 +716,11 @@ export function RightNoteView({
               </section>
             ) : null}
 
-            {/* Floating Craft rounded white/dark paper page ([M1] min-h-full flex-none prevents footer clip) */}
+            {/* Floating Craft sculpted solid paper page ([M1] min-h-full flex-none prevents footer clip) */}
             <article
               data-craft-paper=""
               data-tabular-nums={tabularNums ? "true" : "false"}
-              className={`mx-auto flex min-h-full w-full flex-none flex-col rounded-2xl bg-background px-6 py-6 shadow-md transition-all sm:px-8 sm:py-7 dark:border dark:border-white/8 dark:bg-card ${
+              className={`mx-auto flex min-h-full w-full flex-none flex-col rounded-sheet bg-card px-6 py-6 text-card-foreground shadow-card transition-all sm:px-9 sm:py-8 ${
                 paperWidth === "wide" ? "max-w-3xl" : "max-w-xl"
               } ${
                 paperFont === "mono" ? "font-mono" : paperFont === "serif" ? "font-serif" : ""
@@ -766,7 +766,7 @@ export function RightNoteView({
                         key={seg.key}
                         aria-label={meta.title}
                         data-surface-block={block.id}
-                        className="flex flex-col gap-2.5 rounded-xl border border-border/80 bg-surface-subtle/70 p-4 shadow-xs"
+                        className="flex flex-col gap-2.5 rounded-lg bg-surface-subtle/75 p-4 shadow-keycap-secondary"
                       >
                         <div className="flex flex-wrap items-center justify-between gap-2">
                           <span className="text-[13.5px] font-semibold text-foreground">

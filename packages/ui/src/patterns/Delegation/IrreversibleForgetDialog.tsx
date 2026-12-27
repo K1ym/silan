@@ -24,7 +24,7 @@ export interface IrreversibleForgetDialogProps extends Omit<HTMLAttributes<HTMLD
 
 /**
  * Pattern 2D: Irreversible zero-byte physical forget confirmation AlertDialog
- * (docs/design/patterns/coauthor-delegation.md §2.2–2.5, C-1 410 compartment_shredded).
+ * (DESIGN.md & docs/design/DESIGN_SYSTEM.md, C-1 410 compartment_shredded).
  * - Built strictly on components/AlertDialog (role="alertdialog", inert background, z: 59/60, zero blur).
  * - Locks initial focus onto the safe "取消" button, blocks backdrop dismissal & accidental Enter.
  * - Explicitly offers reversible "改为归档" on bottom-left and states external/exported copy boundary.

@@ -250,7 +250,7 @@ function CraftPaperReader({
           <div className="hidden lg:block" aria-hidden="true" />
         )}
 
-        <article className="mx-auto w-full max-w-[760px] rounded-2xl border border-border-hairline bg-card px-6 py-8 shadow-xs sm:px-11 sm:py-10">
+        <article className="mx-auto w-full max-w-[760px] rounded-sheet bg-card px-6 py-8 shadow-card sm:px-11 sm:py-10">
           <div id="doc-anchor-doc-top" className="mb-7 flex flex-col gap-1.5">
             <span className="text-xs text-muted-foreground">
               {spaceName} · {note.updatedAtLabel}
@@ -485,7 +485,7 @@ export function AllDocsGallerySection({
           <div
             role="group"
             aria-label="视图方式"
-            className="inline-flex items-center rounded-lg border border-border-hairline bg-card p-0.5"
+            className="inline-flex items-center rounded-control bg-card p-0.5 shadow-keycap-secondary"
           >
             <IconButton
               size="sm"
@@ -689,7 +689,7 @@ export function AllDocsGallerySection({
           })}
         </div>
       ) : (
-        <div className="overflow-hidden rounded-2xl border border-border-hairline bg-card shadow-xs">
+        <div className="overflow-hidden rounded-card bg-card shadow-card">
           <div className="divide-y divide-border/60">
             {visibleDocs.map(({ note, spaceLabel }) => {
               const selected = selectedDocIds.includes(note.id);

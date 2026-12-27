@@ -226,7 +226,7 @@ describe("Step 3 v2 Craft × Claude Minimalist Surfaces + Review Regression Gate
     await user.click(cobaltBtn!);
     expect(document.documentElement.dataset.accent).toBe("apple-cobalt");
 
-    // Category 2: Memory & Habits (1:1 ChatGPT/Claude pure single-line list + delete)
+    // Category 2: Memory & Habits (1:1 ChatGPT/Claude pure single-line list + AlertDialog confirm for irreversible forget)
     await user.click(settingsRoot.querySelector<HTMLElement>('[data-settings-cat="memory"]')!);
     const memSection = settingsRoot.querySelector<HTMLElement>("[data-settings-memory-section]")!;
     expect(memSection).toBeTruthy();
@@ -234,6 +234,23 @@ describe("Step 3 v2 Craft × Claude Minimalist Surfaces + Review Regression Gate
     const firstForgetBtn = memSection.querySelector<HTMLButtonElement>("[data-forget-memory-btn]")!;
     const memId = firstForgetBtn.dataset.forgetMemoryBtn!;
     await user.click(firstForgetBtn);
+    // [B1] Must pause at AlertDialog confirmation — NOT deleted on 1st click!
+    const forgetConfirmDialog = await waitFor(() => {
+      const dlg = document.querySelector<HTMLElement>("[data-memory-forget-dialog]");
+      expect(dlg).toBeTruthy();
+      return dlg!;
+    });
+    expect(memSection.querySelector(`[data-memory-row="${memId}"]`)).toBeTruthy();
+    await user.click(forgetConfirmDialog.querySelector<HTMLButtonElement>("[data-cancel-forget-memory]")!);
+    expect(memSection.querySelector(`[data-memory-row="${memId}"]`)).toBeTruthy();
+
+    await user.click(memSection.querySelector<HTMLButtonElement>(`[data-forget-memory-btn="${memId}"]`)!);
+    const confirmBtn = await waitFor(() => {
+      const btn = document.querySelector<HTMLButtonElement>("[data-confirm-forget-memory]");
+      expect(btn).toBeTruthy();
+      return btn!;
+    });
+    await user.click(confirmBtn);
     expect(memSection.querySelector(`[data-memory-row="${memId}"]`)).toBeNull();
 
     // Category 3: Permissions & Grants (contains quiet 2-row utility [data-four-controls-bar])
@@ -646,5 +663,233 @@ describe("Step 3 v2 Craft × Claude Minimalist Surfaces + Review Regression Gate
     });
     expect(calls.some((c) => c.includes("POST /api/system/lock"))).toBe(true);
     expect(calls.some((c) => c.includes("POST /api/federation/inbox/clm_live_1/decide"))).toBe(true);
+  });
+
+  it("Route A First-Screen ModelVaultSettingsSection: preserves per-provider models across switches [M1], preserves customGateways/thinkingEffort even after initial GET failure [M2], executes genuine 409 -> rotateSecret fallback [M3], and scrubs plaintext", async () => {
+    const user = userEvent.setup();
+    const apiLog: Array<{ method: string; path: string; body?: unknown }> = [];
+    let storedSecretVersion = 0;
+    let simulateConcurrent409OnFirstStore = true;
+    let failInitialSettingsGetOnce = true;
+
+    const customGatewaysFixture = [
+      {
+        id: "gw_local_ollama",
+        providerId: "ollama-local",
+        label: "Local Ollama",
+        baseUrl: "http://127.0.0.1:11434/v1",
+        apiFormat: "openai-completions" as const,
+        secretName: null,
+        enabled: true,
+        models: [{ id: "qwen3:8b", name: "Qwen3 8B" }],
+      },
+    ];
+
+    const vaultFetch: typeof fetch = vi.fn(async (input, init) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+      const parsed = new URL(url, "http://127.0.0.1:4999");
+      const method = (init?.method ?? "GET").toUpperCase();
+      const body = typeof init?.body === "string" && init.body ? JSON.parse(init.body) : undefined;
+      apiLog.push({ method, path: parsed.pathname, body });
+
+      if (method === "GET" && parsed.pathname === "/api/settings/model") {
+        if (failInitialSettingsGetOnce) {
+          failInitialSettingsGetOnce = false;
+          return new Response(JSON.stringify({ error: "TemporaryUnavailable" }), {
+            status: 503,
+            headers: { "content-type": "application/json" },
+          });
+        }
+        return new Response(
+          JSON.stringify({
+            settings: {
+              defaultProvider: "google",
+              defaultModelId: "gemini-2.5-pro",
+              defaultThinkingEffort: "medium",
+              customGateways: customGatewaysFixture,
+            },
+            activeDefaultModel: { provider: "google", modelId: "gemini-2.5-pro" },
+          }),
+          { status: 200, headers: { "content-type": "application/json" } },
+        );
+      }
+
+      if (method === "GET" && parsed.pathname === "/api/secrets") {
+        const secrets =
+          storedSecretVersion > 0
+            ? [
+                {
+                  id: "sec_gemini_1",
+                  name: "GEMINI_API_KEY",
+                  spaceId: null,
+                  kind: "api_key",
+                  externalRef: null,
+                  version: storedSecretVersion,
+                  revoked: false,
+                  createdAtMs: 1700000000000,
+                  updatedAtMs: 1700000001000,
+                  rotatedAtMs: storedSecretVersion > 1 ? 1700000002000 : null,
+                },
+              ]
+            : [];
+        return new Response(JSON.stringify({ secrets }), {
+          status: 200,
+          headers: { "content-type": "application/json" },
+        });
+      }
+
+      if (method === "POST" && parsed.pathname === "/api/secrets") {
+        if (simulateConcurrent409OnFirstStore) {
+          simulateConcurrent409OnFirstStore = false;
+          storedSecretVersion = 1; // Another tab stored GEMINI_API_KEY concurrently!
+          return new Response(JSON.stringify({ error: "DuplicateSecretName" }), {
+            status: 409,
+            headers: { "content-type": "application/json" },
+          });
+        }
+        storedSecretVersion = 1;
+        return new Response(
+          JSON.stringify({
+            secret: {
+              id: "sec_gemini_1",
+              name: "GEMINI_API_KEY",
+              spaceId: null,
+              kind: "api_key",
+              externalRef: null,
+              version: 1,
+              revoked: false,
+              createdAtMs: 1700000000000,
+              updatedAtMs: 1700000000000,
+              rotatedAtMs: null,
+            },
+          }),
+          { status: 201, headers: { "content-type": "application/json" } },
+        );
+      }
+
+      if (method === "POST" && parsed.pathname === "/api/secrets/sec_gemini_1/rotate") {
+        storedSecretVersion += 1;
+        return new Response(
+          JSON.stringify({
+            secret: {
+              id: "sec_gemini_1",
+              name: "GEMINI_API_KEY",
+              spaceId: null,
+              kind: "api_key",
+              externalRef: null,
+              version: storedSecretVersion,
+              revoked: false,
+              createdAtMs: 1700000000000,
+              updatedAtMs: 1700000002000,
+              rotatedAtMs: 1700000002000,
+            },
+          }),
+          { status: 200, headers: { "content-type": "application/json" } },
+        );
+      }
+
+      if (method === "PUT" && parsed.pathname === "/api/settings/model") {
+        return new Response(
+          JSON.stringify({
+            settings: body,
+            activeDefaultModel: {
+              provider: (body as { defaultProvider: string }).defaultProvider,
+              modelId: (body as { defaultModelId: string }).defaultModelId,
+            },
+          }),
+          { status: 200, headers: { "content-type": "application/json" } },
+        );
+      }
+
+      if (method === "POST" && parsed.pathname === "/api/settings/model/fetch-models") {
+        return new Response(
+          JSON.stringify({
+            models: [
+              { id: "gemini-3-pro", name: "Gemini 3 Pro" },
+              { id: "gemini-2.5-pro", name: "Gemini 2.5 Pro" },
+            ],
+            fetchedAtMs: 1700000005000,
+          }),
+          { status: 200, headers: { "content-type": "application/json" } },
+        );
+      }
+
+      return new Response("{}", { status: 200, headers: { "content-type": "application/json" } });
+    });
+
+    const daemonClient = new SilanDaemonClient({
+      baseUrl: "http://127.0.0.1:4999",
+      fetchImpl: vaultFetch,
+    });
+    const w3a = createW3aClient(daemonClient);
+
+    const { container } = render(
+      <GovernanceView
+        connectionMode="live"
+        client={w3a}
+        daemonClient={daemonClient}
+        activeSpace={null}
+        spaces={[]}
+        grants={[]}
+        liveRunning={false}
+        onRevokeGrant={() => {}}
+        onStopActiveRun={() => {}}
+        onRequestUndoDemo={() => {}}
+        onOpenForgetSpace={() => {}}
+        onNotify={() => {}}
+      />,
+    );
+
+    const section = container.querySelector<HTMLElement>("[data-model-vault-settings]")!;
+    const modelSelect = section.querySelector<HTMLSelectElement>('select[aria-label="默认模型"]')!;
+
+    // [M1] Round-trip provider switching: Anthropic -> OpenAI -> Gemini -> Anthropic MUST preserve each provider's own model!
+    expect(modelSelect.value).toBe("claude-sonnet-4-5");
+    await user.click(within(section).getByRole("radio", { name: "OpenAI" }));
+    expect(modelSelect.value).toBe("gpt-5-2");
+    await user.click(within(section).getByRole("radio", { name: "Anthropic" }));
+    expect(modelSelect.value).toBe("claude-sonnet-4-5");
+
+    // Switch to Gemini & select gemini-2.5-pro, switch away & back -> still gemini-2.5-pro!
+    await user.click(within(section).getByRole("radio", { name: "Gemini" }));
+    await user.selectOptions(modelSelect, "gemini-2.5-pro");
+    await user.click(within(section).getByRole("radio", { name: "OpenAI" }));
+    expect(modelSelect.value).toBe("gpt-5-2");
+    await user.click(within(section).getByRole("radio", { name: "Gemini" }));
+    expect(modelSelect.value).toBe("gemini-2.5-pro");
+
+    // [M3 + M2] Initial GET /api/secrets returned [] AND initial GET /api/settings/model failed (503).
+    // Saving now hits POST /api/secrets -> 409 DuplicateSecretName -> re-lists /api/secrets -> POST /api/secrets/sec_gemini_1/rotate!
+    // AND re-GETs /api/settings/model before PUT so customGateways & defaultThinkingEffort:"medium" are 100% preserved!
+    const keyInput = section.querySelector<HTMLInputElement>('input[aria-label="访问密钥"]')!;
+    await user.type(keyInput, "test-ephemeral-key-409-race");
+    await user.click(within(section).getByRole("button", { name: "保存" }));
+
+    await waitFor(() => {
+      expect(storedSecretVersion).toBe(2);
+      expect(keyInput.value).toBe("");
+    });
+    expect(apiLog.some((e) => e.method === "POST" && e.path === "/api/secrets")).toBe(true);
+    expect(
+      apiLog.some((e) => e.method === "POST" && e.path === "/api/secrets/sec_gemini_1/rotate"),
+    ).toBe(true);
+
+    const putCall = apiLog.find((e) => e.method === "PUT" && e.path === "/api/settings/model");
+    expect(putCall?.body).toEqual({
+      defaultProvider: "google",
+      defaultModelId: "gemini-2.5-pro",
+      defaultThinkingEffort: "medium",
+      customGateways: customGatewaysFixture,
+    });
+
+    // Test Connection without typing plaintext key: leases saved Vault secretName via Daemon!
+    await user.click(within(section).getByRole("button", { name: "测试连接" }));
+    await waitFor(() => {
+      expect(container.textContent).toContain("连接正常");
+    });
+    const probeCall = apiLog.find(
+      (e) => e.method === "POST" && e.path === "/api/settings/model/fetch-models",
+    );
+    expect((probeCall?.body as { secretName?: string })?.secretName).toBe("GEMINI_API_KEY");
   });
 });

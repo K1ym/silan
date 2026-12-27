@@ -38,7 +38,7 @@ const CONTROL_META: Readonly<
 
 /**
  * Pattern 2C: Independent 2x2 semantic boundary matrix separating Stop, Revoke, Undo, and Forget
- * (docs/design/patterns/coauthor-delegation.md §2.3, JOURNEYS J4.3).
+ * (DESIGN.md & docs/design/DESIGN_SYSTEM.md, JOURNEYS J4.3).
  * - Never conflates the 4 controls and never displays model runtime costs.
  * - Uses danger-ghost solely on Forget trigger while reserving solid danger red for the AlertDialog.
  */

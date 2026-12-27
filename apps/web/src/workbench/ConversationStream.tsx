@@ -1,3 +1,4 @@
+import { useLayoutEffect, useRef } from "react";
 import {
   ApprovalCard,
   ArtifactCard,
@@ -25,6 +26,7 @@ import {
   StepsContent,
   StepsItem,
   StepsTrigger,
+  ThinkingLoader,
   Tool,
   type ApprovalDecisionState,
   type ApprovalTermOverridePreset,
@@ -53,6 +55,7 @@ export interface ConversationStreamProps {
   onQuickPrompt: (prompt: string) => void;
   onNotify?: (message: string) => void;
   onScrollStateChange: (scrolled: boolean) => void;
+  bottomInsetPx?: number;
 }
 
 const STARTER_PROMPTS = [
@@ -154,7 +157,22 @@ export function ConversationStream({
   onQuickPrompt,
   onNotify,
   onScrollStateChange,
+  bottomInsetPx = 140,
 }: ConversationStreamProps) {
+  const bottomSpacerRef = useRef<HTMLDivElement | null>(null);
+  const scrollBtnWrapRef = useRef<HTMLSpanElement | null>(null);
+
+  useLayoutEffect(() => {
+    const spacer = bottomSpacerRef.current;
+    if (spacer) {
+      spacer.style.setProperty("height", `${Math.max(96, Math.round(bottomInsetPx) + 16)}px`);
+    }
+    const btnWrap = scrollBtnWrapRef.current;
+    if (btnWrap) {
+      btnWrap.style.setProperty("bottom", `${Math.max(104, Math.round(bottomInsetPx) + 12)}px`);
+    }
+  }, [bottomInsetPx]);
+
   return (
     <main
       className="relative flex min-h-0 flex-1 flex-col overflow-hidden bg-background"
@@ -165,7 +183,7 @@ export function ConversationStream({
         className="relative min-h-0 flex-1 overflow-y-auto px-4 py-4 sm:px-7"
         onScroll={(e) => onScrollStateChange(e.currentTarget.scrollTop > 4)}
       >
-        <ChatContainerContent className="mx-auto flex w-full max-w-[680px] flex-col gap-4 pb-3">
+        <ChatContainerContent className="mx-auto flex w-full max-w-[680px] flex-col gap-4">
           {observerDisconnected ? (
             <ObserverDetachedBanner
               connectionState="reconnecting"
@@ -217,7 +235,7 @@ export function ConversationStream({
                     data-turn-role="user"
                     data-turn-id={msg.id}
                   >
-                    <div className="max-w-[min(460px,84%)] rounded-2xl bg-surface-bubble px-4 py-2.5 text-[14.5px] leading-[1.65] whitespace-pre-wrap break-words text-foreground">
+                    <div className="max-w-[min(460px,84%)] rounded-sheet rounded-br-md bg-surface-bubble px-4 py-2.5 text-[14.5px] leading-[1.65] whitespace-pre-wrap break-words text-foreground shadow-xs">
                       {msg.text}
                     </div>
                   </Message>
@@ -242,6 +260,10 @@ export function ConversationStream({
                   data-streaming={msg.streaming ? "true" : undefined}
                 >
                   {traceNode}
+
+                  {msg.streaming && !msg.text && !traceNode ? (
+                    <ThinkingLoader status="thinking" />
+                  ) : null}
 
                   {msg.text ? (
                     <Markdown
@@ -302,6 +324,7 @@ export function ConversationStream({
                   {approval && approval.kind === "grant_or_action" ? (
                     <ApprovalCard
                       fiberId={approval.fiberId}
+                      variant={approval.allowInPlaceTermOverride ? "card" : "slip"}
                       decisionState={decisionState}
                       horizon={approval.horizon}
                       allowInPlaceTermOverride={approval.allowInPlaceTermOverride}
@@ -423,13 +446,22 @@ export function ConversationStream({
             })
           )}
 
+          <div
+            ref={bottomSpacerRef}
+            aria-hidden="true"
+            data-dock-scroll-spacer=""
+            className="h-36 w-full shrink-0"
+          />
+
           <ChatContainerScrollAnchor />
         </ChatContainerContent>
 
-        <ScrollButton
-          aria-label="滚动至最新消息"
-          className="absolute right-5 bottom-4 z-10 size-8 border-border/80 bg-card shadow-card"
-        />
+        <span ref={scrollBtnWrapRef} className="absolute right-5 bottom-28 z-10 inline-flex">
+          <ScrollButton
+            aria-label="滚动至最新消息"
+            className="silan-liquid-glass-pill size-8 border-0 text-foreground"
+          />
+        </span>
       </ChatContainerRoot>
     </main>
   );

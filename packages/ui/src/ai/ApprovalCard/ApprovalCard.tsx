@@ -559,7 +559,7 @@ export function ApprovalCard({
         data-effective-preset={isIrreversible ? "irreversible_immediate" : effectivePreset}
         data-decision-state={isInFlight ? "in_flight" : decisionState}
         className={cn(
-          "flex flex-wrap items-center justify-between gap-3 rounded-2xl px-4 py-3 text-card-foreground",
+          "flex flex-wrap items-center justify-between gap-3 rounded-card px-4 py-3 text-card-foreground",
           floating ? "silan-liquid-glass" : "bg-card shadow-card",
           className,
         )}
@@ -610,7 +610,7 @@ export function ApprovalCard({
       data-decision-state={isInFlight ? "in_flight" : decisionState}
       data-term-edited={isEdited ? "true" : undefined}
       className={cn(
-        "relative flex flex-col overflow-hidden rounded-[14px] border border-border/80 bg-card text-card-foreground shadow-card",
+        "relative flex flex-col overflow-hidden rounded-[14px] bg-card text-card-foreground shadow-card",
         className,
       )}
       onKeyDown={handleCardKeyDown}

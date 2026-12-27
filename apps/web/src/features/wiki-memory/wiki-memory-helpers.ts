@@ -78,7 +78,7 @@ export function formatProvenanceLabel(provenance: string): string {
 }
 
 export function formatWikiStatusLabel(status?: WikiPageStatus): string {
-  if (status === "evergreen") return "常青沉淀";
+  if (status === "evergreen") return "长期保留";
   if (status === "growing") return "持续生长";
   if (status === "seed") return "萌芽页";
   if (status === "archived") return "已归档";

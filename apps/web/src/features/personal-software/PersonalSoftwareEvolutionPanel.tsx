@@ -502,7 +502,7 @@ export function PersonalSoftwareEvolutionPanel({
                         {layers.ruleLayer.derivedFormulas.map((der) => (
                           <div key={der.id} className="flex flex-col gap-0.5">
                             <span className="text-[11px] text-muted-foreground">{der.label}</span>
-                            <code className="break-all rounded border border-border-hairline bg-card px-1.5 py-0.5 font-mono text-[10.5px] text-foreground">
+                            <code className="break-all rounded border border-border-hairline bg-card px-1.5 py-0.5 font-mono text-[11px] text-foreground">
                               {der.formula}
                             </code>
                           </div>

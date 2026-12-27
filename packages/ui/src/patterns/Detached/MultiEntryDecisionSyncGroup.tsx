@@ -35,7 +35,7 @@ function statusPillCopy(state: ApprovalDecisionState, settledByOther?: boolean):
 
 /**
  * Pattern 3B: Multi-entry single-decision synchronization container
- * (docs/design/patterns/detached-cross-device.md §1, C-1 R4_SINGLE_DECISION_PER_FIBER & R5_CONFLICT_409_ROUTING).
+ * (DESIGN.md & docs/design/DESIGN_SYSTEM.md, C-1 R4_SINGLE_DECISION_PER_FIBER & R5_CONFLICT_409_ROUTING).
  * - Coordinates chat approval card, sidebar task row, and optional live bar around one controlled suspendedFiberId.
  * - Calmly converges concurrent 409 already_settled & stale states with zero red error panic.
  */

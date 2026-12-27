@@ -131,7 +131,7 @@ export function createEmptyLiveWorkbenchState(params: {
     lastBatchId: null,
     sessionPrincipal: params.principal,
     theme: params.theme,
-    accent: params.accent ?? "obsidian-ink",
+    accent: params.accent ?? "pearl-cobalt",
     motion: params.motion,
     activeExecutorId: "s2-local",
     craftInspectorOpen: false,

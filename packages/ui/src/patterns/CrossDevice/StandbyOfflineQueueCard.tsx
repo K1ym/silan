@@ -24,7 +24,7 @@ export interface StandbyOfflineQueueCardProps extends HTMLAttributes<HTMLElement
 
 /**
  * Pattern 4B: Honest lid-closed / offline encrypted standby queue card
- * (docs/design/patterns/detached-cross-device.md §2, C-5 STANDBY_MESSAGE).
+ * (DESIGN.md & docs/design/DESIGN_SYSTEM.md, C-5 STANDBY_MESSAGE).
  * - Explicitly declares "尚未开始执行" while the target device is asleep/offline; never pretends work is running.
  * - Zero ops/protocol jargon (no WSS/StandbyRelay/cipher names in user copy).
  */

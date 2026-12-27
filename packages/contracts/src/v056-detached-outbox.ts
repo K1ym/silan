@@ -160,7 +160,7 @@ export type PyramidSummaryPendingDecision = z.infer<typeof PyramidSummaryPending
  * Three-layer pyramid receipt for off-page completion: lead conclusion (`headline`),
  * direct artifact links (`artifactRefs`), supporting evidence (`evidenceBullets`), and
  * optional single pending decision (`pendingDecision`).
- * Detail and length scale naturally with task complexity (aligned with `docs/design/foundations/voice-copy.md`);
+ * Detail and length scale naturally with task complexity (aligned with `DESIGN.md & docs/design/DESIGN_SYSTEM.md`);
  * schema bounds are generous anti-DoS ceilings only (no artificial character cap).
  */
 export const PyramidSummarySchema = z

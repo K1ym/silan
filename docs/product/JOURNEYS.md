@@ -2,7 +2,7 @@
 
 [产品方向](../PRODUCT_DIRECTION.md) · [当前可用](NOW.md) · [路线图](../architecture/ROADMAP.md#direction-review) · [架构取舍](../architecture/ARCHITECTURE.md) · [研发与验收](../DEV_WORKFLOW.md)
 
-配套台账：[功能地图](../architecture/FEATURE_MAP.md) · [交接复现页](../plans/agentic-os.md#先试一次交接) · [授权基线](../plans/authorization-journey.md#可复查的基线)
+配套台账：[功能地图](../architecture/FEATURE_MAP.md) · [产品宪章](../../PRODUCT.md) · [视觉与交互规范](../../DESIGN.md)
 
 以同一份成果验收。先试 Lev 的日常研究、编辑交接和小店报价，再换设备、换主体、撤权或遗忘。下面写的是目标。按[证据等级](../DEV_WORKFLOW.md#6--交付证据)记录结果，已走通的入口与断点只维护在[当前可用](NOW.md)和[功能地图](../architecture/FEATURE_MAP.md)。
 

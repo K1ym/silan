@@ -226,67 +226,17 @@ const TYPO_CLASS_MAP: Readonly<Record<InspectorTypographyId, string>> = {
   mono: "font-mono",
 };
 
-function KyotoAtmosphericHeroCover() {
+function KyotoEditorialPaperHeader() {
   return (
-    <div className="relative h-36 w-full overflow-hidden silan-cover-sage">
-      <svg
-        viewBox="0 0 800 210"
-        preserveAspectRatio="xMidYMid slice"
-        className="size-full text-success-foreground/34 dark:text-warning-foreground/38"
-        aria-hidden="true"
-      >
-        <defs>
-          <radialGradient id="kyoto-sunbeam" cx="56%" cy="18%" r="64%">
-            <stop offset="0%" stopColor="currentColor" stopOpacity="0.46" />
-            <stop offset="52%" stopColor="currentColor" stopOpacity="0.16" />
-            <stop offset="100%" stopColor="currentColor" stopOpacity="0" />
-          </radialGradient>
-          <radialGradient id="kyoto-mist-left" cx="24%" cy="54%" r="48%">
-            <stop offset="0%" stopColor="currentColor" stopOpacity="0.38" />
-            <stop offset="100%" stopColor="currentColor" stopOpacity="0" />
-          </radialGradient>
-        </defs>
-        {/* Warm morning mist & distant Arashiyama mountain ridge silhouettes */}
-        <rect x="0" y="0" width="800" height="210" fill="url(#kyoto-sunbeam)" />
-        <ellipse cx="210" cy="112" rx="260" ry="86" fill="url(#kyoto-mist-left)" />
-        <path
-          d="M0 132 C128 84, 244 108, 376 74 C498 42, 636 78, 800 48 L800 210 L0 210 Z"
-          fill="currentColor"
-          opacity="0.18"
-        />
-        <path
-          d="M0 162 C164 122, 318 148, 488 112 C612 86, 712 108, 800 94 L800 210 L0 210 Z"
-          fill="currentColor"
-          opacity="0.24"
-        />
-        {/* Delicate diagonal sunbeams & fine organic maple/bamboo foliage whispers */}
-        <path
-          d="M448 0 L312 210 M496 0 L382 210 M548 0 L464 210"
-          stroke="currentColor"
-          strokeWidth="18"
-          opacity="0.06"
-        />
-        <path
-          d="M118 178 C196 146, 286 138, 392 154 C484 168, 594 152, 706 132"
-          fill="none"
-          stroke="currentColor"
-          strokeWidth="1"
-          opacity="0.34"
-        />
-        <path
-          d="M612 32 C578 58, 548 82, 514 96 M646 44 C618 68, 588 86, 558 98"
-          fill="none"
-          stroke="currentColor"
-          strokeWidth="0.9"
-          strokeLinecap="round"
-          opacity="0.32"
-        />
-      </svg>
-      {/* Seamless dissolve into the solid sculpted paper sheet */}
-      <span
-        aria-hidden="true"
-        className="pointer-events-none absolute inset-x-0 bottom-0 h-14 bg-gradient-to-t from-card via-card/55 to-transparent"
-      />
+    <div className="flex flex-col">
+      <div className="h-1 w-full bg-gradient-to-r from-brand/70 via-brand/25 to-transparent" aria-hidden="true" />
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border/60 px-6 py-3 text-xs text-muted-foreground sm:px-10">
+        <span className="inline-flex items-center gap-2 font-medium">
+          <span className="size-1.5 rounded-full bg-brand" aria-hidden="true" />
+          <span>京都秋日行 · 旅行与慢走手记</span>
+        </span>
+        <span className="font-mono tabular-nums">第 4 版 · 本机实色纸面</span>
+      </div>
     </div>
   );
 }
@@ -366,28 +316,27 @@ export function ShowcaseG2LivingDocView() {
         <div className="flex min-w-0 flex-col gap-4">
           <article
             aria-label="京都秋日五日慢行手册"
-            className={`flex min-w-0 flex-col overflow-hidden rounded-3xl text-foreground shadow-card ${
+            className={`flex min-w-0 flex-col overflow-hidden rounded-[18px] text-foreground shadow-card ${
               PAPER_BACKDROP_MAP[backdropId] ?? "bg-card"
             } ${TYPO_CLASS_MAP[typoId]}`}
           >
-            {/* Full-Bleed Concentric Atmospheric Cover Dissolving Into Solid Paper */}
-            <KyotoAtmosphericHeroCover />
+            <KyotoEditorialPaperHeader />
 
-            <div className="flex flex-col gap-5 px-6 pt-2.5 pb-6 sm:px-10 sm:pb-7">
+            <div className="flex flex-col gap-6 px-6 pt-6 pb-7 sm:px-10 sm:pt-8 sm:pb-8">
               {/* Document Title & Metadata */}
               <div className="flex flex-col gap-1.5">
-                <h1 className="m-0 text-[26px] font-semibold leading-tight tracking-[-0.02em] text-foreground sm:text-[28px]">
+                <h1 className="m-0 text-[26px] font-semibold leading-tight tracking-[-0.024em] text-foreground sm:text-[28px]">
                   京都秋日五日慢行手册
                 </h1>
-                <span className="font-mono text-[13px] tabular-nums text-muted-foreground">
+                <span className="font-mono text-[12.5px] tabular-nums text-muted-foreground">
                   11 月 14 日 – 18 日 · 岚山与东山晨间慢行 · 刚刚更新
                 </span>
               </div>
 
               {/* Day 1 Structured Co-Writing Timeline (0px Vertical Plumb-Line Alignment!) */}
-              <div className="flex flex-col gap-3">
+              <div className="flex flex-col gap-2.5">
                 <div className="flex items-baseline justify-between border-b border-border pb-2.5">
-                  <h2 className="m-0 text-[15.5px] font-semibold tracking-[-0.015em] text-foreground">
+                  <h2 className="m-0 text-[15px] font-semibold tracking-[-0.015em] text-foreground">
                     第一日 — 岚山晨雾与东山红叶
                   </h2>
                   <span className="font-mono text-xs tabular-nums text-muted-foreground">
@@ -396,16 +345,17 @@ export function ShowcaseG2LivingDocView() {
                 </div>
 
                 {/* 07:30 Row */}
-                <div className="flex items-baseline justify-between gap-4 py-2">
+                <div className="flex items-baseline justify-between gap-4 border-b border-border/55 py-2.5">
                   <div className="flex min-w-0 items-baseline gap-5">
                     <span className="w-12 shrink-0 font-mono text-[13px] tabular-nums text-muted-foreground">
                       07:30
                     </span>
                     <span className="text-[14.5px] leading-relaxed text-foreground">
-                      <strong>岚山竹林小径</strong> — 避开人流清晨慢走，沿野宫神社至大河内山庄
+                      <span className="font-medium text-foreground">岚山竹林小径</span>
+                      <span className="text-muted-foreground"> — 避开人流清晨慢走，沿野宫神社至大河内山庄</span>
                     </span>
                   </div>
-                  <span className="shrink-0 font-mono text-[13px] tabular-nums text-muted-foreground">
+                  <span className="shrink-0 font-mono text-[12.5px] tabular-nums text-muted-foreground">
                     免费
                   </span>
                 </div>
@@ -417,10 +367,11 @@ export function ShowcaseG2LivingDocView() {
                       10:00
                     </span>
                     <span className="text-[14.5px] leading-relaxed text-foreground">
-                      <strong>天龙寺曹源池庭园</strong> — 周一照常开放 · 借景岚山层林秋色
+                      <span className="font-medium text-foreground">天龙寺曹源池庭园</span>
+                      <span className="text-muted-foreground"> — 周一照常开放 · 借景岚山层林秋色</span>
                     </span>
                   </div>
-                  <span className="shrink-0 font-mono text-[13px] tabular-nums text-muted-foreground">
+                  <span className="shrink-0 font-mono text-[12.5px] tabular-nums text-muted-foreground">
                     ¥800
                   </span>
                 </div>
@@ -726,7 +677,11 @@ export function ShowcaseG3DocsTodayView() {
             全部文档
           </h1>
 
-          <div className="flex flex-wrap items-center gap-1.5" role="tablist" aria-label="文档分类">
+          <div
+            className="inline-flex flex-wrap items-center gap-0.5 rounded-[10px] bg-surface-recessed p-0.5"
+            role="tablist"
+            aria-label="文档分类"
+          >
             {[
               { id: "all", label: "全部" },
               { id: "travel", label: "行程与生活" },
@@ -741,10 +696,10 @@ export function ShowcaseG3DocsTodayView() {
                   role="tab"
                   aria-selected={active}
                   onClick={() => setFilter(tab.id as typeof filter)}
-                  className={`h-8 cursor-pointer rounded-full px-3.5 text-xs font-medium transition-colors ${
+                  className={`h-7.5 cursor-pointer rounded-[8px] px-3 text-xs font-medium transition-all ${
                     active
-                      ? "bg-brand text-brand-foreground shadow-accent-button"
-                      : "bg-card text-muted-foreground shadow-xs hover:text-foreground"
+                      ? "silan-liquid-active-pill font-semibold text-foreground"
+                      : "text-muted-foreground hover:text-foreground"
                   }`}
                 >
                   {tab.label}
@@ -773,7 +728,7 @@ export function ShowcaseG3DocsTodayView() {
 
       {/* Right: Calm Today Overview (Soft Warm Mist Schedule Strip + Frameless Todos + Immediate Floating Ask Pill) */}
       <aside aria-label="今日概览" className="flex flex-col gap-4">
-        <div className="flex flex-col gap-4 overflow-hidden rounded-3xl bg-card p-6 shadow-card">
+        <div className="flex flex-col gap-4 overflow-hidden rounded-[18px] bg-card p-6 shadow-card">
           <div className="flex items-baseline justify-between gap-2">
             <div className="flex items-center gap-2">
               <span className="size-2 rounded-full bg-brand" aria-hidden="true" />

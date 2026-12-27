@@ -40,7 +40,7 @@ function defaultSettledCopy(
 
 /**
  * Pattern 2B: Conversational natural-language C3 directory-grant revocation card
- * (docs/design/patterns/coauthor-delegation.md §2, locked #P2 = A, C-3 WorkspaceGrantRevokeProposal).
+ * (DESIGN.md & docs/design/DESIGN_SYSTEM.md, locked #P2 = A, C-3 WorkspaceGrantRevokeProposal).
  * - Amber pure-text eyebrow + neutral high-contrast `primary` confirm button (retired danger-red B not implemented).
  * - 0ms anti-double-click guard locking width and retaining keyboard focus while in_flight.
  * - Explicitly distinguishes revoke (stops running work & blocks future writes) from deleting already saved files.

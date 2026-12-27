@@ -2,7 +2,7 @@
 
 > **Silan，暂且这么叫你。** — _Silan, as I will call you for now._
 
-> **现行范围（2026-12-24，Lev 指示）**：前端从零重来，品牌规范只保留两项仍然有效的约束：**Logo 几何**（§2）与**产品用语和文案**（§5）。旧的配色、字体、材质、动效、图标、音效、空状态插画与 Logo 视觉叙事已[归档](../archive/brand/BRAND_GUIDELINES-fd0f6d0-visual.md)，不再约束新设计。新视觉由[设计系统](../design/DESIGN_SYSTEM.md)按语义 Token 重新确定，决定权在 Lev。
+> **现行范围（2026-12-27）**：品牌规范保留两项核心约束：**Logo 几何**（§2）与**产品用语和文案**（§5）。界面视觉材质、配色、排印与四视口布局规范统一以根目录 [`DESIGN.md`](../../DESIGN.md) 与 [设计系统](../design/DESIGN_SYSTEM.md) 为准，决定权在 Lev。
 >
 > 保留的 6 个独立 Logo 文件：[silan-logo-cobalt.svg](../../packages/ui/logo/silan-logo-cobalt.svg) · [silan-logo-quarter-glass.svg](../../packages/ui/logo/silan-logo-quarter-glass.svg) · [silan-logo-mono.svg](../../packages/ui/logo/silan-logo-mono.svg) · [favicon.svg](../../apps/web/public/favicon.svg) · [favicon.ico](../../apps/web/public/favicon.ico) · [apple-touch-icon.png](../../apps/web/public/apple-touch-icon.png)
 

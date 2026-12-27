@@ -85,13 +85,13 @@ export function CenterTopbar({
           onClick={onOpenCommandPalette}
           aria-label="打开快捷检索命令面板"
           data-topbar-cmdk-trigger=""
-          className="hidden h-8 w-44 cursor-pointer items-center justify-between gap-2 rounded-lg border border-border/80 bg-surface-subtle/65 px-2.5 text-xs text-muted-foreground transition-colors hover:border-border-strong hover:bg-surface-subtle hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring sm:inline-flex xl:w-52"
+          className="hidden h-8 w-46 cursor-pointer items-center justify-between gap-2 rounded-control bg-card px-2.5 text-xs text-muted-foreground shadow-keycap-secondary transition-colors hover:bg-surface-subtle hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring sm:inline-flex xl:w-54"
         >
           <span className="inline-flex min-w-0 items-center gap-1.5">
             <Icon name="search" size="xs" className="shrink-0" />
             <span className="truncate">检索对话、文档或命令…</span>
           </span>
-          <kbd className="shrink-0 rounded-[4px] border border-border/75 bg-card px-1 py-0.5 font-mono text-[10px] leading-none text-muted-foreground">
+          <kbd className="shrink-0 rounded-md bg-surface-subtle px-1.5 py-0.5 font-mono text-[11px] leading-none text-muted-foreground">
             ⌘K
           </kbd>
         </button>

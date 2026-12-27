@@ -39,7 +39,7 @@ function resolveHeadline(deviceName: string, status: LiveExecutionStatus, stoppe
 
 /**
  * Pattern 4A: Apple Tahoe Handoff-inspired remote execution attribution bar
- * (docs/design/patterns/detached-cross-device.md §2, C-5 / JOURNEYS J4).
+ * (DESIGN.md & docs/design/DESIGN_SYSTEM.md, C-5 / JOURNEYS J4).
  * - Plain personal-user language: names the user's device & data locality with zero ops jargon or runtime cost.
  * - Pure solid Level 1 elevated surface (zero backdrop-filter blur).
  */

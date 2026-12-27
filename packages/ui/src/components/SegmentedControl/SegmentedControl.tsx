@@ -67,12 +67,12 @@ function SegmentedControlRoot({
       setThumbRect(null);
       return;
     }
-    const pad = 4;
+    const pad = variant === "floating" ? 4 : 2;
     setThumbRect({
       x: Math.max(0, active.offsetLeft - pad),
       w: active.offsetWidth,
     });
-  }, []);
+  }, [variant]);
 
   useLayoutEffect(() => {
     measureThumb();
@@ -139,10 +139,10 @@ function SegmentedControlRoot({
         }
       }}
       className={cn(
-        "relative inline-flex items-center p-1 text-[13px] font-medium",
+        "relative inline-flex items-center p-0.5 text-[13px] font-medium",
         variant === "floating"
-          ? "silan-liquid-glass-pill rounded-full"
-          : "rounded-xl bg-[var(--color-seg-track)]",
+          ? "silan-liquid-glass-pill rounded-full p-1"
+          : "rounded-[10px] bg-[var(--color-seg-track)]",
         size === "sm" ? "h-8 text-xs" : "h-9 text-[13px]",
         fullWidth && "flex w-full",
         className,
@@ -152,8 +152,8 @@ function SegmentedControlRoot({
       {isMeasured ? (
         <span
           className={cn(
-            "silan-liquid-active-pill pointer-events-none absolute top-1 bottom-1 left-1 transition-transform duration-180 ease-out",
-            variant === "floating" ? "rounded-full" : "rounded-lg",
+            "silan-liquid-active-pill pointer-events-none absolute top-0.5 bottom-0.5 left-0.5 transition-transform duration-180 ease-out",
+            variant === "floating" ? "top-1 bottom-1 left-1 rounded-full" : "rounded-[8px]",
           )}
           style={thumbStyle}
           aria-hidden="true"

@@ -82,7 +82,7 @@ silan/
 │   └── models/         # Built-in chat / embedding / rerank / ASR capability & pricing catalog
 ├── evals/              # Deterministic cognitive & S2 harness resilience benchmarks
 ├── tests/              # Backend, kernel, security, fuzz, boundary & Design System Gate v2 test suites
-└── docs/               # Product direction, architecture specs, brand, design system & historical archive
+└── docs/               # Product direction, architecture specs, brand & design system contracts
 ```
 
 ---
@@ -111,7 +111,7 @@ node evals/v0.5-s2-benchmark/run.ts
 ## Roadmap Snapshot
 Check [current capabilities and limits](docs/product/NOW.md) against [user journeys](docs/product/JOURNEYS.md). The [roadmap](docs/architecture/ROADMAP.md#direction-review) starts with handing back the same work. High autonomy after explicit delegation is the goal; production grants and revocation still need verification, and deployed `fd0f6d0` remains unchanged while legacy working-tree frontend assets are retired.
 
-Legacy HTML prototypes (historical snapshot at [`fd0f6d0`](https://github.com/K1ym/silan/blob/fd0f6d0/docs/design/prototypes/agentic-os-handoff.html)) are retired and do not constrain future visuals. At `origin/main @ 3639d55`, **5 backend waves (`G1 + BE-W1..W4 @ 3639d55`, CI `#51904012312` green, `540/540` PASS, 5 waves with zero Ring-0/1 edits, `Carbon (High)` 1-pass `APPROVE` 0/0/0) and the Web baseline `FE-W1..W3b @ ef6eecf` (`packages/ui` `65/65`, `apps/web` `80/80` + `test:e2e:g2` PASS, `.silan/dist-next/` `282.51 kB` + lazy `246.44 kB` `@xyflow/react@13.1.0`, `apps/ui-docs` `0 chunk warnings`) are merged** (see [Design System](docs/design/DESIGN_SYSTEM.md) and [Evolution Plan](docs/plans/silan-evolution-plan.md)). **Active parallel tracks (not yet merged to `main`)**: **Backend `BE-W5`** (`B1` 5-executor handoff with `Claude CLI` + `ACP`, `F-06.04` remote compute gate, `F-01.05` S2 native PDF/Excel, `F-03.02` out-of-the-box `AsrProvider`, `v0.7` backend head-start) and **Frontend Plan A Re-tooling on `feat/fe-v2-coss-studio`** (`Tailwind CSS v4` + `coss ui` + `shadcn Base` + `Dice UI` native Base UI + `Tiptap v3` + `prompt-kit` + `Streamdown/Shiki` + `SmoothUI / Motion Primitives`, no `Vercel AI Elements`, zero `@radix-ui/*`, Craft 3.x reference; Step 1 v2.1 polish active pending Lev sign-off before Step 2). `v0.6` desktop shell evaluates `Tauri v2` (Rust thin shell reusing `apps/web`) over Electron (GPUI only as future launcher bar candidate; optional `silan tui`); production defaults (`legacy_trust_cell` / `enableDetachedRuns=false`) and deployed staging `fd0f6d0` (`:4731`, `apps/web/dist/`, `/home/ubuntu/.silan-data`) stay untouched.
+Legacy HTML prototypes are retired and purged from the working tree. Backend waves **`G1 + BE-W1..W6 @ bf5901f`** (`557/557` root `npm test` PASS, 7 waves with zero Ring-0/1 edits) and the **Plan A / Route A (`Tailwind CSS v4` + `coss ui` + `@base-ui/react` + `Dice UI` + `Tiptap v3` + `prompt-kit` + `Streamdown/Shiki` + lazy `@xyflow/react`)** frontend stack are unified under [DESIGN.md](./DESIGN.md), [PRODUCT.md](./PRODUCT.md), and [Design System](docs/design/DESIGN_SYSTEM.md). `v0.6` desktop shell evaluates `Tauri v2` (Rust thin shell reusing `apps/web`, with lock/tray bridge and `silan tui` shipped in `BE-W6`) over Electron; production defaults (`legacy_trust_cell` / `enableDetachedRuns=false`) and deployed staging `fd0f6d0` (`:4731`, `apps/web/dist/`, `/home/ubuntu/.silan-data`) stay untouched pending single cloud LLM smoke verification and Lev cutover sign-off.
 
 ---
 
@@ -122,10 +122,9 @@ Legacy HTML prototypes (historical snapshot at [`fd0f6d0`](https://github.com/K1
 - [**SECURITY.md**](./SECURITY.md) — Vulnerability disclosure policy and security boundary scope.
 - [**docs/DEV_WORKFLOW.md**](./docs/DEV_WORKFLOW.md) — Deep modules, VSync `60–240Hz` discipline, and verification gates.
 - [**docs/brand/BRAND_GUIDELINES.md**](./docs/brand/BRAND_GUIDELINES.md) — Frozen Ring-0 Logo geometry (Canon C-B Quarter Forget-Me-Not) and canonical terminology; legacy UI tokens/assets retired (`fd0f6d0` historical).
-- [**docs/design/DESIGN_SYSTEM.md**](./docs/design/DESIGN_SYSTEM.md) — 7-layer UI architecture, AI constraints, Gate v2 (`main` baseline `FE-W1..W3b @ ef6eecf`, `65/65`, `80/80`); Plan A component re-tooling active on isolated branch `feat/fe-v2-coss-studio` (not yet merged to `main`).
+- [**DESIGN.md**](./DESIGN.md) · [**PRODUCT.md**](./PRODUCT.md) · [**docs/design/DESIGN_SYSTEM.md**](./docs/design/DESIGN_SYSTEM.md) — Route A art direction, anti-bloat product scope, 7-layer UI architecture, and Gate v2.
 - [**docs/architecture/ROADMAP.md**](./docs/architecture/ROADMAP.md) · [**FEATURE_MAP.md**](./docs/architecture/FEATURE_MAP.md) · [**ARCHITECTURE.md**](./docs/architecture/ARCHITECTURE.md)
-- [**docs/architecture/KERNEL_SPEC.md**](./docs/architecture/KERNEL_SPEC.md) · [**KERNEL_LIMITS.md**](./docs/architecture/KERNEL_LIMITS.md) · [**TECH_STACK.md**](./docs/architecture/TECH_STACK.md)
-- [Evolution plan](docs/plans/silan-evolution-plan.md) · [2026-12 benchmarks synthesis](docs/research/agentic-os-benchmarks-synthesis-2026-12.md) · [Release & Staging](docs/RELEASE.md) · [Active plans](docs/plans/) · [Research](docs/research/) · [Historical index](docs/archive/README.md)
+- [**docs/architecture/KERNEL_SPEC.md**](./docs/architecture/KERNEL_SPEC.md) · [**KERNEL_LIMITS.md**](./docs/architecture/KERNEL_LIMITS.md) · [**TECH_STACK.md**](./docs/architecture/TECH_STACK.md) · [**Release & Staging**](./docs/RELEASE.md)
 
 ---
 

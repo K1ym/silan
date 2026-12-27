@@ -40,7 +40,7 @@ const DEFAULT_KIND_META: Readonly<Record<ArtifactRefKind, string>> = {
 
 /**
  * Pattern 1A: Honest two-line receipt bridged directly to the live co-authored artifact
- * (docs/design/patterns/coauthor-delegation.md §1, C-2 TwoLineReceipt + C-4 S2TouchedNoteRef).
+ * (DESIGN.md & docs/design/DESIGN_SYSTEM.md, C-2 TwoLineReceipt + C-4 S2TouchedNoteRef).
  * - Pure props + slot composition (zero router/store/network IO).
  * - Missing/failed source icons vanish silently via ArtifactRefCard + AiSourceIcon.
  */

@@ -6,7 +6,7 @@ Lev 决定愿景与体验，工程团队负责结构、速度、长期维护和�
 
 从人要完成的事反推交互、状态和工程边界。拿同一份产物核对数据、契约、组件与真实操作中的名称、错误和恢复行为。优化系统总改动成本，由团队承担复杂度。保持通用能力和产品规模，避免把行业流程写入核心。
 
-- **界面**　七层[设计系统](design/DESIGN_SYSTEM.md)门禁 v2（`docs/design/ui-manifest.json` `schemaVersion: 2`，`oxc-parser` + `postcss` AST）已覆盖主干全 7 层基线代码库（**`origin/main @ 3639d55`：后端五波 `BE-W4 @ 3639d55` CI `#51904012312` 全绿 `540/540` PASS + Web 基线 `FE-W1..W3b @ ef6eecf` `packages/ui` `65/65`、`apps/web` `80/80` + `test:e2e:g2` PASS、`apps/ui-docs` `0 chunk warnings`**）。经 Lev 亲测反馈，原纯手搓 CSS Modules 未达一线视觉水准，已批准在独立分支 **`feat/fe-v2-coss-studio`** 启动**方案 A 外部成熟免费 MIT/Apache-2.0 组件重装**（`Tailwind CSS v4` + `coss ui` + `shadcn Base` + `Dice UI` 原生 Base UI + `Tiptap v3` + `prompt-kit` + `Streamdown/Shiki` + `SmoothUI / Motion Primitives`，明确不用 `Vercel AI Elements`、零 `@radix-ui/*`，多页面深度参考 Craft 3.x 实机交互；Step 0 + Step 1 已过 R2 评审，正进行 Step 1 v2.1 精修待 Lev 验收后进入 Step 2 主工作台精雕，**尚未合入 `main`**），同步启动后端 `BE-W5`；`v0.6` 桌面薄壳评估 `Tauri v2`（Rust 高性能薄壳复用 `apps/web`）替代 Electron（GPUI 仅作未来极速全局呼出条候选；可选交互式 `silan tui`）；线上 staging `:4731`、`apps/web/dist/`、`/home/ubuntu/.silan-data` 与生产默认开关原样保留。通用工程原则继续有效：界面原语不耦合应用状态或 I/O，运动按 `requestAnimationFrame` 和真实时间计算并覆盖 60–240 Hz，生产视觉须 Lev 验收批准；未合入分支与已退役的 `fd0f6d0` 旧 Web 不得冒绿。
+- **界面**　七层[设计系统](design/DESIGN_SYSTEM.md)门禁 v2（`docs/design/ui-manifest.json` `schemaVersion: 2`，`oxc-parser` + `postcss` AST）与根目录视觉契约 [`DESIGN.md`](../DESIGN.md)、产品范围 [`PRODUCT.md`](../PRODUCT.md) 共同约束全站前端实现（`packages/ui`、`apps/ui-docs`、`apps/web`）。采用成熟 MIT/Apache-2.0 组件底座（`Tailwind CSS v4` + `coss ui` + 原生 `@base-ui/react` + `Dice UI` + `Tiptap v3` + `prompt-kit` + `Streamdown/Shiki` + 按需 `motion` + 懒加载 `@xyflow/react`，禁用 `@radix-ui/*` 与 `Vercel AI Elements`）。界面原语不耦合应用状态或 I/O，运动尊重 `60–240 Hz` 与 `prefers-reduced-motion`，四视口（`1440×900`、`820×1180`、`700×1120` 折叠屏、`390×844` 手机）与亮暗双态经真实 Chromium 校验与 Lev 验收；线上 staging `:4731`、`apps/web/dist/`、`/home/ubuntu/.silan-data` 与生产默认开关在切流签字前原样保留。
 - **后端**　领域包不接 HTTP、文件系统和 UI。SQL 归存储层，`apps/daemon/src/routes` 禁止原始 SQL。简单操作直连 Store，多存储、两阶段提交或流式编排才引入 Service。按领域聚合。
 - **可维护性**　遵守[分层和依赖门禁](../tests/boundary.test.ts)。文件超过 1,000 行按职责复核，确属单一概念时在 `COHESIVE_FILE_ALLOWLIST` 写明理由。保留更严格的局部门禁，禁止为行数机械拆文件。
 
@@ -20,7 +20,7 @@ Lev 决定愿景与体验，工程团队负责结构、速度、长期维护和�
 
 六份活契约各回答一个问题。[方向](PRODUCT_DIRECTION.md)定义为什么做，[旅程](product/JOURNEYS.md)定义人如何验收，[现状](product/NOW.md)说明今天能用到哪里，[路线图](architecture/ROADMAP.md#direction-review)决定先后，[架构](architecture/ARCHITECTURE.md)解释系统职责与取舍，本页约定如何交付。[功能地图](architecture/FEATURE_MAP.md)保留功能编号与核验证据。计划、研究、源码和试验记录按需引用，旧排期不自动续期。
 
-新接手先读方向和路线图的 Direction review。产品与设计按旅程找具体任务，研发按架构找责任边界，涉及前端或设计资产先查[设计系统](design/DESIGN_SYSTEM.md)与 `docs/design/ui-manifest.json`，验收从现状追到功能编号、源码与复现命令。只加载相关章节和最近的目录规则。[历史索引](archive/README.md)用于追溯背景。
+新接手先读方向和路线图的 Direction review。产品与设计按旅程找具体任务，研发按架构找责任边界，涉及前端或设计资产先查 [`DESIGN.md`](../DESIGN.md)、[设计系统](design/DESIGN_SYSTEM.md)与 `docs/design/ui-manifest.json`，验收从现状追到功能编号、源码与复现命令。只加载相关章节和最近的目录规则，历史归档通过 `git log` 追溯，不在工作树堆积过时文档。
 
 每次交接写清基线、已验证到哪一步、第一处断点、未测项和下一项决定。**每轮重大里程碑或核心决策定稿后，同步复查并刷新相关活契约与设计/状态文档（Lev 2026-12-25 常态纪律）**；变更只更新对应的权威页，其余页面链接过去。新证据先更新功能行和现状，排期变动再改路线图。归档前迁出有效约束与未结问题，检查入链、锚点和测试引用。运行 `node --test tests/documentation.test.ts tests/brand-boundary.test.ts tests/design-system.test.ts`，另由新上下文从入口找出当前可用范围、下一步与审批条件。
 
@@ -32,7 +32,7 @@ Lev 决定愿景与体验，工程团队负责结构、速度、长期维护和�
 
 ### 2 · 先核实再选型
 
-新小版本、里程碑波次、前沿问题或重要子系统，在计划、原型和实现前安排专人只读研究。复用同版本已核验结论。认知方案查论文、实测与消融，工程方案比对领先项目、许可、真实 API、集成与移除代价。持久结论放 [research](research/)，选型同步[技术栈](architecture/TECH_STACK.md)。
+新小版本、里程碑波次、前沿问题或重要子系统，在计划和实现前安排只读研究。认知方案查论文、实测与消融，工程方案比对领先项目、许可、真实 API、集成与移除代价，选型结论直接同步[技术栈](architecture/TECH_STACK.md)。
 
 Ring-0/1 保持零外部依赖。其他层优先用 MIT、Apache-2.0、BSD、ISC 等许可的成熟库，经薄接口接入。其他许可可研究其行为与边界，独立实现，不复制源码或作为核心依赖。用同一任务检验完整能力、性能、故障恢复及退出后数据可读、可撤权、可遗忘。脚本模拟单列。
 
@@ -62,7 +62,7 @@ Ring-0/1 保持零外部依赖。其他层优先用 MIT、Apache-2.0、BSD、ISC
 
 ### 6 · 交付证据
 
-在对应计划留一条可复核记录，附基线与变更、入口、主体、权限、生效范围、预算、中断原因、产物标识与前后版本、失败恢复、复现命令和未测项。按[交接样例](plans/agentic-os.md#先试一次交接)分开统计暂停、点击与工具调用。涉及权限时从新空间依次验证未托付、首次明确托付、同范围重用、越界、到期与撤权。切页、断线、进程重启、停止、撤回和遗忘分别核对。
+在现状与路线图留可复核记录，附基线与变更、入口、主体、权限、生效范围、预算、中断原因、产物标识与前后版本、失败恢复、复现命令和未测项。按[用户旅程](product/JOURNEYS.md)分开统计暂停、点击与工具调用。涉及权限时从新空间依次验证未托付、首次明确托付、同范围重用、越界、到期与撤权。切页、断线、进程重启、停止、撤回和遗忘分别核对。
 
 | 证据 | 允许得出的结论 |
 | --- | --- |

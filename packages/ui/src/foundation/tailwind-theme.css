@@ -244,6 +244,18 @@
   box-shadow: var(--shadow-keycap-secondary);
 }
 
+@utility rounded-control {
+  border-radius: var(--radius-md);
+}
+
+@utility rounded-card {
+  border-radius: var(--radius-card);
+}
+
+@utility rounded-sheet {
+  border-radius: var(--radius-xl);
+}
+
 @utility shadow-insert-card {
   box-shadow: var(--shadow-insert-card);
 }
@@ -300,14 +312,14 @@
 @layer components {
   .silan-liquid-glass,
   .silan-glass-control {
-    background-color: var(--color-liquid-glass-bg);
+    background: var(--color-liquid-glass-bg);
     box-shadow: var(--shadow-liquid-glass);
     -webkit-backdrop-filter: var(--glass-filter-control);
     backdrop-filter: var(--glass-filter-control);
   }
 
   .silan-liquid-glass-pill {
-    background-color: var(--color-liquid-glass-pill-bg);
+    background: var(--color-liquid-glass-pill-bg);
     box-shadow: var(--shadow-liquid-glass-pill);
     -webkit-backdrop-filter: var(--glass-filter-control);
     backdrop-filter: var(--glass-filter-control);
@@ -315,7 +327,7 @@
 
   .silan-liquid-glass-overlay,
   .silan-glass-overlay {
-    background-color: var(--color-liquid-glass-overlay-bg);
+    background: var(--color-liquid-glass-overlay-bg);
     box-shadow: var(--shadow-liquid-glass-overlay);
     -webkit-backdrop-filter: var(--glass-filter-overlay);
     backdrop-filter: var(--glass-filter-overlay);
@@ -337,6 +349,7 @@
     .silan-liquid-glass-pill,
     .silan-liquid-glass-overlay,
     .silan-glass-overlay {
+      background: var(--color-bg-surface);
       -webkit-backdrop-filter: none;
       backdrop-filter: none;
     }

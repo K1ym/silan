@@ -24,7 +24,7 @@ import {
   type IconName,
 } from "@silan/ui/components";
 import type { ApprovalDecisionState } from "@silan/ui/ai";
-import { SILAN_ACCENT_PRESETS, type AccentPresetId, type ThemeMode } from "@silan/ui/foundation";
+import type { AccentPresetId, ThemeMode } from "@silan/ui/foundation";
 import type {
   ConnectionMode,
   PrimaryNavTabId,
@@ -61,13 +61,13 @@ export interface WorkbenchSidebarProps {
   theme: ThemeMode;
   accent: AccentPresetId;
   connectionMode: ConnectionMode;
+  observerDisconnected?: boolean;
   onSelectPrimaryTab: (tab: PrimaryNavTabId) => void;
   onSelectSpace: (spaceId: string) => void;
   onSelectThread: (threadId: string) => void;
   onNewSidechat: () => void;
   onCreateSpaceQuick: () => void;
   onToggleTheme: () => void;
-  onSelectAccent: (accent: AccentPresetId) => void;
   onOpenSettings: () => void;
   onLockOrLogout: () => void;
 }
@@ -81,15 +81,14 @@ export function WorkbenchSidebar({
   fiberDecisions,
   hasUnreadFeed,
   theme,
-  accent,
   connectionMode,
+  observerDisconnected = false,
   onSelectPrimaryTab,
   onSelectSpace,
   onSelectThread,
   onNewSidechat,
   onCreateSpaceQuick,
   onToggleTheme,
-  onSelectAccent,
   onOpenSettings,
   onLockOrLogout,
 }: WorkbenchSidebarProps) {
@@ -245,7 +244,7 @@ export function WorkbenchSidebar({
                       )}
                       <span className="min-w-0 flex-1 truncate">{thread.title}</span>
                       {pending ? (
-                        <span className="ml-auto shrink-0 rounded-full bg-warning/15 px-1.5 py-0.5 text-[10px] font-medium text-warning-foreground">
+                        <span className="ml-auto shrink-0 rounded-full bg-warning/15 px-1.5 py-0.5 text-[11px] font-medium text-warning-foreground">
                           待确认
                         </span>
                       ) : null}
@@ -302,7 +301,7 @@ export function WorkbenchSidebar({
                         <span>{sp.name}</span>
                       </SidebarMenuButton>
                       {sp.kind === "shared" ? (
-                        <SidebarMenuBadge className="text-[10px] font-normal text-muted-foreground/75">
+                        <SidebarMenuBadge className="text-[11px] font-normal text-muted-foreground/75">
                           共享
                         </SidebarMenuBadge>
                       ) : null}
@@ -315,38 +314,30 @@ export function WorkbenchSidebar({
         </SidebarGroup>
       </SidebarContent>
 
-      {/* Footer: Accent Presets + Theme + Settings + Lock/Logout */}
-      <SidebarFooter className="border-t border-sidebar-border/80 px-2.5 py-2">
+      {/* Footer: Calm Local Status + Theme + Settings + Lock/Logout (zero debug swatch dots) */}
+      <SidebarFooter className="border-t border-sidebar-border/70 px-2.5 py-2">
         {/* Expanded Footer */}
         <div className="flex flex-col gap-2 group-data-[collapsible=icon]:hidden">
           <div className="flex items-center justify-between gap-2 px-1">
-            <div
-              role="radiogroup"
-              aria-label="实时切换微点缀色"
-              className="inline-flex items-center gap-1.5"
-            >
-              {SILAN_ACCENT_PRESETS.map((preset) => {
-                const selected = accent === preset.id;
-                return (
-                  <Tooltip key={preset.id} content={`${preset.name} · ${preset.benchmark}`} side="top">
-                    <button
-                      type="button"
-                      role="radio"
-                      aria-checked={selected}
-                      aria-label={`切换点缀色为${preset.name}`}
-                      data-accent={preset.id}
-                      data-accent-dot={preset.id}
-                      onClick={() => onSelectAccent(preset.id)}
-                      className={`size-3.5 cursor-pointer rounded-full bg-brand transition-transform hover:scale-110 ${
-                        selected
-                          ? "ring-[1.5px] ring-foreground/65 ring-offset-[1.5px] ring-offset-sidebar"
-                          : "opacity-75 hover:opacity-100"
-                      }`}
-                    />
-                  </Tooltip>
-                );
-              })}
-            </div>
+            <span className="inline-flex min-w-0 items-center gap-1.5 text-xs text-muted-foreground">
+              <span
+                aria-hidden="true"
+                className={`size-1.5 shrink-0 rounded-full ${
+                  connectionMode === "live" && observerDisconnected
+                    ? "bg-warning"
+                    : connectionMode === "live"
+                      ? "bg-success"
+                      : "bg-muted-foreground/55"
+                }`}
+              />
+              <span className="truncate">
+                {connectionMode === "live" && observerDisconnected
+                  ? "实时连接重连中"
+                  : connectionMode === "live"
+                    ? "本机加密同步"
+                    : "本机离线预览"}
+              </span>
+            </span>
 
             <div className="flex items-center gap-0.5">
               <IconButton
@@ -444,53 +435,5 @@ export function WorkbenchSidebar({
 
       <SidebarRail />
     </Sidebar>
-  );
-}
-
-export interface MobilePillNavProps {
-  activeTab: PrimaryNavTabId;
-  hasUnreadFeed: boolean;
-  onSelectTab: (tab: PrimaryNavTabId) => void;
-}
-
-/**
- * Mobile (<768px) 5-tab floating bottom pill bar (>=44x44px hit targets, 0px overflow, zero blur).
- */
-export function MobilePillNav({ activeTab, hasUnreadFeed, onSelectTab }: MobilePillNavProps) {
-  return (
-    <div className="shrink-0 border-t border-border/60 bg-background px-3 pt-1.5 pb-[max(0.5rem,env(safe-area-inset-bottom,0px))] md:hidden">
-      <nav
-        aria-label="移动端主导航"
-        data-mobile-pill-nav=""
-        className="mx-auto flex h-13 w-full max-w-md items-center justify-between rounded-full border border-border/80 bg-card p-1 shadow-sm"
-      >
-        {MOBILE_NAV_ITEMS.map((item) => {
-          const active = activeTab === item.id;
-          return (
-            <button
-              key={item.id}
-              type="button"
-              aria-label={item.label}
-              aria-current={active ? "page" : undefined}
-              data-mobile-tab={item.id}
-              onClick={() => onSelectTab(item.id)}
-              className={`relative inline-flex h-11 min-w-11 flex-1 cursor-pointer items-center justify-center rounded-full transition-colors ${
-                active
-                  ? "bg-fill-active text-foreground"
-                  : "text-muted-foreground hover:bg-accent hover:text-foreground"
-              }`}
-            >
-              <Icon name={item.icon} size="md" weight={active ? "solid" : "outline"} />
-              {item.id === "feed" && hasUnreadFeed ? (
-                <span
-                  aria-hidden="true"
-                  className="absolute top-2.5 right-3 size-1.5 rounded-full bg-warning"
-                />
-              ) : null}
-            </button>
-          );
-        })}
-      </nav>
-    </div>
   );
 }

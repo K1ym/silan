@@ -31,7 +31,7 @@ const STAGE_ORDER: readonly DelegationLifecycleStage[] = [
 
 /**
  * Pattern 2A: Single-focus delegation lifecycle evolution container
- * (docs/design/patterns/coauthor-delegation.md §2, C-3 WorkspaceGrantProposal).
+ * (DESIGN.md & docs/design/DESIGN_SYSTEM.md, C-3 WorkspaceGrantProposal).
  * - Switches cleanly between once / finite (prioritized) / until_revoked in natural Chinese.
  * - Keeps exactly one active ApprovalCard in focus with single Cerulean primary accent and zero model runtime cost.
  */

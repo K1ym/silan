@@ -11,13 +11,13 @@ export interface CardProps extends useRender.ComponentProps<"div"> {
 
 const CARD_VARIANT_CLASSES: Readonly<Record<CardVariant, string>> = {
   elevated:
-    "border border-border/80 bg-card text-card-foreground shadow-card",
+    "bg-card text-card-foreground shadow-card",
   subtle:
-    "border border-border/55 bg-surface-subtle text-card-foreground shadow-none",
+    "border border-border/70 bg-surface-subtle text-card-foreground shadow-none",
   outlined:
     "border border-border bg-card text-card-foreground shadow-none",
   interactive:
-    "cursor-pointer border border-border/80 bg-card text-card-foreground shadow-card transition-[transform,box-shadow,border-color] duration-200 hover:-translate-y-0.5 hover:border-border-strong hover:shadow-card-lifted active:translate-y-0",
+    "cursor-pointer bg-card text-card-foreground shadow-card transition-[transform,box-shadow] duration-200 hover:-translate-y-0.5 hover:shadow-card-lifted active:translate-y-0",
 };
 
 export function Card({
@@ -28,7 +28,7 @@ export function Card({
 }: CardProps): React.ReactElement {
   const defaultProps = {
     className: cn(
-      "relative flex flex-col overflow-hidden rounded-[14px] not-dark:bg-clip-padding",
+      "relative flex flex-col overflow-hidden rounded-card not-dark:bg-clip-padding",
       CARD_VARIANT_CLASSES[variant],
       className,
     ),
@@ -334,196 +334,96 @@ function isCoverPreset(val: unknown): val is ContentCardCoverPreset {
   );
 }
 
-function ContentCardAtmosphericArtwork({
+/**
+ * Craft 3.x / Apple Pages Tactile Miniature Paper Sheet Well (zero amateur SVG scribbles).
+ * Renders a recessed warm-mineral studio well housing an optically crisp miniature floating
+ * top-sheet with quiet editorial micro-typography rhythm tailored to the document preset.
+ */
+function ContentCardMiniaturePaperWell({
   preset,
 }: {
   preset: Exclude<ContentCardCoverPreset, "none">;
 }) {
   if (preset === "sage-wash") {
     return (
-      <svg
-        viewBox="0 0 360 132"
-        preserveAspectRatio="xMidYMid slice"
-        className="size-full text-success-foreground/34 dark:text-success-foreground/42"
-        aria-hidden="true"
-      >
-        <defs>
-          <radialGradient id="silan-sage-a" cx="44%" cy="42%" r="44%">
-            <stop offset="0%" stopColor="currentColor" stopOpacity="0.62" />
-            <stop offset="56%" stopColor="currentColor" stopOpacity="0.24" />
-            <stop offset="100%" stopColor="currentColor" stopOpacity="0" />
-          </radialGradient>
-          <radialGradient id="silan-sage-b" cx="68%" cy="32%" r="36%">
-            <stop offset="0%" stopColor="currentColor" stopOpacity="0.52" />
-            <stop offset="100%" stopColor="currentColor" stopOpacity="0" />
-          </radialGradient>
-        </defs>
-        <ellipse cx="162" cy="54" rx="118" ry="52" fill="url(#silan-sage-a)" />
-        <ellipse cx="238" cy="40" rx="88" ry="44" fill="url(#silan-sage-b)" />
-        <path
-          d="M116 14 C119 42, 114 78, 118 118 M234 10 C231 46, 236 82, 232 122"
-          fill="none"
-          stroke="currentColor"
-          strokeWidth="0.9"
-          opacity="0.32"
-        />
-        <path
-          d="M92 78 C134 54, 184 68, 256 38 M124 94 C168 74, 212 84, 274 62"
-          fill="none"
-          stroke="currentColor"
-          strokeWidth="0.85"
-          opacity="0.38"
-        />
-      </svg>
+      <div className="flex size-full flex-col justify-end px-4 pt-3.5" aria-hidden="true">
+        <div className="flex h-full w-full flex-col gap-2 rounded-t-[9px] bg-card px-3.5 pt-3 shadow-card transition-transform duration-200 group-hover:-translate-y-0.5">
+          <div className="flex items-center justify-between gap-2">
+            <span className="h-1.5 w-8 rounded-full bg-success/55" />
+            <span className="h-1.5 w-10 rounded-full bg-muted" />
+          </div>
+          <span className="h-2 w-3/5 rounded-xs bg-foreground/78" />
+          <div className="mt-0.5 flex flex-col gap-1.5 border-t border-border/65 pt-2">
+            <div className="flex items-center gap-2">
+              <span className="h-1.5 w-6 shrink-0 rounded-xs bg-muted-foreground/35" />
+              <span className="h-1.5 w-4/5 rounded-xs bg-foreground/22" />
+            </div>
+            <div className="flex items-center gap-2">
+              <span className="h-1.5 w-6 shrink-0 rounded-xs bg-brand/55" />
+              <span className="h-1.5 w-3/5 rounded-xs bg-foreground/28" />
+            </div>
+          </div>
+        </div>
+      </div>
     );
   }
   if (preset === "mist-wash") {
     return (
-      <svg
-        viewBox="0 0 360 132"
-        preserveAspectRatio="xMidYMid slice"
-        className="size-full text-brand/28 dark:text-brand/38"
-        aria-hidden="true"
-      >
-        <defs>
-          <radialGradient id="silan-mist-a" cx="52%" cy="30%" r="54%">
-            <stop offset="0%" stopColor="currentColor" stopOpacity="0.58" />
-            <stop offset="62%" stopColor="currentColor" stopOpacity="0.20" />
-            <stop offset="100%" stopColor="currentColor" stopOpacity="0" />
-          </radialGradient>
-          <radialGradient id="silan-mist-b" cx="32%" cy="62%" r="42%">
-            <stop offset="0%" stopColor="currentColor" stopOpacity="0.38" />
-            <stop offset="100%" stopColor="currentColor" stopOpacity="0" />
-          </radialGradient>
-        </defs>
-        <rect x="64" y="0" width="232" height="132" fill="url(#silan-mist-a)" />
-        <ellipse cx="132" cy="76" rx="112" ry="36" fill="url(#silan-mist-b)" />
-        <path
-          d="M42 74 C108 62, 168 78, 246 66 C284 60, 314 66, 344 62"
-          fill="none"
-          stroke="currentColor"
-          strokeWidth="0.9"
-          opacity="0.42"
-        />
-        <path
-          d="M68 92 C128 84, 196 96, 288 86"
-          fill="none"
-          stroke="currentColor"
-          strokeWidth="0.75"
-          opacity="0.28"
-        />
-      </svg>
+      <div className="flex size-full flex-col justify-end px-4 pt-3.5" aria-hidden="true">
+        <div className="flex h-full w-full flex-col gap-2 rounded-t-[9px] bg-card px-3.5 pt-3 shadow-card transition-transform duration-200 group-hover:-translate-y-0.5">
+          <div className="flex items-center justify-between gap-2">
+            <span className="h-2 w-1/2 rounded-xs bg-foreground/78" />
+            <span className="h-1.5 w-7 rounded-full bg-brand/35" />
+          </div>
+          <div className="mt-0.5 flex flex-col gap-1.5 border-t border-border/65 pt-2">
+            <div className="flex items-center gap-2">
+              <span className="size-2.5 shrink-0 rounded-full bg-brand/75" />
+              <span className="h-1.5 w-3/4 rounded-xs bg-foreground/22" />
+            </div>
+            <div className="flex items-center gap-2">
+              <span className="size-2.5 shrink-0 rounded-full border border-border-strong" />
+              <span className="h-1.5 w-2/3 rounded-xs bg-foreground/26" />
+            </div>
+          </div>
+        </div>
+      </div>
     );
   }
   if (preset === "warm-topography") {
     return (
-      <svg
-        viewBox="0 0 360 132"
-        preserveAspectRatio="xMidYMid slice"
-        className="size-full text-warning-foreground/26 dark:text-warning-foreground/34"
-        aria-hidden="true"
-      >
-        <defs>
-          <radialGradient id="silan-topo-glow" cx="56%" cy="46%" r="52%">
-            <stop offset="0%" stopColor="currentColor" stopOpacity="0.34" />
-            <stop offset="100%" stopColor="currentColor" stopOpacity="0" />
-          </radialGradient>
-        </defs>
-        <ellipse cx="198" cy="58" rx="146" ry="58" fill="url(#silan-topo-glow)" />
-        <path
-          d="M-12 108 C48 62, 118 96, 178 58 C236 22, 292 52, 372 24"
-          fill="none"
-          stroke="currentColor"
-          strokeWidth="0.95"
-          opacity="0.52"
-        />
-        <path
-          d="M-12 86 C56 40, 126 74, 188 38 C244 6, 298 34, 372 10"
-          fill="none"
-          stroke="currentColor"
-          strokeWidth="0.85"
-          opacity="0.40"
-        />
-        <path
-          d="M-12 124 C44 82, 112 114, 174 78 C232 44, 288 72, 372 44"
-          fill="none"
-          stroke="currentColor"
-          strokeWidth="0.85"
-          opacity="0.38"
-        />
-        <ellipse
-          cx="212"
-          cy="52"
-          rx="44"
-          ry="20"
-          transform="rotate(-14 212 52)"
-          fill="none"
-          stroke="currentColor"
-          strokeWidth="0.8"
-          opacity="0.34"
-        />
-        <ellipse
-          cx="212"
-          cy="52"
-          rx="22"
-          ry="9"
-          transform="rotate(-14 212 52)"
-          fill="none"
-          stroke="currentColor"
-          strokeWidth="0.75"
-          opacity="0.28"
-        />
-      </svg>
+      <div className="flex size-full flex-col justify-end px-4 pt-3.5" aria-hidden="true">
+        <div className="flex h-full w-full flex-col gap-2 rounded-t-[9px] bg-card px-3.5 pt-3 shadow-card transition-transform duration-200 group-hover:-translate-y-0.5">
+          <div className="flex items-center justify-between gap-2">
+            <span className="h-2 w-7/12 rounded-xs bg-foreground/78" />
+            <span className="h-1.5 w-7 rounded-full bg-warning/55" />
+          </div>
+          <div className="mt-0.5 grid grid-cols-2 gap-1.5 border-t border-border/65 pt-2">
+            <div className="flex flex-col gap-1 rounded-[5px] bg-surface-subtle/85 p-1.5">
+              <span className="h-1 w-8 rounded-xs bg-muted-foreground/45" />
+              <span className="h-1.5 w-12 rounded-xs bg-foreground/35" />
+            </div>
+            <div className="flex flex-col gap-1 rounded-[5px] bg-surface-subtle/85 p-1.5">
+              <span className="h-1 w-7 rounded-xs bg-muted-foreground/45" />
+              <span className="h-1.5 w-10 rounded-xs bg-warning/65" />
+            </div>
+          </div>
+        </div>
+      </div>
     );
   }
   return (
-    <svg
-      viewBox="0 0 360 132"
-      preserveAspectRatio="xMidYMid slice"
-      className="size-full text-foreground/26 dark:text-foreground/34"
-      aria-hidden="true"
-    >
-      <defs>
-        <radialGradient id="silan-botanical-glow" cx="54%" cy="44%" r="48%">
-          <stop offset="0%" stopColor="currentColor" stopOpacity="0.24" />
-          <stop offset="100%" stopColor="currentColor" stopOpacity="0" />
-        </radialGradient>
-      </defs>
-      <ellipse cx="192" cy="56" rx="132" ry="52" fill="url(#silan-botanical-glow)" />
-      {/* Delicate hand-drawn botanical stem, leaves & buds (Stitch 03 craft) */}
-      <path
-        d="M78 108 C126 84, 178 58, 266 26"
-        fill="none"
-        stroke="currentColor"
-        strokeWidth="1.05"
-        strokeLinecap="round"
-        opacity="0.56"
-      />
-      <path
-        d="M142 76 C136 58, 146 44, 162 40 C158 56, 150 68, 142 76 Z"
-        fill="currentColor"
-        opacity="0.16"
-        stroke="currentColor"
-        strokeWidth="0.85"
-      />
-      <path
-        d="M186 56 C198 62, 214 58, 224 46 C208 44, 194 48, 186 56 Z"
-        fill="currentColor"
-        opacity="0.15"
-        stroke="currentColor"
-        strokeWidth="0.85"
-      />
-      <path
-        d="M214 44 C210 30, 220 20, 234 18 C230 30, 222 38, 214 44 Z"
-        fill="currentColor"
-        opacity="0.15"
-        stroke="currentColor"
-        strokeWidth="0.85"
-      />
-      <circle cx="168" cy="64" r="2.6" fill="currentColor" opacity="0.45" />
-      <circle cx="175" cy="60" r="2.1" fill="currentColor" opacity="0.36" />
-      <circle cx="242" cy="34" r="2.4" fill="currentColor" opacity="0.42" />
-    </svg>
+    <div className="flex size-full flex-col justify-end px-4 pt-3.5" aria-hidden="true">
+      <div className="flex h-full w-full flex-col gap-2 rounded-t-[9px] bg-card px-3.5 pt-3 shadow-card transition-transform duration-200 group-hover:-translate-y-0.5">
+        <span className="h-2 w-1/2 rounded-xs bg-foreground/78" />
+        <div className="flex items-stretch gap-2 pt-0.5">
+          <span className="w-[2px] shrink-0 rounded-full bg-border-strong" />
+          <div className="flex flex-1 flex-col gap-1.5 py-0.5">
+            <span className="h-1.5 w-5/6 rounded-xs bg-foreground/26" />
+            <span className="h-1.5 w-3/5 rounded-xs bg-foreground/20" />
+          </div>
+        </div>
+      </div>
+    </div>
   );
 }
 
@@ -567,7 +467,7 @@ export function ContentCard({
       data-tone={tone}
       data-cover={resolvedPreset ?? (coverImageSrc ? "image" : "custom")}
       className={cn(
-        "group relative flex w-full cursor-pointer flex-col overflow-hidden rounded-2xl bg-card p-0 text-left text-card-foreground shadow-card transition-[transform,box-shadow] duration-200 hover:-translate-y-0.5 hover:shadow-card-lifted active:translate-y-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+        "group relative flex w-full cursor-pointer flex-col overflow-hidden rounded-[14px] bg-card p-0 text-left text-card-foreground shadow-card transition-[transform,box-shadow] duration-200 hover:-translate-y-0.5 hover:shadow-card-lifted active:translate-y-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
         className,
       )}
       {...props}
@@ -576,7 +476,7 @@ export function ContentCard({
         <div
           data-slot="content-card-cover"
           className={cn(
-            "relative w-full shrink-0 overflow-hidden",
+            "relative w-full shrink-0 overflow-hidden border-b border-border/75",
             coverHeightClassName,
             resolvedPreset && resolvedPreset !== "none" ? COVER_PRESET_BG_CLASS[resolvedPreset] : "bg-surface-subtle",
           )}
@@ -589,14 +489,10 @@ export function ContentCard({
               className="size-full object-cover transition-transform duration-300 group-hover:scale-[1.02]"
             />
           ) : resolvedPreset && resolvedPreset !== "none" ? (
-            <ContentCardAtmosphericArtwork preset={resolvedPreset} />
+            <ContentCardMiniaturePaperWell preset={resolvedPreset} />
           ) : (
             cover
           )}
-          <span
-            aria-hidden="true"
-            className="pointer-events-none absolute inset-x-0 bottom-0 h-6 bg-gradient-to-t from-card via-card/35 to-transparent"
-          />
         </div>
       ) : null}
 

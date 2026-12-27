@@ -523,7 +523,7 @@ export function TodayView({
           <section
             aria-label="今日待办与随笔"
             data-today-paper=""
-            className="flex min-w-0 flex-1 flex-col gap-6 rounded-2xl border border-border-hairline bg-card p-5 shadow-xs sm:p-7"
+            className="flex min-w-0 flex-1 flex-col gap-6 rounded-sheet bg-card p-5 shadow-card sm:p-7"
           >
             {/* Quiet Commitments Checklist */}
             <div className="flex flex-col gap-2.5" data-today-commitments="">

@@ -39,6 +39,7 @@ export interface BottomCommandDockProps {
   onContextPopoverOpenChange: (open: boolean) => void;
   onInspectGrantScope: () => void;
   onRevokeGrant: (grantId: string) => void;
+  onHeightChange?: (heightPx: number) => void;
 }
 
 const SLASH_COMMANDS: readonly PromptBarSlashCommand[] = [
@@ -78,6 +79,7 @@ export function BottomCommandDock({
   onContextPopoverOpenChange,
   onInspectGrantScope,
   onRevokeGrant,
+  onHeightChange,
 }: BottomCommandDockProps) {
   const isRunning =
     liveActivity.visible &&
@@ -93,9 +95,24 @@ export function BottomCommandDock({
   const noteList = useMemo(() => Object.values(notes).slice(0, 6), [notes]);
 
   // [M5] Keep ContextWindowPopover cleanly floating 8px above the full PromptBar + LiveActivityBar dock
+  const outerDockRef = useRef<HTMLDivElement | null>(null);
   const dockShellRef = useRef<HTMLDivElement | null>(null);
   const ctxTriggerWrapRef = useRef<HTMLSpanElement | null>(null);
   const [popoverSideOffset, setPopoverSideOffset] = useState<number>(12);
+
+  useLayoutEffect(() => {
+    const el = outerDockRef.current;
+    if (!el || !onHeightChange) return;
+    const report = () => {
+      const h = Math.round(el.getBoundingClientRect().height);
+      if (h > 0) onHeightChange(h);
+    };
+    report();
+    if (typeof ResizeObserver === "undefined") return;
+    const ro = new ResizeObserver(report);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [onHeightChange]);
 
   useLayoutEffect(() => {
     const dockEl = dockShellRef.current;
@@ -296,10 +313,11 @@ export function BottomCommandDock({
 
   return (
     <div
+      ref={outerDockRef}
       data-bottom-dock=""
-      className="shrink-0 bg-background px-4 pt-2 pb-3 sm:px-6 sm:pb-4"
+      className="pointer-events-none absolute inset-x-0 bottom-0 z-20 bg-gradient-to-t from-background via-background/85 to-transparent px-4 pt-6 pb-3 sm:px-6 sm:pb-4"
     >
-      <div ref={dockShellRef} className="mx-auto w-full max-w-[680px]">
+      <div ref={dockShellRef} className="pointer-events-auto mx-auto w-full max-w-[680px]">
         {liveActivity.visible ? (
           isDockedRight ? (
             <LiveActivityBar.Dock>

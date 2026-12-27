@@ -66,7 +66,7 @@ export function resolveAiSourceIconState(
 }
 
 /**
- * Data-driven 14–16px source icon slot (docs/design/ai/README.md §2.2).
+ * Data-driven 14–16px source icon slot (DESIGN.md & docs/design/DESIGN_SYSTEM.md).
  * - Zero hardcoded external provider maps and zero network fetching.
  * - Missing payload or `<img onError>` returns `null` silently with zero placeholder or empty gap.
  */

@@ -82,7 +82,7 @@ silan/
 │   └── models/         # 内置 chat / embedding / rerank / ASR 模型能力与价格目录
 ├── evals/              # 确定性认知与 S2 Harness 实战韧性评测基准
 ├── tests/              # 后端、内核、安全、模糊、架构边界与设计系统 Gate v2 测试套件
-└── docs/               # 产品方向、架构规范、品牌、设计系统及历史归档
+└── docs/               # 产品方向、架构规范、品牌与设计系统工程契约
 ```
 
 ---
@@ -111,7 +111,7 @@ node evals/v0.5-s2-benchmark/run.ts
 ## 演进路线概览
 先看[当前可用与限制](docs/product/NOW.md)，按[用户旅程](docs/product/JOURNEYS.md)核对真实体验。[路线图](docs/architecture/ROADMAP.md#direction-review)从接回同一份工作开始。明确托付后默认高自主是产品方向，生产授权与撤权尚待验收；工作树旧前端源资产已退役（已部署 `fd0f6d0` 保持不动）。
 
-旧 HTML 原型（历史快照见 [`fd0f6d0`](https://github.com/K1ym/silan/blob/fd0f6d0/docs/design/prototypes/agentic-os-handoff.html)）已退役，不再约束未来视觉；在 `origin/main @ 3639d55`，**后端五波（`G1 + BE-W1..W4 @ 3639d55`，CI `#51904012312` 全绿，`540/540` PASS，累计 5 波 Ring-0/1 零行改动，`Carbon (High)` 务实评审一次 `APPROVE` 0/0/0）与 Web 功能基线 `FE-W1..W3b @ ef6eecf`（`packages/ui` `65/65`、`apps/web` `80/80` + `test:e2e:g2` PASS、`.silan/dist-next/` 首屏 `282.51 kB` + 懒加载 `246.44 kB` `@xyflow/react@13.1.0`、`apps/ui-docs` `0 chunk warnings`）均已全绿合入**（见[设计系统](docs/design/DESIGN_SYSTEM.md)与[演进实施计划](docs/plans/silan-evolution-plan.md)）。**当前两条并行推进中（尚未合入 `main`）**：**后端 `BE-W5`**（`B1` `Claude CLI` + `ACP` 五执行器全打通、`F-06.04` 远端算力门禁与防泄密一键合入、`F-01.05` S2 挂载目录原生 PDF/Excel 工具流、`F-03.02` 开箱 `AsrProvider`、`v0.7` 后端先行）与 **前端方案 A 重装（独立分支 `feat/fe-v2-coss-studio`）**（`Tailwind CSS v4` + `coss ui` + `shadcn Base` + `Dice UI` 原生 Base UI + `Tiptap v3` + `prompt-kit` + `Streamdown/Shiki` + `SmoothUI / Motion Primitives`，不用 `Vercel AI Elements`、零 `@radix-ui/*`，参考 Craft 3.x；Step 1 v2.1 精修中待 Lev 验收后进 Step 2 主工作台）。`v0.6` 桌面薄壳评估 `Tauri v2`（Rust 高性能薄壳复用 `apps/web`）替代 Electron（GPUI 仅作极速全局呼出条候选；可选交互式 `silan tui`）；生产默认 `legacy_trust_cell` / `enableDetachedRuns=false` 与已部署 staging `fd0f6d0`（`:4731`、`apps/web/dist/`、`/home/ubuntu/.silan-data`）原样保留。
+历史离线 HTML 原型与归档草案已从工作树彻底清除。后端七波 **`G1 + BE-W1..W6 @ bf5901f`**（根目录 `npm test` `557/557` PASS，累计 7 波 Ring-0/1 零行改动）与前端 **Plan A / 路线 A（`Tailwind CSS v4` + `coss ui` + 原生 `@base-ui/react` + `Dice UI` + `Tiptap v3` + `prompt-kit` + `Streamdown/Shiki` + 懒加载 `@xyflow/react`）** 统一收口于 [DESIGN.md](./DESIGN.md)、[PRODUCT.md](./PRODUCT.md) 与 [设计系统](docs/design/DESIGN_SYSTEM.md)。`v0.6` 桌面薄壳评估 `Tauri v2`（Rust 高性能薄壳复用 `apps/web`，锁屏/托盘桥接与 `silan tui` 已随 `BE-W6` 落地）替代 Electron；生产默认 `legacy_trust_cell` / `enableDetachedRuns=false` 与已部署 staging `fd0f6d0`（`:4731`、`apps/web/dist/`、`/home/ubuntu/.silan-data`）在单次真云模型冒烟与 Lev 切流签字前原样保留。
 
 ---
 
@@ -122,10 +122,9 @@ node evals/v0.5-s2-benchmark/run.ts
 - [**SECURITY.md**](./SECURITY.md) — 漏洞披露通道与安全边界说明。
 - [**docs/DEV_WORKFLOW.md**](./docs/DEV_WORKFLOW.md) — 全局优雅标准（深模块、VSync `60–240Hz`）与分层验收门禁。
 - [**docs/brand/BRAND_GUIDELINES.md**](./docs/brand/BRAND_GUIDELINES.md) — 冻结的 Ring-0 Logo 几何规范（Canon C-B 四分之一勿忘我）与标准术语表；旧 UI Token 与非 Logo 资产已退役（`fd0f6d0` 历史）。
-- [**docs/design/DESIGN_SYSTEM.md**](./docs/design/DESIGN_SYSTEM.md) — 七层前端逻辑架构、AI 工程约束、Gate v2（主干基线 `FE-W1..W3b @ ef6eecf`，`65/65`、`80/80`）；方案 A 成熟组件重装在独立分支 `feat/fe-v2-coss-studio` 推进中（尚未合入 `main`）。
+- [**DESIGN.md**](./DESIGN.md) · [**PRODUCT.md**](./PRODUCT.md) · [**docs/design/DESIGN_SYSTEM.md**](./docs/design/DESIGN_SYSTEM.md) — 路线 A 视觉规范、反后台膨胀产品范围、七层前端逻辑架构与 Gate v2。
 - [**docs/architecture/ROADMAP.md**](./docs/architecture/ROADMAP.md) · [**FEATURE_MAP.md**](./docs/architecture/FEATURE_MAP.md) · [**ARCHITECTURE.md**](./docs/architecture/ARCHITECTURE.md)
-- [**docs/architecture/KERNEL_SPEC.md**](./docs/architecture/KERNEL_SPEC.md) · [**KERNEL_LIMITS.md**](./docs/architecture/KERNEL_LIMITS.md) · [**TECH_STACK.md**](./docs/architecture/TECH_STACK.md)
-- [演进实施计划](docs/plans/silan-evolution-plan.md) · [2026-12 标杆综合报告](docs/research/agentic-os-benchmarks-synthesis-2026-12.md) · [发布与 Staging](docs/RELEASE.md) · [执行与复现](docs/plans/) · [研究证据](docs/research/) · [历史索引](docs/archive/README.md)
+- [**docs/architecture/KERNEL_SPEC.md**](./docs/architecture/KERNEL_SPEC.md) · [**KERNEL_LIMITS.md**](./docs/architecture/KERNEL_LIMITS.md) · [**TECH_STACK.md**](./docs/architecture/TECH_STACK.md) · [**发布与 Staging**](./docs/RELEASE.md)
 
 ---
 

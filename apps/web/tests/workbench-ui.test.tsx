@@ -276,8 +276,11 @@ describe("Silan Main Workbench React 19 UI (Plan A Step 2 — Craft + Claude/Cod
     expect(palette.querySelector('input[aria-label="搜索快捷指令"]')).toBeTruthy();
     await user.keyboard("{Escape}");
 
-    // 2. Micro-accent switcher updates document.documentElement.dataset.accent
-    await user.click(container.querySelector<HTMLElement>('[data-accent-dot="apple-cobalt"]')!);
+    // 2. Sidebar footer is free of debug color swatch dots; micro-accent switcher lives in Settings -> updates document.documentElement.dataset.accent
+    expect(container.querySelector("[data-accent-dot]")).toBeNull();
+    expect(document.documentElement.dataset.accent).toBe("pearl-cobalt");
+    await user.click(container.querySelector<HTMLElement>('[data-rail-tab="tasks"]')!);
+    await user.click(container.querySelector<HTMLElement>('[data-accent-option="apple-cobalt"]')!);
     expect(document.documentElement.dataset.accent).toBe("apple-cobalt");
 
     // 3. SpacesView -> ··· menu -> IrreversibleForgetDialog reversible Archive
@@ -407,6 +410,59 @@ describe("Silan Main Workbench React 19 UI (Plan A Step 2 — Craft + Claude/Cod
     await user.click(container.querySelector<HTMLElement>("[data-craft-tabular-switch]")!);
     expect(paper.dataset.tabularNums).toBe("false");
     expect(paper.className).toContain("normal-nums");
+
+    controller.dispose();
+  });
+
+  it("renders Route A MobileCleanHeader + floating MobileBottomThumbDock on foldable (700px) & mobile (390px) with live progress/stop [M4], dynamic spacer [M5], and chat-only composer discipline", async () => {
+    const user = userEvent.setup();
+    const { controller, container } = mountApp(700);
+
+    expect(container.querySelector('[data-slot="mobile-clean-header"]')).toBeTruthy();
+    expect(container.querySelector('[data-slot="mobile-bottom-thumb-dock"]')).toBeTruthy();
+    expect(container.querySelector("[data-center-topbar]")).toBeNull();
+    expect(container.querySelector("[data-mobile-thumb-composer]")).toBeTruthy();
+    expect(container.querySelector("[data-dock-scroll-spacer]")).toBeTruthy();
+
+    // [M4] Pending approval dot surfaces on Today tab
+    expect(container.querySelector('[data-mobile-tab-badge="today"]')).toBeTruthy();
+
+    // [M4] Tapping voice button opens voice memo dialog right on Chat without hijacking activePrimaryTab
+    await user.click(screen.getByRole("button", { name: "语音输入" }));
+    expect(document.querySelector("[data-mobile-voice-dialog]")).toBeTruthy();
+    expect(controller.getSnapshot().activePrimaryTab).toBe("chat");
+    await user.click(within(document.querySelector<HTMLElement>("[data-mobile-voice-dialog]")!).getByRole("button", { name: "关闭" }));
+
+    // [M4] Active background run renders mobile live status pill & 1-tap thumb-zone Stop button
+    act(() => {
+      controller.setDemoLiveActivityVisible(true);
+    });
+    expect(container.querySelector("[data-mobile-live-pill]")).toBeTruthy();
+    const stopBtn = container.querySelector<HTMLElement>("[data-mobile-thumb-stop]")!;
+    expect(stopBtn).toBeTruthy();
+    await user.click(stopBtn);
+    expect(controller.getSnapshot().liveActivity.paused || controller.getSnapshot().liveActivity.status !== "working").toBe(true);
+
+    // Tapping "文稿" switches inline to active Craft co-authored note and hides composer
+    await user.click(container.querySelector<HTMLElement>('[data-mobile-tab="note"]')!);
+    expect(container.querySelector<HTMLElement>("[data-right-workbench]")?.dataset.open).toBe("true");
+    expect(container.querySelector("[data-mobile-thumb-composer]")).toBeNull();
+
+    // Tapping "文档" / "今日" / detached Settings button keeps composer unmounted
+    await user.click(container.querySelector<HTMLElement>('[data-mobile-tab="docs"]')!);
+    expect(controller.getSnapshot().activePrimaryTab).toBe("memory");
+    expect(container.querySelector("[data-mobile-thumb-composer]")).toBeNull();
+
+    await user.click(container.querySelector<HTMLElement>("[data-mobile-thumb-settings]")!);
+    expect(controller.getSnapshot().activePrimaryTab).toBe("tasks");
+    expect(container.querySelector("[data-model-vault-settings]")).toBeTruthy();
+    expect(container.querySelector("[data-mobile-thumb-composer]")).toBeNull();
+
+    // Returning to "对话" restores thumb-zone floating composer and submits prompt
+    await user.click(container.querySelector<HTMLElement>('[data-mobile-tab="chat"]')!);
+    const mobileInput = screen.getByLabelText("向 Silan 提问...");
+    await user.type(mobileInput, "帮我整理京都赏枫交通卡建议{Enter}");
+    expect(screen.getByText("帮我整理京都赏枫交通卡建议")).toBeTruthy();
 
     controller.dispose();
   });

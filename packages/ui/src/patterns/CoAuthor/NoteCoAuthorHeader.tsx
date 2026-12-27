@@ -33,7 +33,7 @@ export interface NoteCoAuthorHeaderProps extends HTMLAttributes<HTMLElement> {
 
 /**
  * Pattern 1B: Craft 3.7.4 cold-mineral co-authored note header & pure canvas paper container
- * (docs/design/patterns/coauthor-delegation.md §1, C-4 note.updated + SurfaceSpec protection).
+ * (DESIGN.md & docs/design/DESIGN_SYSTEM.md, C-4 note.updated + SurfaceSpec protection).
  * - Uses pure-text Craft `Tabs variant="plain"` (0ms switch, zero bold width jitter).
  * - Keeps `synced` state quiet with no banner; surfaces honest `TakeoverBanner` on manual_edit_unread / conflict_pending.
  * - Strictly zero blue vertical bar or authorship background tint on paper prose.

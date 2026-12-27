@@ -440,10 +440,10 @@ export function SidebarContent({
   ...props
 }: React.ComponentProps<"div">): React.ReactElement {
   return (
-    <ScrollArea className="min-h-0 flex-1" fill overscrollContain scrollFade>
+    <ScrollArea className="min-h-0 flex-1 overflow-x-hidden" fill overscrollContain scrollFade>
       <div
         className={cn(
-          "flex h-full flex-col gap-2 group-data-[collapsible=icon]:overflow-hidden",
+          "flex h-full min-w-0 flex-col gap-2 overflow-x-hidden group-data-[collapsible=icon]:overflow-hidden",
           className,
         )}
         data-sidebar="content"

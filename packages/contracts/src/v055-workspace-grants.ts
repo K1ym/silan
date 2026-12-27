@@ -102,7 +102,7 @@ export type WorkspaceGrantRef = z.infer<typeof WorkspaceGrantRefSchema>;
 
 /**
  * Four-tier approval time horizon & reversibility semantics (`C-3`, aligned with
- * `docs/design/foundations/voice-copy.md`) for rendering effective-horizon bars and
+ * `DESIGN.md & docs/design/DESIGN_SYSTEM.md`) for rendering effective-horizon bars and
  * explicit duration action controls without altering existing `WorkspaceGrantTermSchema`.
  */
 export const APPROVAL_HORIZON_TIERS = [

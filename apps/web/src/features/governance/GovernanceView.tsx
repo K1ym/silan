@@ -31,6 +31,7 @@ import type {
 } from "../../workbench/types.ts";
 import { FederationPanel } from "./FederationPanel.tsx";
 import { GeneralAppearanceSection } from "./GeneralAppearanceSection.tsx";
+import { ModelVaultSettingsSection } from "./ModelVaultSettingsSection.tsx";
 import { ProactiveTriggersPanel } from "./ProactiveTriggersPanel.tsx";
 import { SettingsMemorySection } from "./SettingsMemorySection.tsx";
 
@@ -76,7 +77,7 @@ interface SettingsCategoryItem {
 }
 
 const SETTINGS_CATEGORIES: readonly SettingsCategoryItem[] = [
-  { id: "appearance", label: "外观与常规", icon: "sliders" },
+  { id: "appearance", label: "模型与外观", icon: "sliders" },
   { id: "memory", label: "记忆与习惯", icon: "book-open" },
   { id: "permissions", label: "权限与托付", icon: "shield" },
   { id: "connections", label: "连接与扩展", icon: "link" },
@@ -139,7 +140,7 @@ function PanelFallback() {
  * Tab 5 · 设置（Apple / Claude / Linear 极简 2 栏设置中心）:
  * - [B1] / [M6] Container-query `@container` layout: `@3xl:grid-cols-[216px_minmax(0,1fr)]` on wide desktop,
  *   gracefully switching to horizontal pill strip + 100% full-width content at <= 768px container width (390px / 820px / 3-col).
- * - Opens serenely on `外观与常规` (ZERO giant 4-control warning cards slamming the first screen!).
+ * - Opens serenely on `模型与外观` (ZERO giant 4-control warning cards slamming the first screen!).
  * - [B2] Zero hardcoded fake tokens (`sk-silan-vault-*`) or fake handshake signatures in live mode.
  */
 export function GovernanceView({
@@ -155,7 +156,7 @@ export function GovernanceView({
   memories = [],
   grants,
   theme = "light",
-  accent = "obsidian-ink",
+  accent = "pearl-cobalt",
   motion = "full",
   sessionPrincipal = null,
   liveRunning,
@@ -239,7 +240,7 @@ export function GovernanceView({
         {/* Left Navigation (Wide container) / Horizontal Scrollable Pill Strip (Narrow / Tablet / Mobile) */}
         <aside
           aria-label="设置分类"
-          className="flex min-w-0 flex-col border-b border-border-hairline bg-card/90 @3xl:justify-between @3xl:border-r @3xl:border-b-0"
+          className="flex min-w-0 flex-col border-b border-border-hairline bg-card @3xl:justify-between @3xl:border-r @3xl:border-b-0"
         >
           <div className="flex flex-col gap-2 px-4 pt-4 pb-2.5 @3xl:gap-4 @3xl:p-4">
             <h1 className="wb-page-title text-[17px] @3xl:px-2 @3xl:text-[15px]">设置</h1>
@@ -270,7 +271,7 @@ export function GovernanceView({
                     <Icon name={cat.icon} size="xs" />
                     <span className="truncate">{cat.label}</span>
                     {badgeCount > 0 ? (
-                      <span className="ml-auto rounded-full bg-muted px-1.5 py-0.5 text-[10px] tabular-nums text-muted-foreground">
+                      <span className="ml-auto rounded-full bg-muted px-1.5 py-0.5 text-[11px] tabular-nums text-muted-foreground">
                         {badgeCount}
                       </span>
                     ) : null}
@@ -296,17 +297,24 @@ export function GovernanceView({
         {/* Right Content Pane — Independent Scroll, 100% min-w-0 Safe */}
         <main className="min-h-0 min-w-0 w-full flex-1 overflow-y-auto px-4 py-5 @3xl:px-8 @3xl:py-7">
           <div className="mx-auto flex w-full max-w-2xl min-w-0 flex-col gap-5 pb-10">
-            {/* 1. 外观与常规 (Default) */}
+            {/* 1. 模型与外观 (First-Screen Default: Real Vault Model Key Setup + Theme/Accent) */}
             {activeCategory === "appearance" ? (
-              <GeneralAppearanceSection
-                theme={theme}
-                accent={accent}
-                motion={motion}
-                onThemeChange={onThemeChange}
-                onAccentChange={onAccentChange}
-                onMotionChange={onMotionChange}
-                onNotify={onNotify}
-              />
+              <>
+                <ModelVaultSettingsSection
+                  connectionMode={connectionMode}
+                  daemonClient={daemonClient}
+                  onNotify={onNotify}
+                />
+                <GeneralAppearanceSection
+                  theme={theme}
+                  accent={accent}
+                  motion={motion}
+                  onThemeChange={onThemeChange}
+                  onAccentChange={onAccentChange}
+                  onMotionChange={onMotionChange}
+                  onNotify={onNotify}
+                />
+              </>
             ) : null}
 
             {/* 2. 记忆与习惯 (1:1 ChatGPT / Claude Settings → Memory) */}

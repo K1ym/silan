@@ -39,7 +39,7 @@ const DEFAULT_COPY: Readonly<
 
 /**
  * Pattern 3A: Honest observer-detached reconnection banner
- * (docs/design/patterns/detached-cross-device.md §1, C-1 R6_DISCONNECT_DETACH_ONLY).
+ * (DESIGN.md & docs/design/DESIGN_SYSTEM.md, C-1 R6_DISCONNECT_DETACH_ONLY).
  * - Calm subtle surface, zero red panic box, zero spinner, zero "stopped" misstatement.
  * - Intentionally omits any stop callback so disconnect can never conflate with stopping work.
  */

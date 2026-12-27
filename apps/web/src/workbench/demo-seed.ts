@@ -47,7 +47,7 @@ export function createInitialWorkbenchState(daemonUrl = ""): WorkbenchState {
     lastBatchId: null,
     sessionPrincipal: "我（本机）",
     theme: "light",
-    accent: "obsidian-ink",
+    accent: "pearl-cobalt",
     motion: "full",
     activeExecutorId: "s2-local",
     craftInspectorOpen: false,

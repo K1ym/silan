@@ -9,12 +9,17 @@ import {
   type ConversationTurnsResponse,
   type DaemonEvent,
   type DetachedRunStatusView,
+  type FetchGatewayModelsInput,
+  type FetchGatewayModelsResult,
   type NoteDocument,
+  type RotateSecretInput,
   type RuntimeModelSettings,
   type S2ResumeResponse,
   type S2RunStopResponse,
+  type SecretMetadata,
   type Space,
   type SpaceSnapshotResponse,
+  type StoreSecretInput,
   type WorkspaceBootstrapResponse,
   type WorkspaceConversationSummary,
   type WorkspaceGrantListResponse,
@@ -603,5 +608,42 @@ export class SilanDaemonClient {
     signal?: AbortSignal,
   ): Promise<{ settings: RuntimeModelSettings; activeDefaultModel: { provider: string; modelId: string } | null }> {
     return this.requestJson("PUT", "/api/settings/model", { body: settings, signal });
+  }
+
+  fetchGatewayModels(
+    input: FetchGatewayModelsInput,
+    signal?: AbortSignal,
+  ): Promise<FetchGatewayModelsResult> {
+    return this.requestJson("POST", "/api/settings/model/fetch-models", { body: input, signal });
+  }
+
+  listSecrets(
+    opts?: { spaceId?: string | null; includeGlobal?: boolean; includeRevoked?: boolean },
+    signal?: AbortSignal,
+  ): Promise<{ secrets: SecretMetadata[] }> {
+    const query: Record<string, string | boolean | undefined> = {
+      ...(opts?.spaceId !== undefined ? { spaceId: opts.spaceId ?? "" } : {}),
+      ...(opts?.includeGlobal !== undefined ? { includeGlobal: opts.includeGlobal } : {}),
+      ...(opts?.includeRevoked !== undefined ? { includeRevoked: opts.includeRevoked } : {}),
+    };
+    return this.requestJson("GET", "/api/secrets", { query, signal });
+  }
+
+  storeSecret(
+    input: StoreSecretInput,
+    signal?: AbortSignal,
+  ): Promise<{ secret: SecretMetadata }> {
+    return this.requestJson("POST", "/api/secrets", { body: input, signal });
+  }
+
+  rotateSecret(
+    secretId: string,
+    input: RotateSecretInput,
+    signal?: AbortSignal,
+  ): Promise<{ secret: SecretMetadata }> {
+    return this.requestJson("POST", `/api/secrets/${encodeURIComponent(secretId)}/rotate`, {
+      body: input,
+      signal,
+    });
   }
 }

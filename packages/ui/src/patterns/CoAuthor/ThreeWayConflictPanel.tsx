@@ -88,7 +88,7 @@ function resolutionAnnouncementPrefix(state: ThreeWayConflictResolutionState): s
 
 /**
  * Pattern 1C: Inline embedded two-column 409 three-way conflict resolution panel
- * (docs/design/patterns/coauthor-delegation.md §1, locked #P1 = A, C-1 revision_conflict + C-4 NoteBlockConflictDiff).
+ * (DESIGN.md & docs/design/DESIGN_SYSTEM.md, locked #P1 = A, C-1 revision_conflict + C-4 NoteBlockConflictDiff).
  * - Inline only (drawer option B retired). Auto-stacks vertically below 600px.
  * - Multi-channel restrained diff highlights (soft tint + 1px bottom underline) accessible in grayscale/color-blind modes.
  * - Explicitly confirms zero degradation of clean paragraphs and adjacent surface blocks; never tells users to refresh.

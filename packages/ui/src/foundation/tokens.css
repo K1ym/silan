@@ -93,30 +93,30 @@
     --color-table-header-bg: rgba(24, 23, 20, 0.025);
     --color-canvas-dot: rgba(24, 23, 20, 0.105);
 
-    --blur-glass-control: 22px;
-    --blur-glass-overlay: 28px;
-    --saturate-glass-control: 155%;
-    --saturate-glass-overlay: 160%;
-    --glass-filter-control: blur(22px) saturate(1.55);
-    --glass-filter-overlay: blur(28px) saturate(1.6);
+    --blur-glass-control: 24px;
+    --blur-glass-overlay: 30px;
+    --saturate-glass-control: 165%;
+    --saturate-glass-overlay: 170%;
+    --glass-filter-control: blur(24px) saturate(1.65) brightness(1.02);
+    --glass-filter-overlay: blur(30px) saturate(1.7) brightness(1.02);
 
-    --color-glass-control-bg: rgba(255, 255, 255, 0.62);
-    --color-glass-control-border: rgba(15, 23, 42, 0.055);
-    --color-glass-overlay-bg: rgba(255, 255, 255, 0.72);
-    --color-glass-overlay-border: rgba(15, 23, 42, 0.06);
-    --color-liquid-glass-bg: rgba(255, 255, 255, 0.62);
-    --color-liquid-glass-pill-bg: rgba(255, 255, 255, 0.62);
-    --color-liquid-glass-overlay-bg: rgba(255, 255, 255, 0.72);
-    --color-liquid-glass-active-pill: rgba(255, 255, 255, 0.94);
+    --color-glass-control-bg: rgba(255, 255, 255, 0.76);
+    --color-glass-control-border: rgba(24, 23, 20, 0.085);
+    --color-glass-overlay-bg: rgba(255, 255, 255, 0.84);
+    --color-glass-overlay-border: rgba(24, 23, 20, 0.09);
+    --color-liquid-glass-bg: linear-gradient(180deg, rgba(255, 255, 255, 0.84) 0%, rgba(250, 249, 245, 0.70) 100%);
+    --color-liquid-glass-pill-bg: linear-gradient(180deg, rgba(255, 255, 255, 0.86) 0%, rgba(249, 248, 244, 0.72) 100%);
+    --color-liquid-glass-overlay-bg: linear-gradient(180deg, rgba(255, 255, 255, 0.90) 0%, rgba(250, 249, 246, 0.78) 100%);
+    --color-liquid-glass-active-pill: #FFFFFF;
 
-    --color-fill-hover: rgba(24, 23, 20, 0.042);
-    --color-fill-active: rgba(24, 23, 20, 0.07);
+    --color-fill-hover: rgba(24, 23, 20, 0.045);
+    --color-fill-active: rgba(24, 23, 20, 0.075);
 
-    --color-border-hairline: rgba(24, 23, 20, 0.042);
-    --color-border-strong: rgba(24, 23, 20, 0.095);
-    --color-border-embedded-card: rgba(24, 23, 20, 0.042);
-    --color-border-specular: rgba(255, 255, 255, 0.82);
-    --color-border-specular-strong: rgba(255, 255, 255, 0.94);
+    --color-border-hairline: rgba(24, 23, 20, 0.076);
+    --color-border-strong: rgba(24, 23, 20, 0.135);
+    --color-border-embedded-card: rgba(24, 23, 20, 0.068);
+    --color-border-specular: rgba(255, 255, 255, 0.94);
+    --color-border-specular-strong: rgba(255, 255, 255, 0.98);
 
     /* WCAG AA+ verified >= 5.0:1 across #FFFFFF, #F6F5F2, and recessed #ECEAE4 */
     --color-text-primary: #181714;
@@ -125,26 +125,26 @@
     --color-text-placeholder: #65625A;
     --color-text-disabled: #9F9A8F;
 
-    /* Route A Default Accent: Sapphire Forget-Me-Not Cobalt (#1D63ED) with 4% Micro-Depth */
-    --color-control-primary-bg: #1D63ED;
-    --color-control-primary-hover: #1854CC;
-    --color-control-primary-active: #1447B3;
+    /* Primary Neutral Control: Machined Warm Obsidian Ink (#1C1B18) vs. Single-Focus Satin Sapphire Cobalt (#1B5AE0) */
+    --color-control-primary-bg: #1C1B18;
+    --color-control-primary-hover: #2C2A25;
+    --color-control-primary-active: #11100E;
     --color-control-primary-fg: #FFFFFF;
-    --bg-control-primary: linear-gradient(180deg, #246AF2 0%, #1B5EE3 100%);
-    --bg-control-primary-hover: linear-gradient(180deg, #1E5CD6 0%, #164EC2 100%);
+    --bg-control-primary: linear-gradient(180deg, #272521 0%, #191815 100%);
+    --bg-control-primary-hover: linear-gradient(180deg, #33302B 0%, #23211D 100%);
 
-    --color-control-border-hover: #A8A397;
-    --color-control-border-focus: #1D63ED;
+    --color-control-border-hover: #9E998D;
+    --color-control-border-focus: #1B5AE0;
     --color-control-edge: #7A766C;
     --color-control-edge-hover: #4A4740;
 
-    --color-accent-solid: #1D63ED;
-    --color-accent-solid-hover: #1854CC;
-    --color-accent-solid-active: #1447B3;
+    --color-accent-solid: #1B5AE0;
+    --color-accent-solid-hover: #174EC7;
+    --color-accent-solid-active: #1342AD;
     --color-accent-on-solid: #FFFFFF;
-    --color-accent-text: #1752C4;
-    --color-accent-soft: #EBF2FF;
-    --color-accent-border: rgba(29, 99, 237, 0.26);
+    --color-accent-text: #164EC4;
+    --color-accent-soft: #ECF2FE;
+    --color-accent-border: rgba(27, 90, 224, 0.28);
     --bg-accent-button: linear-gradient(
       180deg,
       color-mix(in srgb, var(--color-accent-solid) 95%, #ffffff) 0%,
@@ -207,14 +207,14 @@
     --color-editor-check-bg: #1D63ED;
     --color-editor-check-fg: #FFFFFF;
 
-    /* Craft Atmospheric Paper Backdrops & Cover Washes */
-    --color-paper-backdrop-mist: linear-gradient(155deg, #E8E8E6 0%, #F3F3F2 50%, #E3E3E1 100%);
-    --color-paper-backdrop-warm: linear-gradient(155deg, #EEE9E2 0%, #F6F4EF 50%, #E7E1D8 100%);
-    --color-paper-backdrop-slate: linear-gradient(155deg, #D9E3EB 0%, #E8EEF3 50%, #CEDAE4 100%);
-    --color-cover-mist: linear-gradient(160deg, #E5EEF7 0%, #F2F6FA 58%, #FFFFFF 100%);
-    --color-cover-warm: linear-gradient(160deg, #F2ECE2 0%, #F8F5EE 58%, #FFFFFF 100%);
-    --color-cover-sage: linear-gradient(160deg, #E6EFE8 0%, #F2F7F3 58%, #FFFFFF 100%);
-    --color-cover-stone: linear-gradient(160deg, #ECEAE4 0%, #F5F4F0 58%, #FFFFFF 100%);
+    /* Craft Atmospheric Paper Backdrops & Architectural Miniature Well Tones */
+    --color-paper-backdrop-mist: linear-gradient(155deg, #ECECE9 0%, #F4F3F0 52%, #E8E7E3 100%);
+    --color-paper-backdrop-warm: linear-gradient(155deg, #EFECE5 0%, #F7F5F0 52%, #EAE5DC 100%);
+    --color-paper-backdrop-slate: linear-gradient(155deg, #E4EBF0 0%, #EFF3F6 52%, #DEE6ED 100%);
+    --color-cover-mist: linear-gradient(180deg, #E8EEF5 0%, #F1F5F9 100%);
+    --color-cover-warm: linear-gradient(180deg, #EFEAE1 0%, #F6F3EC 100%);
+    --color-cover-sage: linear-gradient(180deg, #E8EFEA 0%, #F2F6F3 100%);
+    --color-cover-stone: linear-gradient(180deg, #ECEAE5 0%, #F4F3EF 100%);
 
     /* Soft Rectangular Property Tags & Low-Chroma Diff Tokens */
     --color-tag-sage-bg: #EEF7EF;
@@ -294,19 +294,19 @@
     --radius-2xl: 20px;
     --radius-full: 9999px;
 
-    /* Weightless Physical Diffuse Shadows & Apple Liquid Glass Optical Edges (Zero Sunken Grooves) */
+    /* Sub-Pixel Optical Edge Acuity, Ceramic Paper Elevation & Dual-Rim HIG Frosted Glass */
     --shadow-none: none;
-    --shadow-xs-drop: 0 1px 2px rgba(24, 23, 20, 0.035);
-    --shadow-card: 0 1px 3px rgba(24, 23, 20, 0.03), 0 10px 28px -8px rgba(24, 23, 20, 0.06);
-    --shadow-card-lifted: 0 2px 8px rgba(24, 23, 20, 0.045), 0 16px 36px -8px rgba(24, 23, 20, 0.09);
-    --shadow-user-bubble: 0 1px 2px rgba(24, 23, 20, 0.03), 0 6px 20px -4px rgba(24, 23, 20, 0.055);
-    --shadow-accent-button: inset 0 1px 0 rgba(255, 255, 255, 0.16), 0 2px 8px -1px rgba(29, 99, 237, 0.22);
-    --shadow-keycap-primary: var(--shadow-accent-button);
-    --shadow-keycap-secondary: 0 1px 2px rgba(24, 23, 20, 0.04);
-    --shadow-liquid-glass: inset 0 1px 0 rgba(255, 255, 255, 0.80), 0 0 0 1px rgba(15, 23, 42, 0.055), 0 8px 26px -6px rgba(24, 23, 20, 0.075), 0 2px 6px rgba(24, 23, 20, 0.03);
-    --shadow-liquid-glass-pill: inset 0 1px 0 rgba(255, 255, 255, 0.80), 0 0 0 1px rgba(15, 23, 42, 0.055), 0 6px 22px -4px rgba(24, 23, 20, 0.075), 0 1px 3px rgba(24, 23, 20, 0.03);
-    --shadow-liquid-glass-overlay: inset 0 1px 0 rgba(255, 255, 255, 0.82), 0 0 0 1px rgba(15, 23, 42, 0.06), 0 20px 48px -10px rgba(24, 23, 20, 0.13), 0 2px 8px rgba(24, 23, 20, 0.04);
-    --shadow-liquid-active-pill: inset 0 1px 0 rgba(255, 255, 255, 0.90), 0 1px 4px rgba(24, 23, 20, 0.075);
+    --shadow-xs-drop: 0 0 0 var(--hairline) rgba(24, 23, 20, 0.068), 0 1px 2px rgba(24, 23, 20, 0.035);
+    --shadow-card: inset 0 1px 0 rgba(255, 255, 255, 0.96), 0 0 0 var(--hairline) rgba(24, 23, 20, 0.074), 0 1px 2px rgba(24, 23, 20, 0.042), 0 8px 20px -6px rgba(24, 23, 20, 0.052);
+    --shadow-card-lifted: inset 0 1px 0 rgba(255, 255, 255, 0.98), 0 0 0 var(--hairline) rgba(24, 23, 20, 0.10), 0 3px 8px -1px rgba(24, 23, 20, 0.055), 0 14px 30px -8px rgba(24, 23, 20, 0.085);
+    --shadow-user-bubble: inset 0 1px 0 rgba(255, 255, 255, 0.95), 0 0 0 var(--hairline) rgba(24, 23, 20, 0.066), 0 1px 2.5px rgba(24, 23, 20, 0.038), 0 4px 12px -3px rgba(24, 23, 20, 0.04);
+    --shadow-accent-button: inset 0 1px 0 rgba(255, 255, 255, 0.24), 0 0 0 var(--hairline) rgba(18, 68, 178, 0.86), 0 1px 2.5px rgba(22, 78, 198, 0.22);
+    --shadow-keycap-primary: inset 0 1px 0 rgba(255, 255, 255, 0.16), 0 0 0 var(--hairline) rgba(14, 13, 11, 0.92), 0 1px 2px rgba(24, 23, 20, 0.16);
+    --shadow-keycap-secondary: inset 0 1px 0 rgba(255, 255, 255, 0.95), 0 0 0 var(--hairline) rgba(24, 23, 20, 0.088), 0 1px 2px rgba(24, 23, 20, 0.04);
+    --shadow-liquid-glass: inset 0 1px 0 rgba(255, 255, 255, 0.95), inset 0 -0.5px 0 rgba(24, 23, 20, 0.04), 0 0 0 var(--hairline) rgba(24, 23, 20, 0.086), 0 8px 24px -6px rgba(24, 23, 20, 0.08), 0 2px 5px rgba(24, 23, 20, 0.032);
+    --shadow-liquid-glass-pill: inset 0 1px 0 rgba(255, 255, 255, 0.95), inset 0 -0.5px 0 rgba(24, 23, 20, 0.04), 0 0 0 var(--hairline) rgba(24, 23, 20, 0.088), 0 6px 20px -4px rgba(24, 23, 20, 0.078), 0 1px 3px rgba(24, 23, 20, 0.03);
+    --shadow-liquid-glass-overlay: inset 0 1px 0 rgba(255, 255, 255, 0.96), 0 0 0 var(--hairline) rgba(24, 23, 20, 0.095), 0 20px 48px -10px rgba(24, 23, 20, 0.14), 0 3px 10px rgba(24, 23, 20, 0.045);
+    --shadow-liquid-active-pill: inset 0 1px 0 rgba(255, 255, 255, 0.98), 0 0 0 var(--hairline) rgba(24, 23, 20, 0.072), 0 1px 3px rgba(24, 23, 20, 0.065);
     --shadow-composer: var(--shadow-liquid-glass-pill);
     --shadow-live-expanded: inset 0 0 0 var(--hairline) var(--color-border-hairline), 0 2px 10px -2px rgba(0, 0, 0, 0.06);
     --shadow-insert-card: 0 1px 1px rgba(0, 0, 0, 0.025);
@@ -429,30 +429,30 @@
     --color-table-header-bg: rgba(255, 255, 255, 0.028);
     --color-canvas-dot: rgba(255, 255, 255, 0.09);
 
-    --blur-glass-control: 24px;
-    --blur-glass-overlay: 30px;
-    --saturate-glass-control: 150%;
-    --saturate-glass-overlay: 155%;
-    --glass-filter-control: blur(24px) saturate(1.5);
-    --glass-filter-overlay: blur(30px) saturate(1.55);
+    --blur-glass-control: 26px;
+    --blur-glass-overlay: 32px;
+    --saturate-glass-control: 160%;
+    --saturate-glass-overlay: 165%;
+    --glass-filter-control: blur(26px) saturate(1.6) brightness(1.04);
+    --glass-filter-overlay: blur(32px) saturate(1.65) brightness(1.05);
 
-    --color-glass-control-bg: rgba(22, 26, 36, 0.58);
-    --color-glass-control-border: rgba(255, 255, 255, 0.08);
-    --color-glass-overlay-bg: rgba(22, 26, 36, 0.72);
-    --color-glass-overlay-border: rgba(255, 255, 255, 0.085);
-    --color-liquid-glass-bg: rgba(22, 26, 36, 0.58);
-    --color-liquid-glass-pill-bg: rgba(22, 26, 36, 0.58);
-    --color-liquid-glass-overlay-bg: rgba(22, 26, 36, 0.72);
-    --color-liquid-glass-active-pill: rgba(255, 255, 255, 0.12);
+    --color-glass-control-bg: rgba(24, 28, 38, 0.74);
+    --color-glass-control-border: rgba(255, 255, 255, 0.095);
+    --color-glass-overlay-bg: rgba(24, 28, 38, 0.82);
+    --color-glass-overlay-border: rgba(255, 255, 255, 0.105);
+    --color-liquid-glass-bg: linear-gradient(180deg, rgba(30, 35, 46, 0.78) 0%, rgba(19, 22, 29, 0.68) 100%);
+    --color-liquid-glass-pill-bg: linear-gradient(180deg, rgba(31, 36, 48, 0.80) 0%, rgba(20, 23, 31, 0.70) 100%);
+    --color-liquid-glass-overlay-bg: linear-gradient(180deg, rgba(32, 37, 50, 0.86) 0%, rgba(20, 24, 33, 0.78) 100%);
+    --color-liquid-glass-active-pill: rgba(255, 255, 255, 0.13);
 
     --color-fill-hover: rgba(255, 255, 255, 0.06);
-    --color-fill-active: rgba(255, 255, 255, 0.10);
+    --color-fill-active: rgba(255, 255, 255, 0.105);
 
-    --color-border-hairline: rgba(255, 255, 255, 0.06);
-    --color-border-strong: rgba(255, 255, 255, 0.115);
-    --color-border-embedded-card: rgba(255, 255, 255, 0.055);
-    --color-border-specular: rgba(255, 255, 255, 0.08);
-    --color-border-specular-strong: rgba(255, 255, 255, 0.14);
+    --color-border-hairline: rgba(255, 255, 255, 0.078);
+    --color-border-strong: rgba(255, 255, 255, 0.135);
+    --color-border-embedded-card: rgba(255, 255, 255, 0.07);
+    --color-border-specular: rgba(255, 255, 255, 0.095);
+    --color-border-specular-strong: rgba(255, 255, 255, 0.15);
 
     --color-text-primary: #F3F4F6;
     --color-text-secondary: #B8BFCC;
@@ -460,24 +460,24 @@
     --color-text-placeholder: #8F98A8;
     --color-text-disabled: #586175;
 
-    --color-control-primary-bg: #2563EB;
-    --color-control-primary-hover: #2F6CEB;
-    --color-control-primary-active: #1D4ED8;
-    --color-control-primary-fg: #FFFFFF;
-    --bg-control-primary: linear-gradient(180deg, #2D6BF0 0%, #225DE0 100%);
-    --bg-control-primary-hover: linear-gradient(180deg, #3A78F7 0%, #2A67EB 100%);
+    --color-control-primary-bg: #F3F4F6;
+    --color-control-primary-hover: #FFFFFF;
+    --color-control-primary-active: #DFE3EC;
+    --color-control-primary-fg: #111318;
+    --bg-control-primary: linear-gradient(180deg, #FFFFFF 0%, #ECEFF5 100%);
+    --bg-control-primary-hover: linear-gradient(180deg, #FFFFFF 0%, #F5F7FA 100%);
 
     --color-control-border-hover: #586175;
     --color-control-border-focus: #3B82F6;
     --color-control-edge: #768096;
     --color-control-edge-hover: #C8C8CE;
 
-    --color-accent-solid: #2563EB;
-    --color-accent-solid-hover: #3472F5;
-    --color-accent-solid-active: #1D4ED8;
+    --color-accent-solid: #2B66EC;
+    --color-accent-solid-hover: #3B75F6;
+    --color-accent-solid-active: #1E54D4;
     --color-accent-on-solid: #FFFFFF;
     --color-accent-text: #8AB4FF;
-    --color-accent-soft: rgba(37, 99, 235, 0.20);
+    --color-accent-soft: rgba(43, 102, 236, 0.20);
     --color-accent-border: rgba(59, 130, 246, 0.38);
     --bg-accent-button: linear-gradient(
       180deg,
@@ -542,10 +542,10 @@
     --color-paper-backdrop-mist: linear-gradient(155deg, #131316 0%, #101012 50%, #0C0C0E 100%);
     --color-paper-backdrop-warm: linear-gradient(155deg, #171513 0%, #12110F 50%, #0E0D0C 100%);
     --color-paper-backdrop-slate: linear-gradient(155deg, #12171D 0%, #0F1318 50%, #0B0E12 100%);
-    --color-cover-mist: linear-gradient(160deg, #1B2734 0%, #17212C 58%, #14171D 100%);
-    --color-cover-warm: linear-gradient(160deg, #27211A 0%, #1E1A16 58%, #14171D 100%);
-    --color-cover-sage: linear-gradient(160deg, #192720 0%, #16201C 58%, #14171D 100%);
-    --color-cover-stone: linear-gradient(160deg, #232325 0%, #1B1D22 58%, #14171D 100%);
+    --color-cover-mist: linear-gradient(180deg, #1A232E 0%, #151C25 100%);
+    --color-cover-warm: linear-gradient(180deg, #231F1A 0%, #1A1714 100%);
+    --color-cover-sage: linear-gradient(180deg, #18231E 0%, #141C18 100%);
+    --color-cover-stone: linear-gradient(180deg, #1E2027 0%, #16181F 100%);
 
     --color-tag-sage-bg: #172A1E;
     --color-tag-sage-fg: #8CD69F;
@@ -567,17 +567,17 @@
     --color-diff-del-fg: #F5A3A7;
     --color-diff-del-gutter: #E36970;
 
-    --shadow-xs-drop: 0 1px 2px rgba(0, 0, 0, 0.28);
-    --shadow-card: inset 0 1px 0 rgba(255, 255, 255, 0.055), 0 12px 32px -8px rgba(0, 0, 0, 0.52);
-    --shadow-card-lifted: inset 0 1px 0 rgba(255, 255, 255, 0.09), 0 16px 38px -6px rgba(0, 0, 0, 0.60);
-    --shadow-user-bubble: inset 0 1px 0 rgba(255, 255, 255, 0.07), 0 8px 24px -6px rgba(0, 0, 0, 0.45);
-    --shadow-accent-button: inset 0 1px 0 rgba(255, 255, 255, 0.16), 0 2px 8px rgba(0, 0, 0, 0.38);
-    --shadow-keycap-primary: var(--shadow-accent-button);
-    --shadow-keycap-secondary: 0 1px 2px rgba(0, 0, 0, 0.28);
-    --shadow-liquid-glass: inset 0 1px 0 rgba(255, 255, 255, 0.13), 0 0 0 1px rgba(255, 255, 255, 0.08), 0 14px 36px -8px rgba(0, 0, 0, 0.56);
-    --shadow-liquid-glass-pill: inset 0 1px 0 rgba(255, 255, 255, 0.13), 0 0 0 1px rgba(255, 255, 255, 0.08), 0 12px 30px -6px rgba(0, 0, 0, 0.56);
-    --shadow-liquid-glass-overlay: inset 0 1px 0 rgba(255, 255, 255, 0.14), 0 0 0 1px rgba(255, 255, 255, 0.085), 0 24px 54px -12px rgba(0, 0, 0, 0.70);
-    --shadow-liquid-active-pill: inset 0 1px 0 rgba(255, 255, 255, 0.14), 0 2px 8px rgba(0, 0, 0, 0.38);
+    --shadow-xs-drop: 0 0 0 var(--hairline) rgba(255, 255, 255, 0.08), 0 1px 2px rgba(0, 0, 0, 0.30);
+    --shadow-card: inset 0 1px 0 rgba(255, 255, 255, 0.08), 0 0 0 var(--hairline) rgba(255, 255, 255, 0.078), 0 2px 4px rgba(0, 0, 0, 0.32), 0 12px 28px -8px rgba(0, 0, 0, 0.52);
+    --shadow-card-lifted: inset 0 1px 0 rgba(255, 255, 255, 0.115), 0 0 0 var(--hairline) rgba(255, 255, 255, 0.11), 0 4px 10px rgba(0, 0, 0, 0.38), 0 18px 38px -8px rgba(0, 0, 0, 0.62);
+    --shadow-user-bubble: inset 0 1px 0 rgba(255, 255, 255, 0.085), 0 0 0 var(--hairline) rgba(255, 255, 255, 0.075), 0 6px 18px -4px rgba(0, 0, 0, 0.44);
+    --shadow-accent-button: inset 0 1px 0 rgba(255, 255, 255, 0.22), 0 0 0 var(--hairline) rgba(59, 130, 246, 0.45), 0 2px 8px rgba(0, 0, 0, 0.38);
+    --shadow-keycap-primary: inset 0 1px 0 rgba(255, 255, 255, 0.90), 0 1px 2px rgba(0, 0, 0, 0.36);
+    --shadow-keycap-secondary: inset 0 1px 0 rgba(255, 255, 255, 0.08), 0 0 0 var(--hairline) rgba(255, 255, 255, 0.105), 0 1px 2px rgba(0, 0, 0, 0.30);
+    --shadow-liquid-glass: inset 0 1px 0 rgba(255, 255, 255, 0.14), inset 0 -0.5px 0 rgba(0, 0, 0, 0.28), 0 0 0 var(--hairline) rgba(255, 255, 255, 0.095), 0 14px 36px -8px rgba(0, 0, 0, 0.58);
+    --shadow-liquid-glass-pill: inset 0 1px 0 rgba(255, 255, 255, 0.14), inset 0 -0.5px 0 rgba(0, 0, 0, 0.28), 0 0 0 var(--hairline) rgba(255, 255, 255, 0.095), 0 12px 30px -6px rgba(0, 0, 0, 0.58);
+    --shadow-liquid-glass-overlay: inset 0 1px 0 rgba(255, 255, 255, 0.15), 0 0 0 var(--hairline) rgba(255, 255, 255, 0.105), 0 24px 54px -12px rgba(0, 0, 0, 0.72);
+    --shadow-liquid-active-pill: inset 0 1px 0 rgba(255, 255, 255, 0.16), 0 0 0 var(--hairline) rgba(255, 255, 255, 0.08), 0 2px 8px rgba(0, 0, 0, 0.38);
     --shadow-composer: var(--shadow-liquid-glass-pill);
     --shadow-live-expanded: inset 0 var(--hairline) 0 0 var(--color-border-specular), inset 0 0 0 var(--hairline) var(--color-border-hairline), 0 4px 16px -2px rgba(0, 0, 0, 0.34);
     --shadow-insert-card: inset 0 var(--hairline) 0 0 var(--color-border-specular), 0 1px 2px rgba(0, 0, 0, 0.24);
@@ -617,26 +617,26 @@
     [data-theme="dark"] [data-accent="silan-cerulean"] { --color-accent-solid: color(display-p3 0.180 0.425 0.628); }
   }
 
-  /* 7 Flagship Micro-Accent Presets (Default: pearl-cobalt #1D63ED / #2563EB) */
+  /* 7 Flagship Micro-Accent Presets (Default: pearl-cobalt #1B5AE0 / #2B66EC) */
   [data-accent="pearl-cobalt"] {
-    --color-accent-solid: #1D63ED;
-    --color-accent-solid-hover: #1854CC;
-    --color-accent-solid-active: #1447B3;
+    --color-accent-solid: #1B5AE0;
+    --color-accent-solid-hover: #174EC7;
+    --color-accent-solid-active: #1443AD;
     --color-accent-on-solid: #FFFFFF;
-    --color-accent-text: #1752C4;
-    --color-accent-soft: #EBF2FF;
-    --color-accent-border: rgba(29, 99, 237, 0.26);
+    --color-accent-text: #164EC4;
+    --color-accent-soft: rgba(27, 90, 224, 0.085);
+    --color-accent-border: rgba(27, 90, 224, 0.24);
     --color-switch-thumb-on: #FFFFFF;
   }
   [data-theme="dark"][data-accent="pearl-cobalt"],
   [data-theme="dark"] [data-accent="pearl-cobalt"] {
-    --color-accent-solid: #2563EB;
-    --color-accent-solid-hover: #3472F5;
-    --color-accent-solid-active: #1D4ED8;
+    --color-accent-solid: #2B66EC;
+    --color-accent-solid-hover: #3B75F6;
+    --color-accent-solid-active: #1E54D4;
     --color-accent-on-solid: #FFFFFF;
     --color-accent-text: #8AB4FF;
-    --color-accent-soft: rgba(37, 99, 235, 0.20);
-    --color-accent-border: rgba(59, 130, 246, 0.38);
+    --color-accent-soft: rgba(43, 102, 236, 0.18);
+    --color-accent-border: rgba(68, 128, 248, 0.36);
     --color-switch-thumb-on: #FFFFFF;
   }
 
@@ -774,25 +774,16 @@
 
   /* Reduced Transparency, High Contrast & Reduced Motion Fallbacks */
   @media (prefers-reduced-transparency: reduce) {
-    :root {
-      --glass-filter-control: none;
-      --glass-filter-overlay: none;
-      --color-glass-control-bg: #FAF9F6;
-      --color-glass-overlay-bg: #FFFFFF;
-      --color-liquid-glass-bg: #FAF9F6;
-      --color-liquid-glass-pill-bg: #FAF9F6;
-      --color-liquid-glass-overlay-bg: #FFFFFF;
-      --color-composer-bg: #FFFFFF;
-    }
+    :root,
     [data-theme="dark"] {
       --glass-filter-control: none;
       --glass-filter-overlay: none;
-      --color-glass-control-bg: #171B23;
-      --color-glass-overlay-bg: #191D26;
-      --color-liquid-glass-bg: #171B23;
-      --color-liquid-glass-pill-bg: #171B23;
-      --color-liquid-glass-overlay-bg: #191D26;
-      --color-composer-bg: #171B23;
+      --color-glass-control-bg: var(--color-bg-surface);
+      --color-glass-overlay-bg: var(--color-bg-surface);
+      --color-liquid-glass-bg: var(--color-bg-surface);
+      --color-liquid-glass-pill-bg: var(--color-bg-surface);
+      --color-liquid-glass-overlay-bg: var(--color-bg-surface);
+      --color-composer-bg: var(--color-bg-surface);
     }
   }
 
