@@ -15,7 +15,11 @@
     "test:properties": "node --test tests/properties.test.ts",
     "test:fuzz": "node --test tests/kernel-fuzz.test.ts",
     "typecheck:contracts-browser": "tsc -p tsconfig.contracts-browser.json --noEmit",
-    "eval:v02": "node evals/v0.2-brain-blind-eval/run.ts"
+    "eval:v02": "node evals/v0.2-brain-blind-eval/run.ts",
+    "dev:worktree": "node scripts/dev-worktree.ts",
+    "dev:worktree:daemon": "node scripts/dev-worktree.ts --daemon",
+    "dev:worktree:status": "node scripts/dev-worktree.ts --status",
+    "dev:worktree:stop": "node scripts/dev-worktree.ts --stop"
   },
   "dependencies": {
     "@agentclientprotocol/sdk": "^2.15.0",

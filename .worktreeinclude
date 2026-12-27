@@ -1,0 +1,4 @@
+# Copy gitignored local env overrides into each new Orca worktree when present
+.env
+.env.local
+apps/web/.env.local
