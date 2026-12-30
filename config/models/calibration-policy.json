@@ -1,0 +1,34 @@
+{
+  "schemaVersion": 1,
+  "tokenEstimation": {
+    "ewmaAlpha": 0.35,
+    "minTrustedSamplesForDownscale": 3,
+    "immediateUpscaleTriggerRatio": 1.15,
+    "minObservedRatioClamp": 0.5,
+    "maxObservedRatioClamp": 2.5,
+    "minTokenScaleFactor": 0.8,
+    "maxTokenScaleFactor": 2.0,
+    "minEstimatedTokensForCalibration": 64
+  },
+  "overflowFeedback": {
+    "hardOverflowBackoffRatio": 0.85,
+    "silentOverflowBackoffRatio": 0.85,
+    "minCalibratedWorkingTokens": 1024,
+    "minKnownHardWindowRatio": 0.25,
+    "compactionThrashCountThreshold": 3,
+    "compactionThrashTightenRatio": 0.9
+  },
+  "evalSelection": {
+    "minSampleCount": 2,
+    "minQualityScore": 0.85,
+    "minTaskPassRate": 0.8,
+    "qualityFrontierTolerance": 0.02,
+    "preferBelowPricingTierWithinTolerance": true,
+    "maxAllowedOverflowCount": 0
+  },
+  "costReservation": {
+    "defaultCompactionOutputTokens": 1024,
+    "compactionInputTokenShare": 0.5,
+    "defaultExpectedRetriesForPreEstimate": 1
+  }
+}

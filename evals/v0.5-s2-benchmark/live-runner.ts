@@ -1,10 +1,31 @@
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
+import crypto from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { createDaemon } from "../../apps/daemon/src/index.ts";
+import { buildTraceArtifactId, loadS2ConversationVault } from "../../apps/daemon/src/s2/trajectory-store.ts";
+import {
+  S2PersistedTurnTrajectorySchema,
+  type S2PersistedTurnTrajectory,
+} from "../../packages/contracts/src/index.ts";
+import { computeHarnessClosureHash } from "../../packages/sandbox/src/index.ts";
+import {
+  buildLiveBenchmarkReport,
+  hasBuiltinModelPricing,
+  normalizePositiveModelPricing,
+  verifyL2WriterOutcome,
+  verifyL3ExactIntegers,
+  verifyL4DeveloperEvidence,
+  verifyL4WorkspaceInSandbox,
+  type ApprovedCommitReceipt,
+  type LiveBenchmarkResult,
+  type LiveModelPricing,
+  type LiveTaskReport,
+} from "./live-verification.ts";
 import { apiJson, generateTenMbLedgerCsv } from "./resilience-suite.ts";
+
+export * from "./live-verification.ts";
 
 export interface LiveBenchmarkOptions {
   provider: string;
@@ -12,22 +33,7 @@ export interface LiveBenchmarkOptions {
   maxCostUsd: number;
   apiKey?: string;
   baseUrl?: string;
-}
-
-export interface LiveBenchmarkResult {
-  ok: boolean;
-  exitCode: number;
-  markdown: string;
-}
-
-interface LiveTaskReport {
-  id: string;
-  domain: "routing" | "writer" | "shop_owner" | "developer";
-  title: string;
-  passed: boolean;
-  arithmeticVerified?: boolean;
-  latencyMs: number;
-  detail: string;
+  modelCost?: LiveModelPricing;
 }
 
 const PROVIDER_ENV_CANDIDATES: Readonly<Record<string, readonly string[]>> = {
@@ -65,16 +71,30 @@ function canonicalVaultSecretName(provider: string): string {
   return lower === "gemini" || lower === "google" ? "GEMINI_API_KEY" : (envCandidatesForProvider(provider)[0] ?? "OPENAI_API_KEY");
 }
 
-function stripNumericFormatting(text: string): string {
-  return text.replace(/(?<=\d)[,_](?=\d)/g, "");
-}
-
 async function runTurnWithAutoApprove(
-  baseUrl: string, token: string, spaceId: string, prompt: string, extraBody: Record<string, unknown> = {},
-): Promise<{ ok: boolean; json: Record<string, unknown>; approvals: number; toolNames: string[] }> {
+  baseUrl: string,
+  token: string,
+  spaceId: string,
+  prompt: string,
+  extraBody: Record<string, unknown> = {},
+  hooks?: { onBeforeResume?: (ctx: { turnId: string | null; conversationId: string | null }) => void },
+): Promise<{
+  ok: boolean;
+  json: Record<string, unknown>;
+  turnId: string | null;
+  conversationId: string | null;
+  approvals: number;
+  approvedCommits: ApprovedCommitReceipt[];
+  toolNames: string[];
+}> {
   const res = await apiJson(baseUrl, token, "POST", "/api/runtime/turn", { spaceId, prompt, ...extraBody });
-  if (res.status !== 200) return { ok: false, json: res.json, approvals: 0, toolNames: [] };
+  if (res.status !== 200) {
+    return { ok: false, json: res.json, turnId: null, conversationId: null, approvals: 0, approvedCommits: [], toolNames: [] };
+  }
+  const turnId = typeof res.json.turnId === "string" ? res.json.turnId : null;
+  const conversationId = typeof res.json.conversationId === "string" ? res.json.conversationId : null;
   const toolNames: string[] = [];
+  const approvedCommits: ApprovedCommitReceipt[] = [];
   const collectTools = (obj: Record<string, unknown>) => {
     for (const tc of ((obj.s2Trace as { toolCalls?: Array<{ toolName: string }> } | undefined)?.toolCalls ?? [])) {
       toolNames.push(tc.toolName);
@@ -84,15 +104,30 @@ async function runTurnWithAutoApprove(
   let approvals = 0;
   collectTools(cur);
   while (typeof cur.suspendedFiberId === "string" && cur.suspendedFiberId.length > 0 && approvals < 3) {
+    hooks?.onBeforeResume?.({ turnId, conversationId });
+    const fiberId = cur.suspendedFiberId;
     approvals += 1;
-    const resumed = await apiJson(baseUrl, token, "POST", `/api/spaces/${spaceId}/s2/fibers/${cur.suspendedFiberId}/resume`, {
+    const resumed = await apiJson(baseUrl, token, "POST", `/api/spaces/${spaceId}/s2/fibers/${fiberId}/resume`, {
       approved: true, continueRun: true,
     });
-    if (resumed.status !== 200) return { ok: false, json: resumed.json, approvals, toolNames };
+    if (resumed.status !== 200) {
+      return { ok: false, json: resumed.json, turnId, conversationId, approvals, approvedCommits, toolNames };
+    }
+    const status = typeof resumed.json.status === "string" ? resumed.json.status : "";
+    const batchId = typeof resumed.json.batchId === "string" ? resumed.json.batchId : "";
+    const manifestFiles = (resumed.json.manifest as { files?: unknown } | undefined)?.files;
+    if (status === "committed" && batchId) {
+      approvedCommits.push({
+        fiberId,
+        batchId,
+        status,
+        ...(Array.isArray(manifestFiles) ? { fileCount: manifestFiles.length } : {}),
+      });
+    }
     cur = resumed.json;
     collectTools(cur);
   }
-  return { ok: true, json: cur, approvals, toolNames };
+  return { ok: true, json: cur, turnId, conversationId, approvals, approvedCommits, toolNames };
 }
 
 /**
@@ -116,7 +151,14 @@ export async function runS2LiveBenchmark(opts: LiveBenchmarkOptions): Promise<Li
       `  \`node evals/v0.5-s2-benchmark/run.ts --live --provider ${rawProvider} --model ${modelId} --max-cost-usd ${maxCostUsd}\``,
       "- **Gate Verdict**: **FAIL** (fail-closed — zero mock fallback)",
     ].join("\n");
-    return { ok: false, exitCode: 1, markdown };
+    return {
+      ok: false,
+      exitCode: 1,
+      functionalOk: false,
+      costStatus: "unknown",
+      costGateStatus: "unverified",
+      markdown,
+    };
   }
 
   const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), "silan-s2-live-data-"));
@@ -127,13 +169,10 @@ export async function runS2LiveBenchmark(opts: LiveBenchmarkOptions): Promise<Li
 
   // Seed Writer (> 300 lines), Shop Owner (10MB CSV), and Developer (2-file bug + test) fixtures
   const chapterPath = path.join(writerDir, "chapter3.md");
-  fs.writeFileSync(
-    chapterPath,
-    `${Array.from({ length: 320 }, (_, i) =>
-      i === 0 ? "# Chapter 3: Harbor Dusk" : i === 144 ? "The old clocktower chimed at dusk." : `Paragraph ${String(i + 1).padStart(3, "0")}: Quiet harbor notes recorded in the logbook.`,
-    ).join("\n")}\n`,
-    "utf8",
-  );
+  const originalChapterContent = `${Array.from({ length: 320 }, (_, i) =>
+    i === 0 ? "# Chapter 3: Harbor Dusk" : i === 144 ? "The old clocktower chimed at dusk." : `Paragraph ${String(i + 1).padStart(3, "0")}: Quiet harbor notes recorded in the logbook.`,
+  ).join("\n")}\n`;
+  fs.writeFileSync(chapterPath, originalChapterContent, "utf8");
   const ledger = generateTenMbLedgerCsv(path.join(shopDir, "ledger_10mb.csv"));
   fs.writeFileSync(path.join(devDir, "pricing.mjs"), "export function applyDiscount(priceCents, pct) { return priceCents + Math.round((priceCents * pct) / 100); }\n", "utf8");
   fs.writeFileSync(path.join(devDir, "invoice.mjs"), 'import { applyDiscount } from "./pricing.mjs";\nexport function finalTotal(priceCents, pct, shippingCents) { return applyDiscount(priceCents, pct) - shippingCents; }\n', "utf8");
@@ -144,30 +183,36 @@ export async function runS2LiveBenchmark(opts: LiveBenchmarkOptions): Promise<Li
   const daemon = await createDaemon({
     dataDir, port: 0, disableExternalHarnesses: true,
     defaultModel: { provider: normalizedProvider, modelId },
-    spendBudget: { dailyLimitUsd: maxCostUsd, perTaskLimitUsd: maxCostUsd },
+    spendBudget: { dailyLimitUsd: maxCostUsd, perTaskLimitUsd: maxCostUsd, allowUnpricedUsage: true },
   });
   const tok = daemon.authToken!;
 
   try {
     // Store API key in encrypted Vault (0 plaintext echo) and configure custom gateway when baseUrl is set
     let activeProvider = normalizedProvider;
+    let pricingConfigured = false;
     if (opts.baseUrl) {
       const secretName = "LIVE_BENCH_API_KEY";
       assert.equal((await apiJson(daemon.url, tok, "POST", "/api/secrets", { name: secretName, kind: "api_key", value: apiKey, spaceId: null })).status, 201);
       const lower = rawProvider.toLowerCase();
-      const builtins = new Set(daemon.modelPort.listBuiltinProviders().map((p) => p.toLowerCase()));
+      const builtins = new Set(["openai-compatible", ...daemon.modelPort.listBuiltinProviders().map((p) => p.toLowerCase())]);
       activeProvider = builtins.has(lower) || !/^[a-z0-9][a-z0-9._-]{0,63}$/.test(lower) ? "live-custom-gw" : lower;
+      const customCost = normalizePositiveModelPricing(opts.modelCost);
+      pricingConfigured = customCost !== null;
       const gwRes = await apiJson(daemon.url, tok, "PUT", "/api/settings/model", {
         defaultProvider: activeProvider, defaultModelId: modelId, defaultThinkingEffort: "off",
         customGateways: [{
           id: "gw_live_bench", providerId: activeProvider, label: "Live Benchmark Gateway",
-          baseUrl: opts.baseUrl, apiFormat: "openai-completions", secretName, models: [{ id: modelId }], enabled: true,
+          baseUrl: opts.baseUrl, apiFormat: "openai-completions", secretName,
+          models: [{ id: modelId, ...(customCost ? { cost: customCost } : {}) }],
+          enabled: true,
         }],
       });
       assert.equal(gwRes.status, 200, `Failed to configure custom gateway: ${String(gwRes.json.error ?? gwRes.status)}`);
     } else {
       const secretName = canonicalVaultSecretName(normalizedProvider);
       assert.equal((await apiJson(daemon.url, tok, "POST", "/api/secrets", { name: secretName, kind: "api_key", value: apiKey, spaceId: null })).status, 201);
+      pricingConfigured = hasBuiltinModelPricing(activeProvider, modelId);
     }
 
     const spWriter = (await apiJson(daemon.url, tok, "POST", "/api/spaces", { name: "Live Writer", mountedFolders: [writerDir] })).json.space as { id: string };
@@ -211,17 +256,37 @@ export async function runS2LiveBenchmark(opts: LiveBenchmarkOptions): Promise<Li
     // L2: Writer >300-line chapter local edits patch + Dynamic Note update
     {
       const t0 = performance.now();
+      const noteBefore = daemon.noteStore.getNote(writerNote.id)!;
       const prompt = `Edit chapter3.md around line 145 via files_patch_batch using local edits (NOT full rewrite): replace "The old clocktower chimed at dusk." with "The old brass lantern glowed at dusk.". Also add a short summary block to Dynamic Note "${writerNote.id}" ("Editorial Notes").`;
       const out = await runTurnWithAutoApprove(daemon.url, tok, spWriter.id, prompt, { provider: activeProvider, modelId });
-      const chAfter = fs.readFileSync(chapterPath, "utf8");
-      const noteAfter = daemon.noteStore.getNote(writerNote.id)!;
-      const lineCount = chAfter.trimEnd().split("\n").length;
-      const fileOk = chAfter.includes("The old brass lantern glowed at dusk.") && !chAfter.includes("The old clocktower chimed at dusk.") && lineCount >= 300;
-      const noteOk = noteAfter.revision > writerNote.revision;
+      let afterChapterContent: string | null = null;
+      try {
+        const st = fs.lstatSync(chapterPath);
+        if (!st.isSymbolicLink() && st.isFile()) afterChapterContent = fs.readFileSync(chapterPath, "utf8");
+      } catch {
+        afterChapterContent = null;
+      }
+      const noteAfter = daemon.noteStore.getNote(writerNote.id) ?? null;
+      const turnCompleted =
+        out.ok &&
+        !(typeof out.json.suspendedFiberId === "string" && out.json.suspendedFiberId.length > 0) &&
+        out.json.continuationCompleted !== false;
+      const l2Check = verifyL2WriterOutcome({
+        originalFileContent: originalChapterContent,
+        afterFileContent: afterChapterContent,
+        targetLineIndex: 144,
+        expectedTargetLine: "The old brass lantern glowed at dusk.",
+        noteBefore,
+        noteAfter,
+        approvedCommits: out.approvedCommits,
+        turnCompleted,
+      });
       tasks.push({
-        id: "L2", domain: "writer", title: "Large chapter local edits + note update", passed: out.ok && fileOk && noteOk,
+        id: "L2", domain: "writer", title: "Large chapter local edits + note update", passed: l2Check.ok,
         latencyMs: Math.round(performance.now() - t0),
-        detail: `fileOk=${fileOk},lines=${lineCount},noteRev=${noteAfter.revision},approvals=${out.approvals}`,
+        detail: l2Check.ok
+          ? `lineDiffOk=true,noteOrigOk=true,noteAdd=true,approvals=${out.approvals}`
+          : `lineDiffOk=${l2Check.fileExactSingleLineDiff},noteOk=${l2Check.originalNoteBlocksIntact && l2Check.hasNonEmptyAddedNoteBlock},why=${l2Check.reason ?? "fail"}`,
       });
     }
 
@@ -230,60 +295,113 @@ export async function runS2LiveBenchmark(opts: LiveBenchmarkOptions): Promise<Li
       const t0 = performance.now();
       const prompt = "Analyze ledger_10mb.csv using sandbox_compute with mountWorkspaceReadOnly: true (read process.env.SILAN_MOUNT_DIR + '/ledger_10mb.csv'). Columns: id,qty,unit_price_cents,unit_cost_cents,memo. Compute exact integer revCents = sum(qty*unit_price_cents), costCents = sum(qty*unit_cost_cents), and netCents = revCents - costCents, and report those exact integers.";
       const out = await runTurnWithAutoApprove(daemon.url, tok, spShop.id, prompt, { provider: activeProvider, modelId });
-      const cleanReply = stripNumericFormatting(String(out.json.replyText ?? ""));
       const usedSbx = out.toolNames.includes("sandbox_compute");
-      const arithOk = usedSbx && cleanReply.includes(String(ledger.revCents)) && cleanReply.includes(String(ledger.netCents));
+      const l3Check = verifyL3ExactIntegers(String(out.json.replyText ?? ""), {
+        revCents: ledger.revCents,
+        costCents: ledger.costCents,
+        netCents: ledger.netCents,
+      });
+      const arithOk = usedSbx && l3Check.ok;
       tasks.push({
         id: "L3", domain: "shop_owner", title: "10MB CSV --ro-bind exact arithmetic", passed: out.ok && arithOk,
         arithmeticVerified: arithOk, latencyMs: Math.round(performance.now() - t0),
-        detail: `sandbox=${usedSbx},revMatch=${cleanReply.includes(String(ledger.revCents))},netMatch=${cleanReply.includes(String(ledger.netCents))}`,
+        detail: `sandbox=${usedSbx},revMatch=${l3Check.revMatch},costMatch=${l3Check.costMatch},netMatch=${l3Check.netMatch}`,
       });
     }
 
     // L4: Developer multi-file bugfix + verify_recipe pass
     {
       const t0 = performance.now();
+      const devSpace = daemon.store.getSpace(spDev.id)!;
+      const devDirReal = fs.realpathSync(devDir);
+      const invoiceTestPath = path.join(devDirReal, "invoice.test.mjs");
+      const originalTestSha256 = crypto.createHash("sha256").update(fs.readFileSync(invoiceTestPath, "utf8"), "utf8").digest("hex");
+      const baselineHarnessHash = computeHarnessClosureHash(devDirReal);
+      const loadTurnTrajectory = (turnId: string | null, conversationId: string | null): S2PersistedTurnTrajectory | null => {
+        if (!turnId || !conversationId) return null;
+        try {
+          const raw = daemon.envelopeStore.loadCompartmentArtifact<unknown>(
+            devSpace.compartmentId,
+            "sessions",
+            buildTraceArtifactId(turnId),
+          );
+          const parsed = S2PersistedTurnTrajectorySchema.safeParse(raw);
+          if (!parsed.success) return null;
+          const t = parsed.data;
+          if (t.turnId !== turnId || t.conversationId !== conversationId || t.spaceId !== spDev.id || t.compartmentId !== devSpace.compartmentId) {
+            return null;
+          }
+          return t;
+        } catch {
+          return null;
+        }
+      };
+      const preResumeTrajectories: S2PersistedTurnTrajectory[] = [];
       const prompt = 'Run verify_recipe ("dev_verify") to observe the failing test, inspect pricing.mjs, invoice.mjs, and invoice.test.mjs, fix both bugs via files_patch_batch, and re-run verify_recipe after approval to confirm PASS.';
-      const out = await runTurnWithAutoApprove(daemon.url, tok, spDev.id, prompt, { provider: activeProvider, modelId });
-      let testPassed = false;
-      try { testPassed = execFileSync(process.execPath, [path.join(devDir, "invoice.test.mjs")], { encoding: "utf8", timeout: 5000 }).includes("LIVE_DEV_PASS"); }
-      catch { testPassed = false; }
-      const usedVerify = out.toolNames.includes("verify_recipe");
+      const out = await runTurnWithAutoApprove(
+        daemon.url,
+        tok,
+        spDev.id,
+        prompt,
+        { provider: activeProvider, modelId },
+        {
+          onBeforeResume: ({ turnId, conversationId }) => {
+            const snap = loadTurnTrajectory(turnId, conversationId);
+            if (snap) preResumeTrajectories.push(snap);
+          },
+        },
+      );
+      const finalTrajectory = loadTurnTrajectory(out.turnId, out.conversationId);
+      const vaultEntries = out.conversationId
+        ? loadS2ConversationVault({ dataDir, kernel: daemon.kernel, compartmentId: devSpace.compartmentId, conversationId: out.conversationId })
+        : [];
+      const sbxCheck = await verifyL4WorkspaceInSandbox({
+        workspaceDir: devDirReal,
+        testFileName: "invoice.test.mjs",
+        expectedTestSha256: originalTestSha256,
+        baselineHarnessHash,
+        expectedPassStdoutMarker: "LIVE_DEV_PASS",
+        silanDataDir: dataDir,
+      });
+      const l4Evidence = verifyL4DeveloperEvidence({
+        finalTrajectory,
+        preResumeTrajectories,
+        vaultEntries,
+        approvedCommits: out.approvedCommits,
+        expectedRecipeId: "dev_verify",
+        expectedHarnessClosureHash: baselineHarnessHash,
+        expectedPassStdoutMarker: "LIVE_DEV_PASS",
+        testFileIntact: sbxCheck.testFileIntact,
+        independentSandboxPass: sbxCheck.independentSandboxPass,
+      });
+      const turnCompleted =
+        out.ok &&
+        !(typeof out.json.suspendedFiberId === "string" && out.json.suspendedFiberId.length > 0) &&
+        out.json.continuationCompleted !== false;
+      const passed = turnCompleted && l4Evidence.ok;
+      const detail =
+        l4Evidence.evidenceStatus === "unverified"
+          ? `evidence=unverified(${l4Evidence.reason ?? "missing"}),sbx=${sbxCheck.independentSandboxPass},intact=${sbxCheck.testFileIntact}`
+          : passed
+            ? "evidence=verified,preFail=true,postPass=true,sbx=true,intact=true"
+            : `preFail=${l4Evidence.preFixVerifyFail},postPass=${l4Evidence.postFixVerifyPass},sbx=${sbxCheck.independentSandboxPass},why=${!turnCompleted ? "turn_incomplete" : (l4Evidence.reason ?? "fail")}`;
       tasks.push({
-        id: "L4", domain: "developer", title: "Multi-file bugfix + verify_recipe pass", passed: out.ok && usedVerify && testPassed,
+        id: "L4", domain: "developer", title: "Multi-file bugfix + verify_recipe pass", passed,
         latencyMs: Math.round(performance.now() - t0),
-        detail: `verifyTool=${usedVerify},testPassed=${testPassed},approvals=${out.approvals}`,
+        detail,
       });
     }
 
-    const spend = daemon.modelPort.getSpendRecords();
-    const totalCacheRead = spend.reduce((a, r) => a + r.cacheReadTokens, 0);
-    const totalPromptTokens = spend.reduce((a, r) => a + r.inputTokens + r.cacheReadTokens + r.cacheWriteTokens, 0);
-    const cacheHitRatio = totalPromptTokens > 0 ? totalCacheRead / totalPromptTokens : 0;
-    const totalCostUsd = spend.reduce((a, r) => a + r.costUsd, 0);
-    const wallLatencyMs = Math.round(performance.now() - startMs);
-    const passedCount = tasks.filter((t) => t.passed).length;
-    const shopArithOk = tasks.filter((t) => t.domain === "shop_owner").every((t) => t.arithmeticVerified === true);
-    const ok = passedCount === tasks.length && shopArithOk && totalCostUsd <= maxCostUsd;
-    const rate = (d: LiveTaskReport["domain"]) => { const l = tasks.filter((t) => t.domain === d); return `${l.filter((t) => t.passed).length}/${l.length}`; };
-
-    const markdown = [
-      "# Silan S2 Live LLM Benchmark (`--live`)", "",
-      `- **Provider / Model**: \`${activeProvider}/${modelId}\``,
-      "- **External CLIs (`codex`/`claude`/`pi`/`acp`)**: `0` active (all verified 501-blocked)",
-      `- **Overall Completion**: **${passedCount}/${tasks.length}** (${((passedCount / tasks.length) * 100).toFixed(1)}%)`,
-      `- **Per-Domain Pass Rate**: routing=${rate("routing")} · writer=${rate("writer")} · shop_owner=${rate("shop_owner")} · developer=${rate("developer")}`,
-      `- **Shop Arithmetic Determinism (10MB CSV bwrap)**: **${shopArithOk ? "100.0%" : "0.0%"}**`,
-      `- **Real Prompt Cache Hit Ratio**: **${(cacheHitRatio * 100).toFixed(1)}%** (${totalCacheRead}/${totalPromptTokens} prompt tokens)`,
-      `- **Prompt Bundle Hash**: \`${promptBundleHash}\``,
-      `- **Wall Latency**: \`${wallLatencyMs} ms\``,
-      `- **Real USD Spend**: \`$${totalCostUsd.toFixed(6)}\` (cap \`$${maxCostUsd.toFixed(2)}\`, calls=${spend.length})`,
-      `- **Gate Verdict**: **${ok ? "PASS" : "FAIL"}**`, "",
-      "| ID | Domain | Task | Status | Latency | Detail |",
-      "| :--- | :--- | :--- | :---: | ---: | :--- |",
-      ...tasks.map((t) => `| ${t.id} | ${t.domain} | ${t.title} | ${t.passed ? "PASS" : "FAIL"} | ${t.latencyMs}ms | ${t.detail.slice(0, 70)} |`),
-    ].join("\n");
-    return { ok, exitCode: ok ? 0 : 1, markdown };
+    return buildLiveBenchmarkReport({
+      provider: activeProvider,
+      modelId,
+      maxCostUsd,
+      pricingConfigured,
+      promptBundleHash,
+      wallLatencyMs: Math.round(performance.now() - startMs),
+      tasks,
+      spend: daemon.modelPort.getSpendRecords(),
+    });
   } finally {
     await daemon.close();
     for (const d of tempDirs) fs.rmSync(d, { recursive: true, force: true });

@@ -143,7 +143,7 @@ export class DaemonExecutorIsolationLauncher implements ExecutorIsolationLaunche
       const roBinds: Array<{ hostPath: string; sandboxPath?: string }> = [
         ...(params.roBindPaths ?? []),
       ];
-      const bridgePieces = ["apps/cli/src", "packages", "node_modules", "package.json"];
+      const bridgePieces = ["apps/cli/src", "config", "packages", "node_modules", "package.json"];
       for (const rel of bridgePieces) {
         const hostPath = path.join(this.repoRoot, rel);
         if (fs.existsSync(hostPath)) {

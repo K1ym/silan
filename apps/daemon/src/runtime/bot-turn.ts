@@ -1,6 +1,7 @@
 import {
   buildBotSystemFraming,
   buildSpeakerAttribution,
+  normalizeIanaTimeZone,
   resolveTurnSpeaker,
 } from "../../../../packages/cognition/src/index.ts";
 import {
@@ -12,7 +13,10 @@ import {
   type SpaceBot,
   type SpeakerAttribution,
 } from "../../../../packages/contracts/src/index.ts";
-import type { MemoryAccessContext } from "../../../../packages/memory/src/index.ts";
+import {
+  normalizeMemoryTargetRef,
+  type MemoryAccessContext,
+} from "../../../../packages/memory/src/index.ts";
 import { scrubSecretPatterns } from "../../../../packages/secrets/src/index.ts";
 import { deriveActorId, isReservedCompartmentId, isUnrestrictedHuman, resolveAuthorizedSpaceId } from "../routes/helpers.ts";
 import { resolveCognitionQueries } from "../stores/cognition-queries.ts";
@@ -138,8 +142,26 @@ export function resolveMemoryReadAccess(
     disclosedCompartmentIds?: readonly string[];
     validAtMs?: number;
     asOfRecordedMs?: number;
+    targetRef?: string | null;
+    timeZone?: string | null;
   },
 ): { ok: true; ctx: MemoryAccessContext; effectiveBotDisclosure?: BotDisclosurePolicy | null } | { ok: false; status: 400 | 403 | 404 | 410; error: string } {
+  let normalizedTargetRef: string | undefined;
+  if (params.targetRef !== undefined && params.targetRef !== null) {
+    const cleanTarget = normalizeMemoryTargetRef(params.targetRef);
+    if (!cleanTarget) {
+      return { ok: false, status: 400, error: "InvalidTargetRef: expected single-line 2..48 char identifier" };
+    }
+    normalizedTargetRef = cleanTarget;
+  }
+  let normalizedTimeZone: string | undefined;
+  if (params.timeZone !== undefined && params.timeZone !== null) {
+    const cleanTz = normalizeIanaTimeZone(params.timeZone);
+    if (!cleanTz) {
+      return { ok: false, status: 400, error: "InvalidTimeZone: expected valid IANA timeZone identifier" };
+    }
+    normalizedTimeZone = cleanTz;
+  }
   if (params.disclosedCompartmentIds?.some((cmp) => isReservedCompartmentId(cmp))) {
     return { ok: false, status: 403, error: "ReservedCompartmentId: isolated/system compartments cannot be disclosed" };
   }
@@ -241,6 +263,8 @@ export function resolveMemoryReadAccess(
     grantedCompartmentIds: unrestricted ? params.disclosedCompartmentIds : undefined,
     validAtMs: params.validAtMs,
     asOfRecordedMs: params.asOfRecordedMs,
+    ...(normalizedTargetRef !== undefined ? { targetRef: normalizedTargetRef } : {}),
+    ...(normalizedTimeZone !== undefined ? { timeZone: normalizedTimeZone } : {}),
   });
   return { ok: true, ctx, effectiveBotDisclosure };
 }
@@ -266,8 +290,27 @@ export function prepareSpaceTurnSpeaker(
     includeArchived?: boolean;
     disclosedMemoryIds?: readonly string[];
     disclosedCompartmentIds?: readonly string[];
+    validAtMs?: number;
+    targetRef?: string;
+    timeZone?: string;
   },
-): { ok: true; prepared: PreparedSpaceTurnSpeaker } | { ok: false; error: string; status: 403 | 404 | 409 | 410 } {
+): { ok: true; prepared: PreparedSpaceTurnSpeaker } | { ok: false; error: string; status: 400 | 403 | 404 | 409 | 410 } {
+  let normalizedTargetRef: string | undefined;
+  if (params.targetRef !== undefined) {
+    const cleanTarget = normalizeMemoryTargetRef(params.targetRef);
+    if (!cleanTarget) {
+      return { ok: false, status: 400, error: "InvalidTargetRef: expected single-line 2..48 char identifier" };
+    }
+    normalizedTargetRef = cleanTarget;
+  }
+  let normalizedTimeZone: string | undefined;
+  if (params.timeZone !== undefined) {
+    const cleanTz = normalizeIanaTimeZone(params.timeZone);
+    if (!cleanTz) {
+      return { ok: false, status: 400, error: "InvalidTimeZone: expected valid IANA timeZone identifier" };
+    }
+    normalizedTimeZone = cleanTz;
+  }
   if (params.disclosedCompartmentIds?.some((cmp) => isReservedCompartmentId(cmp))) {
     return { ok: false, status: 403, error: "ReservedCompartmentId: isolated/system compartments cannot be disclosed" };
   }
@@ -396,6 +439,9 @@ export function prepareSpaceTurnSpeaker(
       grantedMemoryIds: !isShared && unrestricted ? params.disclosedMemoryIds : undefined,
       grantedCompartmentIds: !isShared && unrestricted ? params.disclosedCompartmentIds : undefined,
       strictCompartmentId: getSharedSpaceStrictCompartment(deps, params.space.id),
+      ...(params.validAtMs !== undefined ? { validAtMs: params.validAtMs } : {}),
+      ...(normalizedTargetRef !== undefined ? { targetRef: normalizedTargetRef } : {}),
+      ...(normalizedTimeZone !== undefined ? { timeZone: normalizedTimeZone } : {}),
     });
     return {
       ok: true,
@@ -482,6 +528,9 @@ export function prepareSpaceTurnSpeaker(
     excludedBotIds: botExclusions.excludedBotIds,
     grantedMemoryIds,
     grantedCompartmentIds,
+    ...(params.validAtMs !== undefined ? { validAtMs: params.validAtMs } : {}),
+    ...(normalizedTargetRef !== undefined ? { targetRef: normalizedTargetRef } : {}),
+    ...(normalizedTimeZone !== undefined ? { timeZone: normalizedTimeZone } : {}),
   };
 
   const outRedactor =

@@ -1,0 +1,5 @@
+{
+  "schemaVersion": 1,
+  "fallbackContextWindowTokens": 128000,
+  "unknownContextWorkingRatio": 0.5
+}

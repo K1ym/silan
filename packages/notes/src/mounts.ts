@@ -28,10 +28,12 @@ import {
   NoteBoundaryError,
   NoteNotFoundError,
   NoteValidationError,
+  type ListNoteSummariesOptions,
   type ListNotesOptions,
   type NoteBlock,
   type NoteBlockDraft,
   type NoteDocument,
+  type NoteSummary,
 } from "./types.ts";
 import { syncNoteWikiLinksInTx } from "./wiki-links.ts";
 
@@ -125,6 +127,102 @@ export function listNotesFromDb(db: DatabaseSync, opts?: ListNotesOptions): Note
   const clause = where.length > 0 ? `WHERE ${where.join(" AND ")}` : "";
   const rows = db.prepare(`SELECT * FROM notes n ${clause} ORDER BY n.updated_at_ms DESC, n.id ASC`).all(...params) as unknown as NoteRow[];
   return rows.map((row) => hydrateNoteRow(db, row));
+}
+
+interface NoteSummaryRow {
+  id: string;
+  space_id: string;
+  compartment_id: string;
+  title: string;
+  revision: number;
+  tags_json: string;
+  ownership_mode: NoteOwnershipMode | null;
+  page_kind: NotePageKind | null;
+  daily_date: string | null;
+  canonical_slug: string | null;
+  wiki_status: WikiPageStatus | null;
+  created_at_ms: number;
+  updated_at_ms: number;
+  block_count: number;
+  section_count: number;
+}
+
+/** Builds the parameterized storage-layer metadata-only SQL query for notes (zero body/section text reads). */
+export function buildListNoteSummariesQuery(opts?: ListNoteSummariesOptions): { sql: string; params: string[] } {
+  const where: string[] = [];
+  const params: string[] = [];
+  if (opts?.spaceId) {
+    if (opts.includeMounted === false) {
+      where.push(`n.space_id = ?`);
+      params.push(opts.spaceId);
+    } else {
+      where.push(
+        `n.id IN (SELECT id FROM notes WHERE space_id = ? UNION SELECT m.note_id FROM note_space_mounts m WHERE m.space_id = ?) AND (n.space_id = ? OR n.ownership_mode = 'personal_mountable')`,
+      );
+      params.push(opts.spaceId, opts.spaceId, opts.spaceId);
+    }
+  }
+  if (opts?.compartmentId) {
+    where.push(`n.compartment_id = ?`);
+    params.push(opts.compartmentId);
+  }
+  if (opts?.pageKind) {
+    where.push(`n.page_kind = ?`);
+    params.push(NotePageKindSchema.parse(opts.pageKind));
+  }
+  if (opts?.ownershipMode) {
+    where.push(`n.ownership_mode = ?`);
+    params.push(NoteOwnershipModeSchema.parse(opts.ownershipMode));
+  }
+  if (opts?.wikiStatus) {
+    where.push(`n.wiki_status = ?`);
+    params.push(WikiPageStatusSchema.parse(opts.wikiStatus));
+  }
+  if (opts?.excludeArchivedWikiStatus) {
+    where.push(`COALESCE(n.wiki_status, 'active') != 'archived'`);
+  }
+  if (opts?.excludedCompartmentIds && opts.excludedCompartmentIds.length > 0) {
+    where.push(`n.compartment_id NOT IN (${opts.excludedCompartmentIds.map(() => "?").join(", ")})`);
+    params.push(...opts.excludedCompartmentIds);
+  }
+  const clause = where.length > 0 ? `WHERE ${where.join(" AND ")}` : "";
+  const sql = `SELECT n.id, n.space_id, n.compartment_id, n.title, n.revision, n.tags_json,
+              n.ownership_mode, n.page_kind, n.daily_date, n.canonical_slug, n.wiki_status,
+              n.created_at_ms, n.updated_at_ms,
+              (SELECT COUNT(*) FROM note_blocks b WHERE b.note_id = n.id) AS block_count,
+              (SELECT COUNT(*) FROM note_sections s WHERE s.note_id = n.id) AS section_count
+       FROM notes n
+       ${clause}
+       ORDER BY n.updated_at_ms DESC, n.id ASC`;
+  return { sql, params };
+}
+
+/**
+ * Storage-layer metadata-only projection for notes (never reads `note_blocks.content` or `note_sections.summary`).
+ * Reuses existing indexes (`idx_notes_space`, `idx_note_space_mounts_space`, `idx_note_blocks_note_pos`,
+ * `idx_note_sections_note_pos`) with zero schema changes and zero N+1 hydration queries.
+ */
+export function listNoteSummariesFromDb(db: DatabaseSync, opts?: ListNoteSummariesOptions): NoteSummary[] {
+  const { sql, params } = buildListNoteSummariesQuery(opts);
+  const rows = db.prepare(sql).all(...params) as unknown as NoteSummaryRow[];
+
+  return rows.map((row) => ({
+    id: row.id,
+    spaceId: row.space_id,
+    compartmentId: row.compartment_id,
+    title: row.title,
+    revision: Number(row.revision),
+    tags: JSON.parse(row.tags_json) as string[],
+    ownershipMode: row.ownership_mode ?? "space_exclusive",
+    pageKind: row.page_kind ?? "standard",
+    dailyDate: row.daily_date ?? null,
+    canonicalSlug: row.canonical_slug ?? null,
+    wikiStatus: row.wiki_status ?? "active",
+    blockCount: Number(row.block_count),
+    sectionCount: Number(row.section_count),
+    createdAtMs: Number(row.created_at_ms),
+    updatedAtMs: Number(row.updated_at_ms),
+  }));
 }
 
 /** Shared projection writer: replaces sections/blocks/FTS, prunes removed taint rows (B2), and syncs wiki links. */

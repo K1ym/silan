@@ -31,6 +31,7 @@ import {
 } from "../../../../packages/ports/src/index.ts";
 import type { DaemonStore } from "../stores/daemon-store.ts";
 import type { StoredNodeTaskLease } from "../stores/nodes.ts";
+import { verifyNodeTaskResult } from "../services/node-staged-verification.ts";
 import { StandbyInboxBuffer, type StandbyInboxItem } from "./node-standby-inbox.ts";
 
 export type { StandbyInboxItem };
@@ -103,6 +104,7 @@ const MAX_NODE_WS_PAYLOAD = 2 * 1024 * 1024;
  */
 export class PrimaryNodeHub {
   readonly primaryIdentity: NodeIdentityKeypair;
+  private readonly secretsDir: string;
   private readonly kernel: Microkernel;
   private readonly store: DaemonStore;
   private readonly envelopeStore: CompartmentEnvelopeStore;
@@ -137,6 +139,7 @@ export class PrimaryNodeHub {
     dnsLookup?: NetDnsLookupFn;
     nowMs: () => number;
   }) {
+    this.secretsDir = params.secretsDir;
     this.primaryIdentity = loadOrCreateNodeKeypair(path.join(params.secretsDir, "node-primary.key.json"));
     this.kernel = params.kernel;
     this.store = params.store;
@@ -584,6 +587,12 @@ export class PrimaryNodeHub {
     }
   }
 
+  /** Returns true when a paired node holds an open direct `/ws/nodes` WebSocket connection. */
+  isDirectNodeConnected(nodeId: string): boolean {
+    const ws = this.directSockets.get(nodeId);
+    return Boolean(ws && ws.readyState === WebSocket.OPEN);
+  }
+
   /** Closes and removes any live direct WS socket for a revoked or forgotten Execution Node. */
   disconnectNode(nodeId: string, reason = "NodeRevoked"): void {
     const ws = this.directSockets.get(nodeId);
@@ -804,6 +813,7 @@ export class PrimaryNodeHub {
 
     const nowMs = this.nowMs();
     const currentEpoch = this.kernel.getAuthorityEpoch();
+    const space = this.store.getSpace(activeLease.spaceId);
     const reqAction: ActionDescriptor = {
       right: "Commit",
       target: `space:${activeLease.spaceId}`,
@@ -811,9 +821,11 @@ export class PrimaryNodeHub {
       worldScope: "real",
     };
 
-    // Strict 6-condition monotonic fencing check (`D-B6`):
+    // Strict monotonic fencing + live Space/node authorization check (`D-B6`):
     const fencingValid =
       node.status === "active" &&
+      node.allowedSpaceIds.includes(activeLease.spaceId) &&
+      Boolean(space && space.lifecycleState !== "archived") &&
       (activeLease.status === "leased" || activeLease.status === "running") &&
       nowMs <= activeLease.leaseExpiresAtMs &&
       capAllows(activeLease.attenuatedCap, reqAction, this.kernel.clock.bootNowMs(), currentEpoch) &&
@@ -848,6 +860,56 @@ export class PrimaryNodeHub {
       return { ok: true, leaseId: activeLease.leaseId, status: "running", cursorSeq };
     }
     if (envelope.msgType === "TASK_RESULT") {
+      const verified = verifyNodeTaskResult({
+        envelopeStore: this.envelopeStore,
+        secretsDir: this.secretsDir,
+        kernelDir: this.kernel.dir,
+        node,
+        lease: activeLease,
+        space: space!,
+        currentEpoch,
+        nowMs,
+        payload,
+        getNode: (id) => this.store.nodes.getNode(id),
+      });
+      const relPath = `artifacts/${activeLease.compartmentId}/nodes/${activeLease.leaseId}.enc.json`;
+      if (!verified.ok) {
+        this.envelopeStore.saveCompartmentArtifact(activeLease.compartmentId, "nodes", activeLease.leaseId, {
+          leaseId: activeLease.leaseId,
+          nodeId: node.id,
+          spaceId: activeLease.spaceId,
+          fencingToken: activeLease.fencingToken,
+          authorityEpoch: currentEpoch,
+          cursorSeq,
+          ok: false,
+          output: null,
+          error: verified.error,
+          verification: verified.verification,
+          recordedAtMs: nowMs,
+        }, nowMs);
+        this.store.nodes.updateLeaseProgress(activeLease.leaseId, {
+          status: verified.leaseStatus,
+          lastCursorSeq: cursorSeq,
+          resultDigestSha256: null,
+          artifactRelPath: relPath,
+        });
+        if (verified.leaseStatus === "fenced_revoked") {
+          this.store.emitEvent({
+            type: "node.lease_revoked",
+            spaceId: activeLease.spaceId,
+            entityId: activeLease.leaseId,
+            authorityEpoch: currentEpoch,
+            payload: {
+              nodeId: node.id,
+              fencingToken: activeLease.fencingToken,
+              reason: verified.code,
+              ...(verified.driftReasons ? { driftReasons: verified.driftReasons } : {}),
+            },
+          });
+        }
+        return { ok: false, status: verified.status, code: verified.code, error: verified.error };
+      }
+
       const okFlag = payload.ok !== false;
       const serialized = JSON.stringify(payload);
       const digest = crypto.createHash("sha256").update(serialized, "utf8").digest("hex");
@@ -861,9 +923,9 @@ export class PrimaryNodeHub {
         ok: okFlag,
         output: payload.output ?? null,
         error: payload.error ?? null,
+        ...(verified.verification ? { verification: verified.verification } : {}),
         recordedAtMs: nowMs,
       }, nowMs);
-      const relPath = `artifacts/${activeLease.compartmentId}/nodes/${activeLease.leaseId}.enc.json`;
       this.store.nodes.updateLeaseProgress(activeLease.leaseId, {
         status: okFlag ? "completed" : "failed",
         lastCursorSeq: cursorSeq,

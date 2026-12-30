@@ -217,8 +217,50 @@ export function mergeImportedMarkdownBlocks(params: {
   now: number;
 }): NoteBlock[] {
   const { current, markdown, callerAuthor, callerActorId, nextRevision, now } = params;
-  const parsed = parseMarkdownToBlocks(markdown);
-  const existingById = new Map(current.blocks.map((b) => [b.id, b]));
+  const existingById = new Map(
+    current.blocks.filter((b) => b.noteId === current.id).map((b) => [b.id, b]),
+  );
+  const parsed = parseMarkdownToBlocks(markdown, {
+    existingBlocksById: existingById,
+    onAnchorError(err) {
+      if (err.code === "duplicate_anchor") {
+        throw new NoteValidationError(
+          `DuplicateBlockAnchor: anchor id '${err.anchorId}' appears more than once in imported Markdown`,
+        );
+      }
+      const existing = existingById.get(err.anchorId);
+      if (existing?.kind === "surface" && existing.author === "user" && callerAuthor !== "user") {
+        throw new HumanBlockProtectedError({
+          noteId: current.id,
+          blockId: existing.id,
+          attemptedBy: callerAuthor,
+          actualRevision: current.revision,
+          conflicts: [
+            {
+              blockId: existing.id,
+              kind: "human_protected",
+              currentAuthor: "user",
+              currentContent: existing.content,
+              reason: `Markdown import by '${callerAuthor}' attempted to modify user-authored surface block '${existing.id}'`,
+            },
+          ],
+        });
+      }
+      if (err.code === "surface_projection_modified") {
+        throw new NoteValidationError(
+          `SurfaceBlockReadOnlyInMarkdown: surface block '${err.anchorId}' cannot be modified via Markdown projection; keep its exported Markdown projection intact or edit it via structured block operations`,
+        );
+      }
+      if (err.code === "surface_kind_mismatch") {
+        throw new NoteValidationError(
+          `SurfaceBlockKindMismatch: anchor '${err.anchorId}' targets an existing surface block in note '${current.id}' and cannot change its kind to '${err.anchorKind ?? "unknown"}' via Markdown import`,
+        );
+      }
+      throw new NoteValidationError(
+        `SurfaceBlockAnchorNotFound: surface anchor '${err.anchorId}' does not match an existing surface block in note '${current.id}'`,
+      );
+    },
+  });
   const preservedIds = new Set<string>();
   const usedIds = new Set<string>();
 

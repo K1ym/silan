@@ -14,7 +14,10 @@ import {
   type SessionHeader,
   type ToolDefinition,
 } from "@earendil-works/pi-coding-agent";
+import { resolveModelProfile } from "../model/context-window.ts";
 import { createOpenAiCompatibleProvider, type OpenAiCompatibleConfig } from "../model/openai-compatible.ts";
+import { resolveOptionalExplicitSpendCapUsd, UnverifiedModelPricingError } from "../model/spend-tracker.ts";
+import { extractCustomGatewayMetadata } from "./types.ts";
 
 interface PiWorkerRequest {
   provider: string;
@@ -26,7 +29,7 @@ interface PiWorkerRequest {
   prompt: string;
   cwd: string;
   agentDir: string;
-  maxCostUsd: number;
+  maxCostUsd: number | null;
   outputSchema?: Record<string, unknown>;
   mcpSocketPath?: string;
   allowedTools: string[];
@@ -143,6 +146,27 @@ async function main(): Promise<void> {
   if (apiKey) await modelRuntime.setRuntimeApiKey(req.provider, apiKey);
   const model = modelRuntime.getModel(req.provider, req.modelId);
   if (!model) throw new Error(`PiModelUnavailable: ${req.provider}/${req.modelId}`);
+  const effectiveMaxCost = resolveOptionalExplicitSpendCapUsd(req.maxCostUsd, "req.maxCostUsd");
+  if (effectiveMaxCost !== null) {
+    const profile = resolveModelProfile({
+      provider: req.provider,
+      modelId: req.modelId,
+      isCustomGatewayProvider: Boolean(req.customGateway),
+      gatewayMetadata: extractCustomGatewayMetadata(req.provider, req.modelId, req.customGateway),
+      models: {
+        getModel: (p: string, m: string) => (p === req.provider && m === req.modelId ? model : undefined),
+      } as never,
+    });
+    if (profile.pricing.status === "unknown") {
+      throw new UnverifiedModelPricingError({
+        scope: "task",
+        spentUsd: 0,
+        limitUsd: effectiveMaxCost,
+        provider: req.provider,
+        modelId: req.modelId,
+      });
+    }
+  }
 
   const mcpTools = req.mcpSocketPath
     ? await loadMcpBridgeTools(req.mcpSocketPath, mcpToken, new Set(req.allowedTools))
@@ -201,7 +225,7 @@ async function main(): Promise<void> {
       if (u) {
         totalCostUsd += Math.max(0, Number(u.cost?.total ?? 0));
         emit({ type: "usage", input: Number(u.input ?? 0), output: Number(u.output ?? 0), cacheRead: Number(u.cacheRead ?? 0), cacheWrite: Number(u.cacheWrite ?? 0), costUsd: totalCostUsd });
-        if (totalCostUsd > req.maxCostUsd) {
+        if (effectiveMaxCost !== null && totalCostUsd > effectiveMaxCost) {
           budgetExceeded = true;
           void session.abort().catch(() => {});
         }
@@ -218,7 +242,9 @@ async function main(): Promise<void> {
       `[Task]\n${req.prompt}${schemaNote}`,
     ].filter(Boolean).join("\n\n");
     await session.prompt(promptBody);
-    if (budgetExceeded) throw new Error(`BudgetExceededError: pi worker exceeded maxCostUsd (${totalCostUsd.toFixed(6)} > ${req.maxCostUsd})`);
+    if (budgetExceeded && effectiveMaxCost !== null) {
+      throw new Error(`BudgetExceededError: pi worker exceeded maxCostUsd (${totalCostUsd.toFixed(6)} > ${effectiveMaxCost})`);
+    }
     const msgs = (session.messages ?? []) as Array<{ role?: string; stopReason?: string; errorMessage?: string }>;
     let termMsg: { stopReason?: string; errorMessage?: string } | undefined;
     for (let i = msgs.length - 1; i >= 0; i--) {

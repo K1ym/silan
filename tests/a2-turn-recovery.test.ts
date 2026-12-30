@@ -14,7 +14,11 @@ function createA2Harness(t: test.TestContext, opts?: { kernelConfig?: DaemonConf
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "silan-a2-"));
   const mount = path.join(dir, "manuscripts");
   fs.mkdirSync(mount);
-  const faux = fauxProvider({ api: "openai-responses", provider: "faux-a2" });
+  const faux = fauxProvider({
+    api: "openai-responses",
+    provider: "faux-a2",
+    models: [{ id: "faux-1", cost: { input: 1, output: 2, cacheRead: 0, cacheWrite: 0 } }],
+  });
   const models = createModels();
   models.setProvider(faux.provider);
   const open = () => createDaemon({

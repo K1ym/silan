@@ -1750,7 +1750,10 @@ test("E0-6 (Red-Team #4): Codex & Pi session resume enforces decrypted ownership
     const piAdapter = new PiCodingExecutorAdapter({
       envelopeStore: daemon.envelopeStore,
       configureModelRuntime: (rt) => {
-        const faux = fauxProvider({ provider: "faux-pi-own", models: [{ id: "m1" }] });
+        const faux = fauxProvider({
+          provider: "faux-pi-own",
+          models: [{ id: "m1", cost: { input: 1, output: 2, cacheRead: 0, cacheWrite: 0 } }],
+        });
         faux.setResponses([fauxAssistantMessage([fauxText("pi ok")])]);
         rt.registerNativeProvider(faux.provider);
       },

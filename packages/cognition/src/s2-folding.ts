@@ -31,6 +31,7 @@ interface TrackedToolOutput {
   readonly toolName: string;
   readonly stepIndex: number;
   readonly historyIndex: number;
+  observedByModel: boolean;
 }
 
 export interface S2FoldStats {
@@ -92,8 +93,25 @@ export class S2ChunkFolder {
       toolName: params.toolName,
       stepIndex: params.stepIndex,
       historyIndex: params.historyIndex,
+      observedByModel: false,
     });
     return stored;
+  }
+
+  /** Marks all currently tracked tool outputs as having been delivered to at least one model step. */
+  markAllObserved(): void {
+    for (const tracked of this.trackedByResultId.values()) {
+      tracked.observedByModel = true;
+    }
+  }
+
+  private getTrackedInlineTokens(): number {
+    let total = 0;
+    for (const id of this.trackedByResultId.keys()) {
+      const entry = this.vault.get(id);
+      if (entry) total += entry.inlineTokens;
+    }
+    return total;
   }
 
   maybeFoldAtBoundary(params: {
@@ -102,7 +120,7 @@ export class S2ChunkFolder {
     forceBoundary?: boolean;
     nowMs?: number;
   }): { triggered: boolean; compactedIds: string[]; tokensBefore: number; tokensAfter: number } {
-    const tokensBefore = this.vault.getTotalInlineTokens();
+    const tokensBefore = this.getTrackedInlineTokens();
     const atChunkBoundary =
       params.completedSteps > 0 && params.completedSteps % this.chunkSteps === 0;
     const overSoftCeiling = tokensBefore > this.softInlineTokenCeiling;
@@ -114,12 +132,27 @@ export class S2ChunkFolder {
       return { triggered: false, compactedIds: [], tokensBefore, tokensAfter: tokensBefore };
     }
 
+    const excludeIds = new Set<string>();
+    for (const e of this.vault.list()) {
+      if (!this.trackedByResultId.has(e.resultId)) {
+        excludeIds.add(e.resultId);
+      }
+    }
+    for (const tracked of this.trackedByResultId.values()) {
+      if (!tracked.observedByModel && tracked.toolName === "recall_evidence") {
+        excludeIds.add(tracked.resultId);
+      }
+    }
+    const untrackedVaultTokens = Math.max(0, this.vault.getTotalInlineTokens() - tokensBefore);
+
     const res = this.vault.compactOldest({
-      targetTokens: this.targetTokens,
+      targetTokens: this.targetTokens + untrackedVaultTokens,
+      excludeResultIds: excludeIds,
       nowMs: params.nowMs,
     });
+    const tokensAfter = this.getTrackedInlineTokens();
     if (res.compactedIds.length === 0) {
-      return { triggered: false, compactedIds: [], tokensBefore, tokensAfter: res.tokensAfter };
+      return { triggered: false, compactedIds: [], tokensBefore, tokensAfter };
     }
 
     for (const id of res.compactedIds) {
@@ -140,8 +173,8 @@ export class S2ChunkFolder {
     return {
       triggered: true,
       compactedIds: res.compactedIds,
-      tokensBefore: res.tokensBefore,
-      tokensAfter: res.tokensAfter,
+      tokensBefore,
+      tokensAfter,
     };
   }
 

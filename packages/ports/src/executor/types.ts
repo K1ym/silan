@@ -1,6 +1,7 @@
 import type { ChildProcess } from "node:child_process";
 import crypto from "node:crypto";
 import fs from "node:fs";
+import { createRequire } from "node:module";
 import os from "node:os";
 import path from "node:path";
 import type { ImageContent } from "@earendil-works/pi-ai";
@@ -18,6 +19,8 @@ import type {
 } from "../../../contracts/src/index.ts";
 import type { CapToken, Microkernel } from "../../../kernel/src/index.ts";
 import type {
+  HysteresisCompactionDiagnostics,
+  S2DeliveredQueuedMessage,
   S2HistoryMessage,
   S2MessageQueue,
   S2Middleware,
@@ -33,7 +36,19 @@ import {
   type PreSendSecretScanner,
   type RuntimeCredentialLease,
 } from "../../../secrets/src/index.ts";
-import type { OpenAiCompatibleConfig } from "../model/openai-compatible.ts";
+import type {
+  ContextWindowSource,
+  MaxTokensSource,
+  ResolvedModelPricing,
+  ResolvedWorkingContext,
+} from "../model/context-window.ts";
+import type { CostCallCategory, TurnCostAccountingSummary } from "../model/cost-accounting.ts";
+import type { ModelCalibrationSnapshot } from "../model/profile-calibration.ts";
+import type {
+  GatewayModelMetadataRecord,
+  OpenAiCompatibleConfig,
+} from "../model/openai-compatible.ts";
+import { resolveOptionalExplicitSpendCapUsd } from "../model/spend-tracker.ts";
 import { createStreamingChunkRedactor } from "../model/stream-helpers.ts";
 import type {
   ModelStreamEvent,
@@ -112,6 +127,8 @@ export interface ExecutorStepRequest {
   prompt: string;
   /** Optional standalone turn metadata (`Wave E1`). */
   turnKind?: "space_runtime" | "bot_direct" | "collaboration";
+  /** Optional explicit cost accounting category override (e.g. `"subtask"` for async subtask attribution). */
+  costCallCategory?: CostCallCategory;
   taskId?: string;
   turnId?: string;
   conversationId?: string;
@@ -143,8 +160,12 @@ export interface ExecutorStepRequest {
   s2ExtraGuidelines?: readonly string[];
   /** Wave S2-W2 Target #3: Optional live steering & follow-up message queue. */
   s2SteerQueue?: S2MessageQueue;
-  /** Wave S2-W2 Target #6: Optional context window override for deterministic overflow / proactive compaction testing. */
+  /** Wave S2-W2 Target #6: Optional hard context window override for deterministic overflow / proactive compaction testing. */
   s2ContextWindowOverride?: number;
+  /** Optional explicit effective working context window override (clamped to <= hard context window; never treated as hard limit). */
+  s2WorkingContextWindowOverride?: number;
+  /** Optional zero-secret failover re-budgeting diagnostics supplied by daemon failover runner. */
+  s2FailoverRebudgetDiagnostics?: FailoverRebudgetDiagnostics;
   /** Wave S2-W3 Target #8: Optional pluggable S2 tool registry (e.g. builtin + Space MCP tools) & middlewares. */
   s2ToolRegistry?: S2ToolRegistry;
   s2Middlewares?: readonly S2Middleware[];
@@ -161,7 +182,7 @@ export interface ExecutorStepRequest {
   capCeiling: BotCapPreset;
   mountedFolders?: readonly string[];
   maxTokens?: number;
-  maxCostUsd: number;
+  maxCostUsd?: number | null;
   apiKey?: string;
   /** Per-step auth-scoped output redactor (`C1-H1`). Overrides adapter default when provided. */
   redactor?: OutputRedactor;
@@ -210,6 +231,78 @@ export interface ExecutorToolTranscript {
   excerpt: string;
 }
 
+export interface FailoverRebudgetDiagnostics {
+  readonly rebudgeted: boolean;
+  readonly direction: "smaller" | "equal" | "larger";
+  /** Structurally enforced invariant: switching to a larger model NEVER expands already-disclosed material. */
+  readonly disclosureExpanded: false;
+  readonly fromProvider: string;
+  readonly fromModelId: string;
+  readonly toProvider: string;
+  readonly toModelId: string;
+  readonly primaryHardContextWindow: number;
+  readonly candidateHardContextWindow: number;
+  readonly candidateWorkingContextTokens: number;
+  readonly candidateProactiveWindowTokens: number;
+  readonly candidateTokenScaleFactor: number;
+  readonly estimatedTokensBefore: number;
+  readonly estimatedTokensAfter: number;
+  readonly historyMessagesBefore: number;
+  readonly historyMessagesAfter: number;
+  readonly droppedHistoryMessages: number;
+  readonly droppedHistoryTurns: number;
+  readonly trimmedL1Entries: number;
+  readonly trimmedL0Entries: number;
+  readonly trimmedAnalogies: boolean;
+  readonly preservedCurrentPrompt: true;
+  readonly preservedPinnedImages: boolean;
+  readonly preservedExternalConstraints: boolean;
+  readonly preservedToolPairing: true;
+  readonly omissionNoticeInjected: boolean;
+}
+
+export interface S2ModelRuntimeInspection {
+  readonly provider: string;
+  readonly modelId: string;
+  readonly matchedKey?: string;
+  /** Hard maximum context window used strictly for overflow detection (never replaced by workingContext). */
+  readonly hardContextWindow: number;
+  readonly hardContextWindowKnown: boolean;
+  readonly hardContextWindowSource: ContextWindowSource;
+  /** Hard maximum output tokens resolved from exact provider+model metadata when known. */
+  readonly maxOutputTokens?: number;
+  readonly maxOutputTokensSource: MaxTokensSource;
+  readonly effectiveDesiredMaxOutput: number;
+  /** Effective working context window (evidenced/configured strictly separated from conservative fallback). */
+  readonly workingContext: ResolvedWorkingContext;
+  /** Actual compaction base window passed into S2 proactive compaction (always <= hardContextWindow). */
+  readonly proactiveCompactionContextWindow: number;
+  /** Exact provider+model pricing metadata (unknown is never misreported as free). */
+  readonly pricing: ResolvedModelPricing;
+  /** Budget limits and pricing-aware pre-flight/compaction guard telemetry observed during this run. */
+  readonly budget: {
+    readonly enabled?: boolean;
+    readonly turnCapUsd: number | null;
+    readonly dailyLimitUsd: number;
+    readonly perTaskLimitUsd: number;
+    readonly dailyCapUsd?: number | null;
+    readonly perTaskCapUsd?: number | null;
+    readonly preflightChecksExecuted: number;
+    readonly compactionSummarizerSkippedByBudget: boolean;
+  };
+  /** Pre-flight estimates and actual settled/unsettled spend broken down across main steps, retries, and compaction. */
+  readonly costAccounting?: TurnCostAccountingSummary;
+  /** Exact-model runtime calibration snapshot observed after this run (when trusted usage or feedback exists). */
+  readonly calibration?: ModelCalibrationSnapshot;
+  /** Failover input re-budgeting diagnostics when this run executed as a failover candidate. */
+  readonly failoverRebudget?: FailoverRebudgetDiagnostics;
+  /** Whether static, zero-secret model runtime metadata was injected into S2's prompt. */
+  readonly promptMetadataInjected: boolean;
+  readonly promptSectionKey: "model_runtime" | "static_prefix" | "caller_frozen_sections";
+  /** Hysteresis / L2 compaction diagnostics recorded during this run (when compaction occurred). */
+  readonly compactionDiagnostics?: readonly HysteresisCompactionDiagnostics[];
+}
+
 export interface ExecutorStepResult {
   text: string;
   structuredPayload?: Record<string, unknown>;
@@ -239,6 +332,10 @@ export interface ExecutorStepResult {
   s2AuthorizedToolNames?: string[];
   s2PendingToolCallId?: string | null;
   s2PendingToolName?: string | null;
+  /** Redacted, actually-delivered `/steer` and `/follow-up` user messages from the S2 queue in delivery order. */
+  s2DeliveredQueuedMessages?: readonly S2DeliveredQueuedMessage[];
+  /** Zero-secret inspection of the exact provider+model context, working window, pricing, and budget info used by S2. */
+  s2ModelRuntime?: S2ModelRuntimeInspection;
 }
 
 export interface ExecutorPort {
@@ -247,6 +344,39 @@ export interface ExecutorPort {
   readonly recordsSpendDirectly?: boolean;
   isAvailable(): Promise<{ available: boolean; reason?: string }>;
   executeStep(req: ExecutorStepRequest): Promise<ExecutorStepResult>;
+}
+
+/** Extracts exact `(provider, modelId)` gateway pricing/context metadata from an `OpenAiCompatibleConfig`. */
+export function extractCustomGatewayMetadata(
+  provider: string,
+  modelId: string,
+  customGateway?: OpenAiCompatibleConfig,
+): GatewayModelMetadataRecord | null {
+  if (!customGateway) return null;
+  const entry = customGateway.models?.find((m) => m.id === modelId);
+  return {
+    providerId: customGateway.providerId ?? provider,
+    modelId,
+    configured: Boolean(entry),
+    contextWindow: entry?.contextWindow ?? customGateway.defaultContextWindow,
+    contextWindowConfigured: entry?.contextWindow !== undefined || customGateway.defaultContextWindow !== undefined,
+    workingContextWindow: entry?.workingContextWindow ?? customGateway.defaultWorkingContextWindow,
+    maxTokens: entry?.maxTokens ?? customGateway.defaultMaxTokens,
+    maxTokensConfigured: entry?.maxTokens !== undefined || customGateway.defaultMaxTokens !== undefined,
+    cost: entry?.cost ?? customGateway.defaultCost,
+    pricingMode: entry?.pricingMode ?? customGateway.defaultPricingMode,
+  };
+}
+
+/** Resolves the effective explicit USD step ceiling (`null` when neither request nor capCeiling imposes an explicit cap). */
+export function resolveEffectiveStepCostCapUsd(
+  reqMaxCostUsd: number | null | undefined,
+  capMaxSpendUsdPerTurn?: number | null,
+): number | null {
+  const reqCap = resolveOptionalExplicitSpendCapUsd(reqMaxCostUsd, "req.maxCostUsd");
+  const ceilingCap = resolveOptionalExplicitSpendCapUsd(capMaxSpendUsdPerTurn, "capCeiling.maxSpendUsdPerTurn");
+  if (reqCap !== null && ceilingCap !== null) return Math.min(reqCap, ceilingCap);
+  return reqCap ?? ceilingCap;
 }
 
 /** Resolves a step API key copy into a caller-zeroable Buffer from `credentialLease` (preferred) or legacy `apiKey`. */
@@ -506,32 +636,85 @@ export function prepareIsolatedCwd(
   };
 }
 
+function resolveCodexNpmWrapperNativeBinary(realPath: string): string | null {
+  const normalized = realPath.replace(/\\/g, "/");
+  if (!normalized.endsWith("/@openai/codex/bin/codex.js")) return realPath;
+  let targetTriple: string | null = null;
+  let platformPackage: string | null = null;
+  if (process.platform === "linux" || process.platform === "android") {
+    if (process.arch === "x64") {
+      targetTriple = "x86_64-unknown-linux-musl";
+      platformPackage = "@openai/codex-linux-x64";
+    } else if (process.arch === "arm64") {
+      targetTriple = "aarch64-unknown-linux-musl";
+      platformPackage = "@openai/codex-linux-arm64";
+    }
+  } else if (process.platform === "darwin") {
+    if (process.arch === "x64") {
+      targetTriple = "x86_64-apple-darwin";
+      platformPackage = "@openai/codex-darwin-x64";
+    } else if (process.arch === "arm64") {
+      targetTriple = "aarch64-apple-darwin";
+      platformPackage = "@openai/codex-darwin-arm64";
+    }
+  } else if (process.platform === "win32") {
+    if (process.arch === "x64") {
+      targetTriple = "x86_64-pc-windows-msvc";
+      platformPackage = "@openai/codex-win32-x64";
+    } else if (process.arch === "arm64") {
+      targetTriple = "aarch64-pc-windows-msvc";
+      platformPackage = "@openai/codex-win32-arm64";
+    }
+  }
+  if (!targetTriple || !platformPackage) return null;
+  const binName = process.platform === "win32" ? "codex.exe" : "codex";
+  let vendorRoot: string;
+  try {
+    const req = createRequire(realPath);
+    const pkgJson = req.resolve(`${platformPackage}/package.json`);
+    vendorRoot = path.join(path.dirname(pkgJson), "vendor");
+  } catch {
+    vendorRoot = path.join(path.dirname(realPath), "..", "vendor");
+  }
+  const nativeBin = path.join(vendorRoot, targetTriple, "bin", binName);
+  if (!fs.existsSync(nativeBin)) return null;
+  try {
+    fs.accessSync(nativeBin, fs.constants.X_OK);
+    return fs.realpathSync(nativeBin);
+  } catch {
+    return null;
+  }
+}
+
 /** Real filesystem + PATH executable probe (`fs.constants.X_OK`) for external CLI adapters (`Wave E2`). */
 export function probeExecutableAvailable(binaryPath: string): { available: boolean; resolvedPath?: string; reason?: string } {
   const trimmed = binaryPath.trim();
   if (!trimmed) return { available: false, reason: "empty binary path" };
-  const isExecutable = (candidate: string): boolean => {
+  const resolveRunnable = (candidate: string): string | null => {
     try {
       const st = fs.statSync(candidate);
-      if (!st.isFile()) return false;
+      if (!st.isFile()) return null;
       fs.accessSync(candidate, fs.constants.X_OK);
-      return true;
+      const real = fs.realpathSync(candidate);
+      return resolveCodexNpmWrapperNativeBinary(real);
     } catch {
-      return false;
+      return null;
     }
   };
   if (trimmed.includes("/") || trimmed.includes("\\")) {
     const abs = path.resolve(trimmed);
-    return isExecutable(abs)
-      ? { available: true, resolvedPath: fs.realpathSync(abs) }
+    const real = resolveRunnable(abs);
+    return real
+      ? { available: true, resolvedPath: real }
       : { available: false, reason: `binary '${trimmed}' not found or not executable` };
   }
   const pathEnv = process.env.PATH ?? "/usr/local/bin:/usr/bin:/bin";
   for (const dir of pathEnv.split(path.delimiter)) {
     if (!dir) continue;
     const candidate = path.join(dir, trimmed);
-    if (isExecutable(candidate)) {
-      return { available: true, resolvedPath: fs.realpathSync(candidate) };
+    const real = resolveRunnable(candidate);
+    if (real) {
+      return { available: true, resolvedPath: real };
     }
   }
   return { available: false, reason: `binary '${trimmed}' not found on PATH` };

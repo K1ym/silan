@@ -264,6 +264,7 @@ export function hydrateRuntimeModelSettings(
   const persisted = readRuntimeModelSettings(db);
   const { effectiveGateways, skippedGateways } = validatePersistedGateways(persisted.customGateways, modelPort, opts);
   modelPort.syncOpenAiCompatibleGateways(effectiveGateways);
+  modelPort.syncModelMetadataOverrides(persisted.modelOverrides);
   const settings: RuntimeModelSettings = { ...persisted, customGateways: effectiveGateways };
   const activeDefaultModel: DaemonDefaultModelConfig | undefined =
     settings.defaultProvider && settings.defaultModelId

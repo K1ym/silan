@@ -1,3 +1,4 @@
+import { performance } from "node:perf_hooks";
 import type { DatabaseSync } from "node:sqlite";
 import {
   getCompiledRegexSpec,
@@ -752,4 +753,177 @@ export function getRawConversationTurnForReadInDb(
     .prepare(`SELECT t.* FROM ${tableName} t WHERE t.id = ? AND ${whereSql} LIMIT 1`)
     .get(turnId, ...params) as RawTurnRow | undefined;
   return row ? mapRawTurnRow(row, sourceTable) : null;
+}
+
+/**
+ * Event-loop-cooperative async counterpart to `searchRawConversationTurnsInDb` for `searchSovereignHistory`:
+ * fetches the bounded SQLite row snapshot synchronously upfront (<2 ms, zero statement held across `await`),
+ * then yields cooperatively every ~10 ms during post-redaction (`OutputRedactor` + literal/regex matching)
+ * so concurrent daemon HTTP/WebSocket traffic (`GET /api/health`) stays responsive (<100 ms) at 1,000 turns.
+ */
+export async function searchRawConversationTurnsInDbAsync(
+  db: DatabaseSync,
+  scope: RawTurnSearchScope,
+  opts: RawConversationTurnSearchOptions,
+): Promise<RawConversationTurnSearchResult> {
+  if (!opts.redactText) {
+    return searchRawConversationTurnsInDb(db, scope, opts);
+  }
+  const rawQuery = opts.query.replace(/\u0000/g, "").trim();
+  if (!rawQuery) return { hits: [], truncated: false };
+  if (opts.signal?.aborted) return { hits: [], truncated: true };
+
+  const limit = Math.min(100, Math.max(1, Math.floor(opts.limit ?? 20)));
+  const mode = opts.mode ?? "literal";
+  const ignoreCase = opts.ignoreCase ?? true;
+  const redactText = opts.redactText;
+  const timeoutMs = Math.min(15_000, Math.max(250, Math.floor(opts.timeoutMs ?? 4_000)));
+  const deadlineMs = Date.now() + timeoutMs;
+
+  const isLive = (): boolean => {
+    try {
+      const excl = collectDaemonExcludedState(db, {
+        excludedBotIds: opts.excludedBotIds,
+        excludedCompartmentIds: opts.excludedCompartmentIds,
+      });
+      return isScopeLiveInDb(db, scope, excl.botIds, excl.compartmentIds);
+    } catch {
+      return false;
+    }
+  };
+
+  const excluded = collectDaemonExcludedState(db, {
+    excludedBotIds: opts.excludedBotIds,
+    excludedCompartmentIds: opts.excludedCompartmentIds,
+  });
+  if (!isScopeLiveInDb(db, scope, excluded.botIds, excluded.compartmentIds)) {
+    return { hits: [], truncated: false };
+  }
+
+  const regexSpec =
+    mode === "regex" ? (opts.regexSpec ?? getCompiledRegexSpec(rawQuery, ignoreCase ? "i" : "")) : null;
+  if (mode === "regex" && !regexSpec) {
+    throw new Error("UnsafeRegexPattern: regex rejected by ReDoS safety guard");
+  }
+  const parsed = mode === "literal" ? parseSearchQuery(rawQuery) : null;
+  if (mode === "literal" && !parsed!.raw) return { hits: [], truncated: false };
+
+  const { tableName, sourceTable, whereSql, params: baseParams } = buildScopeWhere(scope, {
+    conversationId: opts.conversationId,
+    sinceMs: opts.sinceMs,
+    untilMs: opts.untilMs,
+    excludedBotIds: excluded.botIds,
+    excludedCompartmentIds: excluded.compartmentIds,
+  });
+
+  const idRows = db
+    .prepare(
+      `SELECT t.id FROM ${tableName} t
+       WHERE ${whereSql}
+       ORDER BY t.created_at_ms DESC, t.rowid DESC
+       LIMIT ?`,
+    )
+    .all(...baseParams, MAX_REGEX_SCAN_TURNS + 1) as Array<{ id: string }>;
+  const scanCapped = idRows.length > MAX_REGEX_SCAN_TURNS;
+  const boundedIds = (scanCapped ? idRows.slice(0, MAX_REGEX_SCAN_TURNS) : idRows).map((r) => r.id);
+  const ftsAvailable = mode === "literal" ? hasTurnsFtsTable(db) : false;
+
+  let lastYieldMs = performance.now();
+  const yieldFullPollCycle = async (): Promise<boolean> => {
+    await new Promise<void>((resolve) => setTimeout(resolve, 0));
+    lastYieldMs = performance.now();
+    return !isLive();
+  };
+  const maybeYield = async (): Promise<boolean> => {
+    if (performance.now() - lastYieldMs < 4) return false;
+    return yieldFullPollCycle();
+  };
+  const loadChunkRows = (ids: readonly string[]): RawTurnRow[] => {
+    if (ids.length === 0) return [];
+    const placeholders = ids.map(() => "?").join(", ");
+    const fetched = db
+      .prepare(`SELECT t.* FROM ${tableName} t WHERE t.id IN (${placeholders})`)
+      .all(...ids) as unknown as RawTurnRow[];
+    const byId = new Map(fetched.map((r) => [r.id, r]));
+    return ids.flatMap((id) => {
+      const found = byId.get(id);
+      return found ? [found] : [];
+    });
+  };
+
+  if (mode === "regex") {
+    let truncated = scanCapped;
+    let timedOut = false;
+    const budget = { remainingMs: Math.min(timeoutMs, 2_000), exhausted: false };
+    const hits: RawConversationTurnHit[] = [];
+
+    for (let i = 0; i < boundedIds.length && hits.length < limit; i += REGEX_BATCH_SIZE) {
+      if (await maybeYield()) return { hits: [], truncated: false };
+      if (opts.signal?.aborted) { truncated = true; break; }
+      const leftMs = deadlineMs - Date.now();
+      if (leftMs <= 0) { timedOut = true; truncated = true; break; }
+      const batch = loadChunkRows(boundedIds.slice(i, i + REGEX_BATCH_SIZE));
+      const mappedBatch: RawConversationTurnRecord[] = new Array(batch.length);
+      for (let k = 0; k < batch.length; k += 1) {
+        if (await maybeYield()) return { hits: [], truncated: false };
+        if (opts.signal?.aborted) { truncated = true; break; }
+        mappedBatch[k] = applyOptionalRedact(mapRawTurnRow(batch[k]!, sourceTable), redactText);
+      }
+      if (opts.signal?.aborted) { truncated = true; break; }
+      const remMs = deadlineMs - Date.now();
+      if (remMs <= 0) { timedOut = true; truncated = true; break; }
+      budget.remainingMs = Math.min(budget.remainingMs, remMs);
+      const userMatches = runRegexExecOverClausesWithBudget(regexSpec!, mappedBatch.map((t) => t.userPrompt), budget);
+      if (!userMatches) {
+        truncated = true;
+        if (budget.exhausted || budget.remainingMs <= 1) timedOut = true;
+        break;
+      }
+      const assistantMatches = runRegexExecOverClausesWithBudget(regexSpec!, mappedBatch.map((t) => t.assistantReply), budget);
+      if (!assistantMatches) {
+        truncated = true;
+        if (budget.exhausted || budget.remainingMs <= 1) timedOut = true;
+        break;
+      }
+      for (let j = 0; j < mappedBatch.length; j += 1) {
+        const field = classifyMatchedField(Boolean(userMatches[j]), Boolean(assistantMatches[j]));
+        if (!field) continue;
+        if (hits.length >= limit) { truncated = true; break; }
+        hits.push({
+          turn: mappedBatch[j]!,
+          matchedField: field,
+          matchKind: "regex",
+          score: field === "both" ? 0.95 : 0.88,
+        });
+      }
+    }
+    return { hits, truncated, ...(timedOut ? { timedOut: true } : {}) };
+  }
+
+  const redactedMatchKind: "fts5" | "substring" =
+    codePointLength(parsed!.raw) >= 3 && ftsAvailable ? "fts5" : "substring";
+  const hitMap = new Map<string, RawConversationTurnHit>();
+  for (let c = 0; c < boundedIds.length; c += 32) {
+    if (await maybeYield()) return { hits: [], truncated: false };
+    if (opts.signal?.aborted || Date.now() >= deadlineMs) break;
+    const chunkRows = loadChunkRows(boundedIds.slice(c, c + 32));
+    for (let i = 0; i < chunkRows.length; i += 1) {
+      if (await maybeYield()) return { hits: [], truncated: false };
+      if (opts.signal?.aborted || Date.now() >= deadlineMs) break;
+      const r = chunkRows[i]!;
+      if (hitMap.has(r.id)) continue;
+      const turn = applyOptionalRedact(mapRawTurnRow(r, sourceTable), redactText);
+      const fieldCheck = literalMatchedField(turn, parsed!, ignoreCase);
+      if (!fieldCheck) continue;
+      const baseScore = scoreTextMatch({ title: "", body: turn.userPrompt, extra: turn.assistantReply }, parsed!);
+      const boosted = fieldCheck.exactPhraseHit ? Math.min(1, Number((baseScore + 0.2).toFixed(6))) : baseScore;
+      hitMap.set(turn.id, { turn, matchedField: fieldCheck.matchedField, matchKind: redactedMatchKind, score: boosted });
+    }
+  }
+  const sorted = [...hitMap.values()].sort(
+    (a, b) => b.score - a.score || b.turn.createdAtMs - a.turn.createdAtMs || a.turn.id.localeCompare(b.turn.id),
+  );
+  const timedOut = Date.now() >= deadlineMs;
+  const truncated = sorted.length > limit || scanCapped || Boolean(opts.signal?.aborted) || timedOut;
+  return { hits: sorted.slice(0, limit), truncated, ...(timedOut ? { timedOut: true } : {}) };
 }

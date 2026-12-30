@@ -20,6 +20,7 @@ import {
 import { resumePendingShredsAfterHoldRelease } from "../services/shred-bot-records.ts";
 import {
   canAccessCompartment,
+  deriveActorId,
   isBusyPurgeError,
   isIsolatedCompartmentId,
   isReservedCompartmentId,
@@ -301,7 +302,7 @@ export function registerSecurityRoutes(
         type: "effect.authorized",
         entityId: effectId,
         authorityEpoch: deps.kernel.getAuthorityEpoch(),
-        payload: { state: effect?.state ?? "Authorized" },
+        payload: { state: effect?.state ?? "Authorized", actorId: deriveActorId(c.get("auth")) },
       });
       return c.json({ effect });
     } catch (err) {
@@ -323,7 +324,7 @@ export function registerSecurityRoutes(
         type: "effect.cancelled",
         entityId: effectId,
         authorityEpoch: deps.kernel.getAuthorityEpoch(),
-        payload: { released: res.released, state: res.state },
+        payload: { released: res.released, state: res.state, actorId: deriveActorId(c.get("auth")) },
       });
       return c.json(res);
     } catch (err) {

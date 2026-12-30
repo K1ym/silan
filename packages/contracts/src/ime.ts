@@ -19,7 +19,7 @@ export const ImeAssistRequestSchema = z
     appPackage: z.string().trim().min(1).max(256).optional(),
     locale: z.string().trim().min(2).max(32).optional(),
     spaceId: SpaceIdSchema.optional(),
-    maxOutputTokens: z.number().int().min(16).max(4096).optional(),
+    maxOutputTokens: z.number().int().min(16).max(65_536).optional(),
   })
   .strict();
 export type ImeAssistRequest = z.infer<typeof ImeAssistRequestSchema>;

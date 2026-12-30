@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { IdSchema } from "./common.ts";
+import { EXPLICIT_TURN_SPEND_CAP_MAX_USD, EXPLICIT_TURN_SPEND_CAP_MIN_USD } from "./v04-bots.ts";
 import { IsolatedRecipeTagSchema, IsolationMaskConfigSchema } from "./v04-waveB-isolated.ts";
 import { S2SoftHarnessPolicyOverrideSchema } from "./v05-s2-policy.ts";
 
@@ -63,7 +64,13 @@ export const RemoteComputeGateSchema = z
     label: z.string().trim().min(1).max(160),
     nodeId: IdSchema,
     maxEffectClass: z.enum(["pure_read", "reversible"]).default("reversible"),
-    maxCostUsdPerRun: z.number().finite().positive().max(100).default(2),
+    maxCostUsdPerRun: z
+      .number()
+      .finite()
+      .min(EXPLICIT_TURN_SPEND_CAP_MIN_USD)
+      .max(EXPLICIT_TURN_SPEND_CAP_MAX_USD)
+      .nullable()
+      .default(null),
     requireOutboundLeakFirewall: z.boolean().default(true),
   })
   .strict();

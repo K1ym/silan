@@ -4,9 +4,28 @@ import { googleGenerativeAIApi } from "@earendil-works/pi-ai/api/google-generati
 import { openAICompletionsApi } from "@earendil-works/pi-ai/api/openai-completions.lazy";
 import { openAIResponsesApi } from "@earendil-works/pi-ai/api/openai-responses.lazy";
 import { createProvider, type MutableModels } from "@earendil-works/pi-ai/models";
-import type { GatewayApiFormat, GatewayModelCost, GatewayModelEntry } from "../../../contracts/src/index.ts";
+import type {
+  GatewayApiFormat,
+  GatewayModelCost,
+  GatewayModelEntry,
+  GatewayModelPricingMode,
+} from "../../../contracts/src/index.ts";
 
 export const DEFAULT_OPENAI_COMPATIBLE_PROVIDER = "openai-compatible";
+
+export interface GatewayModelMetadataRecord {
+  readonly providerId: string;
+  readonly modelId: string;
+  /** True when explicitly listed in gateway `models[]`; false when dynamically synthesized or bare `modelIds`. */
+  readonly configured: boolean;
+  readonly contextWindow?: number;
+  readonly contextWindowConfigured: boolean;
+  readonly workingContextWindow?: number;
+  readonly maxTokens?: number;
+  readonly maxTokensConfigured: boolean;
+  readonly cost?: GatewayModelCost;
+  readonly pricingMode?: GatewayModelPricingMode;
+}
 
 export interface OpenAiCompatibleConfig {
   /** Logical provider id registered into pi-ai Models (default: "openai-compatible"). */
@@ -21,12 +40,18 @@ export interface OpenAiCompatibleConfig {
   apiKey?: string;
   /** Optional static model ids to pre-register; unknown ids can also be resolved dynamically. */
   modelIds?: readonly string[];
-  /** Optional rich model definitions (contextWindow, maxTokens, reasoning, cost) to pre-register. */
+  /** Optional rich model definitions (contextWindow, workingContextWindow, maxTokens, reasoning, cost, pricingMode) to pre-register. */
   models?: readonly GatewayModelEntry[];
   /** Optional default context window (tokens) for dynamically synthesized models. */
   defaultContextWindow?: number;
+  /** Optional default working context window (tokens) for gateway models without per-model override. */
+  defaultWorkingContextWindow?: number;
   /** Optional default max output tokens for dynamically synthesized models. */
   defaultMaxTokens?: number;
+  /** Optional default per-1M pricing for dynamically synthesized models (never defaulted to free unless explicitly set). */
+  defaultCost?: GatewayModelCost;
+  /** Optional explicit pricing mode for dynamically synthesized models ("known" | "free" | "unknown"). */
+  defaultPricingMode?: GatewayModelPricingMode;
   /** Optional extra HTTP headers forwarded to the gateway. */
   headers?: Record<string, string>;
   /** When true, NEVER fall back to ambient process.env OPENAI_API_KEY / SILAN_OPENAI_API_KEY. */
@@ -109,11 +134,35 @@ export function buildOpenAiCompatibleModel(params: {
   }
   const apiFormat: GatewayApiFormat = params.apiFormat ?? "openai-completions";
   const supportsReasoning = params.reasoning === true;
+  const tiers = params.cost?.tiers?.length
+    ? params.cost.tiers
+        .filter(
+          (t) =>
+            Number.isFinite(t.inputTokensAbove) &&
+            t.inputTokensAbove >= 0 &&
+            Number.isFinite(t.input) &&
+            t.input >= 0 &&
+            Number.isFinite(t.output) &&
+            t.output >= 0 &&
+            Number.isFinite(t.cacheRead) &&
+            t.cacheRead >= 0 &&
+            Number.isFinite(t.cacheWrite) &&
+            t.cacheWrite >= 0,
+        )
+        .map((t) => ({
+          inputTokensAbove: Math.floor(t.inputTokensAbove),
+          input: t.input,
+          output: t.output,
+          cacheRead: t.cacheRead,
+          cacheWrite: t.cacheWrite,
+        }))
+    : undefined;
   const cost = {
     input: params.cost?.input ?? 0,
     output: params.cost?.output ?? 0,
     cacheRead: params.cost?.cacheRead ?? 0,
     cacheWrite: params.cost?.cacheWrite ?? 0,
+    ...(tiers && tiers.length > 0 ? { tiers } : {}),
   };
   const base = {
     id: modelId,
@@ -157,7 +206,18 @@ export interface OpenAiCompatibleProviderHandle {
   readonly baseUrl: string;
   readonly apiFormat: GatewayApiFormat;
   readonly provider: Provider<Api>;
-  ensureModel(modelId: string, opts?: { contextWindow?: number; maxTokens?: number; reasoning?: boolean }): Model<Api>;
+  ensureModel(
+    modelId: string,
+    opts?: {
+      contextWindow?: number;
+      workingContextWindow?: number;
+      maxTokens?: number;
+      reasoning?: boolean;
+      cost?: GatewayModelCost;
+      pricingMode?: GatewayModelPricingMode;
+    },
+  ): Model<Api>;
+  getModelMetadata(modelId: string): GatewayModelMetadataRecord;
 }
 
 /**
@@ -169,31 +229,76 @@ export function createOpenAiCompatibleProvider(cfg: OpenAiCompatibleConfig): Ope
   const apiFormat: GatewayApiFormat = cfg.apiFormat ?? "openai-completions";
   const baseUrl = normalizeGatewayBaseUrl(cfg.baseUrl, apiFormat);
   const catalog = new Map<string, Model<Api>>();
+  const metadataCatalog = new Map<string, GatewayModelMetadataRecord>();
+
+  const buildDefaultUnconfiguredMeta = (cleanId: string): GatewayModelMetadataRecord => ({
+    providerId,
+    modelId: cleanId,
+    configured: false,
+    ...(cfg.defaultContextWindow !== undefined ? { contextWindow: cfg.defaultContextWindow } : {}),
+    contextWindowConfigured: cfg.defaultContextWindow !== undefined,
+    ...(cfg.defaultWorkingContextWindow !== undefined
+      ? { workingContextWindow: cfg.defaultWorkingContextWindow }
+      : {}),
+    ...(cfg.defaultMaxTokens !== undefined ? { maxTokens: cfg.defaultMaxTokens } : {}),
+    maxTokensConfigured: cfg.defaultMaxTokens !== undefined,
+    ...(cfg.defaultCost ? { cost: cfg.defaultCost } : {}),
+    ...(cfg.defaultPricingMode ? { pricingMode: cfg.defaultPricingMode } : {}),
+  });
 
   const ensureModel = (
     modelId: string,
-    opts?: { contextWindow?: number; maxTokens?: number; reasoning?: boolean },
+    opts?: {
+      contextWindow?: number;
+      workingContextWindow?: number;
+      maxTokens?: number;
+      reasoning?: boolean;
+      cost?: GatewayModelCost;
+      pricingMode?: GatewayModelPricingMode;
+    },
   ): Model<Api> => {
     const cleanId = modelId.trim();
     const existing = catalog.get(cleanId);
     if (existing) return existing;
+    const ctxVal = opts?.contextWindow ?? cfg.defaultContextWindow;
+    const maxTokVal = opts?.maxTokens ?? cfg.defaultMaxTokens;
+    const workingVal = opts?.workingContextWindow ?? cfg.defaultWorkingContextWindow;
+    const costVal = opts?.cost ?? cfg.defaultCost;
+    const pricingModeVal = opts?.pricingMode ?? cfg.defaultPricingMode;
     const created = buildOpenAiCompatibleModel({
       providerId,
       modelId: cleanId,
       baseUrl,
       apiFormat,
-      contextWindow: opts?.contextWindow ?? cfg.defaultContextWindow,
-      maxTokens: opts?.maxTokens ?? cfg.defaultMaxTokens,
+      contextWindow: ctxVal,
+      maxTokens: maxTokVal,
       reasoning: opts?.reasoning,
+      cost: costVal,
       headers: cfg.headers,
     });
     catalog.set(cleanId, created);
+    metadataCatalog.set(cleanId, {
+      providerId,
+      modelId: cleanId,
+      configured: false,
+      ...(ctxVal !== undefined ? { contextWindow: ctxVal } : {}),
+      contextWindowConfigured: ctxVal !== undefined,
+      ...(workingVal !== undefined ? { workingContextWindow: workingVal } : {}),
+      ...(maxTokVal !== undefined ? { maxTokens: maxTokVal } : {}),
+      maxTokensConfigured: maxTokVal !== undefined,
+      ...(costVal ? { cost: costVal } : {}),
+      ...(pricingModeVal ? { pricingMode: pricingModeVal } : {}),
+    });
     return created;
   };
 
   for (const m of cfg.models ?? []) {
     const cleanId = m.id.trim();
     if (!cleanId) continue;
+    const ctxVal = m.contextWindow ?? cfg.defaultContextWindow;
+    const maxTokVal = m.maxTokens ?? cfg.defaultMaxTokens;
+    const workingVal = m.workingContextWindow ?? cfg.defaultWorkingContextWindow;
+    const pricingModeVal = m.pricingMode ?? cfg.defaultPricingMode;
     catalog.set(
       cleanId,
       buildOpenAiCompatibleModel({
@@ -202,17 +307,34 @@ export function createOpenAiCompatibleProvider(cfg: OpenAiCompatibleConfig): Ope
         name: m.name,
         baseUrl,
         apiFormat,
-        contextWindow: m.contextWindow ?? cfg.defaultContextWindow,
-        maxTokens: m.maxTokens ?? cfg.defaultMaxTokens,
+        contextWindow: ctxVal,
+        maxTokens: maxTokVal,
         reasoning: m.reasoning || Boolean(m.thinkingEfforts?.some((e) => e !== "off")),
         cost: m.cost,
         headers: cfg.headers,
       }),
     );
+    metadataCatalog.set(cleanId, {
+      providerId,
+      modelId: cleanId,
+      configured: true,
+      ...(ctxVal !== undefined ? { contextWindow: ctxVal } : {}),
+      contextWindowConfigured: ctxVal !== undefined,
+      ...(workingVal !== undefined ? { workingContextWindow: workingVal } : {}),
+      ...(maxTokVal !== undefined ? { maxTokens: maxTokVal } : {}),
+      maxTokensConfigured: maxTokVal !== undefined,
+      ...(m.cost ? { cost: m.cost } : {}),
+      ...(pricingModeVal ? { pricingMode: pricingModeVal } : {}),
+    });
   }
   for (const id of cfg.modelIds ?? []) {
     if (id.trim()) ensureModel(id);
   }
+
+  const getModelMetadata = (modelId: string): GatewayModelMetadataRecord => {
+    const cleanId = modelId.trim();
+    return metadataCatalog.get(cleanId) ?? buildDefaultUnconfiguredMeta(cleanId);
+  };
 
   const baseProvider = createProvider<Api>({
     id: providerId,
@@ -245,7 +367,7 @@ export function createOpenAiCompatibleProvider(cfg: OpenAiCompatibleConfig): Ope
     getAllModels: () => [...catalog.values()],
   };
 
-  return { providerId, baseUrl, apiFormat, provider: dynamicProvider, ensureModel };
+  return { providerId, baseUrl, apiFormat, provider: dynamicProvider, ensureModel, getModelMetadata };
 }
 
 /**
@@ -260,6 +382,13 @@ export function registerOpenAiCompatibleProvider(
   return handle;
 }
 
+function parseOptionalPositiveIntEnv(raw: string | undefined, min: number, max: number): number | undefined {
+  if (!raw || !/^\d+$/.test(raw.trim())) return undefined;
+  const n = Number(raw.trim());
+  if (!Number.isSafeInteger(n) || n < min || n > max) return undefined;
+  return n;
+}
+
 /**
  * Resolves an ambient OpenAI-compatible base URL configuration from env if explicitly set.
  * Returns null when no custom base URL is configured (zero hardcoded endpoints).
@@ -271,9 +400,19 @@ export function resolveOpenAiCompatibleEnvConfig(
   if (!rawUrl) return null;
   const apiKey = (env.SILAN_OPENAI_API_KEY ?? env.OPENAI_API_KEY ?? "").trim() || undefined;
   const providerId = (env.SILAN_OPENAI_PROVIDER_ID ?? DEFAULT_OPENAI_COMPATIBLE_PROVIDER).trim() || DEFAULT_OPENAI_COMPATIBLE_PROVIDER;
+  const defaultContextWindow = parseOptionalPositiveIntEnv(env.SILAN_OPENAI_CONTEXT_WINDOW, 1_000, 10_000_000);
+  const defaultWorkingContextWindow = parseOptionalPositiveIntEnv(
+    env.SILAN_OPENAI_WORKING_CONTEXT_WINDOW,
+    1_000,
+    defaultContextWindow ?? 10_000_000,
+  );
+  const defaultMaxTokens = parseOptionalPositiveIntEnv(env.SILAN_OPENAI_MAX_TOKENS, 16, 200_000);
   return {
     providerId,
     baseUrl: normalizeOpenAiCompatibleBaseUrl(rawUrl),
     ...(apiKey ? { apiKey } : {}),
+    ...(defaultContextWindow !== undefined ? { defaultContextWindow } : {}),
+    ...(defaultWorkingContextWindow !== undefined ? { defaultWorkingContextWindow } : {}),
+    ...(defaultMaxTokens !== undefined ? { defaultMaxTokens } : {}),
   };
 }

@@ -16,6 +16,7 @@ export * from "./embeddings.ts";
 export * from "./fts.ts";
 export * from "./hybrid-search.ts";
 export { upsertMemoryEntryInTx } from "./mutations.ts";
+export * from "./progressive-index.ts";
 export * from "./provenance.ts";
 export {
   assertValidContext,
@@ -29,4 +30,5 @@ export * from "./proposals.ts";
 export { auditSearchMemoryBatch, executeMemorySearch } from "./search.ts";
 export * from "./schema.ts";
 export * from "./store.ts";
+export * from "./target-ref.ts";
 export * from "./types.ts";

@@ -305,15 +305,77 @@ export const S2CompactionPromptsSchema = z
   .strict();
 export type S2CompactionPrompts = z.infer<typeof S2CompactionPromptsSchema>;
 
-export const S2PromptTemplatesSchema = z
-  .object({
-    cleanroomReview: z.string().trim().min(1).max(8000).optional(),
-    collaborationFraming: z.string().trim().min(1).max(8000).optional(),
-    reflectionGuidance: z.string().trim().min(1).max(8000).optional(),
-    rewriteAssist: z.string().trim().min(1).max(8000).optional(),
-    noToolContinuation: z.string().trim().min(1).max(4000).optional(),
-  })
-  .strict();
+export const S2_PROMPT_CORE_DEFAULT_FILES = Object.freeze({
+  systemPreambleFile: "system-preamble.md",
+  toolsFile: "tools.json",
+  compactionSystemFile: "compaction-system.md",
+  compactionFile: "compaction.md",
+  compactionUpdateFile: "compaction-update.md",
+} as const);
+
+/**
+ * Single canonical registry of optional S2 prompt template slots, their default
+ * relative asset paths under `config/s2/prompts/`, max lengths, and static-prefix cache-safety flags.
+ * Shared across contract schemas, the daemon asset loader, and the offline default-snapshot generator.
+ */
+export const S2_PROMPT_TEMPLATE_SLOTS = Object.freeze({
+  cleanroomReview: Object.freeze({
+    defaultFile: "templates/cleanroom-review.md",
+    maxChars: 8000,
+    cacheSafePrefix: true,
+  }),
+  collaborationFraming: Object.freeze({
+    defaultFile: "templates/collaboration-framing.md",
+    maxChars: 8000,
+    cacheSafePrefix: false,
+  }),
+  reflectionGuidance: Object.freeze({
+    defaultFile: "templates/reflection-guidance.md",
+    maxChars: 8000,
+    cacheSafePrefix: false,
+  }),
+  rewriteAssist: Object.freeze({
+    defaultFile: "templates/rewrite-assist.md",
+    maxChars: 8000,
+    cacheSafePrefix: false,
+  }),
+  noToolContinuation: Object.freeze({
+    defaultFile: "templates/no-tool-continuation.md",
+    maxChars: 4000,
+    cacheSafePrefix: false,
+  }),
+  memoryJudge: Object.freeze({
+    defaultFile: "templates/memory-judge.md",
+    maxChars: 16_000,
+    cacheSafePrefix: false,
+  }),
+} as const);
+
+export type S2PromptTemplateSlotKey = keyof typeof S2_PROMPT_TEMPLATE_SLOTS;
+
+export const S2_PROMPT_TEMPLATE_SLOT_KEYS: readonly S2PromptTemplateSlotKey[] = Object.freeze(
+  Object.keys(S2_PROMPT_TEMPLATE_SLOTS) as S2PromptTemplateSlotKey[],
+);
+
+const RelativeAssetPathSchema = z
+  .string()
+  .trim()
+  .min(1)
+  .max(128)
+  .refine((p) => !p.startsWith("/") && !p.includes("\\") && !p.includes("..") && !p.includes("\u0000"), {
+    message: "Asset path must be a safe relative path without '..' or backslashes",
+  });
+
+const S2PromptTemplatesShape = Object.fromEntries(
+  S2_PROMPT_TEMPLATE_SLOT_KEYS.map((key) => [
+    key,
+    z.string().trim().min(1).max(S2_PROMPT_TEMPLATE_SLOTS[key].maxChars).optional(),
+  ]),
+) as {
+  [K in S2PromptTemplateSlotKey]: z.ZodOptional<z.ZodString>;
+};
+
+export const S2PromptTemplatesSchema = z.object(S2PromptTemplatesShape).strict();
 export type S2PromptTemplates = z.infer<typeof S2PromptTemplatesSchema>;
 
 export const S2PromptBundleSchema = z
@@ -327,32 +389,21 @@ export const S2PromptBundleSchema = z
   .strict();
 export type S2PromptBundle = z.infer<typeof S2PromptBundleSchema>;
 
-const RelativeAssetPathSchema = z
-  .string()
-  .trim()
-  .min(1)
-  .max(128)
-  .refine((p) => !p.startsWith("/") && !p.includes("\\") && !p.includes("..") && !p.includes("\u0000"), {
-    message: "Asset path must be a safe relative path without '..' or backslashes",
-  });
+const S2PromptManifestTemplatesShape = Object.fromEntries(
+  S2_PROMPT_TEMPLATE_SLOT_KEYS.map((key) => [key, RelativeAssetPathSchema.optional()]),
+) as {
+  [K in S2PromptTemplateSlotKey]: z.ZodOptional<typeof RelativeAssetPathSchema>;
+};
 
 export const S2PromptManifestSchema = z
   .object({
     schemaVersion: z.literal(1),
-    systemPreambleFile: RelativeAssetPathSchema.default("system-preamble.md"),
-    toolsFile: RelativeAssetPathSchema.default("tools.json"),
-    compactionFile: RelativeAssetPathSchema.default("compaction.md"),
-    compactionUpdateFile: RelativeAssetPathSchema.default("compaction-update.md"),
-    templates: z
-      .object({
-        cleanroomReview: RelativeAssetPathSchema.optional(),
-        collaborationFraming: RelativeAssetPathSchema.optional(),
-        reflectionGuidance: RelativeAssetPathSchema.optional(),
-        rewriteAssist: RelativeAssetPathSchema.optional(),
-        noToolContinuation: RelativeAssetPathSchema.optional(),
-      })
-      .strict()
-      .default({}),
+    systemPreambleFile: RelativeAssetPathSchema.default(S2_PROMPT_CORE_DEFAULT_FILES.systemPreambleFile),
+    toolsFile: RelativeAssetPathSchema.default(S2_PROMPT_CORE_DEFAULT_FILES.toolsFile),
+    compactionSystemFile: RelativeAssetPathSchema.default(S2_PROMPT_CORE_DEFAULT_FILES.compactionSystemFile),
+    compactionFile: RelativeAssetPathSchema.default(S2_PROMPT_CORE_DEFAULT_FILES.compactionFile),
+    compactionUpdateFile: RelativeAssetPathSchema.default(S2_PROMPT_CORE_DEFAULT_FILES.compactionUpdateFile),
+    templates: z.object(S2PromptManifestTemplatesShape).strict().default({}),
   })
   .strict();
 export type S2PromptManifest = z.infer<typeof S2PromptManifestSchema>;

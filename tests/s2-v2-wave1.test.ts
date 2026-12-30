@@ -29,10 +29,13 @@ import {
   type S2ToolBackend,
 } from "../packages/cognition/src/index.ts";
 import {
+  DEFAULT_BOT_CAP_PRESET,
+  DEFAULT_BOT_DISCLOSURE_POLICY,
   PlaybookStepV2Schema,
   S2SoftHarnessPolicySchema,
   S2_HARD_KERNEL_CEILINGS,
   SpaceCapabilitiesSchema,
+  type Bot,
 } from "../packages/contracts/src/index.ts";
 import { Microkernel } from "../packages/kernel/src/index.ts";
 import { normalizeToolCallId } from "../packages/ports/src/executor/s2-adapter-helpers.ts";
@@ -45,6 +48,7 @@ import {
 } from "../packages/ports/src/model/index.ts";
 import { OutputRedactor, PreSendSecretScanner } from "../packages/secrets/src/index.ts";
 import { createDaemon } from "../apps/daemon/src/index.ts";
+import { selectStandaloneTurnTools } from "../apps/daemon/src/runtime/executor-turn-bridge.ts";
 
 function makeTempDir(prefix: string): string {
   return fs.mkdtempSync(path.join(os.tmpdir(), prefix));
@@ -361,14 +365,14 @@ test("W1-1 (#11): Externalized prompt/policy 5-tier overrides, safe template ren
       dynamicContext: "",
       prompt: "Check workspace files",
       allowedTools: S2_TOOL_DESCRIPTORS.filter((t) => t.name !== "activate_tools").map((t) => t.name),
-      capCeiling: { allowedRights: ["ReadPlain", "Propose", "Commit"], allowFileWrite: true, allowBrowser: false, allowExternalEgress: false, maxSpendUsdPerTurn: 2 },
+      capCeiling: { allowedRights: ["ReadPlain", "Propose", "Commit"], allowFileWrite: true, allowBrowser: false, allowExternalEgress: false, maxSpendUsdPerTurn: null },
       s2Policy: snapBeforeRun.policy,
       s2PromptBundle: snapBeforeRun.prompts,
       s2PromptBundleHash: snapBeforeRun.promptBundleHash,
       s2PolicyHash: snapBeforeRun.policyHash,
       s2WorkspaceSummary: { spaceName: "09:00 晨会铺子", mountedFolderCount: 1, capabilitiesSummary: ["mounted_files"] },
       s2SpaceInstructions: "Shop guide: 营业时间 09:00-21:00.\nAlways verify totals.",
-      maxCostUsd: 2,
+      maxCostUsd: 0,
       signal: new AbortController().signal,
     });
 
@@ -432,24 +436,91 @@ test("W1-1 (#11): Externalized prompt/policy 5-tier overrides, safe template ren
   }
 });
 
-test("W1-2 (#1) & W1-3 (#2): Sectioned prompt diff, lightweight routing fix (keeping 'ok, thanks!' <1500t), and cache-safe in-loop activate_tools", async () => {
-  // 1. Short natural-language requests MUST NOT be mis-pruned to lightweight
-  for (const heavyPrompt of [
+test("W1-2 (#1) & W1-3 (#2): Capability-driven routing (zero keyword bias), deferred tool descriptions, default S2 activate_tools expansion, tension preservation & unauthorized denial", async () => {
+  // 1. Keyword-free, language-invariant routing: identical structural/capability inputs yield identical weights
+  const multilingualPrompts = [
     "算下本月毛利",
     "把昨天账单改一下",
     "算下128乘37",
-    "把标题改成春天",
     "update my notes",
     "ok, update my notes",
-  ]) {
-    assert.equal(classifyTurnWeight({ text: heavyPrompt }), "heavyweight", `Expected heavyweight for: ${heavyPrompt}`);
+    "你好",
+    "hi",
+    "ok, thanks!",
+    "Bonjour",
+    "こんにちは",
+    "",
+  ];
+  for (const prompt of multilingualPrompts) {
+    assert.equal(classifyTurnWeight({ text: prompt, canActivateTools: true }), "lightweight", `S2 activatable -> lightweight: ${prompt}`);
+    assert.equal(classifyTurnWeight({ text: prompt, canActivateTools: false }), "heavyweight", `Non-activatable -> heavyweight: ${prompt}`);
+    assert.equal(classifyTurnWeight({ text: prompt }), "heavyweight", `Default without dynamic activation -> heavyweight: ${prompt}`);
   }
-  // Pure greetings & chained acks stay lightweight (< 1500t)
-  for (const lightPrompt of ["你好", "hi", "收到", "thanks!", "ok, thanks!", "好的，谢谢！", ""]) {
-    assert.equal(classifyTurnWeight({ text: lightPrompt }), "lightweight", `Expected lightweight for: ${lightPrompt}`);
-  }
+  assert.equal(classifyTurnWeight({ text: "你好", hasAttachments: true, canActivateTools: true }), "heavyweight");
+  assert.equal(classifyTurnWeight({ text: "你好", explicitWeight: "heavyweight", canActivateTools: true }), "heavyweight");
+  assert.equal(classifyTurnWeight({ text: "算下128乘37", explicitWeight: "lightweight", canActivateTools: false }), "lightweight");
 
-  // 2. Sectioned prompt builder & diff
+  // Standalone tool selection honors activation capability, budget, attachments, and non-activating fallbacks
+  const s2DefaultSel = selectStandaloneTurnTools({ executedHarness: "s2", spaceId: "spc_sel", isHuman: true });
+  assert.equal(s2DefaultSel.turnWeight, "lightweight");
+  assert.equal(s2DefaultSel.canActivateTools, true);
+  assert.equal(s2DefaultSel.toolSelection.tools.some((t) => t.name === "activate_tools"), true);
+  assert.ok(s2DefaultSel.toolSelection.estimatedTokens < 1500);
+  assert.equal(s2DefaultSel.allowedToolNames.has("sandbox_compute"), true);
+
+  const s2AttachSel = selectStandaloneTurnTools({ executedHarness: "s2", spaceId: "spc_sel", isHuman: true, hasAttachments: true });
+  assert.equal(s2AttachSel.turnWeight, "heavyweight");
+  assert.equal(s2AttachSel.toolSelection.tools.some((t) => t.name === "sandbox_compute"), true);
+
+  const makeRoutingBot = (overrides: Partial<Bot>): Bot => ({
+    id: "bot_route_check",
+    name: "Route Check Bot",
+    handle: "routecheck",
+    personaPrompt: "Check routing",
+    lifecycleState: "active",
+    archivedAtMs: null,
+    compartmentId: "cmp_route_bot",
+    defaultHarness: "s2",
+    toolWhitelist: [],
+    capPreset: { ...DEFAULT_BOT_CAP_PRESET },
+    disclosurePolicy: DEFAULT_BOT_DISCLOSURE_POLICY,
+    tags: [],
+    createdAtMs: 1_700_000_000_000,
+    updatedAtMs: 1_700_000_000_000,
+    ...overrides,
+  });
+
+  // S2 bot lacking ReadPlain cannot execute activate_tools -> stays heavyweight so authorized write tools remain reachable
+  const commitOnlyBot = makeRoutingBot({
+    capPreset: { ...DEFAULT_BOT_CAP_PRESET, allowFileWrite: true, allowedRights: ["Commit"] },
+  });
+  const commitOnlySel = selectStandaloneTurnTools({ executedHarness: "s2", spaceId: "spc_sel", bot: commitOnlyBot });
+  assert.equal(commitOnlySel.canActivateTools, false);
+  assert.equal(commitOnlySel.turnWeight, "heavyweight");
+  assert.equal(commitOnlySel.toolSelection.tools.some((t) => t.name === "files_patch_batch"), true);
+  assert.equal(commitOnlySel.toolSelection.tools.some((t) => t.name === "activate_tools"), false);
+  // Explicit lightweight on bot lacking ReadPlain still NEVER escalates to mount activate_tools
+  const commitOnlyExplicitLight = selectStandaloneTurnTools({
+    executedHarness: "s2",
+    spaceId: "spc_sel",
+    bot: commitOnlyBot,
+    explicitWeight: "lightweight",
+  });
+  assert.equal(commitOnlyExplicitLight.toolSelection.tools.some((t) => t.name === "activate_tools"), false);
+
+  // Legacy model harness (no dynamic activation) keeps all authorized tools reachable while preserving read-only write gating
+  const legacyRoBot = makeRoutingBot({
+    defaultHarness: "model",
+    capPreset: { ...DEFAULT_BOT_CAP_PRESET, allowFileWrite: false },
+  });
+  const legacyRoSel = selectStandaloneTurnTools({ executedHarness: "model", spaceId: "spc_sel", bot: legacyRoBot });
+  assert.equal(legacyRoSel.usingLegacyToolSet, true);
+  assert.equal(legacyRoSel.canActivateTools, false);
+  assert.equal(legacyRoSel.turnWeight, "heavyweight");
+  assert.equal(legacyRoSel.allowedToolNames.has("read_mounted_file"), true);
+  assert.equal(legacyRoSel.allowedToolNames.has("write_mounted_file"), false);
+
+  // 2. Sectioned prompt builder & diff + concise semantic descriptions for authorized deferred tools only
   const coreOnly = S2_TOOL_DESCRIPTORS.filter((t) => t.tier === "core");
   const heavyOnly = S2_TOOL_DESCRIPTORS.filter((t) => t.tier === "heavy");
   const sec0 = buildS2SystemPromptSections({
@@ -462,7 +533,23 @@ test("W1-2 (#1) & W1-3 (#2): Sectioned prompt diff, lightweight routing fix (kee
   });
   assert.deepEqual(Object.keys(sec0), ["preamble", "tools", "rules", "model", "workspace", "space_instructions"]);
   assert.equal(sec0.tools.includes("activate_tools"), true);
+  assert.equal(
+    sec0.tools.includes(DEFAULT_S2_PROMPT_BUNDLE.toolPrompts.sandbox_compute!.snippet),
+    true,
+    "Deferred tools section MUST include concise semantic snippet for authorized deferred tools",
+  );
   assert.equal(diffSystemPromptSections(sec0, { ...sec0 }), null);
+
+  // Read-only deferred set MUST NOT expose unauthorized write tools
+  const roOnlyDeferred = heavyOnly.filter((t) => !t.requiresFileWrite && t.requiredRight === "ReadPlain");
+  const secRo = buildS2SystemPromptSections({
+    promptBundle: DEFAULT_S2_PROMPT_BUNDLE,
+    mountedTools: coreOnly,
+    deferredTools: roOnlyDeferred,
+  });
+  assert.equal(secRo.tools.includes("sandbox_compute"), true);
+  assert.equal(secRo.tools.includes("files_patch_batch"), false);
+  assert.equal(secRo.tools.includes("note_patch_blocks"), false);
 
   const sec1 = buildS2SystemPromptSections({
     promptBundle: DEFAULT_S2_PROMPT_BUNDLE,
@@ -478,7 +565,7 @@ test("W1-2 (#1) & W1-3 (#2): Sectioned prompt diff, lightweight routing fix (kee
   assert.equal("tools" in delta, true);
   assert.equal("rules" in delta, true);
 
-  // 3. End-to-end explicitWeight="lightweight" + activate_tools cache-safe expansion + unauthorized tool denial
+  // 3. End-to-end DEFAULT S2 turn (NO explicitWeight) -> lightweight budget + deferred semantic catalog + activate_tools cache-safe expansion + cross-space tension preservation + unauthorized tool denial
   const dataDir = makeTempDir("silan-w1-activate-");
   const seenContexts: Context[] = [];
   const faux = fauxProvider({ api: "openai-responses", provider: "faux-act" });
@@ -517,14 +604,22 @@ test("W1-2 (#1) & W1-3 (#2): Sectioned prompt diff, lightweight routing fix (kee
     const turn = await apiJson(daemon.url, tok, "POST", "/api/runtime/turn", {
       spaceId: sp.id,
       prompt: "算下128乘37",
-      explicitWeight: "lightweight",
     });
     assert.equal(turn.status, 200);
+    assert.equal(turn.json.turnWeight, "lightweight", "Default S2 turn with activation capability starts lightweight under schema budget");
     assert.equal(turn.json.replyText, "128 * 37 = 4736");
-    // Step 0 mounted only core + activate_tools (< 1500t), NOT sandbox_compute
+    // Step 0 mounted only core + activate_tools (< 1500t), NOT sandbox_compute, while advertising sandbox_compute's semantic snippet
+    const step0Sel = turn.json.toolSelection as { estimatedTokens: number; mountedToolNames: string[] };
+    assert.ok(step0Sel.estimatedTokens < 1500);
     const toolsStep0 = getCurrentTools(seenContexts[0]!.messages).map((t) => t.name);
     assert.equal(toolsStep0.includes("activate_tools"), true);
     assert.equal(toolsStep0.includes("sandbox_compute"), false);
+    const step0Sys = seenContexts[0]!.messages[0] as SystemMessage;
+    assert.equal(
+      (step0Sys.sections?.tools ?? "").includes(DEFAULT_S2_PROMPT_BUNDLE.toolPrompts.sandbox_compute!.snippet),
+      true,
+      "Step 0 prompt must give semantic description of deferred sandbox_compute",
+    );
     // Step 1 kept messages[0] payload (role/content/sections/toolsAdded) BYTE-IDENTICAL and appended incremental role:"system"
     const stripTs = (m: unknown) => {
       const { timestamp: _ts, ...rest } = m as Record<string, unknown>;
@@ -541,9 +636,118 @@ test("W1-2 (#1) & W1-3 (#2): Sectioned prompt diff, lightweight routing fix (kee
     const returnedToolNames = ((turn.json.modelResult as { toolCalls: Array<{ name: string }> }).toolCalls).map((t) => t.name);
     assert.equal(returnedToolNames.includes("sandbox_compute"), true);
 
-    // Verify unauthorized tool activation is strictly blocked (zero privilege escalation)
+    // Same conditions across different natural languages route identically on real daemon /api/runtime/turn
+    faux.setResponses([
+      () => fauxAssistantMessage([fauxText("ok zh")]),
+      () => fauxAssistantMessage([fauxText("ok fr")]),
+      () => fauxAssistantMessage([fauxText("ok en")]),
+      () => fauxAssistantMessage([fauxText("ok attach")]),
+    ]);
+    const tZh = await apiJson(daemon.url, tok, "POST", "/api/runtime/turn", { spaceId: sp.id, prompt: "你好" });
+    const tFr = await apiJson(daemon.url, tok, "POST", "/api/runtime/turn", { spaceId: sp.id, prompt: "Bonjour" });
+    const tEn = await apiJson(daemon.url, tok, "POST", "/api/runtime/turn", { spaceId: sp.id, prompt: "Review our monthly budget" });
+    assert.equal(tZh.status, 200);
+    assert.equal(tFr.status, 200);
+    assert.equal(tEn.status, 200);
+    assert.equal(tZh.json.turnWeight, "lightweight");
+    assert.equal(tFr.json.turnWeight, "lightweight");
+    assert.equal(tEn.json.turnWeight, "lightweight");
+    assert.deepEqual(
+      (tZh.json.toolSelection as { mountedToolNames: string[] }).mountedToolNames,
+      (tFr.json.toolSelection as { mountedToolNames: string[] }).mountedToolNames,
+    );
+    assert.deepEqual(
+      (tFr.json.toolSelection as { mountedToolNames: string[] }).mountedToolNames,
+      (tEn.json.toolSelection as { mountedToolNames: string[] }).mountedToolNames,
+    );
+
+    // Attachment semantics preserved even for short greeting text
+    const tAttach = await apiJson(daemon.url, tok, "POST", "/api/runtime/turn", {
+      spaceId: sp.id,
+      prompt: "你好",
+      hasAttachments: true,
+    });
+    assert.equal(tAttach.status, 200);
+    assert.equal(tAttach.json.turnWeight, "heavyweight");
+    assert.equal((tAttach.json.toolSelection as { mountedToolNames: string[] }).mountedToolNames.includes("sandbox_compute"), true);
+
+    // Default S2 lightweight tool budget MUST NOT silently disable cross-space tension recall when includeTensions is omitted
+    const spOther = (await apiJson(daemon.url, tok, "POST", "/api/spaces", { name: "Factory Ops" })).json.space as { id: string; compartmentId: string };
+    daemon.tensionStore.saveCard({
+      id: "tc_w1_preserve",
+      spaceId: spOther.id,
+      compartmentId: spOther.compartmentId,
+      predicate: "bottleneck_shift_after_optimization",
+      deNounedSkeleton: "Optimizing upstream throughput shifts the bottleneck to downstream inspection queue.",
+      anchor: "Factory Ops queue study",
+      evidenceQuote: "Upstream throughput doubled and review queue became the new bottleneck.",
+      confidence: 0.92,
+      silenceThreshold: 0.45,
+      createdAtMs: Date.now(),
+    });
+    const restrictedBotRes = await apiJson(daemon.url, tok, "POST", "/api/bots", {
+      name: "NoCrossSpaceBot",
+      handle: "nocrossspace",
+      personaPrompt: "Stay strictly within active space",
+    });
+    assert.equal(restrictedBotRes.status, 201);
+    const restrictedBotId = String((restrictedBotRes.json.bot as { id: string }).id);
+    const legacyBotRes = await apiJson(daemon.url, tok, "POST", "/api/bots", {
+      name: "LegacyModelBot",
+      handle: "legacymodelbot",
+      personaPrompt: "Legacy model harness bot",
+      defaultHarness: "model",
+      capPreset: { ...DEFAULT_BOT_CAP_PRESET, allowFileWrite: false },
+    });
+    assert.equal(legacyBotRes.status, 201);
+    const legacyBotId = String((legacyBotRes.json.bot as { id: string }).id);
+    faux.setResponses([
+      () => fauxAssistantMessage([fauxText("Tension seen.")]),
+      () => fauxAssistantMessage([fauxText("Explicit lightweight skips tension.")]),
+      () => fauxAssistantMessage([fauxText("Restricted bot no cross-space tension.")]),
+      () => fauxAssistantMessage([fauxText("Legacy bot greeting keeps authorized tools reachable.")]),
+    ]);
+    const tensionPrompt = "After we optimized stage one throughput, the bottleneck moved to the downstream review queue.";
+    const defaultTensionTurn = await apiJson(daemon.url, tok, "POST", "/api/runtime/turn", {
+      spaceId: sp.id,
+      prompt: tensionPrompt,
+    });
+    assert.equal(defaultTensionTurn.status, 200);
+    assert.equal(defaultTensionTurn.json.turnWeight, "lightweight");
+    assert.ok(
+      ((defaultTensionTurn.json.tensionHits as unknown[]) ?? []).length >= 1,
+      "Default S2 lightweight tool budget must not silently suppress cross-space tensions",
+    );
+    const explicitLightTensionTurn = await apiJson(daemon.url, tok, "POST", "/api/runtime/turn", {
+      spaceId: sp.id,
+      prompt: tensionPrompt,
+      explicitWeight: "lightweight",
+    });
+    assert.equal(explicitLightTensionTurn.status, 200);
+    assert.equal(((explicitLightTensionTurn.json.tensionHits as unknown[]) ?? []).length, 0);
+    const restrictedBotTensionTurn = await apiJson(daemon.url, tok, "POST", "/api/runtime/turn", {
+      spaceId: sp.id,
+      targetBotId: restrictedBotId,
+      prompt: tensionPrompt,
+    });
+    assert.equal(restrictedBotTensionTurn.status, 200);
+    assert.equal(((restrictedBotTensionTurn.json.tensionHits as unknown[]) ?? []).length, 0);
+
+    // Non-activating legacy model harness on Bot Home keeps all authorized tools reachable even on "你好",
+    // while still strictly excluding write-gated tools for a read-only bot
+    const legacyBotTurn = await apiJson(daemon.url, tok, "POST", `/api/bots/${legacyBotId}/turn`, {
+      prompt: "你好",
+    });
+    assert.equal(legacyBotTurn.status, 200);
+    assert.equal(legacyBotTurn.json.turnWeight, "heavyweight");
+    const legacyBotMounted = legacyBotTurn.json.mountedToolNames as string[];
+    assert.equal(legacyBotMounted.includes("read_mounted_file"), true);
+    assert.equal(legacyBotMounted.includes("write_mounted_file"), false);
+
+    // Verify unauthorized tool activation is strictly blocked AND unauthorized tools never appear in deferred prompt catalog
     const kernel = daemon.kernel;
     const roCap = makeSpaceCap(kernel, sp.id, "cmp_ro_check");
+    let roPromptTools = "";
     const deniedRes = await runS2ExecutionLoop({
       spaceId: sp.id,
       compartmentId: "cmp_ro_check",
@@ -554,17 +758,22 @@ test("W1-2 (#1) & W1-3 (#2): Sectioned prompt diff, lightweight routing fix (kee
       initialMountedToolNames: ["doc_catalog"],
       initialHistory: [{ role: "user", content: "try escalate" }],
       backend: createMockBackend(),
-      callModel: async ({ stepIndex }) =>
-        stepIndex === 0
-          ? {
-              text: "",
-              thinking: "",
-              stopReason: "toolUse",
-              toolCalls: [{ id: "c_deny", name: "activate_tools", arguments: { toolNames: ["files_patch_batch"] } }],
-            }
-          : { text: "denied cleanly", thinking: "", stopReason: "stop", toolCalls: [] },
+      callModel: async ({ stepIndex, initialSystemSections }) => {
+        if (stepIndex === 0) {
+          roPromptTools = initialSystemSections.tools ?? "";
+          return {
+            text: "",
+            thinking: "",
+            stopReason: "toolUse",
+            toolCalls: [{ id: "c_deny", name: "activate_tools", arguments: { toolNames: ["files_patch_batch"] } }],
+          };
+        }
+        return { text: "denied cleanly", thinking: "", stopReason: "stop", toolCalls: [] };
+      },
     });
     assert.equal(deniedRes.trace.toolCalls[0]?.status, "blocked");
+    assert.equal(roPromptTools.includes("files_patch_batch"), false, "Unauthorized write tool must never appear in deferred catalog");
+    assert.equal(roPromptTools.includes("note_patch_blocks"), false, "Unauthorized note write tool must never appear in deferred catalog");
   } finally {
     await daemon.close();
     fs.rmSync(dataDir, { recursive: true, force: true });
@@ -610,10 +819,10 @@ test("W1-4 (#4): stopReason==='length' truncated toolCalls execute 0 times, emit
       dynamicContext: "",
       prompt: "Patch big file",
       allowedTools: ["files_patch_batch", "doc_catalog"],
-      capCeiling: { allowedRights: ["ReadPlain", "Propose", "Commit"], allowFileWrite: true, allowBrowser: false, allowExternalEgress: false, maxSpendUsdPerTurn: 2 },
+      capCeiling: { allowedRights: ["ReadPlain", "Propose", "Commit"], allowFileWrite: true, allowBrowser: false, allowExternalEgress: false, maxSpendUsdPerTurn: null },
       s2Policy: DEFAULT_S2_SOFT_HARNESS_POLICY,
       s2PromptBundle: DEFAULT_S2_PROMPT_BUNDLE,
-      maxCostUsd: 2,
+      maxCostUsd: 0,
       onEvent: (ev) => {
         if (ev.type === "tool_start" || ev.type === "tool_end") {
           events.push({ type: ev.type, toolName: ev.toolName, status: ev.type === "tool_end" ? ev.status : undefined });
@@ -719,10 +928,10 @@ test("W1-5 (#5): Real-time tool_start / tool_update / tool_end SSE streaming, la
       dynamicContext: "",
       prompt: "List files with live progress",
       allowedTools: ["doc_catalog"],
-      capCeiling: { allowedRights: ["ReadPlain"], allowFileWrite: false, allowBrowser: false, allowExternalEgress: false, maxSpendUsdPerTurn: 2 },
+      capCeiling: { allowedRights: ["ReadPlain"], allowFileWrite: false, allowBrowser: false, allowExternalEgress: false, maxSpendUsdPerTurn: null },
       s2Policy: DEFAULT_S2_SOFT_HARNESS_POLICY,
       s2PromptBundle: DEFAULT_S2_PROMPT_BUNDLE,
-      maxCostUsd: 2,
+      maxCostUsd: 0,
       onEvent: (ev) => {
         observedOrder.push(ev.type);
         if (ev.type === "tool_start" || ev.type === "tool_update" || ev.type === "tool_end") {
@@ -1018,8 +1227,8 @@ test("W1-6: Red-Team & Black-Box QA R1 security closures (RT-W1-B1..B6, QA-W1-B1
       dynamicContext: "",
       prompt: "check split redaction",
       allowedTools: ["doc_catalog"],
-      capCeiling: { allowedRights: ["ReadPlain"], allowFileWrite: false, allowBrowser: false, allowExternalEgress: false, maxSpendUsdPerTurn: 2 },
-      maxCostUsd: 2,
+      capCeiling: { allowedRights: ["ReadPlain"], allowFileWrite: false, allowBrowser: false, allowExternalEgress: false, maxSpendUsdPerTurn: null },
+      maxCostUsd: 0,
       onEvent: (ev) => {
         if (ev.type === "tool_update") splitDeltas.push(ev.delta);
       },
@@ -1250,7 +1459,7 @@ test("W1-7: Red-Team & Black-Box QA R2 closures (RT2-W1-B1..B3, RT2-W1-NB1..NB2,
       handle: "writeonlybot",
       personaPrompt: "Only patches files",
       toolWhitelist: ["files_patch_batch"],
-      capPreset: { allowedRights: ["ReadPlain", "Propose", "Commit"], allowFileWrite: true, maxSpendUsdPerTurn: 2 },
+      capPreset: { allowedRights: ["ReadPlain", "Propose", "Commit"], allowFileWrite: true },
     });
     assert.equal(writeOnlyBotRes.status, 201);
     const writeOnlyBotId = String((writeOnlyBotRes.json.bot as { id: string }).id);
@@ -1258,7 +1467,7 @@ test("W1-7: Red-Team & Black-Box QA R2 closures (RT2-W1-B1..B3, RT2-W1-NB1..NB2,
     assert.equal(
       (await apiJson(daemon.url, humanTok, "POST", `/api/spaces/${spId}/bots`, {
         botId: writeOnlyBotId,
-        capCeiling: { allowedRights: ["ReadPlain", "Propose", "Commit"], allowFileWrite: false, maxSpendUsdPerTurn: 2 },
+        capCeiling: { allowedRights: ["ReadPlain", "Propose", "Commit"], allowFileWrite: false },
       })).status,
       201,
     );

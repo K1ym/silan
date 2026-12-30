@@ -137,6 +137,7 @@ import {
 import {
   canAccessNoteInSpace,
   listNoteSpaceMounts,
+  listNoteSummariesFromDb,
   listNotesFromDb,
   loadNoteDocumentFromDb,
   mountNoteToSpaces,
@@ -165,6 +166,7 @@ import {
   type CreateNoteInput,
   type ExportMarkdownOptions,
   type ImportMarkdownIntoNoteInput,
+  type ListNoteSummariesOptions,
   type ListNotesOptions,
   type NoteBacklinkSummary,
   type NoteBlock,
@@ -175,6 +177,7 @@ import {
   type NoteSection,
   type NoteSpaceMount,
   type NoteStoreOptions,
+  type NoteSummary,
   type PurgeCompartmentNotesResult,
   type ReadNoteSectionResult,
   type SearchNotesParams,
@@ -340,6 +343,10 @@ export class NoteStore {
 
   listNotes(opts?: ListNotesOptions): NoteDocument[] {
     return listNotesFromDb(this.db, opts);
+  }
+
+  listNoteSummaries(opts?: ListNoteSummariesOptions): NoteSummary[] {
+    return listNoteSummariesFromDb(this.db, opts);
   }
 
   applyEdits(noteId: string, input: ApplyNoteEditsInput): NoteDocument {

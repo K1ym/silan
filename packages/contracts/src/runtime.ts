@@ -12,6 +12,7 @@ export const SpendRecordSchema = z
     runId: IdSchema.optional(),
     turnId: IdSchema.optional(),
     usageOrigin: UsageOriginSchema.optional(),
+    pricingStatus: z.enum(["known", "unknown"]).optional(),
     provider: z.string().trim().min(1).max(64),
     model: z.string().trim().min(1).max(128),
     inputTokens: z.number().int().nonnegative(),
@@ -26,13 +27,84 @@ export const SpendRecordSchema = z
   .strict();
 export type SpendRecord = z.infer<typeof SpendRecordSchema>;
 
-export const SpendBudgetConfigSchema = z
+/** Positive reference ceiling retained on legacy numeric `dailyLimitUsd` when hard daily spend cap is disabled. */
+export const DEFAULT_REFERENCE_DAILY_BUDGET_USD = 100;
+/** Finite unbounded USD headroom sentinel reported on `remainingDailyUsd` when no hard daily cap is active. */
+export const UNBOUNDED_SPEND_BUDGET_USD = 1_000_000;
+
+export interface SpendBudgetConfig {
+  enabled?: boolean;
+  dailyLimitUsd: number;
+  perTaskLimitUsd: number;
+  allowUnpricedUsage?: boolean;
+  dailyCapUsd?: number | null;
+  perTaskCapUsd?: number | null;
+}
+
+const RawSpendBudgetConfigSchema = z
   .object({
-    dailyLimitUsd: z.number().finite().positive(),
-    perTaskLimitUsd: z.number().finite().positive(),
+    enabled: z.boolean().optional(),
+    dailyLimitUsd: z.number().finite().positive().nullable().optional(),
+    perTaskLimitUsd: z.number().finite().nonnegative().nullable().optional(),
+    allowUnpricedUsage: z.boolean().optional(),
+    dailyCapUsd: z.number().finite().positive().nullable().optional(),
+    perTaskCapUsd: z.number().finite().positive().nullable().optional(),
   })
-  .strict();
-export type SpendBudgetConfig = z.infer<typeof SpendBudgetConfigSchema>;
+  .strict()
+  .superRefine((val, ctx) => {
+    // Reject explicit `perTaskLimitUsd: 0` on raw caller input; `0` is only valid when paired with `perTaskCapUsd: null` on idempotent re-parse.
+    if (val.perTaskLimitUsd === 0 && val.perTaskCapUsd !== null) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["perTaskLimitUsd"],
+        message: "perTaskLimitUsd must be a positive finite number or null",
+      });
+    }
+    const enabled = val.enabled ?? true;
+    const hasDaily =
+      val.dailyCapUsd !== undefined
+        ? val.dailyCapUsd !== null
+        : typeof val.dailyLimitUsd === "number" && val.dailyLimitUsd > 0;
+    const hasPerTask =
+      val.perTaskCapUsd !== undefined
+        ? val.perTaskCapUsd !== null
+        : typeof val.perTaskLimitUsd === "number" && val.perTaskLimitUsd > 0;
+    if (enabled && !hasDaily && !hasPerTask) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["dailyLimitUsd"],
+        message: "Provide a positive dailyLimitUsd and/or perTaskLimitUsd when budget is enabled, or set enabled: false",
+      });
+    }
+  });
+
+export const SpendBudgetConfigSchema = RawSpendBudgetConfigSchema.transform((val) => {
+  const enabled = val.enabled ?? true;
+  const resolvedDailyCap =
+    val.dailyCapUsd !== undefined
+      ? val.dailyCapUsd
+      : typeof val.dailyLimitUsd === "number" && val.dailyLimitUsd > 0
+        ? val.dailyLimitUsd
+        : null;
+  const resolvedPerTaskCap =
+    val.perTaskCapUsd !== undefined
+      ? val.perTaskCapUsd
+      : typeof val.perTaskLimitUsd === "number" && val.perTaskLimitUsd > 0
+        ? val.perTaskLimitUsd
+        : null;
+  const dailyCapUsd = enabled ? resolvedDailyCap : null;
+  const perTaskCapUsd = enabled ? resolvedPerTaskCap : null;
+  return {
+    enabled,
+    dailyLimitUsd: resolvedDailyCap ?? val.dailyLimitUsd ?? DEFAULT_REFERENCE_DAILY_BUDGET_USD,
+    perTaskLimitUsd: resolvedPerTaskCap ?? 0,
+    allowUnpricedUsage: val.allowUnpricedUsage ?? false,
+    dailyCapUsd,
+    perTaskCapUsd,
+  };
+});
+export type SpendBudgetConfigInput = z.input<typeof SpendBudgetConfigSchema>;
+export type ParsedSpendBudgetConfig = z.output<typeof SpendBudgetConfigSchema>;
 
 export const SecretKindSchema = z.enum([
   "api_key",
@@ -130,6 +202,11 @@ export const DAEMON_EVENT_TYPES = [
   "hold.released",
   "note.created",
   "note.updated",
+  "canvas.created",
+  "canvas.updated",
+  "canvas.deleted",
+  "surface.record_saved",
+  "surface.rules_resolved",
   "memory.consolidated",
   "memory.consolidation_undone",
   "margin_note.created",

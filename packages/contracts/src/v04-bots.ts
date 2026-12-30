@@ -41,14 +41,41 @@ export type BotHarness = z.infer<typeof BotHarnessSchema>;
 export const BotAllowedRightSchema = z.enum(["ReadPlain", "ReadTelemetry", "Propose", "Commit", "Export"]);
 export type BotAllowedRight = z.infer<typeof BotAllowedRightSchema>;
 
-/** Ring-0 capability preset ceiling for a Bot (strictly attenuated when mounted into a Space). */
+/** Minimum representable explicit per-turn/per-run USD spend cap (12-decimal plain fixed-point quantum). */
+export const EXPLICIT_TURN_SPEND_CAP_MIN_USD = 1e-12;
+/** Maximum explicit per-turn/per-run USD spend cap accepted on local capability presets and CLI flags. */
+export const EXPLICIT_TURN_SPEND_CAP_MAX_USD = 1_000_000;
+/**
+ * Finite unbounded sentinel stored ONLY in non-null SQLite `REAL NOT NULL` columns (e.g. `collaboration_runs.max_cost_usd`)
+ * when no local cap was specified. Strictly outside `[EXPLICIT_TURN_SPEND_CAP_MIN_USD, EXPLICIT_TURN_SPEND_CAP_MAX_USD]`
+ * so explicit caps never collide with unset sentinels.
+ */
+export const UNBOUNDED_BOT_TURN_SPEND_USD = 1_000_000_000;
+
+export function hasExplicitTurnSpendCap(usd: number | null | undefined): usd is number {
+  return (
+    typeof usd === "number" &&
+    Number.isFinite(usd) &&
+    usd >= EXPLICIT_TURN_SPEND_CAP_MIN_USD &&
+    usd <= EXPLICIT_TURN_SPEND_CAP_MAX_USD
+  );
+}
+
+/** Ring-0 capability preset ceiling for a Bot (strictly attenuated when mounted into a Space; `maxSpendUsdPerTurn: null` = unset). */
 export const BotCapPresetSchema = z
   .object({
     allowedRights: z.array(BotAllowedRightSchema).min(1).max(5).default(["ReadPlain", "Propose"]),
     allowFileWrite: z.boolean().default(false),
     allowBrowser: z.boolean().default(false),
     allowExternalEgress: z.boolean().default(false),
-    maxSpendUsdPerTurn: z.number().finite().positive().max(100).default(1),
+    maxSpendUsdPerTurn: z
+      .number()
+      .finite()
+      .min(EXPLICIT_TURN_SPEND_CAP_MIN_USD)
+      .max(EXPLICIT_TURN_SPEND_CAP_MAX_USD)
+      .nullable()
+      .optional()
+      .transform((v) => v ?? null),
     allowedFallbackProviders: z.array(z.string().trim().min(1).max(64)).max(16).optional(),
   })
   .strict();
@@ -293,6 +320,10 @@ export function attenuateBotCapPreset(base: BotCapPreset, requested?: BotCapPres
   const intersected = requested.allowedRights.filter((r) => baseRights.has(r));
   const baseProviderSet = new Set(baseProviders);
   const intersectedProviders = [...new Set((requested.allowedFallbackProviders ?? []).filter((p) => baseProviderSet.has(p)))];
+  const baseCap = hasExplicitTurnSpendCap(base.maxSpendUsdPerTurn) ? base.maxSpendUsdPerTurn : null;
+  const reqCap = hasExplicitTurnSpendCap(requested.maxSpendUsdPerTurn) ? requested.maxSpendUsdPerTurn : null;
+  const attenuatedMaxSpend =
+    baseCap !== null && reqCap !== null ? Math.min(baseCap, reqCap) : (baseCap ?? reqCap);
   return BotCapPresetSchema.parse({
     // When base and requested rights are disjoint, NEVER fall back to base.allowedRights[0] (which may be Commit/Propose);
     // fail closed to least-privilege telemetry-only so no read/propose/commit/export right escalates above either bound.
@@ -300,7 +331,7 @@ export function attenuateBotCapPreset(base: BotCapPreset, requested?: BotCapPres
     allowFileWrite: base.allowFileWrite && requested.allowFileWrite,
     allowBrowser: base.allowBrowser && requested.allowBrowser,
     allowExternalEgress: base.allowExternalEgress && requested.allowExternalEgress,
-    maxSpendUsdPerTurn: Math.min(base.maxSpendUsdPerTurn, requested.maxSpendUsdPerTurn),
+    maxSpendUsdPerTurn: attenuatedMaxSpend,
     allowedFallbackProviders: intersectedProviders,
   });
 }

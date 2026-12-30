@@ -3,7 +3,7 @@ import {
   resolveScopedS2Policy, S2_COEDIT_PROGRAM_HASH,
 } from "../../../../packages/cognition/src/index.ts";
 import {
-  BatchCoEditManifestSchema, DEFAULT_BOT_CAP_PRESET, S2_HARD_KERNEL_CEILINGS,
+  BatchCoEditManifestSchema, EXPLICIT_TURN_SPEND_CAP_MAX_USD, hasExplicitTurnSpendCap, S2_HARD_KERNEL_CEILINGS,
   S2_PERSISTED_TRAJECTORY_MAX_TURNS, S2PersistedTurnTrajectorySchema, S2SuspendedFiberStateSchema,
   type S2PersistedTurnTrajectory, type S2TouchedNoteRef, type S2TouchedNoteSource, type Space,
 } from "../../../../packages/contracts/src/index.ts";
@@ -212,6 +212,7 @@ export function collectDetachedRunTouchedNotes(params: {
     }
   };
 
+  let verifiedTrajTurnId: string | null = null;
   if (turnId) {
     try {
       const rawTraj = load(buildTraceArtifactId(turnId));
@@ -231,6 +232,7 @@ export function collectDetachedRunTouchedNotes(params: {
           !traj.botId &&
           !traj.botCompartmentId
         ) {
+          verifiedTrajTurnId = traj.turnId;
           for (const call of traj.trace.toolCalls) {
             if (call.toolName === "note_patch_blocks" && call.status === "ok" && call.noteId) {
               recordTouchedCandidate(candidates, call.noteId, call.noteRevision, "note_patch_blocks");
@@ -250,43 +252,60 @@ export function collectDetachedRunTouchedNotes(params: {
     }
   }
 
-  const directNoteIds = new Set<string>();
+  const confirmedDirectNoteIds = new Set<string>();
+  const summaryFallbackNoteIds = new Set<string>();
   for (const att of attempts) {
     if (att.spaceId !== space.id || att.botId !== null) continue;
     for (const batchId of att.effectSummary?.batchIds ?? []) collectBatchNotes(batchId);
-    for (const noteId of att.effectSummary?.noteIds ?? []) if (noteId) directNoteIds.add(noteId);
     for (const tool of att.effectSummary?.tools ?? []) {
       if (tool.batchId) collectBatchNotes(tool.batchId);
-      if (tool.status === "ok" && tool.toolName === "note_patch_blocks") {
-        for (const noteId of tool.noteIds ?? []) if (noteId) directNoteIds.add(noteId);
-      }
     }
+    const coveredByTraj = verifiedTrajTurnId !== null && att.status === "completed" && att.turnId === verifiedTrajTurnId;
+    const notePatchTools = (att.effectSummary?.tools ?? []).filter((t) => t.toolName === "note_patch_blocks");
+    const allNotePatchesFailed =
+      notePatchTools.length > 0 && !notePatchTools.some((t) => t.status === "ok" || t.status === "running");
+    const attBatchNoteIds = new Set<string>();
     for (const ref of att.dispatchedEffectIds) {
       if (ref.startsWith("batch:")) {
         const id = ref.slice(6).trim();
         if (id) collectBatchNotes(id);
       } else if (ref.startsWith("note:")) {
         const id = ref.slice(5).trim();
-        if (id) directNoteIds.add(id);
+        if (id && !coveredByTraj && !allNotePatchesFailed) confirmedDirectNoteIds.add(id);
       } else if (ref.startsWith("note_batch:")) {
         for (const raw of ref.slice(11).split(",")) {
           const id = raw.trim();
-          if (id) directNoteIds.add(id);
+          if (id) attBatchNoteIds.add(id);
         }
+      }
+    }
+    if (coveredByTraj) continue;
+    for (const tool of notePatchTools) {
+      if (tool.status === "ok") {
+        for (const noteId of tool.noteIds ?? []) if (noteId) confirmedDirectNoteIds.add(noteId);
+      }
+    }
+    if (!allNotePatchesFailed) {
+      for (const noteId of att.effectSummary?.noteIds ?? []) {
+        if (noteId && !attBatchNoteIds.has(noteId)) summaryFallbackNoteIds.add(noteId);
       }
     }
   }
 
-  for (const noteId of directNoteIds) {
-    if (candidates.has(noteId) || uncommittedBatchNoteIds.has(noteId)) continue;
+  const addLiveDirectNote = (noteId: string) => {
+    if (candidates.has(noteId)) return;
     try {
-      const liveNote = deps.noteStore.getNote(noteId, { spaceId: space.id });
+      const liveNote = deps.noteStore!.getNote(noteId, { spaceId: space.id });
       if (liveNote && liveNote.spaceId === space.id && liveNote.compartmentId === cmp && liveNote.wikiStatus !== "archived") {
         recordTouchedCandidate(candidates, noteId, liveNote.revision, "note_patch_blocks");
       }
     } catch {
-      continue;
+      return;
     }
+  };
+  for (const noteId of confirmedDirectNoteIds) addLiveDirectNote(noteId);
+  for (const noteId of summaryFallbackNoteIds) {
+    if (!uncommittedBatchNoteIds.has(noteId)) addLiveDirectNote(noteId);
   }
 
   return verifyTouchedNoteCandidates(deps, space, candidates.values(), excludedCompartmentIds);
@@ -392,7 +411,8 @@ export function withTurnRecovery(
 
     const policy = resolveScopedS2Policy(deps.s2AssetRegistry?.getSnapshot().policy ?? DEFAULT_S2_SOFT_HARNESS_POLICY,
       { spaceId: space.id, spaceOverride: space.capabilities?.harnessPolicyOverride });
-    const spend = Math.min(snap.maxSpendUsdPerTurn ?? Infinity, DEFAULT_BOT_CAP_PRESET.maxSpendUsdPerTurn);
+    const snapCap = snap.maxSpendUsdPerTurn;
+    const spend = hasExplicitTurnSpendCap(snapCap) ? snapCap : EXPLICIT_TURN_SPEND_CAP_MAX_USD;
     if (snap.policyHash !== computePolicyHash(policy) || snap.priorCostUsd >= spend ||
         snap.priorStepsExecuted >= Math.min(policy.loop.maxToolSteps, S2_HARD_KERNEL_CEILINGS.absoluteMaxToolSteps)) return;
     return { batchId, suspendedFiberId: fiberId };
@@ -487,6 +507,54 @@ export function withTurnRecovery(
     }
     for (const batchId of trace.batchIds) {
       collectCommittedBatchNotes(batchId);
+    }
+
+    // Re-verify any partial Phase 2 writes recorded on a real settled `s2.fiber_resumed` failure event
+    // without modifying historical `s2_trace_<turnId>` audit artifacts.
+    if (trace.suspendedFiberId && !isS2FiberShredded(deps.store, space.id, trace.suspendedFiberId)) {
+      try {
+        const rawFiber = load("s2_fiber_" + trace.suspendedFiberId);
+        const parsedFiber = rawFiber ? S2SuspendedFiberStateSchema.safeParse(rawFiber) : null;
+        if (parsedFiber?.success && parsedFiber.data.status !== "suspended") {
+          const ev = deps.store.getLatestEventForEntity?.(space.id, "s2.fiber_resumed", trace.suspendedFiberId);
+          const p = ev && ev.spaceId === space.id && ev.payload && typeof ev.payload === "object"
+            ? (ev.payload as Record<string, unknown>)
+            : null;
+          if (p && p.continuationCompleted === false && p.runId === runId && p.turnId === trajectory.turnId) {
+            if (Array.isArray(p.verifiedBatchIds)) {
+              for (const bid of p.verifiedBatchIds) {
+                if (typeof bid === "string" && bid.trim()) collectCommittedBatchNotes(bid.trim());
+              }
+            }
+            if (Array.isArray(p.verifiedNoteIds)) {
+              const revMap =
+                p.verifiedNoteRevisions && typeof p.verifiedNoteRevisions === "object"
+                  ? (p.verifiedNoteRevisions as Record<string, unknown>)
+                  : null;
+              for (const rawNid of p.verifiedNoteIds) {
+                if (typeof rawNid !== "string" || !rawNid.trim()) continue;
+                const nid = rawNid.trim();
+                const expectedRev =
+                  revMap && typeof revMap[nid] === "number" && Number.isInteger(revMap[nid]) && (revMap[nid] as number) > 0
+                    ? (revMap[nid] as number)
+                    : undefined;
+                try {
+                  const liveNote = noteStore.getNote(nid, { spaceId: space.id });
+                  if (
+                    liveNote &&
+                    liveNote.spaceId === space.id &&
+                    liveNote.compartmentId === cmp &&
+                    liveNote.wikiStatus !== "archived" &&
+                    (expectedRev === undefined || liveNote.revision >= expectedRev)
+                  ) {
+                    recordCandidate(liveNote.id, expectedRev ?? liveNote.revision, "note_patch_blocks");
+                  }
+                } catch { /* unverified/invisible note omitted */ }
+              }
+            }
+          }
+        }
+      } catch { /* best-effort live event verification */ }
     }
 
     if (candidates.size === 0) return undefined;

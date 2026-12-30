@@ -44,6 +44,7 @@ export function searchMemoryWithLineageExpansion(
     includeArchived: boolean;
     validAtMs?: number;
     asOfRecordedMs?: number;
+    targetRef?: string;
   },
 ): { ok: true; hits: SearchMemoryHit[] } | { ok: false; status: 403; error: string } {
   const cogQueries = resolveCognitionQueries(deps);
@@ -60,6 +61,7 @@ export function searchMemoryWithLineageExpansion(
       includeArchived: params.includeArchived,
       validAtMs: params.validAtMs,
       asOfRecordedMs: params.asOfRecordedMs,
+      ...(params.targetRef !== undefined ? { targetRef: params.targetRef } : {}),
     },
     normCtx,
     now,
@@ -110,6 +112,7 @@ export function searchMemoryWithLineageExpansion(
       asOfMs: now,
       validAtMs: params.validAtMs,
       asOfRecordedMs: params.asOfRecordedMs,
+      ...(params.targetRef !== undefined ? { targetRef: params.targetRef } : {}),
       includeArchived: params.includeArchived,
       includeHistory: params.includeHistory,
       layers: params.layers,

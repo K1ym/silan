@@ -21,6 +21,7 @@ import {
 } from "../../../../packages/ports/src/backup/index.ts";
 import { ImePairingError } from "../../../../packages/ports/src/ime/index.ts";
 import { OutputRedactor, secureDeleteFile } from "../../../../packages/secrets/src/index.ts";
+import { listPrivacyDevicesInventory } from "../services/privacy-devices.ts";
 import { buildCompartmentShreddedEventDraft } from "../stores/cursor-monotonic.ts";
 import { inspectRing0AuditSummary } from "../stores/ring0-inspect.ts";
 import {
@@ -43,7 +44,7 @@ type BackupRouteDeps = Pick<RouteStorageCoreDeps, "dataDir" | "kernel" | "store"
   Pick<SpaceConversationDeps, "shredCompartment"> &
   Pick<RouteMemoryWikiDeps, "memoryStore" | "commitmentStore"> &
   Pick<RouteNotesDeps, "noteStore"> &
-  Pick<RouteConnectorsDeps, "imePairing" | "imeInbox">;
+  Pick<RouteConnectorsDeps, "imePairing" | "imeInbox" | "nodeHub">;
 
 const RevokeDeviceBodySchema = z
   .object({
@@ -226,6 +227,22 @@ export function registerPrivacyAndBackupRoutes(
         pendingShred: pendingMap.has(b.compartmentId),
       })),
     });
+  });
+
+  app.get("/api/privacy/devices", (c) => {
+    c.header("Cache-Control", "no-store");
+    if (!isUnrestrictedHuman(c.get("auth"))) {
+      return c.json(
+        { error: "SovereignGateDenied: privacy device inventory requires unrestricted human authority" },
+        403,
+      );
+    }
+    const rawIncludeRevoked = c.req.query("includeRevoked");
+    if (rawIncludeRevoked !== undefined && rawIncludeRevoked !== "true" && rawIncludeRevoked !== "false") {
+      return c.json({ error: "InvalidIncludeRevoked: expected 'true' or 'false'" }, 400);
+    }
+    const includeRevoked = rawIncludeRevoked !== "false";
+    return c.json(listPrivacyDevicesInventory(deps, { includeRevoked }), 200);
   });
 
   app.post("/api/privacy/devices/:deviceId/revoke", async (c) => {

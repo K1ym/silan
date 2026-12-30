@@ -1,7 +1,8 @@
 import type { DatabaseSync } from "node:sqlite";
 import { CompartmentIdSchema } from "../../contracts/src/common.ts";
 import type { MemoryEntryRow } from "./schema.ts";
-import { ConsolidationBatchError } from "./types.ts";
+import { extractMemoryTargetRefKeys } from "./target-ref.ts";
+import { ConsolidationBatchError, type ProjectedMemoryEntry } from "./types.ts";
 
 const SQLITE_IN_CHUNK_SIZE = 400;
 
@@ -20,6 +21,84 @@ function chunkArray<T>(items: readonly T[], size = SQLITE_IN_CHUNK_SIZE): T[][] 
 function dedupeNonEmpty(values?: readonly string[]): string[] {
   if (!values || values.length === 0) return [];
   return [...new Set(values.map((v) => v.trim()).filter(Boolean))];
+}
+
+function temporalScopes(entry: ProjectedMemoryEntry): string {
+  const scopes = entry.tags.map(t => t.trim().toLowerCase()).filter(t => t.startsWith("temporal:"));
+  return JSON.stringify([...new Set(scopes)].sort());
+}
+
+function targetRefScopes(entry: ProjectedMemoryEntry): string {
+  return JSON.stringify([...new Set(extractMemoryTargetRefKeys(entry.tags))].sort());
+}
+
+/** A merge retires a lineage. Keep both sides of provenance links independently
+ * addressable, including links that refer to an earlier revision. */
+function linkedLineages(db: DatabaseSync, compartmentId: string): Set<string> {
+  const rows = db.prepare(`
+    SELECT src_lineage_id AS lineage FROM entity_provenance_edges
+    WHERE compartment_id = ? AND src_kind = 'memory'
+    UNION
+    SELECT m.lineage_id AS lineage FROM entity_provenance_edges e
+    JOIN memory_entries m ON m.id = e.dst_id
+    WHERE e.dst_compartment_id = ? AND e.dst_kind = 'memory'
+  `).all(compartmentId, compartmentId) as Array<{ lineage: string }>;
+  return new Set(rows.map(row => row.lineage));
+}
+
+/** Lazy, transaction-local checks for otherwise mergeable pairs in the same scope. */
+export function createMergeGuard(db: DatabaseSync) {
+  const linked = new Map<string, Set<string>>();
+  const mergedIds = new Map<string, Set<string>>();
+  const explicitStarts = new Map<string, boolean>();
+
+  function wasMerged(compartmentId: string, id: string): boolean {
+    let ids = mergedIds.get(compartmentId);
+    if (!ids) {
+      const rows = db.prepare(`
+        SELECT item.value AS id FROM memory_consolidation_batch_items b,
+          json_each(b.created_ids_json) item
+        WHERE b.compartment_id = ? AND b.action_kind = 'merge'
+      `).all(compartmentId) as Array<{ id: string }>;
+      ids = new Set(rows.map(row => row.id));
+      mergedIds.set(compartmentId, ids);
+    }
+    return ids.has(id);
+  }
+
+  // A normal insert starts at its recording time. Summaries retain that start
+  // and merges may inherit an earlier ordinary start from a different lineage.
+  function hasExplicitStart(entry: ProjectedMemoryEntry): boolean {
+    if (entry.revision === 1) return entry.validFromMs !== entry.recordedAtMs;
+    const cached = explicitStarts.get(entry.id);
+    if (cached !== undefined) return cached;
+    const rows = db.prepare(`
+      SELECT id, valid_from, recorded_at FROM memory_entries
+      WHERE lineage_id = ? ORDER BY revision
+    `).all(entry.lineageId) as Array<{ id: string; valid_from: number; recorded_at: number }>;
+    let explicit = false;
+    let previousStart: number | undefined;
+    for (const row of rows) {
+      if (row.valid_from === previousStart) continue;
+      if (row.valid_from === row.recorded_at) explicit = false;
+      else if (previousStart === undefined || !wasMerged(entry.compartmentId, row.id)) explicit = true;
+      previousStart = row.valid_from;
+    }
+    explicitStarts.set(entry.id, explicit);
+    return explicit;
+  }
+
+  return (a: ProjectedMemoryEntry, b: ProjectedMemoryEntry): boolean => {
+    if (a.validToMs !== b.validToMs || a.expiresAtMs !== b.expiresAtMs) return false;
+    if (a.sourceRef !== b.sourceRef || temporalScopes(a) !== temporalScopes(b) || targetRefScopes(a) !== targetRefScopes(b)) return false;
+    let protectedIds = linked.get(a.compartmentId);
+    if (!protectedIds) {
+      protectedIds = linkedLineages(db, a.compartmentId);
+      linked.set(a.compartmentId, protectedIds);
+    }
+    if (protectedIds.has(a.lineageId) || protectedIds.has(b.lineageId)) return false;
+    return a.validFromMs === b.validFromMs || (!hasExplicitStart(a) && !hasExplicitStart(b));
+  };
 }
 
 /**

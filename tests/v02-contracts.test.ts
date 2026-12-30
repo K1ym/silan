@@ -1,10 +1,14 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
+  BotCapPresetSchema,
+  CollaborationCreateBodySchema,
   CommitmentSchema,
   DaemonEventBatchSchema,
   DaemonEventSchema,
+  DEFAULT_BOT_CAP_PRESET,
   DeliberationSchema,
+  hasExplicitTurnSpendCap,
   IME_SCOPES,
   ImeAssistRequestSchema,
   ImeAssistSseEventSchema,
@@ -23,6 +27,8 @@ import {
   MEMORY_SCOPES,
   MemoryEntrySchema,
   measureUtf8Bytes,
+  NodeCapCeilingSchema,
+  RemoteComputeGateSchema,
   SecretMetadataSchema,
   SITUATION_FRAME_MAX_BYTES,
   SituationFrameSchema,
@@ -33,6 +39,8 @@ import {
   TensionCardSchema,
   TensionPredicateSchema,
   toContractJsonSchema,
+  TrustCellEnvelopeSchema,
+  UNBOUNDED_BOT_TURN_SPEND_USD,
 } from "../packages/contracts/src/index.ts";
 
 const NOW = 1_765_984_800_000;
@@ -299,6 +307,55 @@ test("CONTRACTS-4: SpendRecord, SecretMetadata (strictly zero-plaintext), Daemon
   });
   assert.equal(spend.turnWeight, "lightweight");
   assert.throws(() => SpendBudgetConfigSchema.parse({ dailyLimitUsd: 0, perTaskLimitUsd: 5 }));
+  assert.throws(() => SpendBudgetConfigSchema.parse({ dailyLimitUsd: 10, perTaskLimitUsd: 0 }));
+  assert.throws(() => SpendBudgetConfigSchema.parse({ enabled: true, dailyLimitUsd: null, perTaskLimitUsd: null }));
+
+  // Backward-compatible legacy pair + opt-in daily-only + disabled budget + idempotent re-parse
+  const legacyBudget = SpendBudgetConfigSchema.parse({ dailyLimitUsd: 10, perTaskLimitUsd: 5 });
+  assert.equal(legacyBudget.enabled, true);
+  assert.equal(legacyBudget.dailyCapUsd, 10);
+  assert.equal(legacyBudget.perTaskCapUsd, 5);
+  assert.equal(legacyBudget.allowUnpricedUsage, false);
+
+  const dailyOnlyBudget = SpendBudgetConfigSchema.parse({ dailyLimitUsd: 200 });
+  assert.equal(dailyOnlyBudget.enabled, true);
+  assert.equal(dailyOnlyBudget.dailyCapUsd, 200);
+  assert.equal(dailyOnlyBudget.perTaskCapUsd, null);
+  assert.equal(dailyOnlyBudget.perTaskLimitUsd, 0);
+  assert.deepEqual(SpendBudgetConfigSchema.parse(dailyOnlyBudget), dailyOnlyBudget);
+
+  const disabledBudget = SpendBudgetConfigSchema.parse({ enabled: false, dailyLimitUsd: null, perTaskLimitUsd: null });
+  assert.equal(disabledBudget.enabled, false);
+  assert.equal(disabledBudget.dailyCapUsd, null);
+  assert.equal(disabledBudget.perTaskCapUsd, null);
+  assert.deepEqual(SpendBudgetConfigSchema.parse(disabledBudget), disabledBudget);
+
+  // Hardcoded small per-turn/per-run/per-op defaults ($1 / $0.50 / $0.10 / $2) are removed; unset is null, explicit caps [1e-12, 1_000_000] are preserved losslessly
+  assert.equal(DEFAULT_BOT_CAP_PRESET.maxSpendUsdPerTurn, null);
+  assert.equal(hasExplicitTurnSpendCap(DEFAULT_BOT_CAP_PRESET.maxSpendUsdPerTurn), false);
+  assert.equal(BotCapPresetSchema.parse({ maxSpendUsdPerTurn: null }).maxSpendUsdPerTurn, null);
+  assert.equal(hasExplicitTurnSpendCap(BotCapPresetSchema.parse({ maxSpendUsdPerTurn: 1.5 }).maxSpendUsdPerTurn), true);
+  for (const largeCap of [100_001, 250_000, 1_000_000, 0.00016, 0.0000004]) {
+    const parsedLarge = BotCapPresetSchema.parse({ maxSpendUsdPerTurn: largeCap });
+    assert.equal(parsedLarge.maxSpendUsdPerTurn, largeCap);
+    assert.equal(hasExplicitTurnSpendCap(parsedLarge.maxSpendUsdPerTurn), true);
+  }
+  assert.throws(() => BotCapPresetSchema.parse({ maxSpendUsdPerTurn: 0 }));
+  assert.throws(() => BotCapPresetSchema.parse({ maxSpendUsdPerTurn: 1_000_001 }));
+  assert.throws(() => BotCapPresetSchema.parse({ maxSpendUsdPerTurn: 4e-13 }));
+  assert.equal(
+    CollaborationCreateBodySchema.parse({
+      goal: "Compare evidence",
+      participants: [{ botId: "b1", roleLabel: "A" }, { botId: "b2", roleLabel: "B" }],
+    }).maxCostUsd,
+    UNBOUNDED_BOT_TURN_SPEND_USD,
+  );
+  assert.equal(TrustCellEnvelopeSchema.parse({}).maxCostUsdPerOp, UNBOUNDED_BOT_TURN_SPEND_USD);
+  assert.equal(NodeCapCeilingSchema.parse({}).maxCostUsdPerTask, null);
+  assert.equal(
+    RemoteComputeGateSchema.parse({ id: "rcg_1", label: "GPU Gate", nodeId: "node_1" }).maxCostUsdPerRun,
+    null,
+  );
 
   const secMeta = SecretMetadataSchema.parse({
     id: "sec_1",

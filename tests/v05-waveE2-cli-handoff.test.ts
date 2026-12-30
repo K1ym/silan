@@ -14,9 +14,16 @@ import {
   fauxToolCall,
 } from "@earendil-works/pi-ai";
 import {
+  DEFAULT_S2_PROMPT_BUNDLE,
+  getS2ToolDescriptor,
+} from "../packages/cognition/src/index.ts";
+import {
   DEFAULT_BOT_CAP_PRESET,
   type BotCapPreset,
+  type S2PromptBundle,
 } from "../packages/contracts/src/index.ts";
+import { OutputRedactor } from "../packages/secrets/src/index.ts";
+import { createNoopReadOnlyBackend } from "../packages/ports/src/executor/s2-adapter-helpers.ts";
 import { LocalPinningProxy } from "../packages/ports/src/index.ts";
 import {
   AcpExecutorAdapter,
@@ -370,7 +377,13 @@ console.log(JSON.stringify({
       proxiedForbidden: { status: number };
       proxiedDaemon: { status: number };
       proxiedImds: { status: number };
-      mcpLines: Array<{ id: number; result?: { tools?: Array<{ name: string }>; content?: Array<{ text: string }> } }>;
+      mcpLines: Array<{
+        id: number;
+        result?: {
+          tools?: Array<{ name: string; description?: string }>;
+          content?: Array<{ text: string }>;
+        };
+      }>;
     };
 
     assert.equal(report.hasProxyAuthLeak, false, "sandbox-exec-shim must strip SILAN_EGRESS_PROXY_AUTH from child env");
@@ -386,9 +399,27 @@ console.log(JSON.stringify({
 
     // Verify full MCP initialize -> tools/list -> tools/call over /run/silan/mcp.sock
     assert.equal(report.mcpLines.length, 3);
-    const listedTools = report.mcpLines[1]?.result?.tools?.map((t) => t.name) ?? [];
-    assert.ok(listedTools.includes("doc_catalog"), "MCP bridge must expose doc_catalog");
+    const listedToolEntries = report.mcpLines[1]?.result?.tools ?? [];
+    const listedTools = listedToolEntries.map((t) => t.name);
+    assert.deepEqual(
+      listedTools,
+      ["doc_catalog", "doc_read_window", "doc_search", "sandbox_compute", "verify_recipe", "request_confirmation"],
+      "Read-only + Propose cap ceiling must expose only the 6 authorized bridge tools",
+    );
+    assert.equal(listedTools.includes("note_patch_blocks"), false, "Read-only cap ceiling must hide note_patch_blocks");
     assert.equal(listedTools.includes("files_patch_batch"), false, "Read-only cap ceiling must hide files_patch_batch");
+    for (const s2Only of ["activate_tools", "recall_evidence", "spreadsheet_write"]) {
+      assert.equal(listedTools.includes(s2Only), false, `MCP bridge must never expose S2-only tool '${s2Only}'`);
+    }
+    for (const entry of listedToolEntries) {
+      const canonical = getS2ToolDescriptor(entry.name, { enableExplicitDirectoryGrants: false });
+      assert.ok(canonical, `Expected canonical S2 descriptor for '${entry.name}'`);
+      assert.equal(
+        entry.description,
+        canonical.description,
+        `MCP bridge description for '${entry.name}' must match single-source neutral S2 descriptor`,
+      );
+    }
     const callText = report.mcpLines[2]?.result?.content?.[0]?.text ?? "";
     assert.ok(callText.includes("secret_doc.txt"), "doc_catalog over /run/silan/mcp.sock must return mounted file catalog");
     assert.ok(blockedLog.length >= 3, "LocalPinningProxy must record blocked egress probes");
@@ -1281,5 +1312,220 @@ test("E2-8: LocalPinningProxy CONNECT tunnel honors enforceBrowserFetchMetadata=
     await browserProxy.close();
     gw.closeAllConnections?.();
     gw.close();
+  }
+});
+
+test("E2-9: Ephemeral MCP bridge runtime S2AssetRegistry injection, capability/whitelist filtering, non-forwarding of S2 snippets/guidelines, and description redaction", async () => {
+  const listBridgeTools = (
+    bridge: { socketPath: string; token: string },
+  ): Promise<Array<{ name: string; description?: string }>> =>
+    new Promise((resolve, reject) => {
+      const payload = JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list", params: {} });
+      const req = http.request(
+        {
+          socketPath: bridge.socketPath,
+          path: "/mcp",
+          method: "POST",
+          headers: {
+            "content-type": "application/json",
+            accept: "application/json, text/event-stream",
+            authorization: `Bearer ${bridge.token}`,
+            "content-length": Buffer.byteLength(payload, "utf8"),
+          },
+        },
+        (res) => {
+          const chunks: Buffer[] = [];
+          res.on("data", (d: Buffer) => chunks.push(d));
+          res.on("end", () => {
+            assert.equal(res.statusCode, 200);
+            const parsed = JSON.parse(Buffer.concat(chunks).toString("utf8")) as {
+              result?: { tools?: Array<{ name: string; description?: string }> };
+            };
+            resolve(parsed.result?.tools ?? []);
+          });
+        },
+      );
+      req.on("error", reject);
+      req.end(payload);
+    });
+
+  const makeBridgeProbeAdapter = (
+    harness: "codex" | "claude",
+    onListed: (tools: Array<{ name: string; description?: string }>) => void,
+  ): ExecutorPort => ({
+    recordsSpendDirectly: false,
+    capabilities: { harness, supportsStreaming: true, supportsResume: false, supportsToolCalls: true, supportsStructuredOutput: true, requiresExternalBinary: false },
+    async isAvailable() { return { available: true }; },
+    async executeStep(req: ExecutorStepRequest): Promise<ExecutorStepResult> {
+      assert.ok(req.mcpBridge?.socketPath && req.mcpBridge?.token, `${harness} step must receive mcpBridge`);
+      onListed(await listBridgeTools(req.mcpBridge));
+      const payload = { summary: "Probed tools/list", claims: ["checked"], evidence: [{ kind: "tool_output", ref: "tools/list", excerpt: "doc_catalog" }] };
+      return {
+        text: JSON.stringify(payload),
+        structuredPayload: payload,
+        toolTranscripts: [],
+        usage: { inputTokens: 8, outputTokens: 4, costUsd: 0.0001 },
+        usageOrigin: "reported",
+        harness,
+        provider: req.provider,
+        modelId: req.modelId,
+      };
+    },
+  });
+
+  const dataDir = makeTempDir("silan-e2-9-daemon-");
+  const mountDir = makeTempDir("silan-e2-9-mnt-");
+  const sockDir = makeTempDir("silan-e2-9-sock-");
+  fs.writeFileSync(path.join(mountDir, "note.txt"), "ASSET_INJECTION_CANARY\n", "utf8");
+
+  let turnTools: Array<{ name: string; description?: string }> = [];
+  let collabTools: Array<{ name: string; description?: string }> = [];
+
+  const faux = fauxProvider({
+    provider: "faux-e2-9",
+    tokensPerSecond: 1_000_000,
+    models: [{ id: "m1", name: "m1", contextWindow: 64_000, maxTokens: 2048, reasoning: false, cost: { input: 1, output: 2, cacheRead: 0, cacheWrite: 0 } }],
+  });
+  faux.setResponses([() => fauxAssistantMessage([fauxText("ok")])]);
+  const models = createModels();
+  models.setProvider(faux.provider);
+
+  const daemon = await createDaemon({
+    dataDir,
+    port: 0,
+    models,
+    defaultModel: { provider: "faux-e2-9", modelId: "m1" },
+    extraExecutors: [
+      makeBridgeProbeAdapter("codex", (t) => { turnTools = t; }),
+      makeBridgeProbeAdapter("claude", (t) => { collabTools = t; }),
+    ],
+  });
+  const tok = daemon.authToken!;
+
+  try {
+    // 1. Hot-reload runtime `tools.json`: override `doc_catalog.description`, and set S2-only `snippet`/`guidelines` on `doc_read_window` without `description`
+    const promptsDir = path.join(dataDir, "prompts");
+    fs.mkdirSync(promptsDir, { recursive: true });
+    const reloadedCatalogDesc = "Hot-reloaded Space catalog description shared by S2 and external MCP bridge.";
+    const s2OnlySnippet = "S2_ONLY_SNIPPET_CANARY: call activate_tools for deferred capabilities.";
+    const s2OnlyGuideline = "S2_ONLY_GUIDELINE_CANARY: call recall_evidence with resultId.";
+    fs.writeFileSync(
+      path.join(promptsDir, "tools.json"),
+      JSON.stringify({
+        ...DEFAULT_S2_PROMPT_BUNDLE.toolPrompts,
+        doc_catalog: { ...DEFAULT_S2_PROMPT_BUNDLE.toolPrompts.doc_catalog!, description: reloadedCatalogDesc },
+        doc_read_window: { snippet: s2OnlySnippet, guidelines: [s2OnlyGuideline] },
+      }, null, 2),
+      "utf8",
+    );
+    const reloadRes = await daemon.s2AssetRegistry.reloadNow();
+    assert.equal(reloadRes.ok, true, `Expected S2AssetRegistry reload ok, got: ${reloadRes.error}`);
+
+    const sp = (await apiJson(daemon.url, tok, "POST", "/api/spaces", {
+      name: "AssetBridgeSpace",
+      mountedFolders: [mountDir],
+    })).json.space as { id: string; compartmentId: string };
+
+    const roBot = (await apiJson(daemon.url, tok, "POST", "/api/bots", {
+      name: "ReadOnlyReviewer",
+      handle: "rorev",
+      personaPrompt: "Review files read-only.",
+      capPreset: { allowedRights: ["ReadPlain"], allowFileWrite: false, allowBrowser: false, allowExternalEgress: false, maxSpendUsdPerTurn: 1 },
+    })).json.bot as { id: string };
+    const peerBot = (await apiJson(daemon.url, tok, "POST", "/api/bots", {
+      name: "PeerAuthor",
+      handle: "pauth",
+      personaPrompt: "Write drafts.",
+    })).json.bot as { id: string };
+    await apiJson(daemon.url, tok, "POST", `/api/spaces/${sp.id}/bots`, { botId: roBot.id });
+    await apiJson(daemon.url, tok, "POST", `/api/spaces/${sp.id}/bots`, { botId: peerBot.id });
+
+    const assertDaemonBridgeTools = (tools: Array<{ name: string; description?: string }>, label: string) => {
+      assert.deepEqual(
+        tools.map((t) => t.name),
+        ["doc_catalog", "doc_read_window", "doc_search", "sandbox_compute", "verify_recipe"],
+        `${label}: read-only bot must only see the 5 read-only bridge tools`,
+      );
+      assert.equal(tools.find((t) => t.name === "doc_catalog")?.description, reloadedCatalogDesc, `${label}: must apply reloaded description`);
+      const readDesc = tools.find((t) => t.name === "doc_read_window")?.description ?? "";
+      assert.equal(readDesc, getS2ToolDescriptor("doc_read_window", { enableExplicitDirectoryGrants: false })!.description);
+      assert.equal(readDesc.includes("S2_ONLY_SNIPPET_CANARY"), false, `${label}: must never forward snippet`);
+      assert.equal(readDesc.includes("S2_ONLY_GUIDELINE_CANARY"), false, `${label}: must never forward guidelines`);
+    };
+
+    // 2. Path A: `/api/runtime/turn` -> `executor-failover-runner.ts` -> `startEphemeralMcpBridge`
+    const turnRes = await apiJson(daemon.url, tok, "POST", "/api/runtime/turn", {
+      spaceId: sp.id,
+      targetBotId: roBot.id,
+      prompt: "Inspect workspace files",
+      harness: "codex",
+      provider: "faux-e2-9",
+      modelId: "m1",
+    });
+    assert.equal(turnRes.status, 200, `Expected 200 standalone turn, got ${JSON.stringify(turnRes.json)}`);
+    assertDaemonBridgeTools(turnTools, "failover-runner");
+
+    // 3. Path B: `/api/collaborations/:id/step` -> `collaboration-baseline.ts` -> `startEphemeralMcpBridge`
+    const colCreate = await apiJson(daemon.url, tok, "POST", `/api/spaces/${sp.id}/collaborations`, {
+      goal: "Verify hot-reloaded bridge tool descriptions",
+      participants: [
+        { botId: roBot.id, roleLabel: "reviewer", harness: "claude", provider: "faux-e2-9", modelId: "m1" },
+        { botId: peerBot.id, roleLabel: "author", harness: "s2", provider: "faux-e2-9", modelId: "m1" },
+      ],
+      maxRounds: 2,
+      maxCostUsd: 1,
+    });
+    assert.equal(colCreate.status, 201);
+    const colRunId = (colCreate.json.run as { id: string }).id;
+    const colStep = await apiJson(daemon.url, tok, "POST", `/api/collaborations/${colRunId}/step`, { botId: roBot.id });
+    assert.equal(colStep.status, 200);
+    assertDaemonBridgeTools(collabTools, "collaboration-baseline");
+
+    // 4. Explicit 8-tool adapter whitelist blocks S2-only tools even in `allowedToolNames`, and redacts secrets in injected descriptions
+    const OWN_SEC = "OwnDescSecret_E29_1122";
+    const FOREIGN_SEC = "ForeignDescSecret_E29_3344";
+    const ownRed = new OutputRedactor();
+    ownRed.register("OWN_E29", OWN_SEC);
+    const foreignRed = new OutputRedactor();
+    foreignRed.register("FOREIGN_E29", FOREIGN_SEC);
+    const injectedBundle: S2PromptBundle = {
+      ...DEFAULT_S2_PROMPT_BUNDLE,
+      toolPrompts: {
+        ...DEFAULT_S2_PROMPT_BUNDLE.toolPrompts,
+        doc_catalog: {
+          ...DEFAULT_S2_PROMPT_BUNDLE.toolPrompts.doc_catalog!,
+          description: `List files (scrub ${OWN_SEC} and ${FOREIGN_SEC}).`,
+        },
+      },
+    };
+    const bridge = await startEphemeralMcpBridge({
+      socketDir: sockDir,
+      spaceId: sp.id,
+      backend: createNoopReadOnlyBackend(),
+      cap: mintSpaceS2Cap({ deps: { kernel: daemon.kernel } as never, spaceId: sp.id, compartmentId: sp.compartmentId, subject: "brain", allowedRights: ["ReadPlain"], allowFileWrite: false }),
+      allowedRights: ["ReadPlain", "Propose", "Commit"],
+      allowFileWrite: true,
+      allowedToolNames: ["doc_catalog", "activate_tools", "recall_evidence", "spreadsheet_write"],
+      promptBundle: injectedBundle,
+      redactor: ownRed,
+      outboundRedactor: foreignRed,
+      signal: new AbortController().signal,
+    });
+    try {
+      const listed = await listBridgeTools(bridge);
+      assert.deepEqual(listed.map((t) => t.name), ["doc_catalog"], "Adapter allowlist must block S2-only tools even when in allowedToolNames");
+      const desc = listed[0]?.description ?? "";
+      assert.equal(desc.includes(OWN_SEC), false);
+      assert.equal(desc.includes(FOREIGN_SEC), false);
+      assert.equal(desc.includes("FOREIGN_E29"), false);
+      assert.ok(desc.includes("[REDACTED]"));
+    } finally {
+      await bridge.close();
+    }
+  } finally {
+    await daemon.close();
+    fs.rmSync(dataDir, { recursive: true, force: true });
+    fs.rmSync(mountDir, { recursive: true, force: true });
+    fs.rmSync(sockDir, { recursive: true, force: true });
   }
 });

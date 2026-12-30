@@ -121,6 +121,7 @@ export function executeHistoricalMemorySearch(
     includeArchived: params.includeArchived,
     validAtMs: effectiveValidAt,
     asOfRecordedMs: effectiveRecordedAt,
+    ...(params.targetRef !== undefined ? { targetRef: params.targetRef } : {}),
   });
 
   const compiledSuppressions = loadCompiledSuppressions(db);

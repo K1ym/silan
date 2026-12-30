@@ -388,12 +388,33 @@ async function createNoteEventsEnv<F extends Record<string, string> = Record<str
         assert.equal(ev.spaceId, exp.spaceId ?? space.id, `${label}spaceId`);
         assert.equal(ev.entityId, exp.noteId, `${label}entityId`);
         assert.equal(ev.authorityEpoch, exp.authorityEpoch ?? currentEpoch, `${label}authorityEpoch`);
-        assert.deepEqual(Object.keys(ev.payload).sort(), ["blockCount", "revision", "title"], `${label}payload keys`);
-        assert.deepEqual(
-          ev.payload,
-          { title: exp.title, revision: exp.revision, blockCount: exp.blockCount },
-          `${label}payload`,
-        );
+        const allowedPayloadKeys = new Set([
+          "author",
+          "actorCertainty",
+          "actorId",
+          "actorKind",
+          "blockCount",
+          "botId",
+          "initiatedByActorId",
+          "revision",
+          "title",
+        ]);
+        for (const k of Object.keys(ev.payload)) {
+          assert.ok(allowedPayloadKeys.has(k), `${label}unexpected payload key '${k}'`);
+        }
+        assert.equal(ev.payload.title, exp.title, `${label}title`);
+        assert.equal(ev.payload.revision, exp.revision, `${label}revision`);
+        assert.equal(ev.payload.blockCount, exp.blockCount, `${label}blockCount`);
+        if ("actorKind" in ev.payload) {
+          assert.ok(
+            ev.payload.actorKind === "human" || ev.payload.actorKind === "assistant" || ev.payload.actorKind === "system",
+            `${label}actorKind`,
+          );
+          assert.ok(
+            ev.payload.actorCertainty === "verified" || ev.payload.actorCertainty === "route_inferred",
+            `${label}actorCertainty`,
+          );
+        }
       }
     },
     assertNoNoteEvents: (afterCursor: number, message?: string, noteId?: string) =>

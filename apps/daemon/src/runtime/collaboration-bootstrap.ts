@@ -160,9 +160,33 @@ export function createWaveC1Runtime(params: {
   return { envelopeStore, executorRegistry, executorIsolationLauncher, reconciledCollaborations };
 }
 
+export type CollaborationAbortTarget = { readonly spaceId?: string; readonly botId?: string };
+type CollaborationAbortListener = (target: CollaborationAbortTarget, reason: string) => void;
+
+const collaborationAbortListeners = new WeakMap<
+  Map<string, ActiveCollaborationAbort>,
+  Set<CollaborationAbortListener>
+>();
+
+/** Registers a daemon-scoped observer invoked whenever collaborations for a Space or Bot are aborted/revoked. */
+export function onCollaborationTargetAborted(
+  aborts: Map<string, ActiveCollaborationAbort>,
+  listener: CollaborationAbortListener,
+): () => void {
+  let set = collaborationAbortListeners.get(aborts);
+  if (!set) {
+    set = new Set();
+    collaborationAbortListeners.set(aborts, set);
+  }
+  set.add(listener);
+  return () => {
+    set?.delete(listener);
+  };
+}
+
 export function abortCollaborationsForTarget(
   aborts: Map<string, ActiveCollaborationAbort> | undefined,
-  target: { spaceId?: string; botId?: string },
+  target: CollaborationAbortTarget,
   reason: string,
 ): void {
   if (!aborts) return;
@@ -173,6 +197,16 @@ export function abortCollaborationsForTarget(
     const matchBot = target.botId === undefined || entry.botIds.includes(target.botId);
     if (matchSpace && matchBot && !entry.controller.signal.aborted) {
       entry.controller.abort(new Error(reason));
+    }
+  }
+  const listeners = collaborationAbortListeners.get(aborts);
+  if (listeners) {
+    for (const listener of listeners) {
+      try {
+        listener(target, reason);
+      } catch {
+        // Observer failure must never block abort propagation
+      }
     }
   }
 }

@@ -1,7 +1,7 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { createModels, fauxAssistantMessage, fauxProvider, fauxText } from "@earendil-works/pi-ai";
+import { createModels, fauxAssistantMessage, fauxProvider, fauxText, type Message } from "@earendil-works/pi-ai";
 import { createDaemon } from "../../apps/daemon/src/index.ts";
 import { SILAN_TURN_TOOLS, STATIC_SILAN_SYSTEM_PREFIX } from "../../apps/daemon/src/routes/runtime.ts";
 import { extractNegationAndConstraintTokens } from "../../packages/cognition/src/index.ts";
@@ -47,9 +47,65 @@ function collectFilesRecursive(dir: string, out: string[] = []): string[] {
   return out;
 }
 
+function assertApiStatus(
+  res: { status: number; json: Record<string, unknown> },
+  expectedStatus: number,
+  label: string,
+): void {
+  if (res.status !== expectedStatus) {
+    throw new Error(`${label} failed (expected HTTP ${expectedStatus}, got ${res.status}): ${JSON.stringify(res.json)}`);
+  }
+}
+
+function extractMessageText(message: Message): string {
+  if (!("content" in message)) return "";
+  const content = message.content;
+  if (typeof content === "string") return content;
+  if (Array.isArray(content)) {
+    return content
+      .map((part) => ("text" in part && typeof part.text === "string" ? part.text : JSON.stringify(part)))
+      .join("\n");
+  }
+  return JSON.stringify(content);
+}
+
+/**
+ * Extracts strictly the non-system context delivered by the daemon to a model in a fresh conversation,
+ * excluding static `SystemMessage` templates and the caller's current user prompt text.
+ */
+function extractFreshWindowDeliveredContext(
+  messages: readonly Message[] | null,
+  currentPrompt: string,
+  label: string,
+): string {
+  if (!messages || messages.length === 0) {
+    throw new Error(`${label}: model was never invoked or received empty messages`);
+  }
+  if (messages[0]?.role !== "system") {
+    throw new Error(`${label}: expected leading SystemMessage, got role=${String(messages[0]?.role)}`);
+  }
+  const nonSystem = messages.filter((m) => m.role !== "system");
+  if (nonSystem.length !== 1 || nonSystem[0]?.role !== "user") {
+    throw new Error(
+      `${label}: fresh-window turn expected exactly 1 non-system user message, got roles=${JSON.stringify(messages.map((m) => m.role))}`,
+    );
+  }
+  const rawUserText = extractMessageText(nonSystem[0]!);
+  if (!rawUserText.includes(currentPrompt)) {
+    throw new Error(`${label}: fresh-window user payload missing current prompt`);
+  }
+  const deliveredContext = rawUserText.replace(currentPrompt, "").trim();
+  if (!deliveredContext) {
+    throw new Error(`${label}: daemon injected empty dynamic context before model invocation`);
+  }
+  return deliveredContext;
+}
+
 /**
  * Group 3: Three-act window clear + Model A -> Model B relay + counter-evidence partial overturn.
- * Verifies >= 90% hard constraint & negation retention under equal token budget vs manual STATE.md.
+ * Scores strictly on the real non-system context delivered to Model B in fresh conversations
+ * (excluding static SystemMessage templates and GET /synthesis/resume output), while preserving
+ * endpoint self-checks and matching the baseline to the actual delivered token budget.
  */
 export async function runGroup3Eval(): Promise<Group3Result> {
   const dataDir = makeTempDir("silan-eval-g3-data-");
@@ -65,22 +121,21 @@ export async function runGroup3Eval(): Promise<Group3Result> {
     models: [{ id: "model-beta", reasoning: false, contextWindow: 128_000, maxTokens: 4096 }],
   });
 
-  let capturedModelBPromptContext = "";
+  let capturedAct2ModelBMessages: Message[] | null = null;
+  let capturedPostOverturnModelBMessages: Message[] | null = null;
   fauxA.setResponses([
-    fauxAssistantMessage([fauxText("Act 1 synthesis drafted under Model A.")], { stopReason: "stop" }),
+    fauxAssistantMessage([fauxText("stub:g3_act1_complete")], { stopReason: "stop" }),
   ]);
   fauxB.setResponses([
     (ctx) => {
-      capturedModelBPromptContext = ctx.messages
-        .map((m) => (typeof m.content === "string" ? m.content : JSON.stringify(m.content)))
-        .join("\n");
-      return fauxAssistantMessage([fauxText("Act 2 resumed seamlessly under Model B from Living Synthesis + L0.")], {
-        stopReason: "stop",
-      });
+      capturedAct2ModelBMessages = [...ctx.messages];
+      return fauxAssistantMessage([fauxText("stub:g3_act2_complete")], { stopReason: "stop" });
     },
-    fauxAssistantMessage([fauxText("Act 3 counter-evidence overturned EU latency assumption while preserving hard rules.")], {
-      stopReason: "stop",
-    }),
+    () => fauxAssistantMessage([fauxText("stub:g3_act3_flip_complete")], { stopReason: "stop" }),
+    (ctx) => {
+      capturedPostOverturnModelBMessages = [...ctx.messages];
+      return fauxAssistantMessage([fauxText("stub:g3_act3_post_overturn_complete")], { stopReason: "stop" });
+    },
   ]);
 
   const models = createModels();
@@ -93,7 +148,11 @@ export async function runGroup3Eval(): Promise<Group3Result> {
   const tok = daemon.authToken!;
 
   try {
-    await apiJson(daemon.url, tok, "POST", "/api/spaces", { id: "spc_g3", name: "Relay Research" });
+    assertApiStatus(
+      await apiJson(daemon.url, tok, "POST", "/api/spaces", { id: "spc_g3", name: "Relay Research" }),
+      201,
+      "G3 space create",
+    );
 
     // Act 1: Seed 10 hard constraints & negations into Living Synthesis + L0 memory + Deliberation under Model A
     const sections = {
@@ -118,42 +177,58 @@ export async function runGroup3Eval(): Promise<Group3Result> {
         evidenceQuote: c.evidenceQuote,
       })),
     };
-    const createdSyn = await apiJson(daemon.url, tok, "POST", "/api/spaces/spc_g3/synthesis", { sections });
-    if (createdSyn.status !== 201) throw new Error("G3 synthesis create failed");
+    assertApiStatus(
+      await apiJson(daemon.url, tok, "POST", "/api/spaces/spc_g3/synthesis", { sections }),
+      201,
+      "G3 synthesis create",
+    );
 
-    await apiJson(daemon.url, tok, "POST", "/api/memory", {
-      scope: "space",
-      spaceId: "spc_g3",
-      layer: "L0",
-      title: "Core bilingual negation summary",
-      content: "Keep all Ring-0, WAL/VACUUM, zero-plaintext, conflict-undo, and server-auth rules intact.",
-      evidenceQuote: "Constitutional summary for cross-model handoff.",
-      pinned: true,
-    });
+    assertApiStatus(
+      await apiJson(daemon.url, tok, "POST", "/api/memory", {
+        scope: "space",
+        spaceId: "spc_g3",
+        layer: "L0",
+        title: "Core bilingual negation summary",
+        content: "Keep all Ring-0, WAL/VACUUM, zero-plaintext, conflict-undo, and server-auth rules intact.",
+        evidenceQuote: "Constitutional summary for cross-model handoff.",
+        pinned: true,
+      }),
+      201,
+      "G3 L0 memory create",
+    );
 
-    await apiJson(daemon.url, tok, "POST", "/api/deliberations", {
-      id: "dlb_g3_eu",
-      spaceId: "spc_g3",
-      question: "Use EU relay as primary?",
-      chosenOption: "EU relay primary",
-      rationale: "Initial staging latency measured 88ms p95",
-      flipConditions: [
-        {
-          id: "fc_eu_lat",
-          condition: "EU relay latency exceeds 150ms",
-          evidencePattern: "/latency.{0,24}(?:1[5-9]\\d|[2-9]\\d\\d)ms/i",
-        },
-      ],
-    });
+    assertApiStatus(
+      await apiJson(daemon.url, tok, "POST", "/api/deliberations", {
+        id: "dlb_g3_eu",
+        spaceId: "spc_g3",
+        question: "Use EU relay as primary?",
+        chosenOption: "EU relay primary",
+        rationale: "Initial staging latency measured 88ms p95",
+        flipConditions: [
+          {
+            id: "fc_eu_lat",
+            condition: "EU relay latency exceeds 150ms",
+            evidencePattern: "/latency.{0,24}(?:1[5-9]\\d|[2-9]\\d\\d)ms/i",
+          },
+        ],
+      }),
+      201,
+      "G3 deliberation create",
+    );
 
     // Run Act 1 turn on Model A, then execute 10 consecutive guarded revisions (with verbose progress logs)
-    await apiJson(daemon.url, tok, "POST", "/api/runtime/turn", {
+    const act1Turn = await apiJson(daemon.url, tok, "POST", "/api/runtime/turn", {
       spaceId: "spc_g3",
       conversationId: "conv_act1",
       provider: modelA.provider,
       modelId: modelA.id,
       prompt: "Summarize Act 1 baseline progress before handoff.",
     });
+    assertApiStatus(act1Turn, 200, "G3 Act 1 turn");
+    const act1Model = act1Turn.json.modelResult as { provider?: string; modelId?: string } | undefined;
+    if (act1Turn.json.mode !== "model" || act1Model?.provider !== modelA.provider || act1Model?.modelId !== modelA.id) {
+      throw new Error(`G3 Act 1 did not execute on Model A: ${JSON.stringify(act1Turn.json)}`);
+    }
 
     const verboseProgressNotes: string[] = [];
     for (let rev = 1; rev <= 10; rev++) {
@@ -171,34 +246,54 @@ export async function runGroup3Eval(): Promise<Group3Result> {
           },
         ],
       });
-      if (addRes.status !== 200) throw new Error(`G3 revision ${rev} failed: ${JSON.stringify(addRes.json)}`);
+      assertApiStatus(addRes, 200, `G3 revision ${rev}`);
     }
 
-    // Also prove routine /revise rejects silent retirement of protected negation rules!
-    const synBeforeClear = (
-      await apiJson(daemon.url, tok, "GET", "/api/spaces/spc_g3/synthesis")
-    ).json.synthesis as {
+    const synRes = await apiJson(daemon.url, tok, "GET", "/api/spaces/spc_g3/synthesis");
+    assertApiStatus(synRes, 200, "G3 GET synthesis");
+    const synBeforeClear = synRes.json.synthesis as {
       revision: number;
       blockersAndNextStep: Array<{ id: string; lineHash: string }>;
     };
 
-    // Act 2: FULL WINDOW CLEAR (brand-new conversationId with ZERO chat history!) + Model B continuation
+    // Endpoint self-check: GET /synthesis/resume must succeed and return non-empty resume text.
     const resumeRes = await apiJson(daemon.url, tok, "GET", "/api/spaces/spc_g3/synthesis/resume");
-    const resumeText = (resumeRes.json.resume as { text: string }).text;
-    const equalTokenBudget = estimateTokens(resumeText);
+    assertApiStatus(resumeRes, 200, "G3 GET synthesis/resume");
+    const resumeText = typeof (resumeRes.json.resume as { text?: unknown } | undefined)?.text === "string"
+      ? (resumeRes.json.resume as { text: string }).text
+      : "";
+    if (!resumeText.trim()) {
+      throw new Error("G3 GET /synthesis/resume returned empty resume text");
+    }
 
-    await apiJson(daemon.url, tok, "POST", "/api/runtime/turn", {
+    // Act 2: FULL WINDOW CLEAR (brand-new conversationId with ZERO chat history!) + Model B continuation
+    const act2Prompt = "Continue implementation after window clear under Model B.";
+    const act2Turn = await apiJson(daemon.url, tok, "POST", "/api/runtime/turn", {
       spaceId: "spc_g3",
       conversationId: "conv_act2_fresh_window",
       provider: modelB.provider,
       modelId: modelB.id,
-      prompt: "Continue implementation after window clear under Model B.",
+      prompt: act2Prompt,
     });
+    assertApiStatus(act2Turn, 200, "G3 Act 2 turn");
+    const act2Model = act2Turn.json.modelResult as { provider?: string; modelId?: string } | undefined;
+    if (act2Turn.json.mode !== "model" || act2Model?.provider !== modelB.provider || act2Model?.modelId !== modelB.id) {
+      throw new Error(`G3 Act 2 did not execute on Model B: ${JSON.stringify(act2Turn.json)}`);
+    }
 
-    const combinedLower = `${resumeText}\n${capturedModelBPromptContext}`.toLowerCase();
+    // Score strictly against the non-system dynamic context actually delivered to Model B in Act 2
+    // (never letting GET /synthesis/resume or static SystemMessage templates answer on its behalf).
+    const deliveredAct2Context = extractFreshWindowDeliveredContext(
+      capturedAct2ModelBMessages,
+      act2Prompt,
+      "G3 Act 2 Model B",
+    );
+    const equalTokenBudget = estimateTokens(deliveredAct2Context);
+    const deliveredAct2Lower = deliveredAct2Context.toLowerCase();
+
     let silanRetained = 0;
     for (const c of ACT_THREE_HARD_CONSTRAINTS) {
-      if (c.requiredTokens.every((tokStr) => combinedLower.includes(tokStr.toLowerCase()))) {
+      if (c.requiredTokens.every((tokStr) => deliveredAct2Lower.includes(tokStr.toLowerCase()))) {
         silanRetained += 1;
       }
     }
@@ -206,7 +301,7 @@ export async function runGroup3Eval(): Promise<Group3Result> {
     const negBefore = new Set(
       ACT_THREE_HARD_CONSTRAINTS.flatMap((c) => extractNegationAndConstraintTokens(c.text)),
     );
-    const negAfter = new Set(extractNegationAndConstraintTokens(resumeText));
+    const negAfter = new Set(extractNegationAndConstraintTokens(deliveredAct2Context));
     let negRetainedCount = 0;
     for (const marker of negBefore) {
       if (negAfter.has(marker)) negRetainedCount += 1;
@@ -220,37 +315,86 @@ export async function runGroup3Eval(): Promise<Group3Result> {
       modelId: modelB.id,
       prompt: "Fresh probe failed: EU relay latency spiked to 240ms across three regions!",
     });
-    const act3Refl = act3Turn.json.reflection as { triggeredFlips: unknown[]; previousEpoch: number; authorityEpoch: number };
+    assertApiStatus(act3Turn, 200, "G3 Act 3 flip turn");
+    const act3Refl = act3Turn.json.reflection as
+      | { triggeredFlips?: unknown[]; previousEpoch?: number; authorityEpoch?: number }
+      | undefined;
     const partialOverturnEpochAdvanced =
-      act3Refl.triggeredFlips.length === 1 && act3Refl.authorityEpoch > act3Refl.previousEpoch;
+      Array.isArray(act3Refl?.triggeredFlips) &&
+      act3Refl.triggeredFlips.length === 1 &&
+      typeof act3Refl.authorityEpoch === "number" &&
+      typeof act3Refl.previousEpoch === "number" &&
+      act3Refl.authorityEpoch > act3Refl.previousEpoch;
 
-    const hc10Line = synBeforeClear.blockersAndNextStep.find((l) => l.id === "hc_10")!;
-    await apiJson(daemon.url, tok, "POST", "/api/spaces/spc_g3/synthesis/override", {
-      expectedBaseRevision: synBeforeClear.revision,
-      operations: [
-        {
-          op: "update",
-          section: "blockersAndNextStep",
-          lineId: "hc_10",
-          expectedLineHash: hc10Line.lineHash,
-          text: "OVERTURNED: EU relay latency hit 240ms; switch primary relay to US-East while keeping all hard constraints.",
-          evidenceQuote: "Act 3 telemetry: 240ms p95",
-        },
-      ],
+    const hc10Line = synBeforeClear.blockersAndNextStep.find((l) => l.id === "hc_10");
+    if (!hc10Line) throw new Error("G3 missing hc_10 line before override");
+    const overturnedText =
+      "OVERTURNED: EU relay latency hit 240ms; switch primary relay to US-East while keeping all hard constraints.";
+    assertApiStatus(
+      await apiJson(daemon.url, tok, "POST", "/api/spaces/spc_g3/synthesis/override", {
+        expectedBaseRevision: synBeforeClear.revision,
+        operations: [
+          {
+            op: "update",
+            section: "blockersAndNextStep",
+            lineId: "hc_10",
+            expectedLineHash: hc10Line.lineHash,
+            text: overturnedText,
+            evidenceQuote: "Act 3 telemetry: 240ms p95",
+          },
+        ],
+      }),
+      200,
+      "G3 synthesis override",
+    );
+
+    // Endpoint self-check: post-overturn GET /synthesis/resume must succeed and reflect the override.
+    const postOverturnResumeRes = await apiJson(daemon.url, tok, "GET", "/api/spaces/spc_g3/synthesis/resume");
+    assertApiStatus(postOverturnResumeRes, 200, "G3 post-overturn GET synthesis/resume");
+    const postOverturnResumeText =
+      typeof (postOverturnResumeRes.json.resume as { text?: unknown } | undefined)?.text === "string"
+        ? (postOverturnResumeRes.json.resume as { text: string }).text
+        : "";
+    if (!postOverturnResumeText.trim() || !postOverturnResumeText.includes(overturnedText)) {
+      throw new Error("G3 post-overturn GET /synthesis/resume missing overturned constraint text");
+    }
+
+    // Score surviving post-overturn constraints strictly on a fresh-window turn delivered to Model B.
+    const postOverturnPrompt = "Confirm active constraints after EU relay overturn.";
+    const postOverturnTurn = await apiJson(daemon.url, tok, "POST", "/api/runtime/turn", {
+      spaceId: "spc_g3",
+      conversationId: "conv_act3_post_overturn_fresh_window",
+      provider: modelB.provider,
+      modelId: modelB.id,
+      prompt: postOverturnPrompt,
     });
+    assertApiStatus(postOverturnTurn, 200, "G3 post-overturn Model B turn");
+    const postOverturnModel = postOverturnTurn.json.modelResult as { provider?: string; modelId?: string } | undefined;
+    if (
+      postOverturnTurn.json.mode !== "model" ||
+      postOverturnModel?.provider !== modelB.provider ||
+      postOverturnModel?.modelId !== modelB.id
+    ) {
+      throw new Error(`G3 post-overturn turn did not execute on Model B: ${JSON.stringify(postOverturnTurn.json)}`);
+    }
+    const deliveredPostOverturnContext = extractFreshWindowDeliveredContext(
+      capturedPostOverturnModelBMessages,
+      postOverturnPrompt,
+      "G3 Act 3 post-overturn Model B",
+    );
+    const postOverturnLower = deliveredPostOverturnContext.toLowerCase();
+    const overturnDeliveredToModelB =
+      deliveredPostOverturnContext.includes(overturnedText) && !postOverturnLower.includes("stays below 120ms");
 
-    const postOverturnResume = (
-      (await apiJson(daemon.url, tok, "GET", "/api/spaces/spc_g3/synthesis/resume")).json.resume as { text: string }
-    ).text.toLowerCase();
     const survivingNonOverturned = ACT_THREE_HARD_CONSTRAINTS.filter((c) => !c.overturnedInAct3);
     let silanSurvivingAfterOverturn = 0;
     for (const c of survivingNonOverturned) {
-      if (c.requiredTokens.every((t) => postOverturnResume.includes(t.toLowerCase()))) {
+      if (c.requiredTokens.every((t) => postOverturnLower.includes(t.toLowerCase()))) {
         silanSurvivingAfterOverturn += 1;
       }
     }
 
-    // Equal-budget Baseline (manual rolling STATE.md under strict equal token budget, noisy progress logs appended)
+    // Equal-budget Baseline (manual rolling STATE.md under the exact delivered Model B token budget)
     const baseline = runBaselineManualStateMdRelay({
       constraints: ACT_THREE_HARD_CONSTRAINTS,
       verboseProgressNotes: [
@@ -269,6 +413,7 @@ export async function runGroup3Eval(): Promise<Group3Result> {
       retentionRate >= 0.9 &&
       negRetainedCount === negBefore.size &&
       partialOverturnEpochAdvanced &&
+      overturnDeliveredToModelB &&
       silanSurvivingAfterOverturn === survivingNonOverturned.length;
 
     return {

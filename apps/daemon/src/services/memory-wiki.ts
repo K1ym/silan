@@ -1,11 +1,5 @@
 import crypto from "node:crypto";
 import {
-  isB2EligibleSegment,
-  planB2PostTurnDistillation,
-  recordUserOverrideFeedback,
-  toMemCellFactDrafts,
-} from "../../../../packages/cognition/src/index.ts";
-import {
   COMMITMENT_DIRECTION_LABELS,
   DailyCalendarMonthSummarySchema,
   DailySnapshotSchema,
@@ -44,29 +38,18 @@ import {
   filterModelCatalog,
   loadBuiltinModelCatalog,
 } from "../../../../packages/ports/src/model/index.ts";
-import { isCompartmentShreddedAnywhere, isSpaceCompartmentShredded, validateRunBasis } from "../runtime/basis.ts";
 import { collectLiveMemoryExclusions } from "../runtime/bot-turn.ts";
-import { getCallerSpaceScanner } from "../runtime/tools.ts";
-import { inspectSensitiveWritePayload, resolveSensitiveWriteFirewall } from "../security/sensitive-write-guard.ts";
 import { getSharedSpaceStrictCompartment, listSharedSpaceCompartmentIds } from "../security/shared-space-policy.ts";
 import { resolveCognitionQueries } from "../stores/cognition-queries.ts";
 import type {
-  AuthSecurityDeps,
-  DaemonAuthContext,
   DaemonDeps,
   RouteMemoryWikiDeps,
   RouteStorageCoreDeps,
 } from "../types.ts";
 
+export * from "./post-turn-distill.ts";
+
 type WikiExclusionDeps = Pick<RouteStorageCoreDeps, "store"> & Pick<RouteMemoryWikiDeps, "memoryStore" | "cognitionQueries">;
-type PostTurnDistillDeps = Pick<RouteStorageCoreDeps, "kernel" | "store" | "nowMs"> &
-  Pick<RouteMemoryWikiDeps, "memoryStore" | "cognitionQueries" | "commitmentStore"> &
-  Pick<AuthSecurityDeps, "getScannerForSpace" | "scanner">;
-type UserOverrideFeedbackDeps = Pick<RouteStorageCoreDeps, "kernel" | "store"> &
-  Partial<Pick<RouteStorageCoreDeps, "nowMs">> &
-  Pick<RouteMemoryWikiDeps, "memoryStore"> &
-  Pick<AuthSecurityDeps, "getScannerForSpace" | "scanner"> &
-  Partial<Pick<AuthSecurityDeps, "leakFirewall" | "getLeakFirewallForAuth" | "getLeakFirewallForSpace">>;
 
 export function collectWikiExclusions(
   deps: WikiExclusionDeps,
@@ -255,6 +238,7 @@ export function createDaemonTodayNotePort(deps: DaemonDeps): TodayNoteRoutePort 
           created_note_ids_json: string;
           updated_snapshots_json: string;
           receipt_summary: string;
+          createdAtMs?: number;
           created_at_ms: number;
         }>;
         for (const r of batchRows) {
@@ -438,6 +422,7 @@ export function createDaemonHybridMemoryPort(deps: DaemonDeps): HybridMemoryRout
         ...(params.layers !== undefined ? { layers: params.layers } : {}),
         ...(params.scopes !== undefined ? { scopes: params.scopes } : {}),
         ...(params.validAtMs !== undefined ? { validAtMs: params.validAtMs } : {}),
+        ...(params.targetRef !== undefined ? { targetRef: params.targetRef } : {}),
         rrfK: params.rrfK,
         expandLinks: params.expandLinks,
       };
@@ -451,6 +436,7 @@ export function createDaemonHybridMemoryPort(deps: DaemonDeps): HybridMemoryRout
         includeArchived: params.includeArchived,
         targetSpaceIds: params.targetSpaceIds,
         validAtMs: params.validAtMs,
+        ...(params.targetRef !== undefined ? { targetRef: params.targetRef } : {}),
         strictCompartmentId: params.strictCompartmentId,
         excludedCompartmentIds: params.excludedCompartmentIds,
         excludedBotIds: params.excludedBotIds,
@@ -463,230 +449,31 @@ export function createDaemonHybridMemoryPort(deps: DaemonDeps): HybridMemoryRout
   };
 }
 
-const POST_TURN_MAX_SEGMENTS = 6;
-const POST_TURN_MAX_COMMITMENTS = 6;
-const POST_TURN_MAX_SEGMENT_CHARS = 1_500;
-const POST_TURN_MAX_TOTAL_CHARS = 4_000;
-const POST_TURN_MAX_CONFLICTS = 8;
-const POST_TURN_MAX_CONFLICTS_PER_FACT = 4;
-const POST_TURN_MAX_CONFLICT_HEADS = 40;
-const POST_TURN_CONFLICT_HEAD_MAX_CHARS = 1_500;
+export type DaemonMemoryRetractionDeps = Pick<RouteStorageCoreDeps, "store" | "nowMs"> &
+  Pick<RouteMemoryWikiDeps, "memoryStore" | "cognitionQueries"> &
+  Partial<Pick<RouteMemoryWikiDeps, "commitmentStore" | "synthesisStore" | "preferenceRecorder">> &
+  Partial<Pick<import("../types.ts").RouteNotesDeps, "noteStore">> &
+  Partial<Pick<import("../types.ts").CognitionRuntimeDeps, "playbookStore">> &
+  Partial<Pick<import("../types.ts").SpaceConversationDeps, "sharedSpaces">>;
 
-const EXPECTED_SHUTDOWN_ERR_RX = /database is not open|not open|closed|SQLITE_MISUSE|CompartmentShredded/i;
-
-const postTurnDiagnostics = { skippedShutdownOrRace: 0, failedUnexpected: 0 };
-
-/** Returns secret-free diagnostic counters for post-turn MemCell distillation. */
-export function getPostTurnDistillDiagnostics(): { skippedShutdownOrRace: number; failedUnexpected: number } {
-  return { ...postTurnDiagnostics };
-}
-
-export interface SchedulePostTurnMemoryDistillInput {
-  spaceId: string;
-  compartmentId: string;
-  conversationId: string;
-  turnId: string;
-  userPrompt: string;
-  assistantReply?: string;
-  auth: DaemonAuthContext;
-  speakerKind?: "silan" | "bot";
-  runBasis?: Parameters<typeof validateRunBasis>[1];
-}
-
-/**
- * Non-blocking post-turn MemCell distillation hook for `/api/runtime/turn` (JSON & SSE).
- * Performs O(1) synchronous scheduling; defers signal filtering, hashing, secret scan, and bounded
- * extraction into a referenced `setImmediate` (so idle daemons never stall). Strictly space-scoped (`chat_turn`), SHA-256 watermark
- * idempotent, skips non-human / `@Bot` / low-entropy / archived / dropped / shredded / `ShredPending`
- * targets, and exits silently on `daemon.close()` or DB shutdown races with zero unhandled rejections.
- */
-export function schedulePostTurnMemoryDistill(
-  deps: PostTurnDistillDeps,
-  params: SchedulePostTurnMemoryDistillInput,
-): void {
-  if (!params.auth.isHuman || params.speakerKind === "bot" || !params.userPrompt) return;
-
-  setImmediate(() => {
-    void (async () => {
-      try {
-        const promptText = params.userPrompt.trim();
-        if (!promptText) return;
-        const isTargetEligible = (): boolean => {
-          const cur = deps.store.getSpace(params.spaceId);
-          if (!cur || cur.compartmentId !== params.compartmentId) return false;
-          if (cur.lifecycleState !== "active" || cur.status === "dropped") return false;
-          if (isSpaceCompartmentShredded(deps, cur) || isCompartmentShreddedAnywhere(deps, cur.compartmentId)) return false;
-          if (params.runBasis && !validateRunBasis(deps, params.runBasis).ok) return false;
-          return true;
-        };
-        if (!isTargetEligible()) return;
-        const space = deps.store.getSpace(params.spaceId)!;
-
-        // Scan full prompt text for secrets BEFORE slicing eligible segments (zero oversized-prompt blind spot).
-        const scanner = getCallerSpaceScanner(deps, params.auth, space);
-        if (!scanner.scan(promptText).clean) return;
-        const rawAssistantReply = typeof params.assistantReply === "string" ? params.assistantReply.trim() : "";
-        const safeAssistantReply =
-          rawAssistantReply && scanner.scan(rawAssistantReply).clean ? rawAssistantReply : undefined;
-
-        const nowMs = deps.nowMs();
-        const turnTag = `src:turn:${params.turnId.slice(0, 52)}`;
-        const plan = planB2PostTurnDistillation({
-          userPrompt: promptText,
-          assistantReply: safeAssistantReply,
-          nowMs,
-          maxSegments: POST_TURN_MAX_SEGMENTS,
-          maxSegmentChars: POST_TURN_MAX_SEGMENT_CHARS,
-          maxTotalChars: POST_TURN_MAX_TOTAL_CHARS,
-          extraTags: [turnTag],
-        });
-        const eligibleText = plan.combinedEligibleText;
-        if (!eligibleText || plan.candidates.length === 0) return;
-
-        const contentDigest = crypto.createHash("sha256").update(eligibleText, "utf8").digest("hex").slice(0, 16);
-        const sourceId = `turn_${contentDigest}`;
-        const extractedFacts = toMemCellFactDrafts(plan, ["src:chat_turn", turnTag]);
-
-        await resolveCognitionQueries(deps).distillMemCells(
-          {
-            commitmentStore: deps.commitmentStore,
-            scanSecret: (t) => scanner.scan(t),
-            extractWithModel: () => ({
-              facts: extractedFacts,
-              commitments: plan.commitments,
-            }),
-            strictCompartmentIds: listSharedSpaceCompartmentIds(deps),
-            maxFactsPerItem: POST_TURN_MAX_SEGMENTS,
-            maxCommitmentsPerItem: POST_TURN_MAX_COMMITMENTS,
-            maxConflictsPerItem: POST_TURN_MAX_CONFLICTS,
-            maxConflictsPerFact: POST_TURN_MAX_CONFLICTS_PER_FACT,
-            maxConflictHeadScan: POST_TURN_MAX_CONFLICT_HEADS,
-            conflictHeadMaxChars: POST_TURN_CONFLICT_HEAD_MAX_CHARS,
-            skipSiblingConflicts: true,
-            yieldBetweenFacts: true,
-            shouldContinue: isTargetEligible,
-            nowMs: deps.nowMs,
-          },
-          {
-            spaceId: space.id,
-            compartmentId: space.compartmentId,
-            items: [
-              {
-                sourceKind: "chat_turn",
-                sourceId,
-                compartmentId: space.compartmentId,
-                spaceId: space.id,
-                conversationId: params.conversationId,
-                text: eligibleText,
-                createdAtMs: nowMs,
-                tags: [turnTag],
-              },
-            ],
-            maxItems: 1,
-          },
-        );
-      } catch (err) {
-        const msg = err instanceof Error ? err.message : "";
-        if (EXPECTED_SHUTDOWN_ERR_RX.test(msg)) postTurnDiagnostics.skippedShutdownOrRace += 1;
-        else postTurnDiagnostics.failedUnexpected += 1;
-      }
-    })();
-  });
-}
-
-export interface ScheduleUserOverrideFeedbackInput {
-  readonly spaceId: string;
-  readonly auth: DaemonAuthContext;
-  readonly feedbackKind: "undo_ai_edit" | "manual_override" | "reject_suggestion";
-  readonly targetTitle: string;
-  readonly previousContent: string;
-  readonly overrideContent?: string;
-  readonly userReason?: string;
-  readonly sourceRef?: string;
-}
-
-/**
- * Non-blocking B2 user-override / batch-undo feedback distillation hook for notes and co-edit undos.
- * Uses real `OutboundLeakFirewall` + space `PreSendSecretScanner` + live shred checks; zero external I/O,
- * never blocks or fails the primary save/undo response.
- */
-export function scheduleUserOverrideFeedback(
-  deps: UserOverrideFeedbackDeps,
-  params: ScheduleUserOverrideFeedbackInput,
-): void {
-  if (!params.auth.isHuman || !params.spaceId || params.spaceId === PERSONAL_KNOWLEDGE_SPACE_ID) return;
-  const prevTrimmed = params.previousContent.trim();
-  const nextTrimmed = (params.overrideContent ?? "").trim();
-  if (!prevTrimmed && !nextTrimmed) return;
-
-  setImmediate(() => {
-    try {
-      const space = deps.store.getSpace(params.spaceId);
-      if (!space || space.lifecycleState !== "active" || space.status === "dropped") return;
-      if (isSpaceCompartmentShredded(deps, space) || isCompartmentShreddedAnywhere(deps, space.compartmentId)) return;
-
-      const scanner = getCallerSpaceScanner(deps, params.auth, space);
-      const firewall = resolveSensitiveWriteFirewall(deps, params.auth, space);
-      const scanSecret = (text: string): { clean: boolean } => {
-        const res = inspectSensitiveWritePayload({ firewall, scanner, texts: [text], sourceKind: "memory" });
-        return { clean: res.clean };
-      };
-      recordUserOverrideFeedback(
-        deps.memoryStore,
-        {
-          spaceId: space.id,
-          compartmentId: space.compartmentId,
-          feedbackKind: params.feedbackKind,
-          targetTitle: params.targetTitle,
-          previousContent: prevTrimmed || "[empty]",
-          ...(nextTrimmed ? { overrideContent: nextTrimmed } : {}),
-          ...(params.userReason ? { userReason: params.userReason } : {}),
-          ...(params.sourceRef ? { sourceRef: params.sourceRef } : {}),
-          nowMs: deps.nowMs ? deps.nowMs() : Date.now(),
-        },
-        { scanSecret },
-      );
-    } catch {
-      // Non-blocking best-effort feedback: never disrupt save/undo or leave unhandled errors
-    }
-  });
-}
-
-/** Extracts up to 3 meaningful human override diffs (AI-block overrides or B2-cue manual edits) and schedules feedback. */
-export function scheduleNoteOverrideFeedbackFromDiff(
-  deps: UserOverrideFeedbackDeps,
-  params: {
-    readonly auth: DaemonAuthContext;
-    readonly spaceId: string;
-    readonly priorNote: NoteDocument | null;
-    readonly updatedNote: NoteDocument;
-  },
-): void {
-  if (!params.auth.isHuman || !params.priorNote || params.spaceId === PERSONAL_KNOWLEDGE_SPACE_ID) return;
-  const updatedById = new Map(params.updatedNote.blocks.map((b) => [b.id, b]));
-  let scheduled = 0;
-
-  for (const prevBlock of params.priorNote.blocks) {
-    if (scheduled >= 3) break;
-    const prevText = prevBlock.content.trim();
-    if (!prevText) continue;
-    const nextBlock = updatedById.get(prevBlock.id);
-    const nextText = nextBlock ? nextBlock.content.trim() : "";
-    if (nextBlock && prevText === nextText) continue;
-
-    const overrodeAiBlock = prevBlock.author !== "user";
-    const carriesB2Cue = Boolean(nextText && isB2EligibleSegment(nextText, "user_prompt"));
-    if (!overrodeAiBlock && !carriesB2Cue) continue;
-
-    scheduleUserOverrideFeedback(deps, {
-      spaceId: params.spaceId,
-      auth: params.auth,
-      feedbackKind: overrodeAiBlock && !nextBlock ? "undo_ai_edit" : "manual_override",
-      targetTitle: params.updatedNote.title,
-      previousContent: prevText,
-      overrideContent: nextText || undefined,
-      sourceRef: `note_override:${params.updatedNote.id}:${prevBlock.id}:rev${params.updatedNote.revision}`,
-    });
-    scheduled += 1;
-  }
+/** Reconciles derived summaries, Wiki blocks, Playbooks, proposed commitments, and preference trial state on memory retraction. */
+export function reconcileDaemonMemoryRetraction(
+  deps: DaemonMemoryRetractionDeps,
+  input: import("../../../../packages/cognition/src/index.ts").MemoryRetractionCascadeInput,
+) {
+  const strictIds = new Set<string>(deps.sharedSpaces ? listSharedSpaceCompartmentIds(deps as never) : []);
+  return resolveCognitionQueries(deps).reconcileMemoryRetraction(
+    {
+      synthesisStore: deps.synthesisStore,
+      noteStore: deps.noteStore,
+      playbookStore: deps.playbookStore,
+      commitmentStore: deps.commitmentStore,
+      resetPreferenceTrialCounter: (spaceId, dimension) => {
+        deps.preferenceRecorder?.resetDimension?.(spaceId, dimension);
+      },
+      strictCompartmentIds: strictIds,
+      nowMs: deps.nowMs,
+    },
+    input,
+  );
 }

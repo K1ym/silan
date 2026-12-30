@@ -1,5 +1,11 @@
 import crypto from "node:crypto";
 import {
+  DEFAULT_S2_PROMPT_BUNDLE,
+  DEFAULT_S2_PROMPT_FRAGMENTS,
+  renderSafePromptTemplate,
+  type S2PromptFragments,
+} from "../../../../packages/cognition/src/index.ts";
+import {
   IsolatedOutputSeveritySchema,
   IsolatedRunOutputSchema,
   type ExecuteIsolatedRunInput,
@@ -7,6 +13,7 @@ import {
   type IsolatedRunMeta,
   type IsolatedRunOutput,
   type IsolationMaskConfig,
+  type S2PromptBundle,
 } from "../../../../packages/contracts/src/index.ts";
 import {
   attenuateCap,
@@ -29,16 +36,32 @@ import { DAEMON_PORT_ID, HUMAN_PORT_ID, type DaemonAuthContext } from "../types.
 /** Prefix for per-run SpendTracker task IDs (`isolated_run:<runId>`); never forwarded to upstream model providers. */
 export const ISOLATED_RUN_TASK_PREFIX = "isolated_run:";
 
-/** Neutral domain-agnostic clean-room system prompt (zero timestamps, zero Space/Bot/recipe metadata). */
-export const ISOLATED_CLEAN_ROOM_SYSTEM_PREFIX = [
-  "You are operating inside a clean-room isolated execution context with no external memory, workspace metadata, or tools.",
-  "Base your analysis strictly on the provided instruction and numbered artifacts below.",
-  "Return a single valid JSON object matching this exact schema (no markdown fences, no commentary outside JSON):",
-  '{"summary":"<concise overall summary>","content":"<full detailed response>","verdict":<short verdict string or null>,"items":[{"label":"<short item label>","severity":"critical|high|medium|low|info (optional)","artifactSlot":"artifact_01 (optional)","detail":"<specific finding or point>"}]}',
-  "Never fabricate external context or echo raw credentials.",
-].join("\n");
+function requireCleanRoomSystemPrefix(rawPrefix: string | undefined): string {
+  const trimmed = rawPrefix?.trim();
+  if (!trimmed) {
+    throw new Error("MissingPromptTemplate: templates.cleanroomReview is not configured");
+  }
+  assertStaticPrefixCacheSafe(trimmed);
+  return trimmed;
+}
 
-assertStaticPrefixCacheSafe(ISOLATED_CLEAN_ROOM_SYSTEM_PREFIX);
+/**
+ * Neutral domain-agnostic clean-room system prompt sourced from `DEFAULT_S2_PROMPT_BUNDLE.templates.cleanroomReview`
+ * (zero timestamps, zero Space/Bot/recipe metadata).
+ */
+export const ISOLATED_CLEAN_ROOM_SYSTEM_PREFIX: string =
+  DEFAULT_S2_PROMPT_BUNDLE.templates.cleanroomReview?.trim() ?? "";
+
+if (ISOLATED_CLEAN_ROOM_SYSTEM_PREFIX) {
+  assertStaticPrefixCacheSafe(ISOLATED_CLEAN_ROOM_SYSTEM_PREFIX);
+}
+
+/** Resolves the clean-room static system prompt from a live prompt bundle or the bundled default snapshot. */
+export function resolveCleanRoomSystemPrefix(promptBundle?: S2PromptBundle): string {
+  return requireCleanRoomSystemPrefix(
+    promptBundle?.templates.cleanroomReview ?? DEFAULT_S2_PROMPT_BUNDLE.templates.cleanroomReview,
+  );
+}
 
 export interface SealedInputPayload {
   instruction: string;
@@ -120,10 +143,14 @@ export function canonicalJson(value: unknown): string {
   return `{${entries.map(([k, v]) => `${JSON.stringify(k)}:${canonicalJson(v)}`).join(",")}}`;
 }
 
-export function buildCleanRoomUserPrompt(input: SealedInputPayload): string {
-  const lines: string[] = ["# Instruction", input.instruction, "", "# Artifacts"];
+export function buildCleanRoomUserPrompt(
+  input: SealedInputPayload,
+  promptFragments: S2PromptFragments = DEFAULT_S2_PROMPT_FRAGMENTS,
+): string {
+  const { instructionHeading, artifactsHeading, artifactSlotHeading } = promptFragments.cleanRoom;
+  const lines: string[] = [instructionHeading, input.instruction, "", artifactsHeading];
   for (const art of input.artifacts) {
-    lines.push(`## ${art.slot}`, art.content, "");
+    lines.push(renderSafePromptTemplate(artifactSlotHeading, { slot: art.slot }), art.content, "");
   }
   return lines.join("\n").trimEnd();
 }
@@ -447,9 +474,7 @@ export async function executeIsolatedRun(
     };
 
     const executeModelCall = async (userPrompt: string, signal: AbortSignal): Promise<string> => {
-      const cleanroomPrefix =
-        deps.s2AssetRegistry?.getSnapshot().prompts.templates.cleanroomReview ??
-        ISOLATED_CLEAN_ROOM_SYSTEM_PREFIX;
+      const cleanroomPrefix = resolveCleanRoomSystemPrefix(deps.s2AssetRegistry?.getSnapshot().prompts);
       const handle = deps.modelPort.streamTurn({
         provider,
         modelId,

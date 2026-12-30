@@ -487,7 +487,7 @@ test("V031-3: Global Search fixes 'global' Space sentinel collision (real Space 
   }
 });
 
-test("V031-4 & V031-5: Recent-12 turns ordering (4..15), independent conversationId, and non-truncatable SituationFrame flipWarning", async () => {
+test("V031-4 & V031-5: Storage page order, budgeted model history, window isolation and protected SituationFrame flipWarning", async () => {
   // Part A: SituationFrame flipWarning protection under heavy byte pressure
   const longMandate: Mandate = {
     id: "mnd_long",
@@ -568,7 +568,7 @@ test("V031-4 & V031-5: Recent-12 turns ordering (4..15), independent conversatio
   try {
     await apiJson(daemon.url, tok, "POST", "/api/spaces", { id: "spc_hist", name: "History Space" });
 
-    // Record 15 turns in one conversation -> turn #16 should receive history turns 4..15 in chronological order!
+    // A caller's 12-row storage page must not cap a model that can fit the entire exchange.
     for (let i = 1; i <= 15; i++) {
       const res = await apiJson(daemon.url, tok, "POST", "/api/runtime/turn", {
         spaceId: "spc_hist",
@@ -584,15 +584,18 @@ test("V031-4 & V031-5: Recent-12 turns ordering (4..15), independent conversatio
       "listChatTurns(..., 12) MUST return turns 4..15 in chronological order",
     );
 
-    await apiJson(daemon.url, tok, "POST", "/api/runtime/turn", {
+    const turn16 = await apiJson(daemon.url, tok, "POST", "/api/runtime/turn", {
       spaceId: "spc_hist",
       conversationId: "conv_15",
       prompt: "TURN_MARKER_16",
     });
+    assert.equal(turn16.status, 200);
     const lastSeenUserMsgs = capturedHistories[capturedHistories.length - 1];
-    assert.ok(lastSeenUserMsgs.some((m) => m.includes("TURN_MARKER_04")), "Model history must include turn 4");
-    assert.ok(lastSeenUserMsgs.some((m) => m.includes("TURN_MARKER_15")), "Model history must include turn 15");
-    assert.equal(lastSeenUserMsgs.some((m) => m.includes("TURN_MARKER_01")), false, "Old turn 1 must be rolled out");
+    assert.deepStrictEqual(
+      lastSeenUserMsgs.map((message) => message.match(/^TURN_MARKER_\d{2}$/m)?.[0]),
+      Array.from({ length: 16 }, (_, idx) => `TURN_MARKER_${String(idx + 1).padStart(2, "0")}`),
+      "The 128k window must contain all 15 earlier prompts and the current one, once each and in order",
+    );
 
     // Two turns without conversationId -> independent generated conversationIds!
     const winA = await apiJson(daemon.url, tok, "POST", "/api/runtime/turn", {
@@ -607,6 +610,9 @@ test("V031-4 & V031-5: Recent-12 turns ordering (4..15), independent conversatio
     assert.equal(winB.status, 200);
     assert.notEqual(winA.json.conversationId, winB.json.conversationId);
     assert.notEqual(winA.json.conversationId, "conv_spc_hist");
+    const [historyA, historyB] = capturedHistories.slice(-2);
+    assert.doesNotMatch(historyA.join("\n"), /TURN_MARKER_/);
+    assert.doesNotMatch(historyB.join("\n"), /TURN_MARKER_|Window A isolated prompt/);
   } finally {
     await daemon.close();
     fs.rmSync(dataDir, { recursive: true, force: true });

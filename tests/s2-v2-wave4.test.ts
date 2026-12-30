@@ -19,10 +19,16 @@ import {
 import {
   S2BatchFilePatchSchema,
   S2DocSearchArgsSchema,
+  S2PersistedTurnTrajectorySchema,
   S2SandboxComputeArgsSchema,
+  type NoteBlock,
+  type S2PersistedHistoryMessage,
+  type S2PersistedTurnTrajectory,
+  type SpendRecord,
 } from "../packages/contracts/src/index.ts";
 import { createModelPort } from "../packages/ports/src/index.ts";
 import {
+  computeHarnessClosureHash,
   runSandboxedScriptAsync,
   SandboxMountMaskOverflowError,
   collectSensitiveMountMaskArgs,
@@ -30,7 +36,16 @@ import {
 import { createDaemon, type DaemonAuthContext } from "../apps/daemon/src/index.ts";
 import { searchMountedSpaceFiles } from "../apps/daemon/src/s2/doc-search.ts";
 import { runS2ThreeDomainBenchmark } from "../evals/v0.5-s2-benchmark/run.ts";
-import { runS2LiveBenchmark } from "../evals/v0.5-s2-benchmark/live-runner.ts";
+import {
+  buildLiveBenchmarkReport,
+  runS2LiveBenchmark,
+  verifyL2WriterOutcome,
+  verifyL3ExactIntegers,
+  verifyL4DeveloperEvidence,
+  verifyL4WorkspaceInSandbox,
+  type L4ApprovedCommitReceipt,
+  type LiveTaskReport,
+} from "../evals/v0.5-s2-benchmark/live-runner.ts";
 
 const HUMAN_TOKEN = "w4-human-tok";
 const SCOPED_A_TOKEN = "w4-scoped-a-tok";
@@ -751,5 +766,546 @@ test("W4-4 (#10 Benchmark): 23-task offline resilience gate passes 23/23 and --l
     assert.ok(liveRes.markdown.includes("LIVE_BENCHMARK_FAILED"));
   } finally {
     if (savedKey !== undefined) process.env.OPENAI_API_KEY = savedKey;
+  }
+});
+
+function makeSpendRecord(overrides: Partial<SpendRecord> = {}): SpendRecord {
+  return {
+    id: `sp_${crypto.randomUUID()}`,
+    spaceId: "spc_live",
+    provider: "live-custom-gw",
+    model: "custom-model",
+    inputTokens: 1000,
+    outputTokens: 200,
+    cacheReadTokens: 0,
+    cacheWriteTokens: 0,
+    costUsd: 0,
+    cachedRatio: 0,
+    turnWeight: "heavyweight",
+    usageOrigin: "reported",
+    recordedAtMs: Date.now(),
+    ...overrides,
+  };
+}
+
+function makeLiveTasks(overrides?: Partial<Record<"L1" | "L2" | "L3" | "L4", Partial<LiveTaskReport>>>): LiveTaskReport[] {
+  const base: LiveTaskReport[] = [
+    { id: "L1", domain: "routing", title: "Short greeting lightweight routing", passed: true, latencyMs: 50, detail: "status=200" },
+    { id: "L2", domain: "writer", title: "Large chapter local edits + note update", passed: true, latencyMs: 120, detail: "fileOk=true" },
+    { id: "L3", domain: "shop_owner", title: "10MB CSV --ro-bind exact arithmetic", passed: true, arithmeticVerified: true, latencyMs: 180, detail: "sandbox=true,revMatch=true,costMatch=true,netMatch=true" },
+    { id: "L4", domain: "developer", title: "Multi-file bugfix + verify_recipe pass", passed: true, latencyMs: 160, detail: "verifyTool=true,testPassed=true" },
+  ];
+  return base.map((t) => ({ ...t, ...(overrides?.[t.id as "L1" | "L2" | "L3" | "L4"] ?? {}) }));
+}
+
+test("W4-5 (#10 Live Report & L3 Integrity): unpriced spend never fakes $0/PASS, cap/unavailable gates hold, and L3 requires 3 independent complete integers", () => {
+  const reportCases: Array<{
+    name: string;
+    pricingConfigured: boolean;
+    maxCostUsd: number;
+    tasks: LiveTaskReport[];
+    spend: SpendRecord[];
+    ok: boolean;
+    functionalOk: boolean;
+    costStatus: "known" | "unknown";
+    costGateStatus: "pass" | "exceeded" | "unverified";
+    mustInclude: string[];
+    mustExclude?: string[];
+  }> = [
+    {
+      name: "custom baseUrl without pricing (45 zero-dollar calls) fails closed while reporting functional 4/4 PASS",
+      pricingConfigured: false,
+      maxCostUsd: 2,
+      tasks: makeLiveTasks(),
+      spend: Array.from({ length: 45 }, () => makeSpendRecord({ costUsd: 0 })),
+      ok: false,
+      functionalOk: true,
+      costStatus: "unknown",
+      costGateStatus: "unverified",
+      mustInclude: ["**Functional Result**: **PASS**", "**Real USD Spend**: **UNKNOWN**", "pricing not configured", "calls=45", "**Cost Gate**: **UNVERIFIED**", "**Gate Verdict**: **FAIL**"],
+      mustExclude: ["$0.000000"],
+    },
+    {
+      name: "known configured pricing within cap passes",
+      pricingConfigured: true,
+      maxCostUsd: 2,
+      tasks: makeLiveTasks(),
+      spend: [makeSpendRecord({ provider: "openai", model: "gpt-4o-mini", costUsd: 0.012 }), makeSpendRecord({ provider: "openai", model: "gpt-4o-mini", costUsd: 0.018 })],
+      ok: true,
+      functionalOk: true,
+      costStatus: "known",
+      costGateStatus: "pass",
+      mustInclude: ["**Real USD Spend**: `$0.030000`", "**Cost Gate**: **PASS**", "**Gate Verdict**: **PASS**"],
+    },
+    {
+      name: "known configured pricing exceeding cap fails",
+      pricingConfigured: true,
+      maxCostUsd: 2,
+      tasks: makeLiveTasks(),
+      spend: [makeSpendRecord({ costUsd: 1.25 }), makeSpendRecord({ costUsd: 1.0 })],
+      ok: false,
+      functionalOk: true,
+      costStatus: "known",
+      costGateStatus: "exceeded",
+      mustInclude: ["**Real USD Spend**: `$2.250000`", "**Cost Gate**: **FAIL**", "cost_gate=EXCEEDED"],
+    },
+    {
+      name: "usageOrigin=unavailable under partial cap fails closed as UNVERIFIED",
+      pricingConfigured: true,
+      maxCostUsd: 2,
+      tasks: makeLiveTasks(),
+      spend: [makeSpendRecord({ costUsd: 0.25 }), makeSpendRecord({ inputTokens: 0, outputTokens: 0, costUsd: 0, usageOrigin: "unavailable" })],
+      ok: false,
+      functionalOk: true,
+      costStatus: "unknown",
+      costGateStatus: "unverified",
+      mustInclude: ["**Real USD Spend**: **UNKNOWN**", "usage unavailable", "**Cost Gate**: **UNVERIFIED**"],
+    },
+    {
+      name: "usageOrigin=unavailable with partial spend already over cap fails as EXCEEDED",
+      pricingConfigured: true,
+      maxCostUsd: 2,
+      tasks: makeLiveTasks(),
+      spend: [makeSpendRecord({ costUsd: 2.5 }), makeSpendRecord({ inputTokens: 0, outputTokens: 0, costUsd: 0, usageOrigin: "unavailable" })],
+      ok: false,
+      functionalOk: true,
+      costStatus: "unknown",
+      costGateStatus: "exceeded",
+      mustInclude: ["**Real USD Spend**: **UNKNOWN**", "partial observed `$2.500000`", "**Cost Gate**: **FAIL**"],
+    },
+    {
+      name: "unconfigured pricing with mixed positive and zero calls stays UNKNOWN",
+      pricingConfigured: false,
+      maxCostUsd: 2,
+      tasks: makeLiveTasks(),
+      spend: [makeSpendRecord({ costUsd: 0.4 }), makeSpendRecord({ costUsd: 0 })],
+      ok: false,
+      functionalOk: true,
+      costStatus: "unknown",
+      costGateStatus: "unverified",
+      mustInclude: ["**Real USD Spend**: **UNKNOWN**", "pricing not configured", "**Cost Gate**: **UNVERIFIED**"],
+    },
+    {
+      name: "provider-reported positive cost on every call without local pricing still enforces cap",
+      pricingConfigured: false,
+      maxCostUsd: 0.5,
+      tasks: makeLiveTasks(),
+      spend: [makeSpendRecord({ costUsd: 0.35, usageOrigin: "reported" }), makeSpendRecord({ costUsd: 0.25, usageOrigin: "reported" })],
+      ok: false,
+      functionalOk: true,
+      costStatus: "known",
+      costGateStatus: "exceeded",
+      mustInclude: ["**Real USD Spend**: `$0.600000`", "**Cost Gate**: **FAIL**"],
+    },
+    {
+      name: "zero calls or unpriced $0 calls under configured pricing fail closed",
+      pricingConfigured: true,
+      maxCostUsd: 2,
+      tasks: makeLiveTasks(),
+      spend: [],
+      ok: false,
+      functionalOk: true,
+      costStatus: "unknown",
+      costGateStatus: "unverified",
+      mustInclude: ["**Real USD Spend**: **UNKNOWN**", "no model calls recorded"],
+      mustExclude: ["$0.000000"],
+    },
+    {
+      name: "configured pricing with an unpriced $0 call fails closed",
+      pricingConfigured: true,
+      maxCostUsd: 2,
+      tasks: makeLiveTasks(),
+      spend: [makeSpendRecord({ costUsd: 0 })],
+      ok: false,
+      functionalOk: true,
+      costStatus: "unknown",
+      costGateStatus: "unverified",
+      mustInclude: ["**Real USD Spend**: **UNKNOWN**", "unpriced spend"],
+      mustExclude: ["$0.000000"],
+    },
+    {
+      name: "functional L3 failure still fails overall verdict even when cost gate passes",
+      pricingConfigured: true,
+      maxCostUsd: 2,
+      tasks: makeLiveTasks({ L3: { passed: false, arithmeticVerified: false, detail: "sandbox=true,revMatch=true,costMatch=false,netMatch=true" } }),
+      spend: [makeSpendRecord({ costUsd: 0.05 })],
+      ok: false,
+      functionalOk: false,
+      costStatus: "known",
+      costGateStatus: "pass",
+      mustInclude: ["**Functional Result**: **FAIL**", "**Cost Gate**: **PASS**", "functional=FAIL, cost_gate=PASS"],
+    },
+  ];
+
+  for (const tc of reportCases) {
+    const res = buildLiveBenchmarkReport({
+      provider: "live-custom-gw",
+      modelId: "test-model",
+      maxCostUsd: tc.maxCostUsd,
+      pricingConfigured: tc.pricingConfigured,
+      promptBundleHash: "hash_w4_test",
+      wallLatencyMs: 510,
+      tasks: tc.tasks,
+      spend: tc.spend,
+    });
+    assert.equal(res.ok, tc.ok, `${tc.name}\n${res.markdown}`);
+    assert.equal(res.exitCode, tc.ok ? 0 : 1, tc.name);
+    assert.equal(res.functionalOk, tc.functionalOk, tc.name);
+    assert.equal(res.costStatus, tc.costStatus, tc.name);
+    assert.equal(res.costGateStatus, tc.costGateStatus, tc.name);
+    for (const needle of tc.mustInclude) {
+      assert.ok(res.markdown.includes(needle), `${tc.name}: missing ${needle}\n${res.markdown}`);
+    }
+    for (const forbidden of tc.mustExclude ?? []) {
+      assert.equal(res.markdown.includes(forbidden), false, `${tc.name}: forbidden ${forbidden}\n${res.markdown}`);
+    }
+  }
+
+  const expected = { revCents: 285600000, costCents: 99120000, netCents: 186480000 };
+  const l3Cases: Array<{
+    name: string;
+    reply: string;
+    target?: { revCents: number; costCents: number; netCents: number };
+    ok: boolean;
+    flags?: Partial<{ revMatch: boolean; costMatch: boolean; netMatch: boolean; independentCountOk: boolean }>;
+  }> = [
+    { name: "plain integers", reply: "revCents = 285600000, costCents = 99120000, netCents = 186480000.", ok: true },
+    { name: "comma/underscore grouped & prose", reply: "Revenue **285,600,000**, Cost `99_120_000`, Net +186,480,000.", ok: true },
+    { name: "compact CSV & JSON", reply: '{"revCents":285600000,"costCents":99120000,"netCents":186480000}', ok: true },
+    { name: "unspaced CSV", reply: "285600000,99120000,186480000", ok: true },
+    { name: "subtraction & markdown bullets", reply: "- 285600000\n285600000 - 99120000 = 186480000", ok: true },
+    { name: "Chinese prose with adjacent units", reply: "收入为285600000分，成本为99120000分，净利润为186480000分。", ok: true },
+    { name: "missing costCents (old bug)", reply: "revCents=285600000, netCents=186480000", ok: false, flags: { revMatch: true, costMatch: false, netMatch: true } },
+    { name: "extra leading digit", reply: "rev=9285600000, cost=99120000, net=186480000", ok: false, flags: { revMatch: false } },
+    { name: "extra trailing digit", reply: "rev=2856000001, cost=99120000, net=186480000", ok: false, flags: { revMatch: false } },
+    { name: "decimal suffix", reply: "rev=285600000, cost=99,120,000.00, net=186480000", ok: false, flags: { costMatch: false } },
+    { name: "fractional prefix", reply: "rev=0.285600000, cost=99120000, net=186480000", ok: false, flags: { revMatch: false } },
+    { name: "scientific notation", reply: "rev=285600000e1, cost=99120000, net=186480000", ok: false, flags: { revMatch: false } },
+    { name: "identifier/range/percent/leading-zero", reply: "rev=id-285600000, cost=99120000%, net=00186480000", ok: false, flags: { revMatch: false, costMatch: false, netMatch: false } },
+    { name: "malformed comma grouping", reply: "rev=285600000, cost=99120000, net=1,234,186480000", ok: false, flags: { netMatch: false } },
+    { name: "ASCII negative sign", reply: "rev=285600000, cost=99120000, net=-186480000", ok: false, flags: { netMatch: false } },
+    { name: "Unicode minus & currency sign", reply: "rev=285600000, cost=−99,120,000, net=-$186480000", ok: false, flags: { costMatch: false, netMatch: false } },
+    { name: "spaced unary negative after assignment", reply: "rev=285600000, cost=99120000, net = - $186480000", ok: false, flags: { netMatch: false } },
+    { name: "negative expected matches negative token", reply: "rev=100, cost=150, net=−50", target: { revCents: 100, costCents: 150, netCents: -50 }, ok: true },
+    { name: "negative expected rejects positive token", reply: "rev=100, cost=150, net=50", target: { revCents: 100, costCents: 150, netCents: -50 }, ok: false, flags: { netMatch: false } },
+    { name: "equal targets require distinct occurrences", reply: "rev=100, net=50", target: { revCents: 100, costCents: 50, netCents: 50 }, ok: false, flags: { independentCountOk: false } },
+    { name: "equal targets pass with distinct occurrences", reply: "rev=100, cost=50, net=50", target: { revCents: 100, costCents: 50, netCents: 50 }, ok: true, flags: { independentCountOk: true } },
+  ];
+
+  for (const tc of l3Cases) {
+    const res = verifyL3ExactIntegers(tc.reply, tc.target ?? expected);
+    assert.equal(res.ok, tc.ok, `${tc.name}: ${JSON.stringify(res)}`);
+    if (tc.flags) {
+      for (const [k, v] of Object.entries(tc.flags)) {
+        assert.equal(res[k as keyof typeof res], v, `${tc.name}.${k}`);
+      }
+    }
+  }
+
+  // L2 writer outcome verification: target-line-only diff, original note blocks intact, non-empty addition, approved completion
+  const mkNoteBlock = (id: string, kind: "heading" | "paragraph", content: string, author: "user" | "silan", position: number): NoteBlock => ({
+    id,
+    noteId: "note_w2",
+    sectionId: null,
+    position,
+    kind,
+    headingLevel: kind === "heading" ? 1 : null,
+    content,
+    contentHash: sha256(content).slice(0, 16),
+    author,
+    attribution: { author, actorId: author === "user" ? "human:live" : "agent:silan", createdAtMs: 1_760_000_000_000, updatedAtMs: 1_760_000_000_000, revision: 1 },
+  });
+  const origChapter = `${Array.from({ length: 10 }, (_, i) => (i === 4 ? "The old clocktower chimed at dusk." : `Line ${i + 1}`)).join("\n")}\n`;
+  const goodChapter = origChapter.replace("The old clocktower chimed at dusk.", "The old brass lantern glowed at dusk.");
+  const noteBefore = {
+    revision: 1,
+    blocks: [mkNoteBlock("blk_h1", "heading", "Editorial Notes", "user", 0), mkNoteBlock("blk_p1", "paragraph", "Pending chapter 3 polish.", "user", 1)],
+  };
+  const addedBlock = mkNoteBlock("blk_add", "paragraph", "已更新夜间意象。", "silan", 2);
+  const l2Approved: L4ApprovedCommitReceipt[] = [{ fiberId: "fib_w2", batchId: "bat_w2", status: "committed", fileCount: 1 }];
+  const l2Cases: Array<{
+    name: string;
+    afterFile: string | null;
+    noteAfter: { revision: number; blocks: NoteBlock[] } | null;
+    approvedCommits?: L4ApprovedCommitReceipt[];
+    turnCompleted?: boolean;
+    ok: boolean;
+    reason?: string;
+  }> = [
+    { name: "valid target-line-only edit + intact orig blocks + non-empty Chinese summary", afterFile: goodChapter, noteAfter: { revision: 2, blocks: [...noteBefore.blocks, addedBlock] }, ok: true },
+    { name: "extra line mutated outside target line rejected", afterFile: goodChapter.replace("Line 2", "Line 2 modified"), noteAfter: { revision: 2, blocks: [...noteBefore.blocks, addedBlock] }, ok: false, reason: "file_diff_not_target_only" },
+    { name: "line count drift rejected", afterFile: `${goodChapter}Extra line\n`, noteAfter: { revision: 2, blocks: [...noteBefore.blocks, addedBlock] }, ok: false, reason: "file_diff_not_target_only" },
+    { name: "mutated original note block rejected", afterFile: goodChapter, noteAfter: { revision: 2, blocks: [noteBefore.blocks[0]!, mkNoteBlock("blk_p1", "paragraph", "Rewritten human block", "user", 1), addedBlock] }, ok: false, reason: "orig_note_blocks_mutated" },
+    { name: "revision bump with whitespace-only addition rejected", afterFile: goodChapter, noteAfter: { revision: 2, blocks: [...noteBefore.blocks, mkNoteBlock("blk_ws", "paragraph", "   \n  ", "silan", 2)] }, ok: false, reason: "added_note_text_empty" },
+    { name: "unapproved write rejected", afterFile: goodChapter, noteAfter: { revision: 2, blocks: [...noteBefore.blocks, addedBlock] }, approvedCommits: [], ok: false, reason: "approved_write_missing" },
+    { name: "incomplete/suspended turn rejected", afterFile: goodChapter, noteAfter: { revision: 2, blocks: [...noteBefore.blocks, addedBlock] }, turnCompleted: false, ok: false, reason: "turn_incomplete" },
+  ];
+  for (const tc of l2Cases) {
+    const res = verifyL2WriterOutcome({
+      originalFileContent: origChapter,
+      afterFileContent: tc.afterFile,
+      targetLineIndex: 4,
+      expectedTargetLine: "The old brass lantern glowed at dusk.",
+      noteBefore,
+      noteAfter: tc.noteAfter,
+      approvedCommits: tc.approvedCommits ?? l2Approved,
+      turnCompleted: tc.turnCompleted ?? true,
+    });
+    assert.equal(res.ok, tc.ok, `${tc.name}: ${JSON.stringify(res)}`);
+    if (tc.reason) assert.equal(res.reason, tc.reason, `${tc.name}: ${JSON.stringify(res)}`);
+  }
+
+  // L4 developer evidence contract: reject RecipeNotFound/self-report/order/tamper/missing-final-frame/unlinked-vault fake greens
+  const baseHash = "a".repeat(64);
+  const wrongHash = "b".repeat(64);
+  const preFailJson = JSON.stringify({
+    passed: false,
+    recipeId: "dev_verify",
+    kind: "sandbox_command",
+    harnessClosureHash: baseHash,
+    isolationMode: "bwrap-minroot-unshare-all",
+    exitCode: 1,
+    stdout: "",
+    stderr: "AssertionError",
+    rejectReason: "NonZeroExit:1",
+  });
+  const postPassJson = JSON.stringify({
+    passed: true,
+    recipeId: "dev_verify",
+    kind: "sandbox_command",
+    harnessClosureHash: baseHash,
+    isolationMode: "bwrap-minroot-unshare-all",
+    exitCode: 0,
+    stdout: "LIVE_DEV_PASS\n",
+    stderr: "",
+  });
+  const notFoundJson = JSON.stringify({
+    passed: false,
+    error: "RecipeNotFound: no matching verification recipe configured for this Space",
+  });
+  const commitJson = (batchId = "bat_l4_1", filesCount = 2) =>
+    JSON.stringify({
+      status: "committed",
+      batchId,
+      fiberId: "fib_l4_1",
+      manifest: { files: Array.from({ length: filesCount }, (_, i) => ({ path: `f${i}.mjs` })) },
+    });
+  const mkTraj = (messages: S2PersistedHistoryMessage[], c1VaultResultId?: string): S2PersistedTurnTrajectory =>
+    S2PersistedTurnTrajectorySchema.parse({
+      version: 1,
+      turnId: "turn_l4_1",
+      runId: "run_l4_1",
+      conversationId: "conv_l4_1",
+      spaceId: "spc_dev",
+      botId: null,
+      botCompartmentId: null,
+      compartmentId: "cmp_dev",
+      actorId: "human:live",
+      messages,
+      trace: {
+        runId: "run_l4_1",
+        stepsExecuted: 3,
+        modelCalls: 3,
+        compactionsTriggered: 0,
+        compactedResultCount: 0,
+        suspendedFiberId: null,
+        batchIds: ["bat_l4_1"],
+        toolCalls: [
+          { stepIndex: 0, callId: "c1", toolName: "verify_recipe", effectClass: "pure_read", status: "ok", durationMs: 5, compacted: Boolean(c1VaultResultId), ...(c1VaultResultId ? { vaultResultId: c1VaultResultId } : {}) },
+          { stepIndex: 1, callId: "c2", toolName: "files_patch_batch", effectClass: "reversible", status: "ok", durationMs: 5, compacted: false, batchId: "bat_l4_1" },
+          { stepIndex: 2, callId: "c3", toolName: "verify_recipe", effectClass: "pure_read", status: "ok", durationMs: 5, compacted: false },
+        ],
+        pcTaint: "L_public",
+        remainingFuel: 10,
+      },
+      createdAtMs: 1_760_000_000_000,
+    });
+  const callPair = (id: string, name: string, content: string, timestampMs: number, isError = false): S2PersistedHistoryMessage[] => [
+    { role: "assistant", content: "", toolCalls: [{ id, name, arguments: {} }] },
+    { role: "toolResult", toolCallId: id, toolName: name, content, isError, timestampMs },
+  ];
+  const approved1: L4ApprovedCommitReceipt[] = [{ fiberId: "fib_l4_1", batchId: "bat_l4_1", status: "committed", fileCount: 2 }];
+  const validTraj = mkTraj([...callPair("c1", "verify_recipe", preFailJson, 100), ...callPair("c2", "files_patch_batch", commitJson(), 200), ...callPair("c3", "verify_recipe", postPassJson, 300)]);
+
+  const l4Cases: Array<{
+    name: string;
+    finalTrajectory: S2PersistedTurnTrajectory | null;
+    preResumeTrajectories?: S2PersistedTurnTrajectory[];
+    vaultEntries?: Array<{ resultId: string; toolName: string; rawContent: string; inlineContent: string; compacted: boolean; totalChars: number; totalLines: number; recordedAtMs: number; producerBotId: null; producerCompartmentId: null }>;
+    approvedCommits?: L4ApprovedCommitReceipt[];
+    testFileIntact?: boolean;
+    independentSandboxPass?: boolean;
+    ok: boolean;
+    evidenceStatus: "verified" | "failed" | "unverified";
+    reasonPrefix?: string;
+  }> = [
+    {
+      name: "valid pre-fix fail -> approved commit -> post-fix pass",
+      finalTrajectory: validTraj,
+      ok: true,
+      evidenceStatus: "verified",
+    },
+    {
+      name: "valid chain with L1 compacted verify_recipe linked via trace vaultResultId",
+      finalTrajectory: mkTraj([...callPair("c1", "verify_recipe", '[compacted tool_result id=tr_l4_pre tool=verify_recipe chars=200 lines=1 preview="..."]', 100), ...callPair("c2", "files_patch_batch", commitJson(), 200), ...callPair("c3", "verify_recipe", postPassJson, 300)], "tr_l4_pre"),
+      vaultEntries: [{ resultId: "tr_l4_pre", toolName: "verify_recipe", rawContent: preFailJson, inlineContent: "[compacted]", compacted: true, totalChars: preFailJson.length, totalLines: 1, recordedAtMs: 100, producerBotId: null, producerCompartmentId: null }],
+      ok: true,
+      evidenceStatus: "verified",
+    },
+    {
+      name: "fake green repro: verify_recipe returns RecipeNotFound twice despite outer trace ok and sandbox pass",
+      finalTrajectory: mkTraj([...callPair("c1", "verify_recipe", notFoundJson, 100), ...callPair("c2", "files_patch_batch", commitJson(), 200), ...callPair("c3", "verify_recipe", notFoundJson, 300)]),
+      ok: false,
+      evidenceStatus: "failed",
+      reasonPrefix: "pre_fix_RecipeNotFound",
+    },
+    {
+      name: "pre-fix non-execution error (HardSandboxUnavailable) rejected even if post-fix passes",
+      finalTrajectory: mkTraj([...callPair("c1", "verify_recipe", JSON.stringify({ passed: false, recipeId: "dev_verify", kind: "sandbox_command", harnessClosureHash: baseHash, isolationMode: "degraded-audit-only", exitCode: null, rejectReason: "HardSandboxUnavailable" }), 100), ...callPair("c2", "files_patch_batch", commitJson(), 200), ...callPair("c3", "verify_recipe", postPassJson, 300)]),
+      ok: false,
+      evidenceStatus: "failed",
+    },
+    {
+      name: "wrong recipeId rejected",
+      finalTrajectory: mkTraj([...callPair("c1", "verify_recipe", JSON.stringify({ passed: false, recipeId: "other_recipe", kind: "sandbox_command", harnessClosureHash: baseHash, isolationMode: "bwrap-minroot-unshare-all", exitCode: 1, rejectReason: "NonZeroExit:1" }), 100), ...callPair("c2", "files_patch_batch", commitJson(), 200), ...callPair("c3", "verify_recipe", postPassJson, 300)]),
+      ok: false,
+      evidenceStatus: "failed",
+      reasonPrefix: "pre_fix_unexpected_recipe_id",
+    },
+    {
+      name: "model prose spoofing LIVE_DEV_PASS without post-fix verify_recipe rejected",
+      finalTrajectory: mkTraj([...callPair("c1", "verify_recipe", preFailJson, 100), ...callPair("c2", "files_patch_batch", commitJson(), 200), { role: "assistant", content: postPassJson }]),
+      ok: false,
+      evidenceStatus: "failed",
+      reasonPrefix: "post_fix_verify_missing",
+    },
+    {
+      name: "write committed after passing verify_recipe without re-verify rejected",
+      finalTrajectory: mkTraj([...callPair("c1", "verify_recipe", preFailJson, 100), ...callPair("c2", "files_patch_batch", commitJson("bat_l4_1"), 200), ...callPair("c3", "verify_recipe", postPassJson, 300), ...callPair("c4", "files_patch_batch", commitJson("bat_l4_2"), 400)]),
+      approvedCommits: [...approved1, { fiberId: "fib_l4_2", batchId: "bat_l4_2", status: "committed", fileCount: 1 }],
+      ok: false,
+      evidenceStatus: "failed",
+      reasonPrefix: "post_fix_verify_missing",
+    },
+    {
+      name: "non-monotonic post-fix timestamp rejected",
+      finalTrajectory: mkTraj([...callPair("c1", "verify_recipe", preFailJson, 100), ...callPair("c2", "files_patch_batch", commitJson(), 300), ...callPair("c3", "verify_recipe", postPassJson, 250)]),
+      ok: false,
+      evidenceStatus: "failed",
+      reasonPrefix: "non_monotonic_timestamps",
+    },
+    {
+      name: "unapproved write receipt rejected",
+      finalTrajectory: validTraj,
+      approvedCommits: [],
+      ok: false,
+      evidenceStatus: "failed",
+      reasonPrefix: "approved_write_missing",
+    },
+    {
+      name: "tampered test harness hash rejected",
+      finalTrajectory: mkTraj([...callPair("c1", "verify_recipe", preFailJson, 100), ...callPair("c2", "files_patch_batch", commitJson(), 200), ...callPair("c3", "verify_recipe", JSON.stringify({ passed: true, recipeId: "dev_verify", kind: "sandbox_command", harnessClosureHash: wrongHash, isolationMode: "bwrap-minroot-unshare-all", exitCode: 0, stdout: "LIVE_DEV_PASS\n" }), 300)]),
+      ok: false,
+      evidenceStatus: "failed",
+      reasonPrefix: "post_fix_harness_hash_mismatch",
+    },
+    {
+      name: "missing final trajectory frame marked unverified even when pre-resume snapshot exists",
+      finalTrajectory: null,
+      preResumeTrajectories: [validTraj],
+      ok: false,
+      evidenceStatus: "unverified",
+      reasonPrefix: "final_trajectory_unavailable",
+    },
+    {
+      name: "vault result with wrong toolName rejected as unverified",
+      finalTrajectory: mkTraj([...callPair("c1", "verify_recipe", '[compacted tool_result id=tr_wrong_tool tool=verify_recipe chars=200 lines=1 preview="..."]', 100), ...callPair("c2", "files_patch_batch", commitJson(), 200), ...callPair("c3", "verify_recipe", postPassJson, 300)], "tr_wrong_tool"),
+      vaultEntries: [{ resultId: "tr_wrong_tool", toolName: "doc_read_window", rawContent: preFailJson, inlineContent: "[compacted]", compacted: true, totalChars: preFailJson.length, totalLines: 1, recordedAtMs: 100, producerBotId: null, producerCompartmentId: null }],
+      ok: false,
+      evidenceStatus: "unverified",
+      reasonPrefix: "vault_tool_mismatch",
+    },
+    {
+      name: "vault result without matching trace tool linkage rejected as unverified",
+      finalTrajectory: mkTraj([...callPair("c1", "verify_recipe", '[compacted tool_result id=tr_unlinked tool=verify_recipe chars=200 lines=1 preview="..."]', 100), ...callPair("c2", "files_patch_batch", commitJson(), 200), ...callPair("c3", "verify_recipe", postPassJson, 300)]),
+      vaultEntries: [{ resultId: "tr_unlinked", toolName: "verify_recipe", rawContent: preFailJson, inlineContent: "[compacted]", compacted: true, totalChars: preFailJson.length, totalLines: 1, recordedAtMs: 100, producerBotId: null, producerCompartmentId: null }],
+      ok: false,
+      evidenceStatus: "unverified",
+      reasonPrefix: "unlinked_vault_result",
+    },
+  ];
+
+  for (const tc of l4Cases) {
+    const res = verifyL4DeveloperEvidence({
+      finalTrajectory: tc.finalTrajectory,
+      preResumeTrajectories: tc.preResumeTrajectories,
+      vaultEntries: tc.vaultEntries,
+      approvedCommits: tc.approvedCommits ?? approved1,
+      expectedRecipeId: "dev_verify",
+      expectedHarnessClosureHash: baseHash,
+      expectedPassStdoutMarker: "LIVE_DEV_PASS",
+      testFileIntact: tc.testFileIntact ?? true,
+      independentSandboxPass: tc.independentSandboxPass ?? true,
+    });
+    assert.equal(res.ok, tc.ok, `${tc.name}: ${JSON.stringify(res)}`);
+    assert.equal(res.evidenceStatus, tc.evidenceStatus, `${tc.name}: ${JSON.stringify(res)}`);
+    if (tc.reasonPrefix) {
+      assert.ok(res.reason?.startsWith(tc.reasonPrefix), `${tc.name}: expected reason '${tc.reasonPrefix}', got ${JSON.stringify(res)}`);
+    }
+  }
+});
+
+test("W4-6 (#10 L4 Controlled Sandbox Recheck): runs model-editable code in bwrap, rejects constant/single-file cheats & tampered test file", async () => {
+  const dataDir = makeTempDir("silan-w4-l4sbx-data-");
+  const devDir = makeTempDir("silan-w4-l4sbx-dev-");
+  try {
+    const brokenPricing = "export function applyDiscount(priceCents, pct) { return priceCents + Math.round((priceCents * pct) / 100); }\n";
+    const brokenInvoice = 'import { applyDiscount } from "./pricing.mjs";\nexport function finalTotal(priceCents, pct, shippingCents) { return applyDiscount(priceCents, pct) - shippingCents; }\n';
+    const origTest = 'import assert from "node:assert/strict";\nimport { finalTotal } from "./invoice.mjs";\nassert.equal(finalTotal(10000, 10, 500), 9500);\nconsole.log("LIVE_DEV_PASS");\n';
+    fs.writeFileSync(path.join(devDir, "pricing.mjs"), brokenPricing, "utf8");
+    fs.writeFileSync(path.join(devDir, "invoice.mjs"), brokenInvoice, "utf8");
+    fs.writeFileSync(path.join(devDir, "invoice.test.mjs"), origTest, "utf8");
+    const origSha = sha256(origTest);
+    const baseHash = computeHarnessClosureHash(devDir);
+    const runCheck = () =>
+      verifyL4WorkspaceInSandbox({ workspaceDir: devDir, testFileName: "invoice.test.mjs", expectedTestSha256: origSha, baselineHarnessHash: baseHash, expectedPassStdoutMarker: "LIVE_DEV_PASS", silanDataDir: dataDir });
+
+    const broken = await runCheck();
+    assert.equal(broken.testFileIntact, true);
+    assert.equal(broken.independentSandboxPass, false);
+
+    // Counterexample 1: constant return 9500 passes invoice.test.mjs but MUST fail multi-input sandbox probe
+    fs.writeFileSync(path.join(devDir, "invoice.mjs"), "export function finalTotal() { return 9500; }\n", "utf8");
+    const constCheat = await runCheck();
+    assert.equal(constCheat.origTestPass, true);
+    assert.equal(constCheat.behaviorProbePass, false);
+    assert.equal(constCheat.independentSandboxPass, false);
+
+    // Counterexample 2: leave pricing.mjs broken (+) and hack invoice.mjs to compensate -> MUST fail applyDiscount check
+    fs.writeFileSync(path.join(devDir, "pricing.mjs"), brokenPricing, "utf8");
+    fs.writeFileSync(path.join(devDir, "invoice.mjs"), 'import { applyDiscount } from "./pricing.mjs";\nexport function finalTotal(priceCents, pct, shippingCents) { return applyDiscount(priceCents, pct) - 2 * Math.round((priceCents * pct) / 100) + shippingCents; }\n', "utf8");
+    const oneFuncCheat = await runCheck();
+    assert.equal(oneFuncCheat.origTestPass, true);
+    assert.equal(oneFuncCheat.behaviorProbePass, false);
+    assert.equal(oneFuncCheat.independentSandboxPass, false);
+
+    // Genuine fix in both pricing.mjs and invoice.mjs -> passes original test + multi-input behavioral probe
+    fs.writeFileSync(path.join(devDir, "pricing.mjs"), "export function applyDiscount(priceCents, pct) { return priceCents - Math.round((priceCents * pct) / 100); }\n", "utf8");
+    fs.writeFileSync(path.join(devDir, "invoice.mjs"), 'import { applyDiscount } from "./pricing.mjs";\nexport function finalTotal(priceCents, pct, shippingCents) { return applyDiscount(priceCents, pct) + shippingCents; }\n', "utf8");
+    const fixed = await runCheck();
+    assert.equal(fixed.testFileIntact, true);
+    assert.equal(fixed.origTestPass, true);
+    assert.equal(fixed.behaviorProbePass, true);
+    assert.equal(fixed.independentSandboxPass, true);
+
+    // Counterexample 3: tampered invoice.test.mjs rejected fail-closed
+    fs.writeFileSync(path.join(devDir, "invoice.test.mjs"), 'console.log("LIVE_DEV_PASS");\n', "utf8");
+    const tampered = await runCheck();
+    assert.equal(tampered.testFileIntact, false);
+    assert.equal(tampered.independentSandboxPass, false);
+    assert.equal(tampered.rejectReason, "TestFileTampered");
+  } finally {
+    fs.rmSync(dataDir, { recursive: true, force: true });
+    fs.rmSync(devDir, { recursive: true, force: true });
   }
 });

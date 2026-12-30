@@ -1,8 +1,10 @@
 import {
   BatchCoEditManifestSchema,
   DetachedRunStatusViewSchema,
+  S2PersistedTurnTrajectorySchema,
   S2SuspendedFiberStateSchema,
   type ApprovalTimeHorizon,
+  type BatchCoEditManifest,
   type DetachedPublicRunStatus,
   type DetachedRunEffectState,
   type DetachedRunStatusView,
@@ -17,8 +19,13 @@ import { formatSseFrame } from "../runtime/tools.ts";
 import { computeSpaceMandateFingerprint } from "../services/trust-cells.ts";
 import type { DetachedAttemptCostState, DetachedAttemptEffectSummary, DetachedAttemptRecord } from "../stores/attempts.ts";
 import type { AuthSecurityDeps, RouteNotesDeps, RouteStorageCoreDeps } from "../types.ts";
-import { buildPyramidSummary, buildTwoLineReceipt } from "./resume-delta-context.ts";
+import {
+  buildPyramidSummary,
+  buildTwoLineReceipt,
+  type BuildTwoLineReceiptInput,
+} from "./resume-delta-context.ts";
 import { isS2FiberShredded } from "./saga-backend.ts";
+import { buildTraceArtifactId } from "./trajectory-store.ts";
 import { collectDetachedRunTouchedNotes } from "./turn-recovery.ts";
 
 export type {
@@ -223,7 +230,6 @@ export function buildDetachedRunStatus(
 
   const dispatchedSet = new Set<string>();
   const batchIdSet = new Set<string>();
-  const noteIdSet = new Set<string>();
   const unknownEffectSet = new Set<string>();
   const kernelProbeIds = new Set<string>();
 
@@ -245,7 +251,6 @@ export function buildDetachedRunStatus(
     costState = mergeMonotonicCostState(costState, att.costState);
 
     for (const id of att.effectSummary?.batchIds ?? []) if (id) batchIdSet.add(id);
-    for (const id of att.effectSummary?.noteIds ?? []) if (id) noteIdSet.add(id);
     for (const id of att.effectSummary?.unknownEffectIds ?? []) if (id) unknownEffectSet.add(id);
 
     for (const ref of att.dispatchedEffectIds) {
@@ -253,21 +258,22 @@ export function buildDetachedRunStatus(
       if (ref.startsWith("batch:")) {
         const id = ref.slice(6).trim();
         if (id) batchIdSet.add(id);
-      } else if (ref.startsWith("note:")) {
-        const id = ref.slice(5).trim();
-        if (id) noteIdSet.add(id);
-      } else if (ref.startsWith("note_batch:")) {
-        for (const raw of ref.slice(11).split(",")) {
-          const id = raw.trim();
-          if (id) noteIdSet.add(id);
-        }
-      } else if (!ref.startsWith("fiber:") && !ref.startsWith("worktree_commit:") && !ref.startsWith("mcp:")) {
+      } else if (
+        !ref.startsWith("note:") &&
+        !ref.startsWith("note_batch:") &&
+        !ref.startsWith("fiber:") &&
+        !ref.startsWith("worktree_commit:") &&
+        !ref.startsWith("mcp:")
+      ) {
         kernelProbeIds.add(ref);
       }
     }
   }
 
   const batches: ObservedBatchEffect[] = [];
+  const loadedBatchesById = new Map<string, BatchCoEditManifest>();
+  const settledBatchNoteIds = new Set<string>();
+  const cleanBatchFileEffectIds = new Set<string>();
   if (artifactsDirIntact) {
     for (const batchId of batchIdSet) {
       try {
@@ -280,11 +286,22 @@ export function buildDetachedRunStatus(
         const parsed = BatchCoEditManifestSchema.safeParse(raw);
         if (!parsed.success || parsed.data.spaceId !== space.id) continue;
         const m = parsed.data;
+        loadedBatchesById.set(m.batchId, m);
         for (const id of m.ambiguousEffectIds) unknownEffectSet.add(id);
         for (const f of m.files) {
           kernelProbeIds.add(f.preassignedEffectId);
+          if (f.commitState === "outcome_unknown") unknownEffectSet.add(f.preassignedEffectId);
+          if (
+            (m.status === "staged" || m.status === "rejected" || m.status === "rolled_back") &&
+            f.commitState !== "confirmed" &&
+            f.commitState !== "outcome_unknown"
+          ) {
+            cleanBatchFileEffectIds.add(f.preassignedEffectId);
+          }
         }
-        for (const n of m.notes) noteIdSet.add(n.noteId);
+        if (m.status !== "committing" && m.status !== "rolling_back") {
+          for (const n of m.notes) settledBatchNoteIds.add(n.noteId);
+        }
         batches.push({
           batchId: m.batchId,
           status: m.status,
@@ -314,8 +331,11 @@ export function buildDetachedRunStatus(
   }
 
   const hasAmbiguousBatch = batches.some((b) => b.status === "ambiguous" || b.ambiguousEffectIds.length > 0);
+  const hasCompensationIncompleteBatch = batches.some((b) => b.status === "compensation_incomplete");
   const hasUnverifiedEffects = unknownEffectSet.size > 0 || hasAmbiguousBatch;
   let livePendingSuspension: TwoLineReceiptPendingSuspension | null = null;
+  let settledFiberState: LiveSuspendedFiberProbe["state"] | null = null;
+  let preLaunchResumeReplayForbidden = false;
   if (latestAttempt.status !== "running" && effectiveSuspendedFiberId !== null) {
     const liveFiber = probeLiveSuspendedFiber(deps, space, latestAttempt, effectiveSuspendedFiberId, artifactsDirIntact);
     if (liveFiber.state === "suspended") {
@@ -327,13 +347,41 @@ export function buildDetachedRunStatus(
         ...(liveFiber.approvalHorizon ? { approvalHorizon: liveFiber.approvalHorizon } : {}),
       };
     } else {
+      settledFiberState = liveFiber.state;
       clearedStaleFiberId = effectiveSuspendedFiberId;
       effectiveSuspendedFiberId = null;
       if (baseRunStatus === "suspended") {
-        if (hasUnverifiedEffects) {
+        if (hasUnverifiedEffects || hasCompensationIncompleteBatch) {
           runStatus = "failed_dirty";
         } else if (liveFiber.state === "resumed" || liveFiber.state === "rejected") {
-          runStatus = "completed";
+          const clearedBatch = batches.find((b) => b.fiberId === clearedStaleFiberId);
+          const preLaunchFail =
+            liveFiber.state === "resumed" && clearedBatch?.status !== "rolled_back"
+              ? deps.store.getLatestEventForEntity?.(space.id, "s2.fiber_resumed", clearedStaleFiberId)
+              : null;
+          const evPayload =
+            preLaunchFail && preLaunchFail.payload && typeof preLaunchFail.payload === "object"
+              ? (preLaunchFail.payload as Record<string, unknown>)
+              : null;
+          const evRunStatus = typeof evPayload?.runStatus === "string" ? evPayload.runStatus : null;
+          const isPreLaunchTerminalFailure =
+            evPayload?.continuationCompleted === false &&
+            evPayload?.attemptId === undefined &&
+            (evPayload?.runId === undefined || evPayload.runId === latestAttempt.runId) &&
+            (evRunStatus === "failed_clean" ||
+              evRunStatus === "failed_dirty" ||
+              evRunStatus === "revoked" ||
+              evRunStatus === "stopped" ||
+              evRunStatus === "interrupted");
+          if (isPreLaunchTerminalFailure) {
+            runStatus = evRunStatus;
+            if (typeof evPayload?.stopReason === "string" && evPayload.stopReason.trim().length > 0) {
+              effectiveStopReason = evPayload.stopReason.trim();
+            }
+            if (evPayload?.replayForbidden === true) preLaunchResumeReplayForbidden = true;
+          } else {
+            runStatus = "completed";
+          }
         } else if (liveFiber.state === "stale") {
           if (REVOKED_STALE_REASON_RE.test(liveFiber.staleReason ?? "")) {
             runStatus = "revoked";
@@ -358,11 +406,25 @@ export function buildDetachedRunStatus(
     }
   }
 
+  const touchedNotes = collectDetachedRunTouchedNotes({
+    deps,
+    space,
+    attempts: orderedAttempts,
+    actorId: latestAttempt.ownerActorId,
+    turnId: effectiveTurnId,
+  });
+
+  // Reuse verified `touchedNotes` (turn-recovery truth) so staged/rejected/rolled-back/partial-failed batch notes
+  // NEVER appear as observed committed note effects.
   const notes: ObservedNoteEffect[] = [];
-  for (const noteId of noteIdSet) {
+  const observedNoteIds = new Set<string>();
+  for (const tn of touchedNotes) {
     try {
-      const note = deps.noteStore.getNote(noteId);
-      if (!note || note.spaceId !== space.id) continue;
+      const note = deps.noteStore.getNote(tn.noteId, { spaceId: space.id });
+      if (!note || note.spaceId !== space.id || note.compartmentId !== space.compartmentId || note.wikiStatus === "archived") {
+        continue;
+      }
+      observedNoteIds.add(note.id);
       notes.push({
         noteId: note.id,
         title: note.title,
@@ -395,36 +457,51 @@ export function buildDetachedRunStatus(
   const dispatchedEffectIds = [...dispatchedSet];
   const unknownEffectIds = [...unknownEffectSet];
   const replayForbidden =
+    preLaunchResumeReplayForbidden ||
     missingPauseEvidence ||
     runStatus === "interrupted" ||
     runStatus === "failed_dirty" ||
     hasDirtyOrInterruptedAttempt ||
     dispatchedEffectIds.length > 0 ||
     unknownEffectIds.length > 0 ||
-    hasAmbiguousBatch;
+    hasAmbiguousBatch ||
+    hasCompensationIncompleteBatch;
 
-  const touchedNotes = collectDetachedRunTouchedNotes({
-    deps,
-    space,
-    attempts: orderedAttempts,
-    actorId: latestAttempt.ownerActorId,
-    turnId: effectiveTurnId,
+  const hasCommittedEffect =
+    batches.some((b) => b.status === "committed" || b.status === "undone" || b.status === "undo_partial_conflict") ||
+    touchedNotes.length > 0 ||
+    notes.length > 0;
+  const hasStagedEffect = batches.some((b) => b.status === "staged") || livePendingSuspension !== null;
+  const hasRolledBackBatch = batches.some((b) => b.status === "rolled_back");
+  const hasUnsettledDispatchedEffect = dispatchedEffectIds.some((ref) => {
+    if (ref.startsWith("fiber:")) return false;
+    if (ref.startsWith("batch:")) {
+      const m = loadedBatchesById.get(ref.slice(6).trim());
+      return !m || m.status === "committing" || m.status === "rolling_back";
+    }
+    if (ref.startsWith("note_batch:")) {
+      const ids = ref.slice(11).split(",").map((s) => s.trim()).filter(Boolean);
+      return ids.length === 0 || ids.some((id) => !settledBatchNoteIds.has(id));
+    }
+    if (ref.startsWith("note:")) return !observedNoteIds.has(ref.slice(5).trim());
+    if (cleanBatchFileEffectIds.has(ref)) {
+      try { return deps.kernel.getEffect(ref)?.state === "Confirmed"; } catch { return true; }
+    }
+    return true;
   });
 
   const effectState: DetachedRunEffectState =
     unknownEffectIds.length > 0 || hasAmbiguousBatch
       ? "outcome_unknown"
-      : batches.some((b) => b.status === "compensation_incomplete")
+      : hasCompensationIncompleteBatch
         ? "compensation_incomplete"
-        : batches.length > 0 && batches.every((b) => b.status === "rolled_back")
-          ? "rolled_back"
-          : batches.some((b) => b.status === "committed" || b.status === "undone" || b.status === "undo_partial_conflict") ||
-              touchedNotes.length > 0 ||
-              notes.length > 0
-            ? "confirmed"
-            : batches.some((b) => b.status === "staged")
-              ? "staged"
-              : dispatchedEffectIds.length > 0
+        : hasCommittedEffect
+          ? "confirmed"
+          : hasStagedEffect
+            ? "staged"
+            : hasRolledBackBatch && !hasUnsettledDispatchedEffect
+              ? "rolled_back"
+              : hasUnsettledDispatchedEffect
                 ? "dispatched"
                 : "none";
 
@@ -433,8 +510,43 @@ export function buildDetachedRunStatus(
       ? effectiveStopReason.trim().slice(0, 64)
       : null;
 
+  const settledFiberBatch =
+    clearedStaleFiberId !== null ? (batches.find((b) => b.fiberId === clearedStaleFiberId) ?? null) : null;
+  let continuationCompletedAfterClearedFiber = false;
+  if (clearedStaleFiberId !== null && artifactsDirIntact && effectiveTurnId) {
+    try {
+      const rawTraj = deps.envelopeStore.loadCompartmentArtifact<unknown>(
+        space.compartmentId,
+        "sessions",
+        buildTraceArtifactId(effectiveTurnId),
+      );
+      const parsedTraj = rawTraj ? S2PersistedTurnTrajectorySchema.safeParse(rawTraj) : null;
+      if (parsedTraj?.success && parsedTraj.data.runId === latestAttempt.runId) {
+        continuationCompletedAfterClearedFiber = parsedTraj.data.trace.suspendedFiberId !== clearedStaleFiberId;
+      }
+    } catch { /* ignore */ }
+  }
+
+  let inferredResumeStatus: BuildTwoLineReceiptInput["resumeStatus"];
+  let inferredContinuationRequested: boolean | undefined;
+  let inferredContinuationCompleted: boolean | undefined;
+  if (livePendingSuspension === null && runStatus === "completed") {
+    if (settledFiberState === "rejected" || settledFiberBatch?.status === "rejected") {
+      inferredResumeStatus = "rejected";
+      inferredContinuationCompleted = continuationCompletedAfterClearedFiber;
+    } else if (settledFiberBatch?.status === "rolled_back" && !continuationCompletedAfterClearedFiber) {
+      inferredResumeStatus = "rolled_back";
+    } else if (settledFiberBatch?.status === "committed" && !continuationCompletedAfterClearedFiber) {
+      inferredResumeStatus = "committed";
+      inferredContinuationRequested = false;
+    }
+  }
+
   const twoLineReceipt = buildTwoLineReceipt({
     runStatus,
+    ...(inferredResumeStatus !== undefined ? { resumeStatus: inferredResumeStatus } : {}),
+    ...(inferredContinuationRequested !== undefined ? { continuationRequested: inferredContinuationRequested } : {}),
+    ...(inferredContinuationCompleted !== undefined ? { continuationCompleted: inferredContinuationCompleted } : {}),
     stopReason: normalizedStopReason,
     effectState,
     replayForbidden,
@@ -445,7 +557,15 @@ export function buildDetachedRunStatus(
     pendingSuspension: livePendingSuspension,
   });
 
+  const useReceiptHeadline =
+    runStatus !== "completed" ||
+    effectState === "outcome_unknown" ||
+    effectState === "compensation_incomplete" ||
+    effectState === "rolled_back" ||
+    (clearedStaleFiberId !== null && !continuationCompletedAfterClearedFiber);
+
   const pyramidSummary = buildPyramidSummary({
+    ...(useReceiptHeadline ? { headline: twoLineReceipt.actionLine } : {}),
     replyText: committedTurn ? committedTurn.assistantReply : null,
     runStatus,
     twoLineReceipt,

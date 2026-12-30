@@ -7,6 +7,7 @@ import {
 } from "../../../../packages/cognition/src/index.ts";
 import {
   BatchCoEditManifestSchema,
+  S2_PERSISTED_TRAJECTORY_MAX_TOKENS,
   S2PersistedTurnTrajectorySchema,
   S2SuspendedFiberStateSchema,
   type Bot,
@@ -14,12 +15,14 @@ import {
   type S2ExecutionTrace,
   type S2PersistedHistoryMessage,
   type S2PersistedVaultEntry,
+  type S2PromptBundle,
   type S2SoftHarnessPolicy,
   type S2ToolCallTrace,
   type Space,
   type ThinkingEffort,
   type TurnWeight,
 } from "../../../../packages/contracts/src/index.ts";
+import type { MemoryAccessContext } from "../../../../packages/memory/src/index.ts";
 import { NoteBoundaryError } from "../../../../packages/notes/src/index.ts";
 import {
   CompartmentEnvelopeStore,
@@ -33,10 +36,21 @@ import {
 import type { ModelTurnMessage } from "../../../../packages/ports/src/model/index.ts";
 import type { OutputRedactor } from "../../../../packages/secrets/src/index.ts";
 import { computeSpaceMandateFingerprint } from "../services/trust-cells.ts";
-import { isBotCompartmentShredded, isSpaceCompartmentShredded } from "../runtime/basis.ts";
 import { inspectExecutorOutputPayload } from "../security/sensitive-write-guard.ts";
 import type { ActiveWorkTouchedTarget } from "./active-work-store.ts";
+import {
+  persistCompactionCheckpointFromTurn,
+  resolveCrossTurnCompactionContinuity,
+} from "./compaction-continuity.ts";
+import { buildSpaceAsyncSubtaskS2Tools } from "./delegation-plugin.ts";
 import { discoverSpaceMcpS2Tools } from "./mcp-plugin.ts";
+import {
+  collectShreddedExclusions,
+  estimateModelHistoryTokens,
+  PRIOR_HISTORY_FETCH_MIN_TURNS,
+  type PriorConversationTurnSummary,
+  type SelectedPriorHistoryWindow,
+} from "./prior-history.ts";
 import { isS2FiberShredded } from "./saga-backend.ts";
 import type { RuntimeS2RunConfig } from "./space-instructions.ts";
 import {
@@ -48,30 +62,11 @@ import {
   saveS2ResumeSnapshot,
   saveS2TurnTrajectory,
   scrubAndRepairPersistedHistory,
+  type S2ResumeAttachmentSegmentRef,
 } from "./trajectory-store.ts";
-import { listBotTurnsPaginatedInDb } from "../stores/settings.ts";
-import type { DaemonAuthContext, RouteMemoryWikiDeps, RouteSafeDaemonDeps, RouteStorageCoreDeps } from "../types.ts";
+import type { DaemonAuthContext, RouteSafeDaemonDeps } from "../types.ts";
 
-export function collectShreddedExclusions(
-  deps: Pick<RouteStorageCoreDeps, "store"> & Pick<RouteMemoryWikiDeps, "memoryStore">,
-): {
-  excludedBotIds: Set<string>;
-  excludedCompartmentIds: Set<string>;
-} {
-  const excludedBotIds = new Set<string>();
-  const excludedCompartmentIds = new Set<string>();
-  for (const b of deps.store.bots.listBots({ includeArchived: true })) {
-    if (isBotCompartmentShredded(deps, b)) {
-      excludedBotIds.add(b.id);
-      excludedCompartmentIds.add(b.compartmentId);
-    }
-  }
-  for (const sp of deps.store.listSpaces({ includeArchived: true })) {
-    if (isSpaceCompartmentShredded(deps, sp)) excludedCompartmentIds.add(sp.compartmentId);
-  }
-  for (const p of deps.store.listPendingShredCompartments()) excludedCompartmentIds.add(p.compartmentId);
-  return { excludedBotIds, excludedCompartmentIds };
-}
+export { collectShreddedExclusions };
 
 export interface S2HistoryOrigin {
   readonly botId: string | null;
@@ -202,10 +197,18 @@ export async function prepareS2TurnHydrationAndMcp(params: {
   usingLegacyToolSet: boolean;
   capCeiling: BotCapPreset;
   policy: S2SoftHarnessPolicy;
+  promptBundle?: S2PromptBundle;
   history: readonly ModelTurnMessage[];
+  priorHistoryWindow?: SelectedPriorHistoryWindow;
   baseAuthorizedTools: readonly string[];
   baseInitialMountedTools: readonly string[];
   enableExplicitDirectoryGrants?: boolean;
+  delegationDepth?: number;
+  provider?: string;
+  modelId?: string;
+  userPrompt?: string;
+  taskId?: string;
+  memoryCtx?: MemoryAccessContext;
   redactor?: OutputRedactor;
   onBeforeMutatingEffect?: (effectRef: string) => void;
 }): Promise<{
@@ -214,14 +217,16 @@ export async function prepareS2TurnHydrationAndMcp(params: {
   initialMountedTools: string[];
   enrichedHistory: ModelTurnMessage[];
   initialVaultEntries: S2PersistedVaultEntry[];
+  omittedHistoryContextBlock?: string;
 }> {
   const { deps, space, bot, compartmentId, conversationId } = params;
   const { excludedBotIds, excludedCompartmentIds } = collectShreddedExclusions(deps);
   const initialVaultEntries = loadS2ConversationVault({
     dataDir: deps.dataDir, kernel: deps.kernel, compartmentId, conversationId, excludedBotIds, excludedCompartmentIds,
+    callerBotId: bot?.id ?? null, callerBotCompartmentId: bot?.compartmentId ?? null,
   });
 
-  // Enrich prior conversation turns with persisted tool trajectories (<= 4 recent turns / <= 8,000t) & embed per-message provenance (`RT3-W3-B1`).
+  // Enrich prior conversation turns with persisted tool trajectories (<= 4 recent turns / <= 8,000t, bounded by context budget) & embed per-message provenance (`RT3-W3-B1`).
   const defaultPriorBotId = space === null ? (bot?.id ?? null) : null;
   const defaultPriorBotCmp = space === null ? (bot?.compartmentId ?? null) : null;
   let enrichedHistory: ModelTurnMessage[] = params.history.map((m) => ({
@@ -230,30 +235,78 @@ export async function prepareS2TurnHydrationAndMcp(params: {
     producerCompartmentId: m.producerCompartmentId !== undefined ? m.producerCompartmentId : defaultPriorBotCmp,
     isCurrentTurn: false,
   }));
-  const priorTurns = space
-    ? deps.store.listChatTurns(space.id, conversationId, 12)
-    : bot
-      ? deps.store.listBotTurnsPaginated(bot.id, { conversationId, limit: 12, excludedBotIds, excludedCompartmentIds })
-      : [];
+  const fallbackTurnLimit = Math.max(
+    1,
+    Math.min(200, Math.floor(params.history.length / 2) || PRIOR_HISTORY_FETCH_MIN_TURNS),
+  );
+  const priorTurns: readonly PriorConversationTurnSummary[] = params.priorHistoryWindow
+    ? params.priorHistoryWindow.priorTurns
+    : space
+      ? deps.store.listSpaceTurnsPaginated(space.id, {
+          conversationId,
+          limit: fallbackTurnLimit,
+          excludedBotIds,
+          excludedCompartmentIds,
+        })
+      : bot
+        ? deps.store.listBotTurnsPaginated(bot.id, {
+            conversationId,
+            limit: fallbackTurnLimit,
+            excludedBotIds,
+            excludedCompartmentIds,
+          })
+        : [];
   if (priorTurns.length > 0 && params.history.length === priorTurns.length * 2) {
-    const trajs = loadRecentS2Trajectories({
-      dataDir: deps.dataDir, kernel: deps.kernel, compartmentId, conversationId,
-      turnIds: priorTurns.map((t) => t.id), excludedBotIds, excludedCompartmentIds,
-    });
+    const rawPriorTokens =
+      params.priorHistoryWindow?.rawPriorHistoryTokens ?? estimateModelHistoryTokens(params.history);
+    const availableExpansionTokens =
+      params.priorHistoryWindow !== undefined
+        ? Math.max(0, params.priorHistoryWindow.effectiveInlineBudgetTokens - rawPriorTokens)
+        : undefined;
+    const trajMaxTokens =
+      availableExpansionTokens !== undefined
+        ? Math.min(S2_PERSISTED_TRAJECTORY_MAX_TOKENS, rawPriorTokens + availableExpansionTokens)
+        : undefined;
+    const trajs =
+      trajMaxTokens === 0
+        ? []
+        : loadRecentS2Trajectories({
+            dataDir: deps.dataDir, kernel: deps.kernel, compartmentId, conversationId,
+            turnIds: priorTurns.map((t) => t.id), excludedBotIds, excludedCompartmentIds,
+            ...(trajMaxTokens !== undefined ? { maxTokens: trajMaxTokens } : {}),
+          });
     const trajByTurnId = new Map(trajs.map((t) => [t.turnId, t]));
-    const rebuilt: ModelTurnMessage[] = [];
-    for (let i = 0; i < priorTurns.length; i += 1) {
-      const prior = priorTurns[i]!;
+    const origins: S2HistoryOrigin[] = priorTurns.map((prior) => {
       const traj = trajByTurnId.get(prior.id);
       const speakerBotId = prior.speaker?.kind === "bot" ? (prior.speaker.botId ?? null) : null;
       const turnBotId = traj?.botId ?? speakerBotId ?? defaultPriorBotId;
       const turnBotCmp =
         traj?.botCompartmentId ??
         (turnBotId ? (deps.store.bots.getBot(turnBotId)?.compartmentId ?? null) : null);
-      const origin: S2HistoryOrigin = { botId: turnBotId, botCompartmentId: turnBotCmp };
-      if (traj && traj.messages.some((m) => m.role === "toolResult")) {
-        rebuilt.push(...persistedToModelHistory(traj.messages, origin));
+      return { botId: turnBotId, botCompartmentId: turnBotCmp };
+    });
+    const expandedByIndex = new Map<number, ModelTurnMessage[]>();
+    let expansionUsed = 0;
+    for (let i = priorTurns.length - 1; i >= 0; i -= 1) {
+      const prior = priorTurns[i]!;
+      const traj = trajByTurnId.get(prior.id);
+      if (!traj || (traj.trace.l2CompactionsTriggered ?? 0) > 0 || !traj.messages.some((m) => m.role === "toolResult")) continue;
+      const candidateMsgs = persistedToModelHistory(traj.messages, origins[i]!);
+      if (availableExpansionTokens !== undefined) {
+        const rawPairTokens = estimateModelHistoryTokens([params.history[i * 2]!, params.history[i * 2 + 1]!]);
+        const delta = Math.max(0, estimateModelHistoryTokens(candidateMsgs) - rawPairTokens);
+        if (expansionUsed + delta > availableExpansionTokens) continue;
+        expansionUsed += delta;
+      }
+      expandedByIndex.set(i, candidateMsgs);
+    }
+    const rebuilt: ModelTurnMessage[] = [];
+    for (let i = 0; i < priorTurns.length; i += 1) {
+      const expanded = expandedByIndex.get(i);
+      if (expanded) {
+        rebuilt.push(...expanded);
       } else {
+        const origin = origins[i]!;
         rebuilt.push(
           { ...params.history[i * 2]!, producerBotId: origin.botId, producerCompartmentId: origin.botCompartmentId, isCurrentTurn: false },
           { ...params.history[i * 2 + 1]!, producerBotId: origin.botId, producerCompartmentId: origin.botCompartmentId, isCurrentTurn: false },
@@ -265,8 +318,36 @@ export async function prepareS2TurnHydrationAndMcp(params: {
 
   const authorizedTools = [...params.baseAuthorizedTools];
   const initialMountedTools = [...params.baseInitialMountedTools];
+  const buildContinuityBlock = (canActivateTools: boolean): string | undefined =>
+    resolveCrossTurnCompactionContinuity({
+      deps,
+      auth: params.auth,
+      space,
+      bot,
+      compartmentId,
+      conversationId,
+      priorHistoryWindow: params.priorHistoryWindow,
+      enrichedHistory,
+      initialVaultEntries,
+      usingLegacyToolSet: params.usingLegacyToolSet,
+      authorizedTools,
+      initialMountedTools,
+      canActivateTools,
+      promptBundle: params.promptBundle,
+      redactor: params.redactor,
+      memoryCtx: params.memoryCtx,
+      excludedBotIds,
+      excludedCompartmentIds,
+    }).contextBlock;
   if (params.usingLegacyToolSet) {
-    return { authorizedTools, initialMountedTools, enrichedHistory, initialVaultEntries };
+    const omittedHistoryContextBlock = buildContinuityBlock(false);
+    return {
+      authorizedTools,
+      initialMountedTools,
+      enrichedHistory,
+      initialVaultEntries,
+      ...(omittedHistoryContextBlock ? { omittedHistoryContextBlock } : {}),
+    };
   }
 
   const registry = createBuiltinS2ToolRegistry({
@@ -293,8 +374,40 @@ export async function prepareS2TurnHydrationAndMcp(params: {
         }
       }
     }
+    const subtaskTools = buildSpaceAsyncSubtaskS2Tools({
+      deps,
+      auth: params.auth,
+      space,
+      bot,
+      runId: params.runId,
+      turnId: params.turnId,
+      conversationId,
+      capCeiling: params.capCeiling,
+      delegationDepth: params.delegationDepth,
+      provider: params.provider,
+      modelId: params.modelId,
+      userPrompt: params.userPrompt,
+      taskId: params.taskId,
+      onBeforeMutatingEffect: params.onBeforeMutatingEffect,
+    });
+    if (subtaskTools.tools.length > 0) {
+      registry.registerMany(subtaskTools.tools);
+      for (const name of subtaskTools.toolNames) {
+        if (!authorizedTools.includes(name)) authorizedTools.push(name);
+      }
+    }
   }
-  return { s2ToolRegistry: registry, authorizedTools, initialMountedTools, enrichedHistory, initialVaultEntries };
+  const canActivateTools =
+    registry.has("activate_tools") && params.capCeiling.allowedRights.includes("ReadPlain");
+  const omittedHistoryContextBlock = buildContinuityBlock(canActivateTools);
+  return {
+    s2ToolRegistry: registry,
+    authorizedTools,
+    initialMountedTools,
+    enrichedHistory,
+    initialVaultEntries,
+    ...(omittedHistoryContextBlock ? { omittedHistoryContextBlock } : {}),
+  };
 }
 
 const COMMITTED_CONTINUATION_BATCH_STATUSES = new Set<string>([
@@ -535,8 +648,12 @@ export function persistS2TurnOutcome(params: {
   thinkingEffort?: ThinkingEffort;
   maxTokens?: number;
   maxSpendUsdPerTurn: number | null;
+  taskId?: string | null;
   staticSystemPrefix: string;
   dynamicContext: string;
+  attachmentDynamicSegment?: S2ResumeAttachmentSegmentRef;
+  s2ContextWindowOverride?: number;
+  memoryCtx?: MemoryAccessContext;
   userPrompt?: string;
   s2RunConfig: RuntimeS2RunConfig;
   priorStepsOffset?: number;
@@ -605,6 +722,17 @@ export function persistS2TurnOutcome(params: {
       });
     } catch { /* isolated non-fatal persistence */ }
   }
+  if ((stepResult.s2Trace?.l2CompactionsTriggered ?? 0) > 0 && stepResult.suspendedFiberId == null) {
+    try {
+      const { excludedBotIds, excludedCompartmentIds } = collectShreddedExclusions(deps);
+      persistCompactionCheckpointFromTurn({
+        deps, space, bot, compartmentId, conversationId: params.conversationId, turnId: params.turnId,
+        runId: params.runId, actorId: params.actorId, actorScope: params.actorScope,
+        fullHistory, persistedFull, stepResult, excludedBotIds, excludedCompartmentIds,
+        redactor: params.redactor, memoryCtx: params.memoryCtx, validateRunBasis: params.validateRunBasis, nowMs,
+      });
+    } catch { /* isolated non-fatal compaction checkpoint persistence */ }
+  }
   if (safeVaultEntries.length > 0) {
     try {
       saveS2ConversationVault({
@@ -652,6 +780,11 @@ export function persistS2TurnOutcome(params: {
       const fiberId = stepResult.suspendedFiberId;
       saveS2ResumeSnapshot({
         dataDir: deps.dataDir, kernel: deps.kernel,
+        ...(params.attachmentDynamicSegment ? { attachmentSegment: params.attachmentDynamicSegment } : {}),
+        ...(params.s2ContextWindowOverride !== undefined ? { s2ContextWindowOverride: params.s2ContextWindowOverride } : {}),
+        ...(params.memoryCtx?.validAtMs !== undefined ? { memoryValidAtMs: params.memoryCtx.validAtMs } : {}),
+        ...(params.memoryCtx?.targetRef ? { memoryTargetRef: params.memoryCtx.targetRef } : {}),
+        ...(params.memoryCtx?.timeZone ? { memoryTimeZone: params.memoryCtx.timeZone } : {}),
         snapshot: {
           version: 1, fiberId, runId: params.runId, turnId: params.turnId, conversationId: params.conversationId,
           spaceId: space.id, compartmentId: space.compartmentId, botId: bot?.id ?? null,
@@ -678,7 +811,9 @@ export function persistS2TurnOutcome(params: {
           authorityEpoch: deps.kernel.getAuthorityEpoch(), mandateFingerprint: computeSpaceMandateFingerprint(deps.store, space.id),
           priorStepsExecuted: (params.priorStepsOffset ?? 0) + (stepResult.s2Trace?.stepsExecuted ?? 0),
           priorCostUsd: (params.priorCostOffset ?? 0) + (stepResult.usage.costUsd ?? 0),
-          maxSpendUsdPerTurn: params.maxSpendUsdPerTurn, turnHistoryStartIndex: startIdx, vaultSnapshot: safeVaultEntries, createdAtMs: nowMs,
+          maxSpendUsdPerTurn: params.maxSpendUsdPerTurn,
+          ...(params.taskId ? { taskId: params.taskId } : {}),
+          turnHistoryStartIndex: startIdx, vaultSnapshot: safeVaultEntries, createdAtMs: nowMs,
         },
       });
       assertArtifactsDirIntegrity(deps.dataDir, space.compartmentId);

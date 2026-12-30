@@ -12,6 +12,7 @@ import {
 import { CompartmentShreddedError } from "../../../../packages/memory/src/index.ts";
 import { abortCollaborationsForTarget } from "../runtime/collaboration-bootstrap.ts";
 import { abortS2RunsForTarget } from "../s2/saga-backend.ts";
+import { reconcileDaemonMemoryRetraction } from "../services/memory-wiki.ts";
 import { resolveCognitionQueries } from "../stores/cognition-queries.ts";
 import {
   isReservedCompartmentId,
@@ -24,6 +25,7 @@ import type {
   CognitionRuntimeDeps,
   DaemonVariables,
   RouteMemoryWikiDeps,
+  RouteNotesDeps,
   RouteStorageCoreDeps,
   S2Deps,
   SpaceConversationDeps,
@@ -33,7 +35,10 @@ type BotRouteDeps = Pick<RouteStorageCoreDeps, "kernel" | "store" | "nowMs"> &
   Pick<AuthSecurityDeps, "kekManager"> &
   Pick<SpaceConversationDeps, "teardownSpaceExternalPorts"> &
   Pick<RouteMemoryWikiDeps, "memoryStore" | "cognitionQueries"> &
+  Partial<Pick<RouteMemoryWikiDeps, "commitmentStore" | "synthesisStore" | "preferenceRecorder">> &
+  Partial<Pick<RouteNotesDeps, "noteStore">> &
   Pick<CognitionRuntimeDeps, "activeCollaborationAborts"> &
+  Partial<Pick<CognitionRuntimeDeps, "playbookStore">> &
   Pick<S2Deps, "activeS2RunAborts">;
 import {
   isBotCompartmentShredded,
@@ -316,6 +321,12 @@ export function registerBotRoutes(app: Hono<{ Variables: DaemonVariables }>, dep
     try {
       const result = deps.memoryStore.archiveMemory(target.meta.id, { archiveWeight: parsed.data.archiveWeight });
       if (!result) return c.json({ error: "MemoryNotFound" }, 404);
+      reconcileDaemonMemoryRetraction(deps, {
+        kind: "archived",
+        compartmentId: result.entry.compartmentId,
+        spaceId: result.entry.spaceId ?? null,
+        retractedEntries: [result.entry],
+      });
       deps.store.emitEvent({
         type: "memory.archived",
         spaceId: result.entry.spaceId ?? null,

@@ -178,10 +178,14 @@ export function registerSettingsRoutes(
       defaultModelId: body.defaultModelId,
       defaultThinkingEffort: body.defaultThinkingEffort,
       customGateways: normalizedGateways,
+      ...(body.modelOverrides && Object.keys(body.modelOverrides).length > 0
+        ? { modelOverrides: body.modelOverrides }
+        : {}),
     };
 
     const saved = deps.store.writeRuntimeModelSettings(normalized);
     deps.modelPort.syncOpenAiCompatibleGateways(saved.customGateways);
+    deps.modelPort.syncModelMetadataOverrides(saved.modelOverrides);
     deps.defaultModel =
       saved.defaultProvider && saved.defaultModelId
         ? { provider: saved.defaultProvider, modelId: saved.defaultModelId }
@@ -197,6 +201,7 @@ export function registerSettingsRoutes(
         defaultModelId: saved.defaultModelId,
         customGatewayCount: saved.customGateways.length,
         enabledGatewayProviders: saved.customGateways.filter((g) => g.enabled).map((g) => g.providerId),
+        modelOverrideCount: Object.keys(saved.modelOverrides ?? {}).length,
       },
     });
 

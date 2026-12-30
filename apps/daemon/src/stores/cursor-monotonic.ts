@@ -4,15 +4,19 @@ import {
   CompartmentShreddedDaemonEventSchema,
   CompartmentShreddedErrorSchema,
   CompartmentShreddedEventPayloadSchema,
+  DaemonEventBatchSchema,
   MonotonicCursorSchema,
   SnapshotCursorMetaSchema,
   type ApiConflictError,
   type CompartmentShreddedDaemonEvent,
   type CompartmentShreddedError,
   type CompartmentShreddedEventPayload,
+  type DaemonEvent,
+  type DaemonEventBatch,
   type MonotonicCursor,
   type SnapshotCursorMeta,
 } from "../../../../packages/contracts/src/index.ts";
+import { mapEventRow, type EventRow } from "./mappers.ts";
 
 /**
  * Returns the strictly monotonic latest cursor for `daemon_events` in `daemon.sqlite`.
@@ -174,4 +178,62 @@ export function buildStructured409Body(input: BuildStructured409Input): ApiConfl
     }
   }
   return ApiConflictErrorSchema.parse(cleaned);
+}
+
+/**
+ * Bounded forward read of space-scoped `daemon_events` (plus `space_id IS NULL` `effect.*` rows
+ * whose ownership is verified by the caller) strictly after `afterCursor`.
+ */
+export function getSpaceActivityEventsAfterInDb(
+  db: DatabaseSync,
+  spaceId: string,
+  afterCursor: number,
+  limit = 100,
+): DaemonEventBatch {
+  const safeAfter = Math.max(0, Math.floor(afterCursor));
+  const safeLimit = Math.min(500, Math.max(1, Math.floor(limit)));
+  const rows = db
+    .prepare(
+      `SELECT * FROM daemon_events
+       WHERE cursor > ?
+         AND (space_id = ? OR (space_id IS NULL AND type LIKE 'effect.%' AND entity_id IS NOT NULL))
+       ORDER BY cursor ASC
+       LIMIT ?`,
+    )
+    .all(safeAfter, spaceId, safeLimit + 1) as unknown as EventRow[];
+  const hasMore = rows.length > safeLimit;
+  const events = (hasMore ? rows.slice(0, safeLimit) : rows).map(mapEventRow);
+  const latestCursor =
+    events.length > 0 ? events[events.length - 1]!.cursor : Math.max(safeAfter, getLatestMonotonicDaemonCursor(db));
+  return DaemonEventBatchSchema.parse({ cursor: latestCursor, events, hasMore });
+}
+
+/**
+ * Bounded tail-first reverse read of space-scoped `daemon_events` (plus `space_id IS NULL` `effect.*` rows)
+ * strictly before `beforeCursor` (newest first). Never scans historical events from cursor 0.
+ */
+export function getSpaceActivityEventsBeforeInDb(
+  db: DatabaseSync,
+  spaceId: string,
+  beforeCursor: number | null,
+  limit = 100,
+): { events: DaemonEvent[]; hasOlder: boolean; latestCursor: number } {
+  const safeLimit = Math.min(500, Math.max(1, Math.floor(limit)));
+  const latestCursor = getLatestMonotonicDaemonCursor(db);
+  const upperBound =
+    beforeCursor !== null && Number.isFinite(beforeCursor)
+      ? Math.max(0, Math.floor(beforeCursor))
+      : latestCursor + 1;
+  const rows = db
+    .prepare(
+      `SELECT * FROM daemon_events
+       WHERE cursor < ?
+         AND (space_id = ? OR (space_id IS NULL AND type LIKE 'effect.%' AND entity_id IS NOT NULL))
+       ORDER BY cursor DESC
+       LIMIT ?`,
+    )
+    .all(upperBound, spaceId, safeLimit + 1) as unknown as EventRow[];
+  const hasOlder = rows.length > safeLimit;
+  const events = (hasOlder ? rows.slice(0, safeLimit) : rows).map(mapEventRow);
+  return { events, hasOlder, latestCursor };
 }

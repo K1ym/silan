@@ -12,7 +12,10 @@ import {
   BotDisclosurePolicySchema,
   BotHarnessSchema,
   BotIdSchema,
+  EXPLICIT_TURN_SPEND_CAP_MAX_USD,
+  EXPLICIT_TURN_SPEND_CAP_MIN_USD,
   SpeakerAttributionSchema,
+  UNBOUNDED_BOT_TURN_SPEND_USD,
 } from "./v04-bots.ts";
 
 // ============================================================================
@@ -266,7 +269,14 @@ export const CollaborationCreateBodySchema = z
     requireHeterogeneous: z.boolean().default(true),
     allowHomogeneousOverride: z.boolean().default(false),
     maxRounds: z.number().int().min(1).max(12).default(4),
-    maxCostUsd: z.number().finite().positive().max(100).default(0.5),
+    maxCostUsd: z
+      .union([
+        z.number().finite().min(EXPLICIT_TURN_SPEND_CAP_MIN_USD).max(EXPLICIT_TURN_SPEND_CAP_MAX_USD),
+        z.literal(UNBOUNDED_BOT_TURN_SPEND_USD),
+      ])
+      .nullable()
+      .optional()
+      .transform((v) => v ?? UNBOUNDED_BOT_TURN_SPEND_USD),
     autoStart: z.boolean().default(false),
   })
   .strict();

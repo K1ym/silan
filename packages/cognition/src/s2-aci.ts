@@ -1,34 +1,26 @@
 import { z } from "zod";
+import rawS2ToolCatalog from "../../../config/s2/tool-catalog.json" with { type: "json" };
 import type { CapToken, Right } from "../../kernel/src/index.ts";
 import {
-  IdSchema,
-  S2DocSearchArgsSchema,
-  S2FileExpectedPreStateSchema,
-  S2FilesPatchBatchInputSchema,
-  S2NoteEditOpSchema,
-  S2SandboxComputeArgsSchema,
-  S2_HARD_KERNEL_CEILINGS,
-  S2_MAX_COEDIT_TARGETS,
-  WorkspaceGrantRequestedTermSchema,
-  type S2DocSearchArgs,
-  type S2FilesPatchBatchInput,
-  type S2NoteEditOp,
-  type S2SandboxComputeArgs,
-  type S2SoftHarnessPolicy,
-  type S2ToolName,
-  type WorkspaceGrantProposal,
-  type WorkspaceGrantRevokeProposal,
+  IdSchema, S2DocSearchArgsSchema, S2FileExpectedPreStateSchema, S2FilesPatchBatchInputSchema,
+  S2NoteEditOpSchema, S2SandboxComputeArgsSchema, S2ToolNameSchema, S2_HARD_KERNEL_CEILINGS,
+  S2_MAX_COEDIT_TARGETS, S2_TOOL_NAMES, WorkspaceGrantRequestedTermSchema,
+  type S2DocSearchArgs, type S2FilesPatchBatchInput, type S2NoteEditOp, type S2SandboxComputeArgs,
+  type S2SoftHarnessPolicy, type S2ToolName, type WorkspaceGrantProposal, type WorkspaceGrantRevokeProposal,
 } from "../../contracts/src/index.ts";
 
-export {
-  S2DocSearchArgsSchema,
-  S2SandboxComputeArgsSchema,
-  type S2DocSearchArgs,
-  type S2SandboxComputeArgs,
-};
+export { S2DocSearchArgsSchema, S2SandboxComputeArgsSchema, type S2DocSearchArgs, type S2SandboxComputeArgs };
 
 export type S2ToolEffectClass = "pure_read" | "reversible" | "irreversible";
 export type S2BuiltinToolName = S2ToolName;
+
+export const S2_DELEGATION_TOOL_NAMES = ["subtask_start", "subtask_status", "subtask_result", "subtask_cancel"] as const;
+export const S2DelegationToolNameSchema = z.enum(S2_DELEGATION_TOOL_NAMES);
+export type S2DelegationToolName = z.infer<typeof S2DelegationToolNameSchema>;
+
+export const S2_NODE_TOOL_NAMES = ["node_catalog", "node_dispatch", "node_adopt_proposal"] as const;
+export const S2NodeToolNameSchema = z.enum(S2_NODE_TOOL_NAMES);
+export type S2NodeToolName = z.infer<typeof S2NodeToolNameSchema>;
 
 export interface S2ToolDescriptor {
   readonly name: string;
@@ -52,18 +44,24 @@ export const S2DocCatalogArgsSchema = z
     includeNotes: z.boolean().default(true),
     includeConnectors: z.boolean().default(true),
     includeGrants: z.boolean().optional(),
+    includeActivity: z.boolean().optional(),
+    activityAfterCursor: z.number().int().nonnegative().optional(),
+    activityLimit: z.number().int().min(1).max(25).optional(),
+    includeAnnotations: z.boolean().optional(),
+    includeMemoryIndex: z.boolean().optional(),
   })
   .strict();
 export type S2DocCatalogArgs = z.infer<typeof S2DocCatalogArgsSchema>;
 
 export const S2DocReadWindowArgsSchema = z
   .object({
-    targetKind: z.enum(["file", "note", "history_turn"]),
+    targetKind: z.enum(["file", "note", "history_turn", "memory"]),
     path: z.string().trim().min(1).max(2048).optional(),
     noteId: IdSchema.optional(),
     sectionId: z.string().trim().min(1).max(256).optional(),
     sheet: z.string().trim().min(1).max(128).optional(),
     turnId: IdSchema.optional(),
+    memoryId: IdSchema.optional(),
     conversationId: IdSchema.optional(),
     includeTraces: z.boolean().optional(),
     startLine: z.number().int().min(1).max(1_000_000).default(1),
@@ -79,6 +77,9 @@ export const S2DocReadWindowArgsSchema = z
     }
     if (v.targetKind === "history_turn" && !v.turnId) {
       ctx.addIssue({ code: "custom", message: "turnId is required when targetKind is 'history_turn'" });
+    }
+    if (v.targetKind === "memory" && !v.memoryId) {
+      ctx.addIssue({ code: "custom", message: "memoryId is required when targetKind is 'memory'" });
     }
   });
 export type S2DocReadWindowArgs = z.infer<typeof S2DocReadWindowArgsSchema>;
@@ -111,66 +112,39 @@ export const S2NotePatchBlocksArgsSchema = z
   .strict();
 export type S2NotePatchBlocksArgs = z.infer<typeof S2NotePatchBlocksArgsSchema>;
 
-export const S2SpreadsheetCellValueSchema = z.union([
-  z.string().max(32_000),
-  z.number().finite(),
-  z.boolean(),
-  z.null(),
-]);
+export const S2SpreadsheetCellValueSchema = z.union([z.string().max(32_000), z.number().finite(), z.boolean(), z.null()]);
 export type S2SpreadsheetCellValue = z.infer<typeof S2SpreadsheetCellValueSchema>;
 
 export const S2SpreadsheetSheetInputSchema = z
-  .object({
-    name: z.string().trim().min(1).max(64),
-    rows: z.array(z.array(S2SpreadsheetCellValueSchema).max(256)).max(10_000),
-  })
+  .object({ name: z.string().trim().min(1).max(64), rows: z.array(z.array(S2SpreadsheetCellValueSchema).max(256)).max(10_000) })
   .strict();
 export type S2SpreadsheetSheetInput = z.infer<typeof S2SpreadsheetSheetInputSchema>;
 
-const S2SpreadsheetCellRefSchema = z
-  .string()
-  .trim()
-  .regex(/^[A-Za-z]{1,4}[1-9]\d{0,5}$/, "Expected A1-style cell reference (e.g. 'B2')");
+const S2SpreadsheetCellRefSchema = z.string().trim().regex(/^[A-Za-z]{1,4}[1-9]\d{0,5}$/, "Expected A1-style cell reference (e.g. 'B2')");
 
 export const S2SpreadsheetEditOpSchema = z.discriminatedUnion("op", [
-  z
-    .object({
-      op: z.literal("set_cells"),
-      sheet: z.string().trim().min(1).max(64).optional(),
-      cells: z
-        .array(z.object({ cell: S2SpreadsheetCellRefSchema, value: S2SpreadsheetCellValueSchema }).strict())
-        .min(1)
-        .max(500),
-    })
-    .strict(),
-  z
-    .object({
-      op: z.literal("append_rows"),
-      sheet: z.string().trim().min(1).max(64).optional(),
-      rows: z.array(z.array(S2SpreadsheetCellValueSchema).max(256)).min(1).max(2000),
-    })
-    .strict(),
-  z
-    .object({
-      op: z.literal("replace_row"),
-      sheet: z.string().trim().min(1).max(64).optional(),
-      rowIndex: z.number().int().min(1).max(50_000),
-      values: z.array(S2SpreadsheetCellValueSchema).max(256),
-    })
-    .strict(),
-  z
-    .object({
-      op: z.literal("upsert_sheet"),
-      sheet: z.string().trim().min(1).max(64),
-      rows: z.array(z.array(S2SpreadsheetCellValueSchema).max(256)).max(10_000),
-    })
-    .strict(),
-  z
-    .object({
-      op: z.literal("delete_sheet"),
-      sheet: z.string().trim().min(1).max(64),
-    })
-    .strict(),
+  z.object({
+    op: z.literal("set_cells"),
+    sheet: z.string().trim().min(1).max(64).optional(),
+    cells: z.array(z.object({ cell: S2SpreadsheetCellRefSchema, value: S2SpreadsheetCellValueSchema }).strict()).min(1).max(500),
+  }).strict(),
+  z.object({
+    op: z.literal("append_rows"),
+    sheet: z.string().trim().min(1).max(64).optional(),
+    rows: z.array(z.array(S2SpreadsheetCellValueSchema).max(256)).min(1).max(2000),
+  }).strict(),
+  z.object({
+    op: z.literal("replace_row"),
+    sheet: z.string().trim().min(1).max(64).optional(),
+    rowIndex: z.number().int().min(1).max(50_000),
+    values: z.array(S2SpreadsheetCellValueSchema).max(256),
+  }).strict(),
+  z.object({
+    op: z.literal("upsert_sheet"),
+    sheet: z.string().trim().min(1).max(64),
+    rows: z.array(z.array(S2SpreadsheetCellValueSchema).max(256)).max(10_000),
+  }).strict(),
+  z.object({ op: z.literal("delete_sheet"), sheet: z.string().trim().min(1).max(64) }).strict(),
 ]);
 export type S2SpreadsheetEditOp = z.infer<typeof S2SpreadsheetEditOpSchema>;
 
@@ -244,266 +218,606 @@ export interface S2ToolDescriptorModeOptions {
   readonly enableExplicitDirectoryGrants?: boolean;
 }
 
-const REQUESTED_TERM_JSON_SCHEMA = {
-  type: "object",
-  properties: {
-    kind: { type: "string", enum: ["until_revoked", "finite"] },
-    durationMs: { type: "integer", minimum: 1 },
-  },
-  required: ["kind"],
-} as const;
+const S2_BUILTIN_TOOL_SCHEMAS: Readonly<Record<S2BuiltinToolName, z.ZodTypeAny>> = Object.freeze({
+  doc_catalog: S2DocCatalogArgsSchema,
+  doc_read_window: S2DocReadWindowArgsSchema,
+  doc_search: S2DocSearchArgsSchema,
+  recall_evidence: S2RecallEvidenceArgsSchema,
+  activate_tools: S2ActivateToolsArgsSchema,
+  sandbox_compute: S2SandboxComputeArgsSchema,
+  note_patch_blocks: S2NotePatchBlocksArgsSchema,
+  files_patch_batch: S2FilesPatchBatchInputSchema,
+  spreadsheet_write: S2SpreadsheetWriteArgsSchema,
+  verify_recipe: S2VerifyRecipeArgsSchema,
+  request_confirmation: S2RequestConfirmationArgsSchema,
+});
 
-function buildS2ToolDescriptors(enableExplicitDirectoryGrants: boolean): readonly S2ToolDescriptor[] {
-  return Object.freeze<S2ToolDescriptor[]>([
-    {
-      name: "doc_catalog",
-      description: enableExplicitDirectoryGrants
-        ? "List bounded workspace files, Dynamic Note outlines, connector summaries, and (when includeGrants=true) active standing directory grants in the active Space."
-        : "List bounded workspace files, Dynamic Note outlines, and connector summaries in the active Space.",
-      parameters: {
-        type: "object",
-        properties: {
-          subdir: { type: "string" },
-          maxEntries: { type: "integer", minimum: 1, maximum: 500 },
-          includeNotes: { type: "boolean" },
-          includeConnectors: { type: "boolean" },
-          ...(enableExplicitDirectoryGrants ? { includeGrants: { type: "boolean" } } : {}),
-        },
-      },
-      effectClass: "pure_read",
-      requiredRight: "ReadPlain",
-      tier: "core",
-      priority: 100,
-    },
-    {
-      name: "doc_read_window",
-      description: `Read a bounded line window (<= ${S2_HARD_KERNEL_CEILINGS.absoluteMaxDocReadLines} lines) of a mounted file (natively parses .pdf text and .xlsx tables with metadata, returning sha256 + existed), a Dynamic Note section (returns baseRevision), or a lossless conversation history turn (targetKind='history_turn' with turnId and optional paired S2 trace excerpts).`,
-      parameters: {
-        type: "object",
-        properties: {
-          targetKind: { type: "string", enum: ["file", "note", "history_turn"] },
-          path: { type: "string" },
-          noteId: { type: "string" },
-          sectionId: { type: "string" },
-          sheet: { type: "string" },
-          turnId: { type: "string" },
-          conversationId: { type: "string" },
-          includeTraces: { type: "boolean" },
-          startLine: { type: "integer", minimum: 1 },
-          maxLines: { type: "integer", minimum: 1, maximum: S2_HARD_KERNEL_CEILINGS.absoluteMaxDocReadLines },
-        },
-        required: ["targetKind"],
-      },
-      effectClass: "pure_read",
-      requiredRight: "ReadPlain",
-      tier: "core",
-      priority: 95,
-    },
-    {
-      name: "doc_search",
-      description:
-        "Search across mounted files, Dynamic Notes FTS5, Space memory projections, and (opt-in sources: ['history']) read-only lossless conversation history & encrypted S2 tool traces without spawning a host shell. Include 'history' in sources to locate exact error codes, buried tool outputs, or verbatim quotes from earlier sessions not captured in distilled memory.",
-      parameters: {
-        type: "object",
-        properties: {
-          query: { type: "string" },
-          sources: { type: "array", items: { type: "string", enum: ["files", "notes", "memory", "history"] } },
-          limit: { type: "integer", minimum: 1, maximum: S2_HARD_KERNEL_CEILINGS.absoluteMaxDocSearchLimit },
-          mode: { type: "string", enum: ["literal", "regex"] },
-          ignoreCase: { type: "boolean" },
-          subdir: { type: "string" },
-          glob: { type: "string" },
-          contextLines: { type: "integer", minimum: 0, maximum: 5 },
-          excludeDirs: { type: "array", items: { type: "string" } },
-          sinceIso: { type: "string" },
-          untilIso: { type: "string" },
-          conversationId: { type: "string" },
-          includeTraces: { type: "boolean" },
-          excludeSuperseded: { type: "boolean" },
-        },
-        required: ["query"],
-      },
-      effectClass: "pure_read",
-      requiredRight: "ReadPlain",
-      tier: "core",
-      priority: 90,
-    },
-    {
-      name: "recall_evidence",
-      description: "Paginated lossless read-back of a previously compacted tool output by resultId.",
-      parameters: {
-        type: "object",
-        properties: {
-          resultId: { type: "string" },
-          unit: { type: "string", enum: ["chars", "lines"] },
-          offset: { type: "integer", minimum: 0 },
-          limit: { type: "integer", minimum: 1, maximum: 64000 },
-        },
-        required: ["resultId"],
-      },
-      effectClass: "pure_read",
-      requiredRight: "ReadPlain",
-      tier: "core",
-      priority: 85,
-    },
-    {
-      name: "activate_tools",
-      description: "Activate additional authorized Space or workspace tools on demand when needed for the current task.",
-      parameters: {
-        type: "object",
-        properties: {
-          toolNames: { type: "array", items: { type: "string" }, minItems: 1, maxItems: 32 },
-        },
-        required: ["toolNames"],
-      },
-      effectClass: "pure_read",
-      requiredRight: "ReadPlain",
-      tier: "core",
-      priority: 110,
-    },
-    {
-      name: "sandbox_compute",
-      description: "Run an isolated zero-network Node or Python script with optional read-only Space folder mounts (/workspace/mounts/0..N) for deterministic math, tables, CSV, or validation.",
-      parameters: {
-        type: "object",
-        properties: {
-          language: { type: "string", enum: ["node", "python"] },
-          code: { type: "string" },
-          stdin: { type: "string" },
-          timeoutMs: { type: "integer", minimum: 100, maximum: S2_HARD_KERNEL_CEILINGS.absoluteMaxSandboxTimeoutMs },
-          mountWorkspaceReadOnly: { type: "boolean" },
-        },
-        required: ["code"],
-      },
-      effectClass: "pure_read",
-      requiredRight: "ReadPlain",
-      tier: "heavy",
-      priority: 80,
-    },
-    {
-      name: "note_patch_blocks",
-      description: "Apply structured block edits to a Dynamic Note with strict baseRevision and human-block protection.",
-      parameters: {
-        type: "object",
-        properties: {
-          noteId: { type: "string" },
-          baseRevision: { type: "integer", minimum: 1 },
-          operations: { type: "array" },
-          title: { type: "string" },
-          tags: { type: "array", items: { type: "string" } },
-        },
-        required: ["noteId", "baseRevision", "operations"],
-      },
-      effectClass: "reversible",
-      requiredRight: "Commit",
-      tier: "heavy",
-      priority: 75,
-      requiresSpace: true,
-    },
-    {
-      name: "files_patch_batch",
-      description: enableExplicitDirectoryGrants
-        ? `Apply an atomic all-or-nothing co-edit across up to ${S2_MAX_COEDIT_TARGETS} mounted files (full newContent, local text edits, or 1-based lineEdits) and Dynamic Notes with expectedPreState, unified diff preview, and 1-click undo. Leave proposeDirectoryGrant omitted for one-off edits; pass proposeDirectoryGrant=true with explicit requestedTerm only when the user explicitly requests ongoing directory authority.`
-        : `Apply an atomic all-or-nothing co-edit across up to ${S2_MAX_COEDIT_TARGETS} mounted files (full newContent, local text edits, or 1-based lineEdits) and Dynamic Notes with expectedPreState, unified diff preview, and 1-click undo.`,
-      parameters: {
-        type: "object",
-        properties: {
-          summary: { type: "string" },
-          files: { type: "array", maxItems: S2_MAX_COEDIT_TARGETS },
-          notes: { type: "array", maxItems: S2_MAX_COEDIT_TARGETS },
-          ...(enableExplicitDirectoryGrants
-            ? {
-                proposeDirectoryGrant: { type: "boolean" },
-                requestedTerm: REQUESTED_TERM_JSON_SCHEMA,
-              }
-            : {}),
-        },
-        required: ["summary"],
-      },
-      effectClass: "reversible",
-      requiredRight: "Commit",
-      tier: "heavy",
-      priority: 70,
-      requiresFileWrite: true,
-      requiresSpace: true,
-    },
-    {
-      name: "spreadsheet_write",
-      description:
-        "Create or revise a mounted .xlsx workbook using structured sheets or cell/row operations, protected by folder whitelist, leak firewall, encrypted binary preimage, and 1-click undo.",
-      parameters: {
-        type: "object",
-        properties: {
-          path: { type: "string" },
-          summary: { type: "string" },
-          sheets: { type: "array" },
-          operations: { type: "array" },
-          expectedPreState: { type: "object" },
-          createParents: { type: "boolean" },
-          ...(enableExplicitDirectoryGrants
-            ? {
-                proposeDirectoryGrant: { type: "boolean" },
-                requestedTerm: REQUESTED_TERM_JSON_SCHEMA,
-              }
-            : {}),
-        },
-        required: ["path", "summary"],
-      },
-      effectClass: "reversible",
-      requiredRight: "Commit",
-      tier: "heavy",
-      priority: 68,
-      requiresFileWrite: true,
-      requiresSpace: true,
-    },
-    {
-      name: "verify_recipe",
-      description: "Execute a configured Space verification recipe in the isolated sandbox and return deterministic pass/fail + harness hash.",
-      parameters: {
-        type: "object",
-        properties: {
-          recipeId: { type: "string" },
-          recipeName: { type: "string" },
-        },
-      },
-      effectClass: "pure_read",
-      requiredRight: "ReadPlain",
-      tier: "heavy",
-      priority: 65,
-      requiresSpace: true,
-    },
-    {
-      name: "request_confirmation",
-      description: enableExplicitDirectoryGrants
-        ? "Pause execution cleanly and emit a human confirmation card before an irreversible or high-impact step, an explicit standing directory entrustment proposal (proposeDirectoryGrant=true with explicit requestedTerm), or an explicit directory grant revocation proposal (proposeDirectoryRevoke=true, optional entrustmentTargetPath)."
-        : "Pause execution cleanly and emit a human confirmation card before an irreversible or high-impact step.",
-      parameters: {
-        type: "object",
-        properties: {
-          summary: { type: "string" },
-          details: { type: "string" },
-          ...(enableExplicitDirectoryGrants
-            ? {
-                proposeDirectoryGrant: { type: "boolean" },
-                proposeDirectoryRevoke: { type: "boolean" },
-                requestedTerm: REQUESTED_TERM_JSON_SCHEMA,
-                entrustmentTargetPath: { type: "string" },
-              }
-            : {}),
-        },
-        required: ["summary"],
-      },
-      effectClass: "irreversible",
-      requiredRight: "Propose",
-      tier: "heavy",
-      priority: 60,
-      requiresSpace: true,
-    },
-  ]);
+interface S2ToolSecurityBinding {
+  readonly effectClass: S2ToolEffectClass;
+  readonly requiredRight: Right;
+  readonly requiresFileWrite?: boolean;
+  readonly requiresSpace?: boolean;
+  readonly modeGatedProperties?: readonly string[];
 }
 
-const S2_TOOL_DESCRIPTORS_NEUTRAL: readonly S2ToolDescriptor[] = buildS2ToolDescriptors(false);
-const S2_TOOL_DESCRIPTORS_EXPLICIT_GRANTS: readonly S2ToolDescriptor[] = buildS2ToolDescriptors(true);
+/** Sole trusted code-owned security, effect, permission, and mode-visibility bindings (never loaded from JSON). */
+const S2_TOOL_SECURITY_BINDINGS: Readonly<Record<S2BuiltinToolName, S2ToolSecurityBinding>> = Object.freeze({
+  doc_catalog: { effectClass: "pure_read", requiredRight: "ReadPlain", modeGatedProperties: ["includeGrants"] },
+  doc_read_window: { effectClass: "pure_read", requiredRight: "ReadPlain" },
+  doc_search: { effectClass: "pure_read", requiredRight: "ReadPlain" },
+  recall_evidence: { effectClass: "pure_read", requiredRight: "ReadPlain" },
+  activate_tools: { effectClass: "pure_read", requiredRight: "ReadPlain" },
+  sandbox_compute: { effectClass: "pure_read", requiredRight: "ReadPlain" },
+  note_patch_blocks: { effectClass: "reversible", requiredRight: "Commit", requiresSpace: true },
+  files_patch_batch: {
+    effectClass: "reversible",
+    requiredRight: "Commit",
+    requiresFileWrite: true,
+    requiresSpace: true,
+    modeGatedProperties: ["proposeDirectoryGrant", "requestedTerm"],
+  },
+  spreadsheet_write: {
+    effectClass: "reversible",
+    requiredRight: "Commit",
+    requiresFileWrite: true,
+    requiresSpace: true,
+    modeGatedProperties: ["proposeDirectoryGrant", "requestedTerm"],
+  },
+  verify_recipe: { effectClass: "pure_read", requiredRight: "ReadPlain", requiresSpace: true },
+  request_confirmation: {
+    effectClass: "irreversible",
+    requiredRight: "Propose",
+    requiresSpace: true,
+    modeGatedProperties: ["proposeDirectoryGrant", "proposeDirectoryRevoke", "requestedTerm", "entrustmentTargetPath"],
+  },
+});
+
+interface S2ExtensionToolSecurityBinding {
+  readonly effectClass: S2ToolEffectClass;
+  readonly requiredRight: Right;
+  readonly requiresSpace: true;
+  readonly requiresFileWrite?: boolean;
+  readonly source: "builtin" | "plugin";
+  readonly allowedCatalogTiers: readonly ("heavy" | "extended")[];
+}
+
+/** Sole trusted code-owned security, taint-source, and deferred-tier bindings for async delegation tools. */
+const S2_DELEGATION_TOOL_SECURITY_BINDINGS: Readonly<Record<S2DelegationToolName, S2ExtensionToolSecurityBinding>> =
+  Object.freeze({
+    subtask_start: { effectClass: "reversible", requiredRight: "Propose", requiresSpace: true, source: "builtin", allowedCatalogTiers: ["heavy"] },
+    subtask_status: { effectClass: "pure_read", requiredRight: "ReadPlain", requiresSpace: true, source: "builtin", allowedCatalogTiers: ["heavy"] },
+    subtask_result: {
+      effectClass: "pure_read",
+      requiredRight: "ReadPlain",
+      requiresSpace: true,
+      // Marks child output as `external_untrusted` in Ring-1.5 taint lattice; config can NEVER override.
+      source: "plugin",
+      allowedCatalogTiers: ["heavy"],
+    },
+    subtask_cancel: { effectClass: "reversible", requiredRight: "Propose", requiresSpace: true, source: "builtin", allowedCatalogTiers: ["heavy"] },
+  });
+
+/** Sole trusted code-owned security, taint-source, and deferred-tier bindings for cross-node tools (`J4.1` / `J5.3`). */
+const S2_NODE_TOOL_SECURITY_BINDINGS: Readonly<Record<S2NodeToolName, S2ExtensionToolSecurityBinding>> =
+  Object.freeze({
+    node_catalog: { effectClass: "pure_read", requiredRight: "ReadPlain", requiresSpace: true, source: "builtin", allowedCatalogTiers: ["extended", "heavy"] },
+    node_dispatch: { effectClass: "reversible", requiredRight: "ReadPlain", requiresSpace: true, source: "plugin", allowedCatalogTiers: ["extended", "heavy"] },
+    node_adopt_proposal: {
+      effectClass: "reversible",
+      requiredRight: "Commit",
+      requiresFileWrite: true,
+      requiresSpace: true,
+      source: "builtin",
+      allowedCatalogTiers: ["extended", "heavy"],
+    },
+  });
+
+const ALL_EXPLICIT_GRANT_PROPERTIES: ReadonlySet<string> = new Set([
+  "includeGrants",
+  "proposeDirectoryGrant",
+  "proposeDirectoryRevoke",
+  "requestedTerm",
+  "entrustmentTargetPath",
+]);
+
+const S2_CATALOG_TEMPLATE_VARS: Readonly<Record<string, string>> = Object.freeze({
+  absoluteMaxDocReadLines: String(S2_HARD_KERNEL_CEILINGS.absoluteMaxDocReadLines),
+  absoluteMaxDocSearchLimit: String(S2_HARD_KERNEL_CEILINGS.absoluteMaxDocSearchLimit),
+  absoluteMaxSandboxTimeoutMs: String(S2_HARD_KERNEL_CEILINGS.absoluteMaxSandboxTimeoutMs),
+  maxCoeditTargets: String(S2_MAX_COEDIT_TARGETS),
+});
+
+type JsonSchemaObject = Record<string, unknown>;
+
+function isJsonSchemaObject(value: unknown): value is JsonSchemaObject {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+export const S2ToolCatalogEntrySchema = z
+  .object({
+    tier: z.enum(["core", "heavy", "extended"]),
+    priority: z.number().int().min(0).max(1000),
+    description: z.string().trim().min(1).max(2000),
+    explicitGrantDescription: z.string().trim().min(1).max(2000).optional(),
+    fieldDescriptions: z
+      .record(z.string().regex(/^[a-zA-Z0-9_.]+$/), z.string().trim().min(1).max(500))
+      .optional(),
+    parameters: z
+      .record(z.string(), z.unknown())
+      .refine(
+        (v) => v.type === "object" && isJsonSchemaObject(v.properties),
+        "Static parameters must be a JSON Schema object with properties",
+      )
+      .optional(),
+  })
+  .strict();
+export type S2ToolCatalogEntry = z.infer<typeof S2ToolCatalogEntrySchema>;
+
+export const S2ToolCatalogSchema = z
+  .object({
+    schemaVersion: z.literal(1),
+    tools: z.record(S2ToolNameSchema, S2ToolCatalogEntrySchema),
+    delegationTools: z.record(S2DelegationToolNameSchema, S2ToolCatalogEntrySchema),
+    nodeTools: z.record(S2NodeToolNameSchema, S2ToolCatalogEntrySchema),
+  })
+  .strict()
+  .superRefine((val, ctx) => {
+    for (const name of S2_TOOL_NAMES) {
+      if (!(name in val.tools)) {
+        ctx.addIssue({ code: "custom", path: ["tools", name], message: `Missing required builtin tool catalog entry '${name}'` });
+      }
+    }
+    for (const name of S2_DELEGATION_TOOL_NAMES) {
+      if (!(name in val.delegationTools)) {
+        ctx.addIssue({ code: "custom", path: ["delegationTools", name], message: `Missing required delegation tool catalog entry '${name}'` });
+      }
+    }
+    for (const name of S2_NODE_TOOL_NAMES) {
+      if (!(name in val.nodeTools)) {
+        ctx.addIssue({ code: "custom", path: ["nodeTools", name], message: `Missing required node tool catalog entry '${name}'` });
+      }
+    }
+  });
+export type S2ToolCatalog = z.infer<typeof S2ToolCatalogSchema>;
+
+function isSimplePrimitiveSchema(node: unknown): node is JsonSchemaObject & { type: string } {
+  return isJsonSchemaObject(node) && typeof node.type === "string" && node.type !== "object" && node.type !== "array";
+}
+
+function collapsePrimitiveAnyOf(variants: readonly unknown[]): JsonSchemaObject | null {
+  if (variants.length === 0) return null;
+  if (variants.every((v) => isSimplePrimitiveSchema(v) && Object.keys(v).length === 1)) {
+    return { type: variants.map((v) => (v as { type: string }).type) };
+  }
+  if (variants.length === 2) {
+    const nonNull = variants.find(
+      (v): v is JsonSchemaObject & { type: string } => isSimplePrimitiveSchema(v) && v.type !== "null",
+    );
+    const nullBranch = variants.find((v) => isJsonSchemaObject(v) && Object.keys(v).length === 1 && v.type === "null");
+    if (nonNull && nullBranch) {
+      return { ...nonNull, type: [nonNull.type, "null"] };
+    }
+  }
+  return null;
+}
+
+function mergeVariantPropertySchema(a: unknown, b: unknown): unknown {
+  if (JSON.stringify(a) === JSON.stringify(b)) return a;
+  if (
+    isJsonSchemaObject(a) &&
+    isJsonSchemaObject(b) &&
+    a.type === "array" &&
+    b.type === "array" &&
+    JSON.stringify(a.items) === JSON.stringify(b.items)
+  ) {
+    const merged: JsonSchemaObject = { type: "array", items: a.items };
+    if (typeof a.minItems === "number" && typeof b.minItems === "number") {
+      merged.minItems = Math.min(a.minItems, b.minItems);
+    }
+    if (typeof a.maxItems === "number" && typeof b.maxItems === "number") {
+      merged.maxItems = Math.max(a.maxItems, b.maxItems);
+    }
+    return merged;
+  }
+  if (
+    isJsonSchemaObject(a) &&
+    isJsonSchemaObject(b) &&
+    a.type === b.type &&
+    (a.type === "integer" || a.type === "number")
+  ) {
+    const merged: JsonSchemaObject = { type: a.type };
+    if (typeof a.minimum === "number" && typeof b.minimum === "number") {
+      merged.minimum = Math.min(a.minimum, b.minimum);
+    }
+    if (typeof a.maximum === "number" && typeof b.maximum === "number") {
+      merged.maximum = Math.max(a.maximum, b.maximum);
+    }
+    return merged;
+  }
+  return { anyOf: [a, b] };
+}
+
+function compactDiscriminatedObjectUnion(variants: readonly unknown[]): JsonSchemaObject {
+  if (
+    variants.length === 0 ||
+    !variants.every((v) => isJsonSchemaObject(v) && v.type === "object" && isJsonSchemaObject(v.properties))
+  ) {
+    return { anyOf: [...variants] };
+  }
+  const typedVariants = variants as Array<JsonSchemaObject & { properties: JsonSchemaObject }>;
+  const candidateKeys = Object.keys(typedVariants[0]!.properties);
+  const discKey = candidateKeys.find((key) =>
+    typedVariants.every((v) => {
+      const prop = v.properties[key];
+      return isJsonSchemaObject(prop) && Array.isArray(prop.enum) && prop.enum.length === 1 && typeof prop.enum[0] === "string";
+    }),
+  );
+  if (!discKey) return { anyOf: [...variants] };
+
+  const discValues: string[] = [];
+  const variantSpecs: string[] = [];
+  const mergedProps: JsonSchemaObject = {};
+
+  for (const variant of typedVariants) {
+    const tag = ((variant.properties[discKey] as JsonSchemaObject).enum as string[])[0]!;
+    discValues.push(tag);
+    const reqKeys = Array.isArray(variant.required)
+      ? variant.required.filter((k): k is string => typeof k === "string" && k !== discKey)
+      : [];
+    const reqSet = new Set(reqKeys);
+    const optKeys = Object.keys(variant.properties).filter((k) => k !== discKey && !reqSet.has(k));
+    const reqText = reqKeys.join(",");
+    const optText = optKeys.length > 0 ? (reqText ? `; opt:${optKeys.join(",")}` : `opt:${optKeys.join(",")}`) : "";
+    variantSpecs.push(`${tag}(${reqText}${optText})`);
+
+    for (const [propName, propSchema] of Object.entries(variant.properties)) {
+      if (propName === discKey) continue;
+      mergedProps[propName] =
+        propName in mergedProps ? mergeVariantPropertySchema(mergedProps[propName], propSchema) : propSchema;
+    }
+  }
+
+  return {
+    type: "object",
+    description: `By ${discKey}: ${variantSpecs.join(" | ")}`,
+    properties: { [discKey]: { type: "string", enum: discValues }, ...mergedProps },
+    required: [discKey],
+    additionalProperties: false,
+  };
+}
+
+function compactProjectedJsonSchema(
+  node: unknown,
+  omitRootProps: ReadonlySet<string> | null,
+  isRoot: boolean,
+): unknown {
+  if (Array.isArray(node)) {
+    return node.map((item) => compactProjectedJsonSchema(item, null, false));
+  }
+  if (!isJsonSchemaObject(node)) return node;
+
+  const out: JsonSchemaObject = {};
+  for (const [key, value] of Object.entries(node)) {
+    if (key === "$schema" || key === "default" || key === "minLength" || key === "maxLength") continue;
+    if (key === "maximum" && value === Number.MAX_SAFE_INTEGER) continue;
+    if (key === "minimum" && value === Number.MIN_SAFE_INTEGER) continue;
+    if (key === "oneOf" && Array.isArray(value)) {
+      const mapped = compactProjectedJsonSchema(value, null, false) as unknown[];
+      return compactDiscriminatedObjectUnion(mapped);
+    }
+    if (key === "anyOf" && Array.isArray(value)) {
+      const mapped = compactProjectedJsonSchema(value, null, false) as unknown[];
+      const collapsed = collapsePrimitiveAnyOf(mapped);
+      if (collapsed) return collapsed;
+      out.anyOf = mapped;
+      continue;
+    }
+    if (key === "const") {
+      out.enum = [value];
+      continue;
+    }
+    if (key === "properties" && isJsonSchemaObject(value)) {
+      const props: JsonSchemaObject = {};
+      for (const [propName, propSchema] of Object.entries(value)) {
+        if (isRoot && omitRootProps?.has(propName)) continue;
+        props[propName] = compactProjectedJsonSchema(propSchema, null, false);
+      }
+      out.properties = props;
+      continue;
+    }
+    if (key === "required" && Array.isArray(value)) {
+      const filtered = isRoot && omitRootProps ? value.filter((r) => typeof r === "string" && !omitRootProps.has(r)) : value;
+      if (filtered.length > 0) out.required = filtered;
+      continue;
+    }
+    out[key] = compactProjectedJsonSchema(value, null, false);
+  }
+  return out;
+}
+
+function requireSchemaNode(root: JsonSchemaObject, path: readonly string[], label: string): JsonSchemaObject {
+  let cursor: unknown = root;
+  for (const segment of path) {
+    if (!isJsonSchemaObject(cursor) || !(segment in cursor)) {
+      throw new Error(`S2AciSchemaProjectionError: missing node '${path.join(".")}' in ${label}`);
+    }
+    cursor = cursor[segment];
+  }
+  if (!isJsonSchemaObject(cursor)) {
+    throw new Error(`S2AciSchemaProjectionError: node '${path.join(".")}' is not an object in ${label}`);
+  }
+  return cursor;
+}
+
+function renderCatalogText(template: string, label: string): string {
+  return template.replace(/\{\{([a-zA-Z0-9_]+)\}\}/g, (_match, key: string) => {
+    if (!Object.hasOwn(S2_CATALOG_TEMPLATE_VARS, key)) {
+      throw new Error(`S2AciCatalogError: unknown template placeholder '{{${key}}}' in ${label}`);
+    }
+    return S2_CATALOG_TEMPLATE_VARS[key]!;
+  });
+}
+
+function getZodInputRootPropertyNames(toolName: S2BuiltinToolName): ReadonlySet<string> {
+  const raw = z.toJSONSchema(S2_BUILTIN_TOOL_SCHEMAS[toolName], {
+    target: "draft-7",
+    io: "input",
+    unrepresentable: "any",
+    reused: "inline",
+  }) as { properties?: Record<string, unknown> };
+  return new Set(Object.keys(raw.properties ?? {}));
+}
+
+function buildOmitSetForMode(binding: S2ToolSecurityBinding, enableExplicitDirectoryGrants: boolean): ReadonlySet<string> | null {
+  if (enableExplicitDirectoryGrants) return null;
+  const omitted = new Set<string>(ALL_EXPLICIT_GRANT_PROPERTIES);
+  for (const key of binding.modeGatedProperties ?? []) omitted.add(key);
+  return omitted;
+}
+
+function applyProjectedZodRefinements(toolName: S2BuiltinToolName, root: JsonSchemaObject): void {
+  const props = root.properties;
+  if (isJsonSchemaObject(props) && "requestedTerm" in props) {
+    const durationProp = requireSchemaNode(root, ["properties", "requestedTerm", "properties", "durationMs"], toolName);
+    durationProp.minimum = 1;
+  }
+  if (toolName === "files_patch_batch") {
+    requireSchemaNode(
+      root,
+      ["properties", "files", "items", "properties", "edits", "items", "properties", "oldText"],
+      toolName,
+    ).minLength = 1;
+  }
+}
+
+function resolveToolParameters(
+  toolName: S2BuiltinToolName,
+  entry: S2ToolCatalogEntry,
+  binding: S2ToolSecurityBinding,
+  enableExplicitDirectoryGrants: boolean,
+): Record<string, unknown> {
+  const omitSet = buildOmitSetForMode(binding, enableExplicitDirectoryGrants);
+  let root: JsonSchemaObject;
+
+  if (entry.parameters !== undefined) {
+    const cloned = structuredClone(entry.parameters) as JsonSchemaObject;
+    const rawProps = cloned.properties;
+    if (!isJsonSchemaObject(rawProps)) {
+      throw new Error(`S2AciCatalogError: static parameters for '${toolName}' must define properties`);
+    }
+    const zodRootKeys = getZodInputRootPropertyNames(toolName);
+    const filteredProps: JsonSchemaObject = {};
+    for (const [propName, propSchema] of Object.entries(rawProps)) {
+      if (!zodRootKeys.has(propName)) {
+        throw new Error(`S2AciCatalogError: static parameter '${propName}' on '${toolName}' is not in trusted Zod schema`);
+      }
+      if (omitSet?.has(propName)) continue;
+      filteredProps[propName] = propSchema;
+    }
+    cloned.properties = filteredProps;
+    if (Array.isArray(cloned.required)) {
+      const filteredReq = cloned.required.filter((r): r is string => typeof r === "string" && !omitSet?.has(r));
+      if (filteredReq.length > 0) cloned.required = filteredReq;
+      else delete cloned.required;
+    }
+    root = cloned;
+  } else {
+    const raw = z.toJSONSchema(S2_BUILTIN_TOOL_SCHEMAS[toolName], {
+      target: "draft-7",
+      io: "input",
+      unrepresentable: "any",
+      reused: "inline",
+    });
+    const compacted = compactProjectedJsonSchema(raw, omitSet, true);
+    if (!isJsonSchemaObject(compacted)) {
+      throw new Error(`S2AciSchemaProjectionError: root schema for ${toolName} is not an object`);
+    }
+    applyProjectedZodRefinements(toolName, compacted);
+    root = compacted;
+  }
+
+  if (entry.fieldDescriptions) {
+    for (const [dotPath, rawHint] of Object.entries(entry.fieldDescriptions)) {
+      const segments = dotPath.split(".");
+      if (omitSet && segments[0] === "properties" && segments[1] && omitSet.has(segments[1])) {
+        continue;
+      }
+      const target = requireSchemaNode(root, segments, `${toolName}.${dotPath}`);
+      target.description = renderCatalogText(rawHint, `${toolName}.fieldDescriptions.${dotPath}`);
+    }
+  }
+  return root;
+}
+
+/**
+ * Compiles validated external `tool-catalog.json` metadata with sole code-owned security,
+ * permission, effectClass, mode-visibility, and Zod validation bindings (config can NEVER escalate privileges).
+ */
+export function buildS2ToolDescriptorsFromCatalog(
+  rawCatalog: unknown,
+  opts?: S2ToolDescriptorModeOptions,
+): readonly S2ToolDescriptor[] {
+  const catalog = S2ToolCatalogSchema.parse(rawCatalog);
+  const enableExplicitDirectoryGrants = opts?.enableExplicitDirectoryGrants === true;
+
+  return Object.freeze<S2ToolDescriptor[]>(
+    S2_TOOL_NAMES.map((name) => {
+      const entry = catalog.tools[name]!;
+      const binding = S2_TOOL_SECURITY_BINDINGS[name];
+      if (entry.tier !== "core" && entry.tier !== "heavy") {
+        throw new Error(`S2AciCatalogSecurityError: builtin tool '${name}' tier must be 'core' or 'heavy' (got '${entry.tier}')`);
+      }
+      if (binding.effectClass !== "pure_read" && entry.tier !== "heavy") {
+        throw new Error(
+          `S2AciCatalogSecurityError: non-pure_read tool '${name}' (${binding.effectClass}) cannot be promoted to tier '${entry.tier}'`,
+        );
+      }
+      if (name === "activate_tools" && entry.tier !== "core") {
+        throw new Error("S2AciCatalogSecurityError: 'activate_tools' must remain tier 'core'");
+      }
+      const rawDesc =
+        enableExplicitDirectoryGrants && entry.explicitGrantDescription
+          ? entry.explicitGrantDescription
+          : entry.description;
+      return {
+        name,
+        description: renderCatalogText(rawDesc, `${name}.description`),
+        parameters: resolveToolParameters(name, entry, binding, enableExplicitDirectoryGrants),
+        effectClass: binding.effectClass,
+        requiredRight: binding.requiredRight,
+        tier: entry.tier,
+        priority: entry.priority,
+        ...(binding.requiresFileWrite !== undefined ? { requiresFileWrite: binding.requiresFileWrite } : {}),
+        ...(binding.requiresSpace !== undefined ? { requiresSpace: binding.requiresSpace } : {}),
+      };
+    }),
+  );
+}
+
+const VALIDATED_S2_TOOL_CATALOG: S2ToolCatalog = S2ToolCatalogSchema.parse(rawS2ToolCatalog);
+const REGISTERED_EXTENSION_DESCRIPTORS = new Map<string, S2ToolDescriptor>();
+
+function compileExtensionToolDescriptors<TName extends string>(params: {
+  sectionLabel: string;
+  toolNames: readonly TName[];
+  entries: Readonly<Record<TName, S2ToolCatalogEntry | undefined>>;
+  bindings: Readonly<Record<TName, S2ExtensionToolSecurityBinding>>;
+  schemas: Readonly<Record<TName, z.ZodTypeAny>>;
+  registerGlobal?: boolean;
+}): Readonly<Record<TName, S2ToolDescriptor>> {
+  const out = {} as Record<TName, S2ToolDescriptor>;
+  for (const name of params.toolNames) {
+    const entry = params.entries[name]!;
+    const binding = params.bindings[name];
+    if (!(binding.allowedCatalogTiers as readonly string[]).includes(entry.tier)) {
+      throw new Error(
+        `S2AciCatalogSecurityError: ${params.sectionLabel} tool '${name}' must remain tier ${binding.allowedCatalogTiers.join("|")} (got '${entry.tier}')`,
+      );
+    }
+    if (entry.parameters !== undefined) {
+      throw new Error(
+        `S2AciCatalogSecurityError: ${params.sectionLabel} tool '${name}' must project parameters strictly from trusted Zod schema`,
+      );
+    }
+    const raw = z.toJSONSchema(params.schemas[name], { target: "draft-7", io: "input", unrepresentable: "any", reused: "inline" });
+    const compacted = compactProjectedJsonSchema(raw, null, true);
+    if (!isJsonSchemaObject(compacted)) {
+      throw new Error(`S2AciSchemaProjectionError: root schema for ${name} is not an object`);
+    }
+    if (entry.fieldDescriptions) {
+      for (const [dotPath, rawHint] of Object.entries(entry.fieldDescriptions)) {
+        const target = requireSchemaNode(compacted, dotPath.split("."), `${name}.${dotPath}`);
+        target.description = renderCatalogText(rawHint, `${name}.fieldDescriptions.${dotPath}`);
+      }
+    }
+    const desc = Object.freeze<S2ToolDescriptor>({
+      name,
+      description: renderCatalogText(entry.description, `${params.sectionLabel}.${name}.description`),
+      parameters: compacted,
+      effectClass: binding.effectClass,
+      requiredRight: binding.requiredRight,
+      tier: "heavy",
+      priority: entry.priority,
+      ...(binding.requiresFileWrite !== undefined ? { requiresFileWrite: binding.requiresFileWrite } : {}),
+      requiresSpace: binding.requiresSpace,
+      source: binding.source,
+    });
+    out[name] = desc;
+    if (params.registerGlobal) REGISTERED_EXTENSION_DESCRIPTORS.set(name, desc);
+  }
+  return Object.freeze(out);
+}
+
+/**
+ * Compiles validated `delegationTools` entries from `config/s2/tool-catalog.json` with sole code-owned
+ * security, taint-source, deferred-tier (`heavy`), and Zod parameter schemas.
+ */
+export function buildS2DelegationToolDescriptorsFromCatalog(
+  rawCatalog: unknown,
+  schemas: Readonly<Record<S2DelegationToolName, z.ZodTypeAny>>,
+): Readonly<Record<S2DelegationToolName, S2ToolDescriptor>> {
+  const catalog = S2ToolCatalogSchema.parse(rawCatalog);
+  return compileExtensionToolDescriptors({
+    sectionLabel: "delegation",
+    toolNames: S2_DELEGATION_TOOL_NAMES,
+    entries: catalog.delegationTools,
+    bindings: S2_DELEGATION_TOOL_SECURITY_BINDINGS,
+    schemas,
+  });
+}
+
+export function buildS2DelegationToolDescriptors(
+  schemas: Readonly<Record<S2DelegationToolName, z.ZodTypeAny>>,
+): Readonly<Record<S2DelegationToolName, S2ToolDescriptor>> {
+  return compileExtensionToolDescriptors({
+    sectionLabel: "delegation",
+    toolNames: S2_DELEGATION_TOOL_NAMES,
+    entries: VALIDATED_S2_TOOL_CATALOG.delegationTools,
+    bindings: S2_DELEGATION_TOOL_SECURITY_BINDINGS,
+    schemas,
+    registerGlobal: true,
+  });
+}
+
+/**
+ * Compiles validated `nodeTools` entries from `config/s2/tool-catalog.json` with sole code-owned
+ * security, taint-source, deferred-tier (`extended` -> `heavy`), and Zod parameter schemas.
+ */
+export function buildS2NodeToolDescriptorsFromCatalog(
+  rawCatalog: unknown,
+  schemas: Readonly<Record<S2NodeToolName, z.ZodTypeAny>>,
+): Readonly<Record<S2NodeToolName, S2ToolDescriptor>> {
+  const catalog = S2ToolCatalogSchema.parse(rawCatalog);
+  return compileExtensionToolDescriptors({
+    sectionLabel: "node",
+    toolNames: S2_NODE_TOOL_NAMES,
+    entries: catalog.nodeTools,
+    bindings: S2_NODE_TOOL_SECURITY_BINDINGS,
+    schemas,
+  });
+}
+
+export function buildS2NodeToolDescriptors(
+  schemas: Readonly<Record<S2NodeToolName, z.ZodTypeAny>>,
+): Readonly<Record<S2NodeToolName, S2ToolDescriptor>> {
+  return compileExtensionToolDescriptors({
+    sectionLabel: "node",
+    toolNames: S2_NODE_TOOL_NAMES,
+    entries: VALIDATED_S2_TOOL_CATALOG.nodeTools,
+    bindings: S2_NODE_TOOL_SECURITY_BINDINGS,
+    schemas,
+    registerGlobal: true,
+  });
+}
+
+const S2_TOOL_DESCRIPTORS_NEUTRAL: readonly S2ToolDescriptor[] = buildS2ToolDescriptorsFromCatalog(
+  VALIDATED_S2_TOOL_CATALOG,
+  { enableExplicitDirectoryGrants: false },
+);
+const S2_TOOL_DESCRIPTORS_EXPLICIT_GRANTS: readonly S2ToolDescriptor[] = buildS2ToolDescriptorsFromCatalog(
+  VALIDATED_S2_TOOL_CATALOG,
+  { enableExplicitDirectoryGrants: true },
+);
 
 /** Mode-neutral default builtin S2 tool descriptors (explicit directory grant/revoke parameters pruned). */
 export const S2_TOOL_DESCRIPTORS: readonly S2ToolDescriptor[] = S2_TOOL_DESCRIPTORS_NEUTRAL;
@@ -522,9 +836,10 @@ export function getS2ToolDescriptors(opts?: S2ToolDescriptorModeOptions): readon
 }
 
 export function getS2ToolDescriptor(name: string, opts?: S2ToolDescriptorModeOptions): S2ToolDescriptor | undefined {
-  return opts?.enableExplicitDirectoryGrants === true
+  const builtin = opts?.enableExplicitDirectoryGrants === true
     ? S2_TOOL_BY_NAME_EXPLICIT_GRANTS.get(name)
     : S2_TOOL_BY_NAME_NEUTRAL.get(name);
+  return builtin ?? REGISTERED_EXTENSION_DESCRIPTORS.get(name);
 }
 
 export function filterS2ToolsForCapabilities(params: {
@@ -572,20 +887,7 @@ export function validateS2ToolArgs(
       obj.mountWorkspaceReadOnly = policyTools.sandboxMountReadOnlyDefault;
     }
   }
-  const parsers: Record<S2BuiltinToolName, z.ZodTypeAny> = {
-    doc_catalog: S2DocCatalogArgsSchema,
-    doc_read_window: S2DocReadWindowArgsSchema,
-    doc_search: S2DocSearchArgsSchema,
-    recall_evidence: S2RecallEvidenceArgsSchema,
-    activate_tools: S2ActivateToolsArgsSchema,
-    sandbox_compute: S2SandboxComputeArgsSchema,
-    note_patch_blocks: S2NotePatchBlocksArgsSchema,
-    files_patch_batch: S2FilesPatchBatchInputSchema,
-    spreadsheet_write: S2SpreadsheetWriteArgsSchema,
-    verify_recipe: S2VerifyRecipeArgsSchema,
-    request_confirmation: S2RequestConfirmationArgsSchema,
-  };
-  const parsed = parsers[toolName].safeParse(obj);
+  const parsed = S2_BUILTIN_TOOL_SCHEMAS[toolName].safeParse(obj);
   if (!parsed.success) {
     return {
       ok: false,
@@ -651,8 +953,15 @@ export type S2ConfirmationToolResult =
       readonly availableMountRoots?: readonly string[];
     };
 
+export interface S2BridgeableLeakFirewall {
+  inspect(text: string): { action: "allow" | "redact" | "block"; findings: unknown[]; scrubbedText: string };
+}
+
 /** Abstract Rank-6 tool backend injected by Rank-8 daemon (`apps/daemon/src/s2-tool-backend.ts`). */
 export interface S2ToolBackend {
+  readonly enableExplicitDirectoryGrants?: boolean;
+  readonly extraTools?: readonly unknown[];
+  readonly leakFirewall?: S2BridgeableLeakFirewall;
   docCatalog(args: S2DocCatalogArgs, ctx: S2ToolInvocationContext): Promise<unknown>;
   docReadWindow(args: S2DocReadWindowArgs, ctx: S2ToolInvocationContext): Promise<unknown>;
   docSearch(args: S2DocSearchArgs, ctx: S2ToolInvocationContext): Promise<unknown>;

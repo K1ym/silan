@@ -67,7 +67,7 @@ function makeBaseReq(overrides: Partial<ExecutorStepRequest> = {}): ExecutorStep
     prompt: "Proceed with next step.",
     allowedTools: [],
     capCeiling: { ...DEFAULT_BOT_CAP_PRESET },
-    maxCostUsd: 1,
+    maxCostUsd: 0,
     signal: new AbortController().signal,
     ...overrides,
   };

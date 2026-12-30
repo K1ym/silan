@@ -6,10 +6,18 @@ import type {
   TextContent,
   ToolCall,
 } from "@earendil-works/pi-ai";
-import type { SpendBudgetConfig, SpendRecord, ThinkingEffort, TurnWeight, UsageOrigin } from "../../../contracts/src/index.ts";
+import type {
+  ModelMetadataOverride,
+  SpendBudgetConfigInput,
+  SpendRecord,
+  ThinkingEffort,
+  TurnWeight,
+  UsageOrigin,
+} from "../../../contracts/src/index.ts";
 import type { OutputRedactor } from "../../../secrets/src/index.ts";
 import type { OpenAiCompatibleConfig } from "./openai-compatible.ts";
-import type { ResolvedContextWindow } from "./context-window.ts";
+import type { ModelPricingStatus, ResolvedContextWindow } from "./context-window.ts";
+import type { ModelProfileCalibrator } from "./profile-calibration.ts";
 import type { SpendPersistenceStore } from "./spend-tracker.ts";
 import type { ToolSelectionResult, TurnToolDefinition } from "./turn-routing.ts";
 
@@ -78,6 +86,8 @@ export interface ModelTurnRequest {
   sessionId?: string;
   apiKey?: string;
   estimatedMinCostUsd?: number;
+  /** Optional explicit per-turn USD ceiling (enforces hard cap and unpriced-model gate when finite positive). */
+  maxCostUsd?: number | null;
   /** Optional hook invoked strictly after local pre-flight & budget reserve pass, right before calling `models.streamSimple`. */
   onBeforeProviderDispatch?: () => void;
   /** Optional observer invoked synchronously when `ModelPort.recordTurnSpendOnce` persists spend (success, error, or abort). */
@@ -101,6 +111,10 @@ export interface ModelTurnUsageSummary {
   cachedRatio: number;
   costUsd: number;
   usageOrigin?: UsageOrigin;
+  /** Pricing resolution status for this turn ("known" vs "unknown"); unknown $0 MUST NOT be treated as verified free. */
+  pricingStatus?: ModelPricingStatus;
+  /** True when costUsd came from provider-billed cost or verified/configured pricing (including verified free $0). */
+  costKnown?: boolean;
 }
 
 export interface ModelTerminalAssistantMeta {
@@ -143,6 +157,14 @@ export class ModelTurnFailedError extends Error {
   }
 }
 
+export interface ModelProviderRateLimitEvent {
+  readonly provider: string;
+  readonly modelId: string;
+  readonly status: number;
+  readonly retryAfterMs?: number;
+  readonly atMs: number;
+}
+
 export function extractRetryAfterMs(errOrMsg: unknown): number | undefined {
   if (errOrMsg && typeof errOrMsg === "object") {
     const obj = errOrMsg as Record<string, unknown>;
@@ -156,11 +178,23 @@ export function extractRetryAfterMs(errOrMsg: unknown): number | undefined {
       if (Number.isFinite(parsedDate)) return Math.max(0, parsedDate - Date.now());
     }
     const headers = obj.headers as Record<string, unknown> | { get?: (k: string) => string | null } | undefined;
-    const rawHeader =
-      headers && typeof (headers as { get?: unknown }).get === "function"
-        ? (headers as { get: (k: string) => string | null }).get("retry-after")
-        : (headers as Record<string, unknown> | undefined)?.["retry-after"] ??
-          (headers as Record<string, unknown> | undefined)?.["Retry-After"];
+    const readHeader = (name: string): unknown => {
+      if (!headers) return undefined;
+      if (typeof (headers as { get?: unknown }).get === "function") {
+        return (headers as { get: (k: string) => string | null }).get(name) ?? undefined;
+      }
+      const rec = headers as Record<string, unknown>;
+      for (const [k, v] of Object.entries(rec)) {
+        if (k.toLowerCase() === name) return v;
+      }
+      return undefined;
+    };
+    const rawMsHeader = readHeader("retry-after-ms");
+    if (typeof rawMsHeader === "string" || typeof rawMsHeader === "number") {
+      const ms = Number(rawMsHeader);
+      if (Number.isFinite(ms) && ms >= 0) return Math.floor(ms);
+    }
+    const rawHeader = readHeader("retry-after");
     if (typeof rawHeader === "string" || typeof rawHeader === "number") {
       const secs = Number(rawHeader);
       if (Number.isFinite(secs) && secs >= 0) return Math.floor(secs * 1000);
@@ -210,6 +244,7 @@ export function makeModelTurnFailedError(params: {
   modelId: string;
   stopReason?: AssistantMessage["stopReason"];
   rawRetrySource?: unknown;
+  status?: number;
   isSpendError?: boolean;
   cause?: unknown;
 }): ModelTurnFailedError {
@@ -223,13 +258,15 @@ export function makeModelTurnFailedError(params: {
     retryAfterMs,
   });
   const causeStatus =
-    params.cause &&
-    typeof params.cause === "object" &&
-    typeof (params.cause as { status?: unknown }).status === "number" &&
-    (params.cause as { status: number }).status >= 100 &&
-    (params.cause as { status: number }).status < 600
-      ? (params.cause as { status: number }).status
-      : undefined;
+    params.status !== undefined && Number.isInteger(params.status) && params.status >= 100 && params.status < 600
+      ? params.status
+      : params.cause &&
+          typeof params.cause === "object" &&
+          typeof (params.cause as { status?: unknown }).status === "number" &&
+          (params.cause as { status: number }).status >= 100 &&
+          (params.cause as { status: number }).status < 600
+        ? (params.cause as { status: number }).status
+        : undefined;
   return new ModelTurnFailedError(params.message, meta, {
     retryAfterMs,
     status: causeStatus,
@@ -280,12 +317,18 @@ export interface ModelPortOptions {
   /** Optional custom OpenAI-compatible gateway (e.g. NewAPI / OneAPI / vLLM); also honors SILAN_OPENAI_BASE_URL / OPENAI_BASE_URL. */
   openAiCompatible?: OpenAiCompatibleConfig;
   contextWindowOverrides?: Readonly<Record<string, number>>;
-  budget?: Partial<SpendBudgetConfig>;
+  /** Optional explicit working context overrides keyed by `"provider/modelId"` (preferred) or bare `"modelId"`. */
+  workingContextWindowOverrides?: Readonly<Record<string, number>>;
+  /** Optional structured exact `"provider/modelId"` metadata overrides (contextWindow, workingContextWindow, maxTokens, cost, pricingMode). */
+  modelMetadataOverrides?: Readonly<Record<string, ModelMetadataOverride>>;
+  budget?: SpendBudgetConfigInput;
   onSpendRecord?: (record: SpendRecord) => void | Promise<void>;
   /** Optional persisted spend records to hydrate budget state across restarts. */
   initialSpendRecords?: readonly SpendRecord[];
   /** Optional live persistent spend ledger backing daily/task budget guards across restarts. */
   spendStore?: SpendPersistenceStore;
+  /** Optional runtime calibrator for exact-model usage/overflow calibration and same-task quality selection. */
+  calibrator?: ModelProfileCalibrator;
   redactor?: OutputRedactor;
   nowMs?: () => number;
   defaultCacheRetention?: CacheRetention;

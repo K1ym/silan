@@ -1,9 +1,11 @@
 import type { ToolCall } from "@earendil-works/pi-ai";
 import {
+  estimateS2HistoryTokens,
   filterS2ToolsForCapabilities,
   getS2ToolDescriptor,
+  isRuntimeS2CheckpointMessage,
   runS2ExecutionLoop,
-  S2_CHECKPOINT_MARKER,
+  S2PinnedMediaOverflowError,
   type S2HistoryMessage,
   type S2ToolBackend,
 } from "../../../cognition/src/index.ts";
@@ -21,11 +23,14 @@ import {
   type ModelPort,
   type ModelTurnResult,
 } from "../model/index.ts";
+import { S2BudgetRuntime } from "./s2-budget-runtime.ts";
 import {
+  createInitialUserOriginToken,
   createNoopReadOnlyBackend,
-  createPiAiS2RecoveryClassifiers,
   createS2LifecycleForwarder,
   defaultS2Cap,
+  findInitialUserMessageIndexByOrigin,
+  isInitialUserMessageOrigin,
   modelHistoryToS2,
   normalizeToolCallId,
   redactModelHistoryForWire,
@@ -33,6 +38,8 @@ import {
   redactUnknownForHistory,
   s2HistoryToModel,
   stampVaultEntriesWithOrigin,
+  stripInitialUserMessageOrigin,
+  tagInitialUserMessageOrigin,
   toTurnToolDefs,
 } from "./s2-adapter-helpers.ts";
 import {
@@ -42,6 +49,7 @@ import {
   parseStructuredPayload,
   redactExecutorText,
   redactOutboundWireText,
+  resolveEffectiveStepCostCapUsd,
   resolveStepApiKeyBuffer,
   sha256Text,
   type ExecutorCapabilities,
@@ -132,10 +140,23 @@ export class S2ExecutorAdapter implements ExecutorPort {
     const isResumedRun = Boolean(req.s2InitialHistory && req.s2InitialHistory.length > 0);
     const initialUserPayload = req.dynamicContext ? `${req.dynamicContext}\n\n${userText}` : userText;
     const baseHistory = isResumedRun ? [] : modelHistoryToS2(req.history);
-    const initialUserIndex = isResumedRun ? -1 : baseHistory.length;
+    const initialUserOriginToken = isResumedRun ? null : createInitialUserOriginToken();
     const initialHistory: S2HistoryMessage[] = isResumedRun
       ? req.s2InitialHistory!.map((m) => ({ ...m }))
-      : [...baseHistory, { role: "user", content: initialUserPayload, timestampMs: startMs, isCurrentTurn: true, producerBotId: req.botId ?? null, producerCompartmentId: req.botCompartmentId ?? null }];
+      : [
+          ...baseHistory,
+          tagInitialUserMessageOrigin(
+            {
+              role: "user",
+              content: initialUserPayload,
+              timestampMs: startMs,
+              isCurrentTurn: true,
+              producerBotId: req.botId ?? null,
+              producerCompartmentId: req.botCompartmentId ?? null,
+            },
+            initialUserOriginToken!,
+          ),
+        ];
 
     let totalInputTokens = 0;
     let totalOutputTokens = 0;
@@ -151,8 +172,7 @@ export class S2ExecutorAdapter implements ExecutorPort {
     let lastTurnResult: ModelTurnResult | null = null;
     const allToolCalls: ToolCall[] = [];
 
-    const turnCapUsd =
-      Number.isFinite(req.maxCostUsd) && req.maxCostUsd > 0 ? req.maxCostUsd : null;
+    const turnCapUsd = resolveEffectiveStepCostCapUsd(req.maxCostUsd, req.capCeiling.maxSpendUsdPerTurn);
 
     const resolveAggregatedUsageOrigin = (): UsageOrigin => {
       if (dispatchedProviderCalls === 0 && settledProviderCalls === 0) return "unavailable";
@@ -184,7 +204,7 @@ export class S2ExecutorAdapter implements ExecutorPort {
       emittedForCurrentState = false;
     };
 
-    const recordSettledStepSpend = (record: SpendRecord): void => {
+    const recordSettledStepSpend = (record: SpendRecord): UsageOrigin => {
       settledProviderCalls += 1;
       const origin: UsageOrigin =
         record.usageOrigin ??
@@ -207,6 +227,7 @@ export class S2ExecutorAdapter implements ExecutorPort {
         totalCostUsd += record.costUsd;
       }
       emitAggregatedUsage();
+      return origin;
     };
 
     const latchIfDispatchedWithoutSettlement = (beforeDispatched: number, beforeSettled: number): void => {
@@ -257,38 +278,22 @@ export class S2ExecutorAdapter implements ExecutorPort {
       req.turnTools && req.turnTools.length > 0 ? req.turnTools : undefined;
     const useSectionedPrompt = Boolean(req.s2PromptBundle || req.staticSystemSections);
     const forwardLifecycle = createS2LifecycleForwarder(req.onEvent, activeRedactor, outboundRedactor);
-    const resolvedWindowMeta = this.opts.modelPort.resolveContextWindow(req.provider, req.modelId);
-    const resolvedContextWindow = req.s2ContextWindowOverride ?? resolvedWindowMeta.contextWindow;
-    const catalogMaxTokens = resolvedWindowMeta.maxTokens;
-    const resolvedDesiredMaxOutput =
-      req.maxTokens !== undefined
-        ? catalogMaxTokens !== undefined
-          ? Math.min(req.maxTokens, catalogMaxTokens)
-          : req.maxTokens
-        : (catalogMaxTokens ?? 4096);
-    const piRecoveryClassifiers = createPiAiS2RecoveryClassifiers({
-      provider: req.provider,
-      modelId: req.modelId,
-      contextWindow: resolvedContextWindow,
-      desiredMaxOutput: resolvedDesiredMaxOutput,
-    });
     const resolvedTaskId = req.taskId ?? `s2:${req.runId}`;
-    const hasRemainingBudget = (): boolean => {
-      if (turnCapUsd !== null && totalCostUsd >= turnCapUsd) return false;
-      const status = this.opts.modelPort.getBudgetStatus();
-      if (status.remainingDailyUsd <= 0) return false;
-      if (status.perTaskLimitUsd > 0) {
-        if (totalCostUsd >= status.perTaskLimitUsd) return false;
-        const taskSpent = this.opts.modelPort
-          .getSpendRecords()
-          .reduce((acc, r) => (r.taskId === resolvedTaskId ? acc + r.costUsd : acc), 0);
-        if (taskSpent >= status.perTaskLimitUsd) return false;
-      }
-      return true;
-    };
-    const estimatedBasePromptTokens =
-      Math.ceil((req.staticSystemPrefix.length + (req.dynamicContext?.length ?? 0)) / 4) +
-      estimateToolSchemaTokens(req.turnTools ?? []);
+    const budgetRuntime = new S2BudgetRuntime({
+      modelPort: this.opts.modelPort,
+      req,
+      resolvedTaskId,
+      turnCapUsd,
+      useSectionedPrompt,
+      activeRedactor,
+      outboundRedactor,
+      activeScanner,
+      nowMs: this.nowMs,
+      getTotalCostUsd: () => totalCostUsd,
+      onBeforeProviderDispatch: handleBeforeProviderDispatch,
+      onSpendSettled: recordSettledStepSpend,
+      onLatchUnsettled: latchIfDispatchedWithoutSettlement,
+    });
 
     try {
       const loopRes = await runS2ExecutionLoop({
@@ -311,6 +316,9 @@ export class S2ExecutorAdapter implements ExecutorPort {
         workspaceSummary: req.s2WorkspaceSummary,
         spaceInstructions: req.s2SpaceInstructions,
         extraGuidelines: req.s2ExtraGuidelines,
+        ...(budgetRuntime.injectViaExtraSection
+          ? { extraSections: { model_runtime: budgetRuntime.scrubbedModelRuntimeSection } }
+          : {}),
         maxToolSteps: req.maxToolSteps,
         chunkSteps: req.s2ChunkSteps,
         softInlineTokenCeiling: req.s2SoftInlineTokenCeiling,
@@ -325,20 +333,35 @@ export class S2ExecutorAdapter implements ExecutorPort {
           ? { externalActiveConstraintsBlock: scrubbedExternalConstraints }
           : {}),
         recovery: {
-          contextWindow: resolvedContextWindow,
-          desiredMaxOutput: resolvedDesiredMaxOutput,
-          estimatedBasePromptTokens,
-          hasRemainingBudget,
-          classifyError: piRecoveryClassifiers.classifyError,
-          classifyResult: piRecoveryClassifiers.classifyResult,
+          contextWindow: budgetRuntime.hardContextWindow,
+          ...(budgetRuntime.effectiveRecoveryWorkingTargetTokens !== undefined
+            ? { workingContextTargetTokens: budgetRuntime.effectiveRecoveryWorkingTargetTokens }
+            : {}),
+          hardContextWindow: budgetRuntime.hardContextWindow,
+          ...(initialUserOriginToken && req.images && req.images.length > 0
+            ? {
+                isPinnedCurrentTurnMessage: (m: S2HistoryMessage) =>
+                  isInitialUserMessageOrigin(m, initialUserOriginToken),
+                pinnedMessageExtraTokens: req.images.length * 1000,
+              }
+            : {}),
+          desiredMaxOutput: budgetRuntime.resolvedDesiredMaxOutput,
+          estimatedBasePromptTokens: budgetRuntime.estimatedBasePromptTokens,
+          hasRemainingBudget: budgetRuntime.hasRemainingBudget,
+          classifyError: budgetRuntime.classifyError,
+          classifyResult: budgetRuntime.classifyResult,
           summarizeCompaction: async ({ systemPrompt, userPrompt, signal }) => {
-            if (turnCapUsd !== null && totalCostUsd >= turnCapUsd * 0.92) return null;
-            if (!hasRemainingBudget()) return null;
             const scrubbedUserPrompt = redactOutboundWireText(userPrompt, activeRedactor, outboundRedactor);
             assertOutboundPromptClean(activeScanner, { staticSystemPrefix: systemPrompt, prompt: scrubbedUserPrompt });
+            const prep = budgetRuntime.prepareCompactionSummarizerBudget({
+              systemPromptLength: systemPrompt.length,
+              scrubbedUserPromptLength: scrubbedUserPrompt.length,
+            });
+            if (!prep.allowed) return null;
             const keyBuf = resolveStepApiKeyBuffer(req);
             const beforeDispatched = dispatchedProviderCalls;
             const beforeSettled = settledProviderCalls;
+            const callHooks = budgetRuntime.makeCallHooks("compaction_summarizer");
             try {
               const summaryTurn = await this.opts.modelPort.completeTurn({
                 provider: req.provider,
@@ -352,26 +375,43 @@ export class S2ExecutorAdapter implements ExecutorPort {
                 tools: [],
                 explicitWeight: "lightweight",
                 cacheRetention: "none",
-                maxTokens: Math.min(1024, req.s2Policy?.compaction.reserveTokensCap ?? 16_000),
+                ...(prep.wireMaxTokens !== undefined ? { maxTokens: prep.wireMaxTokens } : {}),
                 apiKey: keyBuf ? keyBuf.toString("utf8") : undefined,
-                onBeforeProviderDispatch: handleBeforeProviderDispatch,
-                onSpendSettled: recordSettledStepSpend,
+                onBeforeProviderDispatch: callHooks.onBeforeProviderDispatch,
+                onSpendSettled: callHooks.onSpendSettled,
                 signal,
               });
               return redactExecutorText(summaryTurn.text, activeRedactor);
             } finally {
-              latchIfDispatchedWithoutSettlement(beforeDispatched, beforeSettled);
+              callHooks.finalize(beforeDispatched, beforeSettled);
               if (keyBuf) zeroBuffer(keyBuf);
             }
           },
         },
-        onLifecycleEvent: forwardLifecycle,
+        onLifecycleEvent: (ev) => {
+          if (ev.type === "s2_status" && ev.kind === "compaction") budgetRuntime.noteCompactionEvent();
+          forwardLifecycle(ev);
+        },
         backend,
         nowMs: this.nowMs,
         callModel: async ({ stepIndex, history, tools, initialTools, initialSystemSections, signal }) => {
-          if (turnCapUsd !== null && totalCostUsd >= turnCapUsd) {
-            throw new BudgetExceededError("task", totalCostUsd, turnCapUsd);
+          const boundInitialUserIndex = findInitialUserMessageIndexByOrigin(history, initialUserOriginToken);
+          const hasCurrentTurnImages = Boolean(initialUserOriginToken && req.images && req.images.length > 0);
+          if (hasCurrentTurnImages && boundInitialUserIndex === -1) {
+            throw new S2PinnedMediaOverflowError({
+              hardContextWindow: budgetRuntime.hardContextWindow,
+              requiredTokens:
+                budgetRuntime.estimatedBasePromptTokens +
+                estimateS2HistoryTokens(history) +
+                (req.images?.length ?? 0) * 1000,
+              reason: "Current-turn attached image(s) and original prompt could not be retained in compacted history",
+            });
           }
+          const callHooks = budgetRuntime.prepareModelStep({
+            stepIndex,
+            history,
+            imageCount: hasCurrentTurnImages ? (req.images?.length ?? 0) : 0,
+          });
           const stepKeyBuf = resolveStepApiKeyBuffer(req);
           const beforeDispatched = dispatchedProviderCalls;
           const beforeSettled = settledProviderCalls;
@@ -402,10 +442,8 @@ export class S2ExecutorAdapter implements ExecutorPort {
               ? redactSectionsForWire(req.staticSystemSections ?? initialSystemSections, activeRedactor, outboundRedactor)
               : undefined;
             // RT-W1-B3 & RT-W2-B3 (3b/3c): Scan rendered system sections, deltas, and dynamic user inputs using
-            // caller-authorized scanner; pre-scrub synthesized `[S2 Working Checkpoint]` messages with wire redactor.
-            const hasL2Checkpoint = history.some(
-              (m) => m.role === "user" && m.content.includes(S2_CHECKPOINT_MARKER),
-            );
+            // caller-authorized scanner; pre-scrub ONLY runtime-synthesized checkpoints (never user text quoting the marker).
+            const hasL2Checkpoint = history.some((m) => isRuntimeS2CheckpointMessage(m));
             const deltaSectionTexts: Record<string, string> = {};
             const dynamicUserTexts: string[] = [];
             history.forEach((h, hIdx) => {
@@ -415,9 +453,9 @@ export class S2ExecutorAdapter implements ExecutorPort {
                     deltaSectionTexts[`delta_${hIdx}_${k}`] = redactOutboundWireText(v, activeRedactor, outboundRedactor);
                   }
                 }
-              } else if (h.role === "user" && (hasL2Checkpoint || hIdx !== initialUserIndex)) {
+              } else if (h.role === "user" && (hasL2Checkpoint || hIdx !== boundInitialUserIndex)) {
                 dynamicUserTexts.push(
-                  h.content.includes(S2_CHECKPOINT_MARKER)
+                  isRuntimeS2CheckpointMessage(h)
                     ? redactOutboundWireText(h.content, activeRedactor, outboundRedactor)
                     : h.content,
                 );
@@ -431,6 +469,12 @@ export class S2ExecutorAdapter implements ExecutorPort {
               ...(dynamicUserTexts.length > 0 ? { prompt: dynamicUserTexts.join("\n") } : {}),
             });
 
+            const baseStaticPrefix = redactOutboundWireText(req.staticSystemPrefix, activeRedactor, outboundRedactor);
+            const effectiveStaticPrefix = budgetRuntime.injectViaStaticPrefix
+              ? baseStaticPrefix
+                ? `${baseStaticPrefix}\n\n${budgetRuntime.scrubbedModelRuntimeSection}`
+                : budgetRuntime.scrubbedModelRuntimeSection
+              : baseStaticPrefix;
             const common = {
               provider: req.provider,
               modelId: req.modelId,
@@ -438,7 +482,7 @@ export class S2ExecutorAdapter implements ExecutorPort {
               taskId: resolvedTaskId,
               runId: req.runId,
               ...(req.turnId !== undefined ? { turnId: req.turnId } : {}),
-              staticSystemPrefix: redactOutboundWireText(req.staticSystemPrefix, activeRedactor, outboundRedactor),
+              staticSystemPrefix: effectiveStaticPrefix,
               ...(staticSystemSections ? { staticSystemSections } : {}),
               tools: leadingTools,
               thinkingEffort: req.thinkingEffort,
@@ -453,10 +497,10 @@ export class S2ExecutorAdapter implements ExecutorPort {
                       estimateToolSchemaTokens(leadingTools) + 1,
                     )
                   : req.s2Policy?.routing.lightweightToolBudgetTokens,
-              maxTokens: req.maxTokens,
+              maxTokens: budgetRuntime.effectiveStepMaxTokens,
               apiKey: apiKeyStr,
-              onBeforeProviderDispatch: handleBeforeProviderDispatch,
-              onSpendSettled: recordSettledStepSpend,
+              onBeforeProviderDispatch: callHooks.onBeforeProviderDispatch,
+              onSpendSettled: callHooks.onSpendSettled,
               signal,
             };
 
@@ -484,7 +528,7 @@ export class S2ExecutorAdapter implements ExecutorPort {
                     userText: "",
                     history: s2HistoryToModel(
                       history,
-                      hasL2Checkpoint ? -1 : initialUserIndex,
+                      boundInitialUserIndex,
                       req.images,
                       activeRedactor,
                       trailingToolsRemoved,
@@ -494,7 +538,7 @@ export class S2ExecutorAdapter implements ExecutorPort {
                   });
             if (stepIndex === 0) req.onStreamReady?.();
           } catch (err) {
-            latchIfDispatchedWithoutSettlement(beforeDispatched, beforeSettled);
+            callHooks.finalize(beforeDispatched, beforeSettled);
             throw err;
           } finally {
             if (stepKeyBuf) zeroBuffer(stepKeyBuf);
@@ -560,7 +604,7 @@ export class S2ExecutorAdapter implements ExecutorPort {
             } catch {
               // Ensure ModelPort spend settles before propagating
             }
-            latchIfDispatchedWithoutSettlement(beforeDispatched, beforeSettled);
+            callHooks.finalize(beforeDispatched, beforeSettled);
             throw err;
           }
         },
@@ -594,6 +638,10 @@ export class S2ExecutorAdapter implements ExecutorPort {
       });
       emitRedactedExecutorEvent(req.onEvent, activeRedactor, { type: "status", state: "done" });
 
+      const finalizedBudget = budgetRuntime.finalizeRun({
+        finalUsageOrigin,
+        compactionDiagnostics: loopRes.compactionDiagnostics,
+      });
       const aggregatedTurn: ModelTurnResult | undefined = lastTurnResult
         ? {
             ...(lastTurnResult as ModelTurnResult),
@@ -601,6 +649,7 @@ export class S2ExecutorAdapter implements ExecutorPort {
             thinking: safeThinking,
             toolCalls: allToolCalls,
             stopReason: loopRes.stopReason as ModelTurnResult["stopReason"],
+            contextWindow: finalizedBudget.finalProfile,
             usage: {
               inputTokens: totalInputTokens,
               outputTokens: totalOutputTokens,
@@ -610,6 +659,8 @@ export class S2ExecutorAdapter implements ExecutorPort {
               cachedRatio,
               costUsd: totalCostUsd,
               usageOrigin: finalUsageOrigin,
+              pricingStatus: budgetRuntime.modelProfile.pricing.status,
+              costKnown: finalizedBudget.costAccounting.costKnown,
             },
             latencyMs: durationMs,
           }
@@ -620,6 +671,12 @@ export class S2ExecutorAdapter implements ExecutorPort {
       }
 
       const structuredPayload = parseStructuredPayload(safeText);
+      const safeDeliveredQueuedMessages = loopRes.deliveredQueuedMessages?.length
+        ? loopRes.deliveredQueuedMessages.map((m) => ({
+            ...m,
+            text: redactOutboundWireText(m.text, activeRedactor, outboundRedactor),
+          }))
+        : undefined;
       return {
         text: safeText,
         ...(structuredPayload ? { structuredPayload } : {}),
@@ -640,12 +697,14 @@ export class S2ExecutorAdapter implements ExecutorPort {
         s2Trace: loopRes.trace,
         batchIds: loopRes.batchIds,
         suspendedFiberId: loopRes.suspendedFiberId,
-        s2History: loopRes.history,
+        s2History: stripInitialUserMessageOrigin(loopRes.history),
         s2VaultEntries: stampVaultEntriesWithOrigin(loopRes.vaultEntries, req.s2InitialVaultEntries, req.botId, req.botCompartmentId),
         s2MountedToolNames: loopRes.mountedToolNames,
         s2AuthorizedToolNames: loopRes.authorizedToolNames,
         s2PendingToolCallId: loopRes.pendingToolCallId ?? null,
         s2PendingToolName: loopRes.pendingToolName ?? null,
+        ...(safeDeliveredQueuedMessages ? { s2DeliveredQueuedMessages: safeDeliveredQueuedMessages } : {}),
+        s2ModelRuntime: finalizedBudget.inspection,
       };
     } catch (err) {
       if (!emittedForCurrentState) emitAggregatedUsage();

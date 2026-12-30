@@ -257,6 +257,8 @@ export interface PreferenceRecorder<TCredentials = unknown> {
   }): PromoteTrialPreferenceResult;
   /** Evicts in-memory trial counters for a shredded space (0-byte Forget hygiene). */
   purgeSpace(spaceId: string): number;
+  /** Resets in-memory trial counters for one dimension (or all dimensions) when a trial/promoted memory is retracted. */
+  resetDimension?(spaceId: string, dimension?: string): number;
 }
 
 function sanitizeBoundaryList(values: readonly string[] | undefined): string[] {
@@ -274,7 +276,7 @@ function sanitizeBoundaryList(values: readonly string[] | undefined): string[] {
 }
 
 function parseTrialCountFromEntry(entry: ProjectedMemoryEntry | undefined, level: string): number {
-  if (!entry) return 0;
+  if (!entry || entry.lifecycleState === "archived") return 0;
   const levelTag = `level:${level}`;
   if (!entry.tags.includes(levelTag)) return 0;
   for (const tag of entry.tags) {
@@ -291,6 +293,16 @@ function formatScopeClauses(applicable: readonly string[], exclusions: readonly 
   return parts.join(" ");
 }
 
+export function extractPreferenceDimensionFromTags(tags?: readonly string[]): PreferenceDimension | null {
+  for (const raw of tags ?? []) {
+    const t = raw.trim();
+    if (!t.startsWith("dimension:")) continue;
+    const parsed = PreferenceDimensionSchema.safeParse(t.slice("dimension:".length));
+    if (parsed.success) return parsed.data;
+  }
+  return null;
+}
+
 function syncPromotedPreferenceToSynthesis(
   synthesisStore: LivingSynthesisStore,
   params: {
@@ -300,10 +312,12 @@ function syncPromotedPreferenceToSynthesis(
     level: string;
     content: string;
     evidenceQuote: string;
+    supportingMemoryId: string;
     nowMs: number;
   },
 ): number {
   const latest = synthesisStore.getLatest(params.spaceId);
+  const lineId = `ln_pref_${crypto.randomUUID().slice(0, 12)}`;
   const lineText = `Style preference (${params.dimension}=${params.level}): ${params.content}`.slice(0, 500);
   if (!latest) {
     const created = createLivingSynthesis({
@@ -313,6 +327,7 @@ function syncPromotedPreferenceToSynthesis(
       sections: {
         goalAndJudgment: [
           {
+            id: lineId,
             text: lineText,
             evidenceQuote: params.evidenceQuote.slice(0, 500),
             humanStated: true,
@@ -320,7 +335,9 @@ function syncPromotedPreferenceToSynthesis(
         ],
       },
     });
-    return synthesisStore.save(created).revision;
+    return synthesisStore.save(created, {
+      supportingMemoryIdsByLineId: { [lineId]: [params.supportingMemoryId] },
+    }).revision;
   }
   const revised = reviseSynthesis(latest, {
     expectedBaseRevision: latest.revision,
@@ -329,13 +346,16 @@ function syncPromotedPreferenceToSynthesis(
       {
         op: "add",
         section: "goalAndJudgment",
+        id: lineId,
         text: lineText,
         evidenceQuote: params.evidenceQuote.slice(0, 500),
         humanStated: true,
       },
     ],
   });
-  return synthesisStore.save(revised.synthesis).revision;
+  return synthesisStore.save(revised.synthesis, {
+    supportingMemoryIdsByLineId: { [lineId]: [params.supportingMemoryId] },
+  }).revision;
 }
 
 /**
@@ -428,6 +448,7 @@ export function promoteTrialPreference(
       level,
       content,
       evidenceQuote,
+      supportingMemoryId: entry.id,
       nowMs,
     });
   }
@@ -518,9 +539,10 @@ export function createPreferenceRecorder<TCredentials = unknown>(
       const scopeText = formatScopeClauses(applicableConditions, exclusionBoundaries);
       const lineageId = `pref_${sampleSet.spaceId}_${sampleSet.dimension}`;
       const trialKey = `${lineageId}:${chosen.level}`;
-      const history = opts.memoryStore.getLineageHistory?.(lineageId) ?? [];
+      const hasStoreHistory = typeof opts.memoryStore.getLineageHistory === "function";
+      const history = hasStoreHistory ? opts.memoryStore.getLineageHistory!(lineageId) : [];
       const priorFromStore = parseTrialCountFromEntry(history[history.length - 1], chosen.level);
-      const priorCount = Math.max(priorFromStore, trialCounts.get(trialKey) ?? 0);
+      const priorCount = hasStoreHistory ? priorFromStore : Math.max(priorFromStore, trialCounts.get(trialKey) ?? 0);
       const recurrenceCount = priorCount + 1;
       trialCounts.set(trialKey, recurrenceCount);
 
@@ -582,6 +604,7 @@ export function createPreferenceRecorder<TCredentials = unknown>(
           level: chosen.level,
           content,
           evidenceQuote,
+          supportingMemoryId: entry.id,
           nowMs: recordedAtMs,
         });
       }
@@ -636,6 +659,18 @@ export function createPreferenceRecorder<TCredentials = unknown>(
 
     purgeSpace(spaceId: string): number {
       const prefix = `pref_${spaceId}_`;
+      let removed = 0;
+      for (const key of [...trialCounts.keys()]) {
+        if (key.startsWith(prefix)) {
+          trialCounts.delete(key);
+          removed += 1;
+        }
+      }
+      return removed;
+    },
+
+    resetDimension(spaceId: string, dimension?: string): number {
+      const prefix = dimension ? `pref_${spaceId}_${dimension.trim()}:` : `pref_${spaceId}_`;
       let removed = 0;
       for (const key of [...trialCounts.keys()]) {
         if (key.startsWith(prefix)) {

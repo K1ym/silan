@@ -4,6 +4,11 @@ import { z } from "zod";
 import { IdSchema, TrustCellEnvelopeSchema, VerifyHintSchema } from "../../../../packages/contracts/src/index.ts";
 import { PlainFolderPort } from "../../../../packages/ports/src/fs/index.ts";
 import { parseJsonBody, resolveAuthorizedSpaceId } from "./helpers.ts";
+import {
+  deriveVerifiedRouteActor,
+  toPersistedActorPayload,
+  type PersistedVerifiedActorPayload,
+} from "./notes.ts";
 import type {
   AuthSecurityDeps,
   CognitionRuntimeDeps,
@@ -13,9 +18,12 @@ import type {
 } from "../types.ts";
 
 type FileRouteDeps = Pick<RouteStorageCoreDeps, "kernel" | "store" | "nowMs"> &
+  Partial<Pick<RouteStorageCoreDeps, "dataDir" | "envelopeStore">> &
   Pick<AuthSecurityDeps, "kekManager"> &
+  Partial<Pick<AuthSecurityDeps, "leakFirewall" | "getLeakFirewallForAuth" | "getLeakFirewallForSpace" | "getScannerForSpace">> &
   Pick<RouteMemoryWikiDeps, "memoryStore"> &
   Pick<CognitionRuntimeDeps, "trustCellStore" | "pendingTrustEffectMeta">;
+import { ensureMountedFsBaselineSnapshot } from "../services/space-activity-fs-sync.ts";
 import {
   computeSpaceMandateFingerprint,
   evaluateFileWriteTrustGate,
@@ -165,6 +173,7 @@ export function registerFileRoutes(
     if (!scope.ok) return c.json({ error: scope.error }, scope.status);
     const space = deps.store.getSpace(spaceId);
     if (!space) return c.json({ error: "SpaceNotFound" }, 404);
+    ensureMountedFsBaselineSnapshot(deps, space, c.get("auth"));
 
     try {
       const port = createPortForSpace(deps, space);
@@ -203,6 +212,7 @@ export function registerFileRoutes(
     if (!scope.ok) return c.json({ error: scope.error }, scope.status);
     const space = deps.store.getSpace(spaceId);
     if (!space) return c.json({ error: "SpaceNotFound" }, 404);
+    ensureMountedFsBaselineSnapshot(deps, space, c.get("auth"));
 
     const targetPath = c.req.query("path");
     if (!targetPath) return c.json({ error: "MissingQueryPath: query parameter 'path' is required" }, 400);
@@ -230,6 +240,7 @@ export function registerFileRoutes(
     if (!scope.ok) return c.json({ error: scope.error }, scope.status);
     const space = deps.store.getSpace(spaceId);
     if (!space) return c.json({ error: "SpaceNotFound" }, 404);
+    ensureMountedFsBaselineSnapshot(deps, space, c.get("auth"));
 
     const parsed = await parseJsonBody(c.req.raw, WriteFileBodySchema);
     if (!parsed.ok) return c.json({ error: parsed.error }, 400);
@@ -241,6 +252,9 @@ export function registerFileRoutes(
     }
 
     try {
+      ensureMountedFsBaselineSnapshot(deps, space, auth);
+      const callerActorMeta = deriveVerifiedRouteActor(auth);
+      let writeActorPayload: PersistedVerifiedActorPayload = toPersistedActorPayload(callerActorMeta);
       const port = createPortForSpace(deps, space, { requireActiveKek: true });
       const preSnapshot = capturePreChangeFile(port, parsed.data.path);
       const requestedClass = parsed.data.requireApproval
@@ -266,6 +280,28 @@ export function registerFileRoutes(
           requiredConfirmations: parsed.data.requiredConfirmations,
         });
         if (!actorRes.ok) return c.json({ error: actorRes.error }, actorRes.status);
+        if (actorRes.botId) {
+          writeActorPayload = {
+            actorKind: "assistant",
+            actorId: `bot:${actorRes.botId}`,
+            actorCertainty: "verified",
+            botId: actorRes.botId,
+            initiatedByActorId: auth.isHuman === true ? callerActorMeta.actorId : null,
+          };
+        } else if (actorRes.actorScope && !actorRes.actorScope.startsWith("human:")) {
+          const cleanScope = actorRes.actorScope.replace(/^(?:agent:)+/, "").trim() || "unknown";
+          const normScope =
+            cleanScope.startsWith("silan:") || cleanScope.startsWith("bot:")
+              ? cleanScope
+              : `agent:${cleanScope}`;
+          writeActorPayload = {
+            actorKind: "assistant",
+            actorId: normScope,
+            actorCertainty: "verified",
+            botId: normScope.startsWith("bot:") ? normScope.slice(4) || null : null,
+            initiatedByActorId: auth.isHuman === true ? callerActorMeta.actorId : null,
+          };
+        }
         const canonicalTarget = port.resolveSafePath(parsed.data.path);
         gateRes = evaluateFileWriteTrustGate({
           deps,
@@ -351,6 +387,7 @@ export function registerFileRoutes(
           effectiveClass: res.effectiveClass,
           pendingApproval: res.pendingApproval,
           outcomeDetail: res.outcomeDetail ?? null,
+          ...writeActorPayload,
         },
       });
       if (res.state === "Confirmed") {
@@ -379,11 +416,13 @@ export function registerFileRoutes(
   });
 
   app.post("/api/spaces/:id/files/dispatch", async (c) => {
+    const auth = c.get("auth");
     const spaceId = c.req.param("id");
-    const scope = resolveAuthorizedSpaceId(c.get("auth"), spaceId);
+    const scope = resolveAuthorizedSpaceId(auth, spaceId);
     if (!scope.ok) return c.json({ error: scope.error }, scope.status);
     const space = deps.store.getSpace(spaceId);
     if (!space) return c.json({ error: "SpaceNotFound" }, 404);
+    ensureMountedFsBaselineSnapshot(deps, space, c.get("auth"));
 
     const parsed = await parseJsonBody(c.req.raw, DispatchFileBodySchema);
     if (!parsed.ok) return c.json({ error: parsed.error }, 400);
@@ -392,6 +431,9 @@ export function registerFileRoutes(
     }
 
     try {
+      ensureMountedFsBaselineSnapshot(deps, space, auth);
+      const callerActorMeta = deriveVerifiedRouteActor(auth);
+      let writeActorPayload: PersistedVerifiedActorPayload = toPersistedActorPayload(callerActorMeta);
       const port = createPortForSpace(deps, space, { requireActiveKek: true });
       const preparedEffect = deps.kernel.getEffect(parsed.data.effectId);
       const preTarget =
@@ -419,12 +461,13 @@ export function registerFileRoutes(
           requiredConfirmations: confirmedCell.requiredConfirmations,
         };
       }
+      const actorPayload = toPersistedActorPayload(deriveVerifiedRouteActor(auth));
       deps.store.emitEvent({
         type: "effect.dispatched",
         spaceId: space.id,
         entityId: res.effectId,
         authorityEpoch: epoch,
-        payload: { state: res.state, outcomeDetail: res.outcomeDetail ?? null },
+        payload: { state: res.state, outcomeDetail: res.outcomeDetail ?? null, ...actorPayload },
       });
       if (res.state === "Confirmed") {
         recordFileMutationContractDrift({
@@ -458,6 +501,7 @@ export function registerFileRoutes(
     if (!scope.ok) return c.json({ error: scope.error }, scope.status);
     const space = deps.store.getSpace(spaceId);
     if (!space) return c.json({ error: "SpaceNotFound" }, 404);
+    ensureMountedFsBaselineSnapshot(deps, space, c.get("auth"));
 
     const parsed = await parseJsonBody(c.req.raw, UndoFileBodySchema);
     if (!parsed.ok) return c.json({ error: parsed.error }, 400);
@@ -469,6 +513,9 @@ export function registerFileRoutes(
     }
 
     try {
+      ensureMountedFsBaselineSnapshot(deps, space, auth);
+      const callerActorMeta = deriveVerifiedRouteActor(auth);
+      let writeActorPayload: PersistedVerifiedActorPayload = toPersistedActorPayload(callerActorMeta);
       const port = createPortForSpace(deps, space, { requireActiveKek: true });
       const origEffect = deps.kernel.getEffect(parsed.data.effectId);
       const preTarget =
@@ -482,13 +529,14 @@ export function registerFileRoutes(
         authorizedByHuman,
       });
       const epoch = deps.kernel.getAuthorityEpoch();
+      const actorPayload = toPersistedActorPayload(deriveVerifiedRouteActor(auth));
       if (res.status === "PendingApproval") {
         deps.store.emitEvent({
           type: "effect.prepared",
           spaceId: space.id,
           entityId: res.undoEffectId,
           authorityEpoch: epoch,
-          payload: { state: res.state, effectiveClass: res.effectiveClass, originalEffectId: res.effectId },
+          payload: { state: res.state, effectiveClass: res.effectiveClass, originalEffectId: res.effectId, ...actorPayload },
         });
       } else if (res.status === "ConflictPreservedUserEdit") {
         recordFileUndoTrustOverturn(deps, space.id, res.targetPath);
@@ -499,7 +547,7 @@ export function registerFileRoutes(
           spaceId: space.id,
           entityId: res.undoEffectId,
           authorityEpoch: epoch,
-          payload: { status: res.status, restoredAction: res.restoredAction, originalEffectId: res.effectId },
+          payload: { status: res.status, restoredAction: res.restoredAction, originalEffectId: res.effectId, ...actorPayload },
         });
         recordFileMutationContractDrift({
           contractsStore: deps.store.contracts,
@@ -521,11 +569,13 @@ export function registerFileRoutes(
   });
 
   app.post("/api/spaces/:id/files/undo-dispatch", async (c) => {
+    const auth = c.get("auth");
     const spaceId = c.req.param("id");
-    const scope = resolveAuthorizedSpaceId(c.get("auth"), spaceId);
+    const scope = resolveAuthorizedSpaceId(auth, spaceId);
     if (!scope.ok) return c.json({ error: scope.error }, scope.status);
     const space = deps.store.getSpace(spaceId);
     if (!space) return c.json({ error: "SpaceNotFound" }, 404);
+    ensureMountedFsBaselineSnapshot(deps, space, c.get("auth"));
 
     const parsed = await parseJsonBody(c.req.raw, UndoDispatchBodySchema);
     if (!parsed.ok) return c.json({ error: parsed.error }, 400);
@@ -534,6 +584,9 @@ export function registerFileRoutes(
     }
 
     try {
+      ensureMountedFsBaselineSnapshot(deps, space, auth);
+      const callerActorMeta = deriveVerifiedRouteActor(auth);
+      let writeActorPayload: PersistedVerifiedActorPayload = toPersistedActorPayload(callerActorMeta);
       const port = createPortForSpace(deps, space, { requireActiveKek: true });
       const origEffect = deps.kernel.getEffect(parsed.data.effectId);
       const preTarget =
@@ -543,12 +596,13 @@ export function registerFileRoutes(
       const preSnapshot = capturePreChangeFile(port, preTarget);
       const res = port.dispatchPreparedUndo(parsed.data.effectId, parsed.data.undoEffectId);
       const epoch = deps.kernel.getAuthorityEpoch();
+      const actorPayload = toPersistedActorPayload(deriveVerifiedRouteActor(auth));
       deps.store.emitEvent({
         type: "effect.dispatched",
         spaceId: space.id,
         entityId: parsed.data.undoEffectId,
         authorityEpoch: epoch,
-        payload: { status: res.status, originalEffectId: parsed.data.effectId },
+        payload: { status: res.status, originalEffectId: parsed.data.effectId, ...actorPayload },
       });
       if (res.status === "ConflictPreservedUserEdit") {
         recordFileUndoTrustOverturn(deps, space.id, res.targetPath);

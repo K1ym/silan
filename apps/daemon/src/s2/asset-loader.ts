@@ -10,11 +10,14 @@ import {
   mergeS2HarnessPolicy,
 } from "../../../../packages/cognition/src/index.ts";
 import {
+  S2_HARD_KERNEL_CEILINGS,
+  S2_PROMPT_TEMPLATE_SLOTS,
+  S2_PROMPT_TEMPLATE_SLOT_KEYS,
   S2PromptBundleSchema,
   S2PromptManifestSchema,
   S2SoftHarnessPolicySchema,
-  S2_HARD_KERNEL_CEILINGS,
   type S2PromptBundle,
+  type S2PromptTemplateSlotKey,
   type S2SoftHarnessPolicy,
 } from "../../../../packages/contracts/src/index.ts";
 import { assertStaticPrefixCacheSafe } from "../../../../packages/ports/src/model/index.ts";
@@ -127,10 +130,13 @@ function assertPromptBundleSafe(
   bundle: S2PromptBundle,
   scanners: readonly PreSendSecretScanner[],
 ): void {
-  // 1. Cache safety gate on all static system prefixes (`systemPreamble`, `toolPrompts`, and `cleanroomReview`).
+  // 1. Cache safety gate on all static system prefixes (`systemPreamble`, `toolPrompts`, and cache-safe templates).
   assertStaticPrefixCacheSafe(bundle.systemPreamble);
-  if (bundle.templates.cleanroomReview) {
-    assertStaticPrefixCacheSafe(bundle.templates.cleanroomReview);
+  for (const key of S2_PROMPT_TEMPLATE_SLOT_KEYS) {
+    if (S2_PROMPT_TEMPLATE_SLOTS[key].cacheSafePrefix) {
+      const tpl = bundle.templates[key];
+      if (tpl) assertStaticPrefixCacheSafe(tpl);
+    }
   }
   for (const entry of Object.values(bundle.toolPrompts)) {
     assertStaticPrefixCacheSafe(entry.snippet);
@@ -240,6 +246,7 @@ function loadLayeredAssetsFromDisk(params: {
   };
 
   const manifestRaw = readSlot("manifest", "manifest.json");
+  if (!manifestRaw) slotSources.manifest = "fallback";
   const manifest = S2PromptManifestSchema.parse(
     manifestRaw ? parseAssetJson(manifestRaw.text, "prompts/manifest.json") : { schemaVersion: 1 },
   );
@@ -254,23 +261,22 @@ function loadLayeredAssetsFromDisk(params: {
     ? (parseAssetJson(toolsSlot.text, `prompts/${manifest.toolsFile}`) as Record<string, unknown>)
     : DEFAULT_S2_PROMPT_BUNDLE.toolPrompts;
 
+  const compactionSystemSlot = readSlot("compaction.system", manifest.compactionSystemFile);
+  if (!compactionSystemSlot) slotSources["compaction.system"] = "fallback";
   const compactionSlot = readSlot("compaction.initial", manifest.compactionFile);
   if (!compactionSlot) slotSources["compaction.initial"] = "fallback";
   const compactionUpdateSlot = readSlot("compaction.update", manifest.compactionUpdateFile);
   if (!compactionUpdateSlot) slotSources["compaction.update"] = "fallback";
 
-  const templates: Record<string, string> = {};
-  const templateFiles: ReadonlyArray<[keyof typeof manifest.templates, string]> = [
-    ["cleanroomReview", manifest.templates.cleanroomReview ?? "templates/cleanroom-review.md"],
-    ["collaborationFraming", manifest.templates.collaborationFraming ?? "templates/collaboration-framing.md"],
-    ["reflectionGuidance", manifest.templates.reflectionGuidance ?? "templates/reflection-guidance.md"],
-    ["rewriteAssist", manifest.templates.rewriteAssist ?? "templates/rewrite-assist.md"],
-    ["noToolContinuation", manifest.templates.noToolContinuation ?? "templates/no-tool-continuation.md"],
-  ];
-  for (const [key, relFile] of templateFiles) {
+  const templates: Partial<Record<S2PromptTemplateSlotKey, string>> = {};
+  for (const key of S2_PROMPT_TEMPLATE_SLOT_KEYS) {
+    const relFile = manifest.templates[key] ?? S2_PROMPT_TEMPLATE_SLOTS[key].defaultFile;
     const slot = readSlot(`templates.${key}`, relFile);
-    if (slot && slot.text.trim().length > 0) {
+    if (slot) {
       templates[key] = slot.text.trim();
+    } else if (DEFAULT_S2_PROMPT_BUNDLE.templates[key] !== undefined) {
+      templates[key] = DEFAULT_S2_PROMPT_BUNDLE.templates[key];
+      slotSources[`templates.${key}`] = "fallback";
     }
   }
 
@@ -279,7 +285,9 @@ function loadLayeredAssetsFromDisk(params: {
     systemPreamble,
     toolPrompts,
     compaction: {
-      systemPrompt: DEFAULT_S2_PROMPT_BUNDLE.compaction.systemPrompt,
+      systemPrompt: compactionSystemSlot
+        ? compactionSystemSlot.text.trim()
+        : DEFAULT_S2_PROMPT_BUNDLE.compaction.systemPrompt,
       initialPrompt: compactionSlot ? compactionSlot.text.trim() : DEFAULT_S2_PROMPT_BUNDLE.compaction.initialPrompt,
       updatePrompt: compactionUpdateSlot
         ? compactionUpdateSlot.text.trim()
@@ -336,6 +344,20 @@ export function createS2AssetRegistry(params: {
     });
   } catch (err) {
     const safeErr = sanitizeAssetError(err);
+    const fallbackSlotSources: Record<string, "default" | "override" | "fallback"> = {
+      policy: "fallback",
+      manifest: "fallback",
+      systemPreamble: "fallback",
+      toolPrompts: "fallback",
+      "compaction.system": "fallback",
+      "compaction.initial": "fallback",
+      "compaction.update": "fallback",
+    };
+    for (const key of S2_PROMPT_TEMPLATE_SLOT_KEYS) {
+      if (DEFAULT_S2_PROMPT_BUNDLE.templates[key] !== undefined) {
+        fallbackSlotSources[`templates.${key}`] = "fallback";
+      }
+    }
     activeSnapshot = deepFreeze({
       versionSeq: 1,
       loadedAtMs: now(),
@@ -343,7 +365,7 @@ export function createS2AssetRegistry(params: {
       policyHash: computePolicyHash(DEFAULT_S2_SOFT_HARNESS_POLICY),
       prompts: DEFAULT_S2_PROMPT_BUNDLE,
       policy: DEFAULT_S2_SOFT_HARNESS_POLICY,
-      slotSources: { policy: "fallback", systemPreamble: "fallback", toolPrompts: "fallback" },
+      slotSources: fallbackSlotSources,
       lastReloadError: safeErr,
     });
   }

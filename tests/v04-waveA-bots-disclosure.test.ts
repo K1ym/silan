@@ -1308,7 +1308,6 @@ test("V04A-8: Red-Team & QA R3 regressions (B-R3-1, B-R3-2, D9, D10, NB-R3-1..6)
             allowFileWrite: false,
             allowBrowser: false,
             allowExternalEgress: false,
-            maxSpendUsdPerTurn: 1,
           },
         })
       ).status,

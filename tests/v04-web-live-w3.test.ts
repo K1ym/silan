@@ -503,11 +503,11 @@ test("V04W3-3: Bilingual icebreaker (Chinese filenames + locale + CJK auto-detec
 });
 
 // ============================================================================
-// V04W3-4: Plain-language localized fallbacks, rewrite prompt & universal HEAVY_INTENT_RX
+// V04W3-4: Plain-language localized fallbacks, rewrite prompt & language-invariant turn routing
 // ============================================================================
-test("V04W3-4: Plain-language localized fallback replyText (zero jargon), localized rewrite prompt & universal HEAVY_INTENT_RX", async () => {
-  // 1. Universal human-first HEAVY_INTENT_RX verbs
-  for (const heavyPrompt of [
+test("V04W3-4: Plain-language localized fallback replyText (zero jargon), localized rewrite prompt & language-invariant turn routing", async () => {
+  // 1. Keyword-free, domain-neutral & language-invariant routing under identical capability conditions
+  for (const prompt of [
     "帮我翻译这段话",
     "润色一下客户通知",
     "规划下个月门店活动",
@@ -523,12 +523,27 @@ test("V04W3-4: Plain-language localized fallback replyText (zero jargon), locali
     "draft client email",
     "proofread my essay",
     "summarize these notes",
+    "你好",
+    "hi",
+    "收到",
+    "thanks!",
+    "Bonjour",
+    "こんにちは",
   ]) {
-    assert.equal(classifyTurnWeight({ text: heavyPrompt }), "heavyweight", `Expected heavyweight: ${heavyPrompt}`);
+    assert.equal(
+      classifyTurnWeight({ text: prompt, canActivateTools: false }),
+      "heavyweight",
+      `Non-activating path must keep tools reachable for: ${prompt}`,
+    );
+    assert.equal(
+      classifyTurnWeight({ text: prompt, canActivateTools: true }),
+      "lightweight",
+      `Dynamic-activation path must route identically to lightweight for: ${prompt}`,
+    );
   }
-  for (const lightPrompt of ["你好", "hi", "收到", "thanks!"]) {
-    assert.equal(classifyTurnWeight({ text: lightPrompt }), "lightweight", `Expected lightweight: ${lightPrompt}`);
-  }
+  assert.equal(classifyTurnWeight({ text: "你好", hasAttachments: true, canActivateTools: true }), "heavyweight");
+  assert.equal(classifyTurnWeight({ text: "budget our bakery", explicitWeight: "heavyweight", canActivateTools: true }), "heavyweight");
+  assert.equal(classifyTurnWeight({ text: "budget our bakery", explicitWeight: "lightweight", canActivateTools: false }), "lightweight");
 
   // 2. Offline / no-key fallback replyText has ZERO engineering jargon while keeping JSON telemetry intact
   const dataDirOffline = makeTempDir("silan-w3-offline-");

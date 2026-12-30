@@ -1,0 +1,47 @@
+{
+  "schemaVersion": 1,
+  "bounds": {
+    "minElasticFloor": 1
+  },
+  "host": {
+    "inProcessSlotsPerCpu": 2,
+    "externalSlotsPerCpu": 1,
+    "inProcessWeight": 1,
+    "externalProcessWeight": 2,
+    "otherDaemonRunWeight": 0.5,
+    "minFreeMemMb": 512,
+    "memPerInProcessMb": 128,
+    "memPerExternalProcessMb": 384,
+    "elevatedLoadPerCpu": 0.85,
+    "highLoadPerCpu": 1.6,
+    "criticalLoadPerCpu": 3.0,
+    "highLoadScale": 0.35
+  },
+  "fairness": {
+    "contendedSpaceShareRatio": 0.6
+  },
+  "budget": {
+    "minUnitCostUsd": 0.01,
+    "computeUnitsPerSubtask": 250,
+    "attentionUnitsPerSubtask": 5
+  },
+  "backpressure": {
+    "baseRetryAfterMs": 1500,
+    "maxRetryAfterMs": 15000
+  },
+  "queue": {
+    "enabled": true,
+    "maxGlobalPending": 32,
+    "maxPerSpacePending": 16,
+    "maxPendingAgeMs": 300000,
+    "drainPollMs": 200,
+    "maxDrainPerTick": 8
+  },
+  "providerBackpressure": {
+    "defaultCooldownMs": 2000,
+    "maxCooldownMs": 60000,
+    "consecutiveBackoffMultiplier": 2,
+    "consecutiveWindowMs": 60000,
+    "maxRateLimitRequeues": 2
+  }
+}

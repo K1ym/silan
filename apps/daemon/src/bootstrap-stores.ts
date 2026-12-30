@@ -715,12 +715,18 @@ export function initializeBackgroundCognitionServices(params: {
       }
       return { allowed: true };
     },
-    evaluateBudget: ({ taskKind, estimatedCostUsd, isManualOnDemand, nowMs: evalNow }) => {
+    evaluateBudget: ({ policy, taskKind, estimatedCostUsd, isManualOnDemand, nowMs: evalNow }) => {
+      const useActiveTurnDefaultPolicy =
+        taskKind === "memcell_distill" &&
+        !backgroundCognitionBudgetStore.hasCustomPolicy() &&
+        policy.enabled === true &&
+        !policy.paused;
       const decision = backgroundCognitionBudgetStore.evaluateBudgetGate({
         taskKind,
         estimatedCostUsd,
         isManualOnDemand: isManualOnDemand === true,
         nowMs: evalNow,
+        ...(useActiveTurnDefaultPolicy ? { policyOverride: policy } : {}),
       });
       return decision.allowed
         ? { allowed: true }

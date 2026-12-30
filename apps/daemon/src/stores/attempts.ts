@@ -93,6 +93,8 @@ export interface AcceptDetachedAttemptInput {
   readonly ownerActorId: string;
   readonly clientRequestId?: string | null;
   readonly requestDigestSha256: string;
+  /** Optional legacy pre-upgrade digest accepted strictly for read-side dedup of already-persisted rows. */
+  readonly compatibleLegacyDigestSha256?: string | null;
   readonly botId?: string | null;
   readonly sourceCompartmentIds: readonly string[];
   readonly handoffArtifactId?: string | null;
@@ -560,6 +562,9 @@ export class ExecutorAttemptStore {
         ? assertRequiredId(params.clientRequestId, "clientRequestId")
         : null;
     const digest = Sha256HexSchema.parse(params.requestDigestSha256).toLowerCase();
+    const legacyDigest = params.compatibleLegacyDigestSha256
+      ? Sha256HexSchema.parse(params.compatibleLegacyDigestSha256).toLowerCase()
+      : null;
     const attemptId = params.attemptId ? assertRequiredId(params.attemptId, "attemptId") : `att_${crypto.randomBytes(8).toString("hex")}`;
     const botId = params.botId ?? null;
 
@@ -583,7 +588,12 @@ export class ExecutorAttemptStore {
       if (!clientRequestId || !isUniqueConstraintError(err)) throw err;
       const existing = this.findDetachedByClientRequest({ spaceId, ownerActorId, clientRequestId });
       if (!existing) throw err;
-      if (existing.requestDigestSha256 === digest) return { outcome: "deduplicated", attempt: existing };
+      if (
+        existing.requestDigestSha256 === digest ||
+        (legacyDigest !== null && existing.requestDigestSha256 === legacyDigest)
+      ) {
+        return { outcome: "deduplicated", attempt: existing };
+      }
       return {
         outcome: "conflict",
         existingAttemptId: existing.attemptId,

@@ -42,6 +42,31 @@ function toPosInt(val: unknown): number | undefined {
   return Math.floor(val);
 }
 
+function toNonNegFinite(val: unknown): number | undefined {
+  if (typeof val !== "number" || !Number.isFinite(val) || val < 0) return undefined;
+  return val;
+}
+
+function parseGatewayCost(raw: unknown): FetchedGatewayModelEntry["cost"] | undefined {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return undefined;
+  const obj = raw as Record<string, unknown>;
+  const input = toNonNegFinite(obj.input);
+  const output = toNonNegFinite(obj.output);
+  const cacheRead = toNonNegFinite(obj.cacheRead ?? obj.cache_read);
+  const cacheWrite = toNonNegFinite(obj.cacheWrite ?? obj.cache_write);
+  if (input === undefined && output === undefined && cacheRead === undefined && cacheWrite === undefined) {
+    return undefined;
+  }
+  const cost = {
+    input: input ?? 0,
+    output: output ?? 0,
+    cacheRead: cacheRead ?? 0,
+    cacheWrite: cacheWrite ?? 0,
+  };
+  const hasPositive = cost.input > 0 || cost.output > 0 || cost.cacheRead > 0 || cost.cacheWrite > 0;
+  return hasPositive ? cost : undefined;
+}
+
 async function readBoundedJson(res: Response, maxBytes: number): Promise<unknown> {
   const lenHdr = res.headers.get("content-length");
   if (lenHdr && /^\d+$/.test(lenHdr) && Number(lenHdr) > maxBytes) {
@@ -100,16 +125,34 @@ function parseOpenAiOrOllamaModels(raw: unknown): FetchedGatewayModelEntry[] {
       : typeof m.name === "string" && m.name.trim() !== id ? m.name.trim()
       : undefined;
     const ctx = toPosInt(m.context_window ?? m.contextWindow ?? m.context_length ?? m.inputTokenLimit);
+    const clampedCtx = ctx !== undefined && ctx >= 1_000 ? Math.min(10_000_000, ctx) : undefined;
+    const rawWorkingCtx = toPosInt(m.working_context_window ?? m.workingContextWindow);
+    const clampedWorkingCtx =
+      rawWorkingCtx !== undefined &&
+      rawWorkingCtx >= 1_000 &&
+      rawWorkingCtx <= (clampedCtx ?? 128_000)
+        ? Math.min(10_000_000, rawWorkingCtx)
+        : undefined;
     const maxTok = toPosInt(m.max_tokens ?? m.maxTokens ?? m.max_output_tokens ?? m.outputTokenLimit);
     const reasoning = typeof m.reasoning === "boolean" ? m.reasoning : typeof m.thinking === "boolean" ? m.thinking : undefined;
     const thinkingEfforts = parseThinkingEfforts(m.thinkingEfforts ?? m.thinking_efforts);
+    const parsedCost = parseGatewayCost(m.cost);
+    const pricingMode =
+      parsedCost !== undefined
+        ? ("known" as const)
+        : m.free === true
+          ? ("free" as const)
+          : undefined;
     add({
       id,
       ...(name ? { name: name.slice(0, 160) } : {}),
-      ...(ctx !== undefined && ctx >= 1_000 ? { contextWindow: Math.min(10_000_000, ctx) } : {}),
+      ...(clampedCtx !== undefined ? { contextWindow: clampedCtx } : {}),
+      ...(clampedWorkingCtx !== undefined ? { workingContextWindow: clampedWorkingCtx } : {}),
       ...(maxTok !== undefined && maxTok >= 16 ? { maxTokens: Math.min(200_000, maxTok) } : {}),
       ...(reasoning !== undefined ? { reasoning } : {}),
       ...(thinkingEfforts ? { thinkingEfforts } : {}),
+      ...(parsedCost ? { cost: parsedCost } : {}),
+      ...(pricingMode ? { pricingMode } : {}),
     });
     if (out.length >= 2048) break;
   }

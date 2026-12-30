@@ -74,6 +74,10 @@ export type DirectModelResolver = (input: {
   readonly purpose?: string;
   readonly provider?: string;
   readonly modelId?: string;
+  readonly preferredProvider?: string;
+  readonly preferredModelId?: string;
+  readonly estimatedInputChars?: number;
+  readonly excludeModels?: ReadonlyArray<{ readonly provider: string; readonly modelId: string }>;
 }) => Promise<ResolvedDirectModelConfig | null> | ResolvedDirectModelConfig | null;
 
 export interface ControlledBackgroundCognitionPortOptions {
@@ -81,7 +85,8 @@ export interface ControlledBackgroundCognitionPortOptions {
   readonly silanDataDir?: string;
   readonly executorRegistry?: Pick<ExecutorRegistry, "getExact" | "resolve">;
   readonly isolationLauncher?: ExecutorIsolationLauncher;
-  readonly modelPort?: Pick<ModelPort, "streamTurn">;
+  readonly modelPort?: Pick<ModelPort, "streamTurn"> &
+    Partial<Pick<ModelPort, "resolveModelProfile" | "getBudgetStatus">>;
   readonly leakFirewall?: OutboundLeakFirewall;
   readonly redactor?: OutputRedactor;
   readonly outboundRedactor?: OutputRedactor;
@@ -377,13 +382,74 @@ export class ControlledBackgroundCognitionPort implements BackgroundCognitionInf
     });
   }
 
+  private resolveDynamicBackgroundMaxTokens(params: {
+    provider: string;
+    modelId: string;
+    requestedMaxOutputTokens?: number;
+    estimatedInputChars: number;
+  }): number | undefined {
+    const { modelPort } = this.opts;
+    if (!modelPort || typeof modelPort.resolveModelProfile !== "function") {
+      return params.requestedMaxOutputTokens;
+    }
+    const profile = modelPort.resolveModelProfile(params.provider, params.modelId);
+    if (params.requestedMaxOutputTokens !== undefined) {
+      return profile.maxTokens !== undefined
+        ? Math.min(params.requestedMaxOutputTokens, profile.maxTokens)
+        : params.requestedMaxOutputTokens;
+    }
+    // Dynamic default (zero hardcoded magic ceilings): omit wire maxTokens so pi-ai uses the
+    // model/gateway's native dynamic output + reasoning capacity, tightening ONLY when an active
+    // known-price USD budget would otherwise reject pre-flight reservation on a huge catalog ceiling.
+    const budget = typeof modelPort.getBudgetStatus === "function" ? modelPort.getBudgetStatus() : null;
+    if (
+      budget?.enabled &&
+      profile.pricing.status === "known" &&
+      !profile.pricing.isFree &&
+      (profile.pricing.outputUsdPerMillion ?? 0) > 0
+    ) {
+      const remainingUsd =
+        budget.perTaskCapUsd !== null
+          ? Math.min(budget.remainingDailyUsd, budget.perTaskCapUsd)
+          : budget.remainingDailyUsd;
+      const estInputTokens = Math.max(1, Math.ceil(params.estimatedInputChars / 3));
+      const inputRate = Math.max(
+        profile.pricing.inputUsdPerMillion ?? 0,
+        profile.pricing.cacheReadUsdPerMillion ?? 0,
+        profile.pricing.cacheWriteUsdPerMillion ?? 0,
+      );
+      const outputRate = Math.max(
+        profile.pricing.outputUsdPerMillion ?? 0,
+        profile.pricing.imageOutputUsdPerMillion ?? 0,
+      );
+      const modelMax = profile.maxTokens ?? 16_384;
+      const estFullReserveUsd = (estInputTokens * inputRate + modelMax * outputRate) / 1_000_000;
+      if (Number.isFinite(remainingUsd) && remainingUsd > 0 && estFullReserveUsd > remainingUsd) {
+        const affordableOutputUsd = remainingUsd - (estInputTokens * inputRate) / 1_000_000;
+        if (affordableOutputUsd > 0) {
+          const contextHeadroom = Math.max(64, profile.contextWindow - estInputTokens);
+          const affordableTokens = Math.floor((affordableOutputUsd * 1_000_000) / outputRate);
+          if (affordableTokens >= 64) {
+            return Math.min(modelMax, contextHeadroom, affordableTokens);
+          }
+        }
+      }
+    }
+    return undefined;
+  }
+
   private async runDirectModel(
     req: BackgroundCognitionInferenceRequest,
     scrubbedSystem: string,
     scrubbedInput: string,
     firewall: OutboundLeakFirewall,
     signal: AbortSignal,
-    opts?: { readonly preferFallback?: boolean; readonly overrideModel?: ResolvedDirectModelConfig },
+    opts?: {
+      readonly preferFallback?: boolean;
+      readonly overrideModel?: ResolvedDirectModelConfig;
+      readonly preferredModel?: { readonly provider: string; readonly modelId: string };
+      readonly excludeModels?: ReadonlyArray<{ readonly provider: string; readonly modelId: string }>;
+    },
   ): Promise<BackgroundCognitionInferenceResult> {
     if (!this.opts.modelPort) {
       return this.runDeterministicFallback(req, "DirectModelUnavailable: falling back to deterministic_only");
@@ -394,6 +460,14 @@ export class ControlledBackgroundCognitionPort implements BackgroundCognitionInf
           purpose: req.taskKind,
           ...(req.provider ? { provider: req.provider } : {}),
           ...(req.modelId ? { modelId: req.modelId } : {}),
+          ...(opts?.preferredModel
+            ? {
+                preferredProvider: opts.preferredModel.provider,
+                preferredModelId: opts.preferredModel.modelId,
+              }
+            : {}),
+          estimatedInputChars: scrubbedSystem.length + scrubbedInput.length,
+          ...(opts?.excludeModels ? { excludeModels: opts.excludeModels } : {}),
         })
       : null;
     if (signal.aborted) return this.halted(req.requestId, "direct_model", "aborted", "Aborted during direct_model resolution");
@@ -416,10 +490,16 @@ export class ControlledBackgroundCognitionPort implements BackgroundCognitionInf
     if (!chosen?.provider || !chosen?.modelId) {
       return this.runDeterministicFallback(req, "DirectModelUnavailable: falling back to deterministic_only");
     }
+    const dynamicMaxTokens = this.resolveDynamicBackgroundMaxTokens({
+      provider: chosen.provider,
+      modelId: chosen.modelId,
+      requestedMaxOutputTokens: req.maxOutputTokens,
+      estimatedInputChars: scrubbedSystem.length + scrubbedInput.length,
+    });
     const handle = this.opts.modelPort.streamTurn({
       provider: chosen.provider, modelId: chosen.modelId, spaceId: req.spaceId,
       staticSystemPrefix: scrubbedSystem, userText: scrubbedInput,
-      tools: [], maxTokens: req.maxOutputTokens,
+      tools: [], ...(dynamicMaxTokens !== undefined ? { maxTokens: dynamicMaxTokens } : {}),
       ...(chosen.apiKey ? { apiKey: chosen.apiKey } : {}),
       signal,
     });
@@ -475,7 +555,12 @@ export class ControlledBackgroundCognitionPort implements BackgroundCognitionInf
 
   async infer(
     rawRequest: BackgroundCognitionInferenceRequest,
-    opts?: { readonly signal?: AbortSignal; readonly isManualOnDemand?: boolean },
+    opts?: {
+      readonly signal?: AbortSignal;
+      readonly isManualOnDemand?: boolean;
+      readonly preferredModel?: { readonly provider: string; readonly modelId: string };
+      readonly excludeModels?: ReadonlyArray<{ readonly provider: string; readonly modelId: string }>;
+    },
   ): Promise<BackgroundCognitionInferenceResult> {
     const requestId = typeof rawRequest?.requestId === "string" && rawRequest.requestId.trim() ? rawRequest.requestId.trim() : "req_bg_invalid";
     const rawRouteMode: BackgroundCognitionRouteMode =
@@ -547,7 +632,10 @@ export class ControlledBackgroundCognitionPort implements BackgroundCognitionInf
 
     try {
       if (req.routeMode === "direct_model") {
-        return await this.runDirectModel(req, scrubbedSystem, scrubbedInput, activeFirewall, runController.signal);
+        return await this.runDirectModel(req, scrubbedSystem, scrubbedInput, activeFirewall, runController.signal, {
+          ...(opts?.preferredModel ? { preferredModel: opts.preferredModel } : {}),
+          ...(opts?.excludeModels ? { excludeModels: opts.excludeModels } : {}),
+        });
       }
 
       const harnessSpec: BackgroundCognitionHarnessSecuritySpec = req.harnessSecurity!;

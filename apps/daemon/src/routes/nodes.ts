@@ -1,4 +1,3 @@
-import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import type { Hono } from "hono";
@@ -11,7 +10,6 @@ import {
   NodePairBodySchema,
   NodePairTokenBodySchema,
 } from "../../../../packages/contracts/src/index.ts";
-import { attenuateCap, type CapToken } from "../../../../packages/kernel/src/index.ts";
 import {
   assertValidLocalAllowlist,
   decodeStrict32ByteKey,
@@ -23,7 +21,21 @@ import {
 import { secureDeleteFile, type OutputRedactor } from "../../../../packages/secrets/src/index.ts";
 import { registerExecutionNodePort } from "../connectors/node-hub.ts";
 import { STANDBY_INBOX_PERSISTENCE } from "../connectors/node-standby-inbox.ts";
-import { isUnrestrictedHuman, parseJsonBody, resolveAuthorizedSpaceId } from "./helpers.ts";
+import {
+  AdoptNodeLeaseBodySchema,
+  adoptStagedNodeLeaseResult,
+  deleteStagedAdoptionReceipt,
+  executeGovernedSpaceNodeDispatch,
+  loadStagedAdoptionReceipt,
+} from "../services/node-staged-adoption.ts";
+import {
+  deleteStagedLeaseInputBinding,
+  loadSpaceLocalOnlyPolicy,
+  normalizeLocalOnlyPaths,
+  saveSpaceLocalOnlyPolicy,
+  UpdateSpaceLocalOnlyPolicyBodySchema,
+} from "../services/node-staged-inputs.ts";
+import { deriveActorId, isUnrestrictedHuman, parseJsonBody, resolveAuthorizedSpaceId } from "./helpers.ts";
 import { isSpaceCompartmentShredded } from "../runtime/basis.ts";
 import type {
   AuthSecurityDeps,
@@ -37,7 +49,10 @@ type NodeRouteDeps = Pick<
   RouteStorageCoreDeps,
   "daemonHost" | "dataDir" | "envelopeStore" | "getDaemonPort" | "kernel" | "nowMs" | "store"
 > &
-  Pick<AuthSecurityDeps, "getLeakFirewallForAuth" | "getRedactorForAuth" | "getRedactorForSpace"> &
+  Pick<
+    AuthSecurityDeps,
+    "getLeakFirewallForAuth" | "getLeakFirewallForSpace" | "getRedactorForAuth" | "getRedactorForSpace" | "kekManager"
+  > &
   Pick<RouteMemoryWikiDeps, "memoryStore"> &
   Pick<RouteConnectorsDeps, "nodeHub" | "netDnsLookup">;
 import { PRE_REDACTED_SENTINEL_SPACE_ID, redactByAllowedSpaceIds } from "../security/shared-space-policy.ts";
@@ -269,8 +284,67 @@ export function registerNodeRoutes(
         secureDeleteFile(artPath);
         purgedArtifacts += 1;
       }
+      if (deleteStagedLeaseInputBinding(deps.dataDir, lease.compartmentId, lease.leaseId)) {
+        purgedArtifacts += 1;
+      }
+      if (deleteStagedAdoptionReceipt(deps.dataDir, lease.compartmentId, lease.leaseId)) {
+        purgedArtifacts += 1;
+      }
     }
     return c.json({ forgotten: true, nodeId, purgedLeases: deleted?.deletedLeases.length ?? 0, purgedArtifacts });
+  });
+
+  app.get("/api/spaces/:id/nodes/local-only-policy", (c) => {
+    const spaceId = c.req.param("id");
+    const scope = resolveAuthorizedSpaceId(c.get("auth"), spaceId);
+    if (!scope.ok) return c.json({ error: scope.error }, scope.status);
+    const space = deps.store.getSpace(spaceId);
+    if (!space) return c.json({ error: "SpaceNotFound" }, 404);
+    if (isSpaceCompartmentShredded(deps, space)) return c.json({ error: "CompartmentShredded" }, 410);
+    const policy = loadSpaceLocalOnlyPolicy(deps.envelopeStore, space);
+    return c.json({ ok: true, spaceId: space.id, localOnlyPaths: policy.localOnlyPaths, updatedAtMs: policy.updatedAtMs });
+  });
+
+  app.put("/api/spaces/:id/nodes/local-only-policy", async (c) => {
+    const auth = c.get("auth");
+    if (!isUnrestrictedHuman(auth)) {
+      return c.json(
+        {
+          error: "SovereignGateDenied",
+          message: "SovereignGateDenied: updating Space localOnlyPaths requires unrestricted human authority",
+        },
+        403,
+      );
+    }
+    const spaceId = c.req.param("id");
+    const scope = resolveAuthorizedSpaceId(auth, spaceId);
+    if (!scope.ok) return c.json({ error: scope.error }, scope.status);
+    const space = deps.store.getSpace(spaceId);
+    if (!space) return c.json({ error: "SpaceNotFound" }, 404);
+    if (isSpaceCompartmentShredded(deps, space)) return c.json({ error: "CompartmentShredded" }, 410);
+    if (space.lifecycleState === "archived") return c.json({ error: "SpaceArchived" }, 409);
+
+    const parsed = await parseJsonBody(c.req.raw, UpdateSpaceLocalOnlyPolicyBodySchema);
+    if (!parsed.ok) return c.json({ error: parsed.error }, 400);
+    const normalized = normalizeLocalOnlyPaths(parsed.data.localOnlyPaths);
+    if (!normalized.ok) {
+      return c.json({ error: normalized.code, message: normalized.error }, normalized.status);
+    }
+    const saved = saveSpaceLocalOnlyPolicy(
+      deps.envelopeStore,
+      space,
+      normalized.paths,
+      deps.nowMs(),
+      deriveActorId(auth),
+    );
+    deps.store.emitEvent({
+      type: "space.updated",
+      spaceId: space.id,
+      entityId: space.id,
+      authorityEpoch: deps.kernel.getAuthorityEpoch(),
+      payload: { localOnlyPathsCount: saved.localOnlyPaths.length },
+    });
+    return c.json({ ok: true, spaceId: space.id, localOnlyPaths: saved.localOnlyPaths, updatedAtMs: saved.updatedAtMs });
   });
 
   app.post("/api/spaces/:id/nodes/dispatch", async (c) => {
@@ -285,125 +359,55 @@ export function registerNodeRoutes(
 
     const parsed = await parseJsonBody(c.req.raw, NodeDispatchTaskBodySchema);
     if (!parsed.ok) return c.json({ error: parsed.error }, 400);
-    const node = deps.store.nodes.getNode(parsed.data.nodeId);
-    if (!node) return c.json({ error: "NodeNotFound" }, 404);
-    if (node.status !== "active") return c.json({ error: "NodeNotActive", status: node.status }, 409);
-    if (!node.allowedSpaceIds.includes(space.id)) {
-      return c.json({ error: "NodeNotAuthorizedForSpace" }, 403);
-    }
 
-    // Decision 4 Option A: remote Execution Nodes strictly capped at `reversible` (and node's capCeiling).
-    if (parsed.data.effectClass === "irreversible" || parsed.data.effectClass === "compensatable") {
+    const outcome = await executeGovernedSpaceNodeDispatch({
+      deps,
+      auth,
+      space,
+      request: parsed.data,
+    });
+    return c.json(outcome.body, outcome.status);
+  });
+
+  app.post("/api/spaces/:id/nodes/leases/:leaseId/adopt", async (c) => {
+    const auth = c.get("auth");
+    if (!isUnrestrictedHuman(auth)) {
       return c.json(
         {
-          error: "NodeEffectCeilingExceeded",
-          message: "Remote Execution Nodes are capped at 'reversible'; irreversible actions must return to primary Ring-0 2PC",
+          error: "SovereignGateDenied",
+          message: "SovereignGateDenied: adopting a remote compute result into Space storage requires unrestricted human authority",
         },
         403,
       );
     }
-    if (node.capCeiling.maxEffectClass === "pure_read" && parsed.data.effectClass !== "pure_read") {
-      return c.json({ error: "NodeEffectCeilingExceeded", maxEffectClass: "pure_read" }, 403);
-    }
+    const spaceId = c.req.param("id");
+    const scope = resolveAuthorizedSpaceId(auth, spaceId);
+    if (!scope.ok) return c.json({ error: scope.error }, scope.status);
+    const leaseId = c.req.param("leaseId");
+    if (!IdSchema.safeParse(leaseId).success) return c.json({ error: "InvalidLeaseId" }, 400);
 
-    // Auth-scoped Outbound Leak Firewall + OutputRedactor scan on task inputs BEFORE dispatch!
-    const serializedInput = JSON.stringify(parsed.data.payload);
-    const leakVerdict = deps.getLeakFirewallForAuth(auth).inspect(serializedInput);
-    if (leakVerdict.action === "block") {
-      return c.json(
-        {
-          error: "SecretLeakBlocked",
-          message: "Remote Node task input blocked by OutboundLeakFirewall",
-          findings: leakVerdict.findings,
-        },
-        422,
-      );
-    }
-
-    const epoch = deps.kernel.getAuthorityEpoch();
-    if (parsed.data.reassignLeaseId) {
-      const prevLease = deps.store.nodes.getLease(parsed.data.reassignLeaseId);
-      if (prevLease && prevLease.spaceId === space.id && (prevLease.status === "leased" || prevLease.status === "running")) {
-        deps.store.nodes.updateLeaseProgress(prevLease.leaseId, { status: "fenced_revoked" });
-        const prevNode = deps.store.nodes.getNode(prevLease.nodeId);
-        if (prevNode) await deps.nodeHub.pushRevokeLease(prevNode, prevLease, epoch, "ReassignedToHigherFencingToken");
-        deps.store.emitEvent({
-          type: "node.lease_revoked",
-          spaceId: space.id,
-          entityId: prevLease.leaseId,
-          authorityEpoch: epoch,
-          payload: { nodeId: prevLease.nodeId, fencingToken: prevLease.fencingToken, reason: "Reassigned" },
-        });
+    const rawText = await c.req.raw.text();
+    let parsedBody = AdoptNodeLeaseBodySchema.safeParse({});
+    if (rawText.trim().length > 0) {
+      try {
+        parsedBody = AdoptNodeLeaseBodySchema.safeParse(JSON.parse(rawText));
+      } catch {
+        return c.json({ error: "InvalidJsonBody" }, 400);
       }
     }
+    if (!parsedBody.success) {
+      const issue = parsedBody.error.issues[0];
+      return c.json({ error: `InvalidAdoptBody: ${issue?.path.join(".") || "body"} ${issue?.message ?? "invalid"}` }, 400);
+    }
 
-    const fencingToken = deps.kernel.nextFencingToken();
-    const bootNow = deps.kernel.clock.bootNowMs();
-    const leaseTtlMs = Math.min(parsed.data.leaseTtlMs, node.capCeiling.maxRuntimeMs);
-    const parentCap: CapToken = {
-      id: `cap_space_${crypto.randomUUID().slice(0, 10)}`,
-      issuer: "daemon-port",
-      subject: `space:${space.id}`,
-      compartment: space.compartmentId,
-      allowedActions: [
-        { right: "Commit", target: `space:${space.id}`, purpose: "node_task_lease", worldScope: "real" },
-        { right: "ReadPlain", target: `space:${space.id}`, purpose: "node_task_lease", worldScope: "real" },
-      ],
-      issuedEpoch: epoch,
-      execExpiresBootMs: bootNow + 300_000,
-      kekExpiresBootMs: bootNow + 300_000,
-      worldScope: "real",
-      maxDisclosureBits: 32,
-    };
-    const attenuatedCap = attenuateCap(parentCap, {
-      id: `cap_node_${crypto.randomUUID().slice(0, 10)}`,
-      issuer: "daemon-port",
-      subject: `node:${node.id}`,
-      compartment: space.compartmentId,
-      allowedActions: [{ right: "Commit", target: `space:${space.id}`, purpose: "node_task_lease", worldScope: "real" }],
-      issuedEpoch: epoch,
-      execExpiresBootMs: bootNow + leaseTtlMs,
-      kekExpiresBootMs: bootNow + leaseTtlMs,
-      worldScope: "real",
-      maxDisclosureBits: 16,
+    const res = await adoptStagedNodeLeaseResult({
+      deps,
+      auth,
+      spaceId,
+      leaseId,
+      body: parsedBody.data,
     });
-
-    const leaseExpiresAtMs = deps.nowMs() + leaseTtlMs;
-    const lease = deps.store.nodes.createLease({
-      nodeId: node.id,
-      spaceId: space.id,
-      compartmentId: space.compartmentId,
-      fencingToken,
-      authorityEpoch: epoch,
-      attenuatedCap,
-      leaseExpiresAtMs,
-    });
-
-    const cleanPayload = redactJsonValue(parsed.data.payload, deps.getRedactorForAuth(auth)) as Record<string, unknown>;
-    const delivered = await deps.nodeHub.dispatchTask({
-      node,
-      lease,
-      taskPayload: {
-        leaseId: lease.leaseId,
-        spaceId: space.id,
-        taskKind: parsed.data.taskKind,
-        effectClass: parsed.data.effectClass,
-        payload: cleanPayload,
-        leaseExpiresAtMs,
-        maxRuntimeMs: leaseTtlMs,
-      },
-    });
-
-    deps.store.emitEvent({
-      type: "node.lease_dispatched",
-      spaceId: space.id,
-      entityId: lease.leaseId,
-      authorityEpoch: epoch,
-      payload: { nodeId: node.id, fencingToken, delivery: delivered.delivery, effectClass: parsed.data.effectClass },
-    });
-
-    const { attenuatedCap: _omitCap, ...publicLease } = lease;
-    return c.json({ lease: publicLease, delivery: delivered.delivery }, 201);
+    return c.json(res.body, res.status);
   });
 
   app.post("/api/spaces/:id/nodes/leases/:leaseId/submit", async (c) => {
@@ -438,9 +442,17 @@ export function registerNodeRoutes(
     if (isSpaceCompartmentShredded(deps, space)) return c.json({ error: "CompartmentShredded" }, 410);
     const includeResults = c.req.query("includeResults") === "true";
     const leases = deps.store.nodes.listLeases({ spaceId: space.id }).map(({ attenuatedCap: _c, ...pub }) => {
-      if (!includeResults || !pub.artifactRelPath) return pub;
-      const result = deps.envelopeStore.loadCompartmentArtifact(space.compartmentId, "nodes", pub.leaseId);
-      return { ...pub, result };
+      if (!includeResults) return pub;
+      const result = pub.artifactRelPath
+        ? deps.envelopeStore.loadCompartmentArtifact(space.compartmentId, "nodes", pub.leaseId)
+        : undefined;
+      const adopted = loadStagedAdoptionReceipt(deps.envelopeStore, space.compartmentId, pub.leaseId);
+      const adoption = adopted.exists && adopted.ok ? adopted.receipt : undefined;
+      return {
+        ...pub,
+        ...(result !== undefined ? { result } : {}),
+        ...(adoption !== undefined ? { adoption } : {}),
+      };
     });
     return c.json({ leases });
   });

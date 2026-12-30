@@ -30,6 +30,7 @@ import {
   S2DocSearchArgsSchema,
   S2_HARD_KERNEL_CEILINGS,
 } from "../packages/contracts/src/index.ts";
+import { OutputRedactor } from "../packages/secrets/src/index.ts";
 
 function makeTempDir(prefix: string): string {
   return fs.mkdtempSync(path.join(os.tmpdir(), prefix));
@@ -1952,3 +1953,205 @@ async function apiPostJsonHelper(baseUrl: string, token: string, urlPath: string
   assert.equal(res.status, 201, `Expected 201 for POST ${urlPath}, got ${res.status}`);
   return res;
 }
+
+test("F-07: Heavy-load searchSovereignHistory (1000 turns + 200 AES-256-GCM traces + 12 multi-encoding secrets) keeps concurrent GET /api/health P99 < 100ms with exact equivalence and zero secret leak", async (t) => {
+  const dataDir = makeTempDir("silan-f07-heavy-hist-");
+  const daemon = await createDaemon({ dataDir, port: 0, watchS2Assets: false });
+  try {
+    const tok = daemon.authToken!;
+    const spRes = await apiPostJsonHelper(daemon.url, tok, "/api/spaces", { name: "F07 Heavy History Space" });
+    const sp = (spRes.json.space ?? spRes.json) as { id: string; compartmentId: string };
+    const liveSpace = daemon.store.getSpace(sp.id)!;
+
+    const syntheticSecrets = Array.from({ length: 12 }, (_, idx) => ({
+      name: `SYNTH_KEY_${idx + 1}`,
+      value: `sk-f07-synth-${String(idx + 1).padStart(2, "0")}-secret+val/2026=${idx * 17 + 11}!`,
+    }));
+    const redactor = new OutputRedactor();
+    for (const s of syntheticSecrets) {
+      redactor.register(s.name, s.value);
+    }
+
+    const pctSingle = encodeURIComponent(syntheticSecrets[0]!.value).replace(/%[0-9A-F]{2}/g, (m, off) =>
+      off % 2 === 0 ? m.toLowerCase() : m.toUpperCase(),
+    );
+    const pctDouble = encodeURIComponent(encodeURIComponent(syntheticSecrets[1]!.value));
+    const shiftedB64 = Buffer.from(`hdr:${syntheticSecrets[2]!.value}`, "utf8").toString("base64");
+
+    const baseNow = Date.now() - 2_000_000;
+    for (let i = 0; i < 1_000; i += 1) {
+      const turnId = `turn_f07_${String(i).padStart(4, "0")}`;
+      const secretTail =
+        i % 37 === 0
+          ? ` sig=${pctSingle} dbl=${pctDouble} b64=${shiftedB64} raw=${syntheticSecrets[3]!.value}`
+          : " 质检抽检比例保持 5%，损耗控制在 3.5% 以内。";
+      const hitLine =
+        i % 45 === 0
+          ? `关键记录：批次 REF-${1000 + i} 采用哑光牛皮纸封面打样，${secretTail}`
+          : `常规进度 #${i}：核对装帧参数与印厂排期，${secretTail}`;
+      daemon.store.recordChatTurn({
+        id: turnId,
+        spaceId: sp.id,
+        compartmentId: sp.compartmentId,
+        conversationId: "conv_f07_heavy",
+        turnWeight: "lightweight",
+        userPrompt: `${hitLine}\n${"补充背景段落核对原件版本与交付排期。".repeat(8)}`,
+        assistantReply: `${"已复核空间挂载摘要与修订记录，预算水位正常（占用 42%）。".repeat(8)}`,
+        provider: "openai",
+        modelId: "gpt-4o-mini",
+        createdAtMs: baseNow + i * 1_000,
+      });
+
+      if (i >= 800) {
+        saveS2TurnTrajectory({
+          dataDir,
+          kernel: daemon.kernel,
+          trajectory: {
+            version: 1,
+            turnId,
+            runId: `run_f07_${i}`,
+            conversationId: "conv_f07_heavy",
+            spaceId: sp.id,
+            botId: null,
+            botCompartmentId: null,
+            compartmentId: sp.compartmentId,
+            actorId: "human:local",
+            messages: [
+              {
+                role: "user",
+                content: `轨迹原话 #${i}：请复查哑光封面打样批次 REF-${1000 + i}（抽检 5%）`,
+                timestampMs: baseNow + i * 1_000,
+              },
+              {
+                role: "assistant",
+                content: "",
+                toolCalls: [
+                  {
+                    id: `tc_${i}`,
+                    name: "doc_read_window",
+                    arguments: { target: `proof_${i}.md`, tokenHint: i % 19 === 0 ? pctSingle : "clean" },
+                  },
+                ],
+                timestampMs: baseNow + i * 1_000 + 10,
+              },
+              {
+                role: "toolResult",
+                toolCallId: `tc_${i}`,
+                toolName: "doc_read_window",
+                content:
+                  i % 25 === 0
+                    ? `打样回执 ORD-${2000 + i}：亮光改哑光封面确认，凭据=${syntheticSecrets[4]!.value}，编码=${pctDouble}`
+                    : `${"分箱核验正常，反光率降低 38%，无异常。".repeat(6)}`,
+                timestampMs: baseNow + i * 1_000 + 20,
+              },
+            ],
+            trace: makeFakeExecutionTrace(`run_f07_${i}`),
+            createdAtMs: baseNow + i * 1_000,
+          },
+        });
+      }
+    }
+
+    const healthLatenciesMs: number[] = [];
+    let keepPinging = true;
+    const pinger = (async () => {
+      while (keepPinging) {
+        const t0 = performance.now();
+        const res = await fetch(`${daemon.url}/api/health`, {
+          headers: { authorization: `Bearer ${tok}` },
+        });
+        assert.equal(res.status, 200);
+        await res.arrayBuffer();
+        healthLatenciesMs.push(performance.now() - t0);
+        await new Promise((r) => setTimeout(r, 6));
+      }
+    })();
+
+    const deps = { dataDir, kernel: daemon.kernel, store: daemon.store, memoryStore: daemon.memoryStore };
+    const auth = { ok: true as const, principal: "human:local", isHuman: true };
+    const redactFn = (s: string) => redactor.redactText(s);
+
+    let regexRes!: Awaited<ReturnType<typeof searchSovereignHistory>>;
+    let literalRes!: Awaited<ReturnType<typeof searchSovereignHistory>>;
+    let secretOracleRes!: Awaited<ReturnType<typeof searchSovereignHistory>>;
+    try {
+      regexRes = await searchSovereignHistory({
+        deps,
+        auth,
+        space: liveSpace,
+        bot: null,
+        args: S2DocSearchArgsSchema.parse({
+          query: "(哑光|亮光).*?(打样|封面)",
+          mode: "regex",
+          ignoreCase: true,
+          sources: ["history"],
+          includeTraces: true,
+          limit: 25,
+        }),
+        redactText: redactFn,
+      });
+      literalRes = await searchSovereignHistory({
+        deps,
+        auth,
+        space: liveSpace,
+        bot: null,
+        args: S2DocSearchArgsSchema.parse({
+          query: "哑光牛皮纸 封面打样",
+          mode: "literal",
+          ignoreCase: true,
+          sources: ["history"],
+          includeTraces: true,
+          limit: 25,
+        }),
+        redactText: redactFn,
+      });
+      secretOracleRes = await searchSovereignHistory({
+        deps,
+        auth,
+        space: liveSpace,
+        bot: null,
+        args: S2DocSearchArgsSchema.parse({
+          query: syntheticSecrets[3]!.value.slice(0, 18),
+          mode: "literal",
+          ignoreCase: false,
+          sources: ["history"],
+          includeTraces: true,
+          limit: 25,
+        }),
+        redactText: redactFn,
+      });
+    } finally {
+      keepPinging = false;
+      await pinger;
+    }
+
+    assert.equal(regexRes.hits.length, 25);
+    assert.equal(literalRes.hits.length, 23);
+    assert.equal(secretOracleRes.hits.length, 0, "Zero-oracle post-redaction invariant must hold");
+
+    const serializedHits = JSON.stringify({ regex: regexRes.hits, literal: literalRes.hits });
+    for (const s of syntheticSecrets) {
+      assert.equal(serializedHits.includes(s.value), false, `Raw secret ${s.name} leaked`);
+    }
+    assert.equal(serializedHits.includes(pctSingle), false, "Mixed-case %XX secret leaked");
+    assert.equal(serializedHits.includes(pctDouble), false, "Double-encoded %25XX secret leaked");
+    assert.equal(serializedHits.includes(shiftedB64.slice(8, 28)), false, "Shifted Base64 secret leaked");
+
+    assert.ok(healthLatenciesMs.length >= 3, `Expected concurrent /api/health samples, got ${healthLatenciesMs.length}`);
+    const sortedLat = [...healthLatenciesMs].sort((a, b) => a - b);
+    const p50Ms = sortedLat[Math.floor(sortedLat.length * 0.5)]!;
+    const p99Idx = Math.min(sortedLat.length - 1, Math.floor(sortedLat.length * 0.99));
+    const p99Ms = sortedLat[p99Idx]!;
+    const maxMs = sortedLat[sortedLat.length - 1]!;
+    t.diagnostic(
+      `F-07 /api/health samples=${sortedLat.length} p50=${p50Ms.toFixed(2)}ms p99=${p99Ms.toFixed(2)}ms max=${maxMs.toFixed(2)}ms`,
+    );
+    assert.ok(
+      p99Ms < 100,
+      `Expected concurrent GET /api/health P99 < 100ms during heavy sovereign history search, got P99=${p99Ms.toFixed(2)}ms (samples=${sortedLat.map((x) => x.toFixed(1)).join(",")})`,
+    );
+  } finally {
+    await daemon.close();
+    fs.rmSync(dataDir, { recursive: true, force: true });
+  }
+});

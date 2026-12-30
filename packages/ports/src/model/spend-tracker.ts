@@ -1,11 +1,26 @@
 import type { Api, CacheRetention, Model } from "@earendil-works/pi-ai";
-import type { SpendBudgetConfig, SpendRecord } from "../../../contracts/src/index.ts";
-import { IdSchema, SpendBudgetConfigSchema, SpendRecordSchema } from "../../../contracts/src/index.ts";
+import type {
+  ParsedSpendBudgetConfig,
+  SpendBudgetConfigInput,
+  SpendRecord,
+} from "../../../contracts/src/index.ts";
+import {
+  DEFAULT_REFERENCE_DAILY_BUDGET_USD,
+  EXPLICIT_TURN_SPEND_CAP_MAX_USD,
+  EXPLICIT_TURN_SPEND_CAP_MIN_USD,
+  IdSchema,
+  SpendBudgetConfigSchema,
+  SpendRecordSchema,
+  UNBOUNDED_BOT_TURN_SPEND_USD,
+  UNBOUNDED_SPEND_BUDGET_USD,
+} from "../../../contracts/src/index.ts";
 
 export class BudgetExceededError extends Error {
   readonly scope: "daily" | "task";
   readonly spentUsd: number;
   readonly limitUsd: number;
+  readonly status: number = 402;
+  readonly statusCode: number = 402;
 
   constructor(scope: "daily" | "task", spentUsd: number, limitUsd: number) {
     super(
@@ -16,6 +31,92 @@ export class BudgetExceededError extends Error {
     this.spentUsd = spentUsd;
     this.limitUsd = limitUsd;
   }
+}
+
+export class UnverifiedModelPricingError extends BudgetExceededError {
+  readonly code = "UnverifiedModelPricingUnderActiveBudget" as const;
+  readonly provider?: string;
+  readonly modelId?: string;
+
+  constructor(params: {
+    scope: "daily" | "task";
+    spentUsd: number;
+    limitUsd: number;
+    provider?: string;
+    modelId?: string;
+  }) {
+    const target = [params.provider, params.modelId].filter(Boolean).join("/") || "unknown-model";
+    super(params.scope, params.spentUsd, params.limitUsd);
+    this.name = "UnverifiedModelPricingError";
+    this.provider = params.provider;
+    this.modelId = params.modelId;
+    this.message =
+      `UnverifiedModelPricingUnderActiveBudget (${params.scope}): model '${target}' has unknown USD pricing ` +
+      `while a hard spend cap ($${params.limitUsd.toFixed(6)}) is active (spent=$${params.spentUsd.toFixed(6)}). ` +
+      `Configure model pricing, enable allowUnpricedUsage, or disable the hard spend budget.`;
+  }
+}
+
+export class UnrepresentableSpendCapError extends BudgetExceededError {
+  readonly code = "SpendCapBelowMinimumRepresentableUsd" as const;
+  readonly requestedUsd: number;
+  readonly minimumRepresentableUsd: number;
+
+  constructor(params: { requestedUsd: number; minimumRepresentableUsd?: number }) {
+    const minUsd = params.minimumRepresentableUsd ?? EXPLICIT_TURN_SPEND_CAP_MIN_USD;
+    super("task", 0, params.requestedUsd);
+    this.name = "UnrepresentableSpendCapError";
+    this.requestedUsd = params.requestedUsd;
+    this.minimumRepresentableUsd = minUsd;
+    this.message =
+      `SpendCapBelowMinimumRepresentableUsd: explicit spend cap $${params.requestedUsd} is below minimum ` +
+      `representable positive USD quantum ($${minUsd}); refusing to round up or zero out.`;
+  }
+}
+
+/**
+ * Resolves an optional explicit per-turn/per-step USD spend cap (`null` when unset).
+ * Explicitly rejects invalid (`<= 0` negative, `NaN`, `Infinity`, `> EXPLICIT_TURN_SPEND_CAP_MAX_USD`)
+ * and unrepresentable sub-quantum (`(0, EXPLICIT_TURN_SPEND_CAP_MIN_USD)`) limits instead of silently dropping them.
+ */
+export function resolveOptionalExplicitSpendCapUsd(
+  raw: number | null | undefined,
+  label = "maxCostUsd",
+): number | null {
+  if (raw === undefined || raw === null || raw === 0 || raw === UNBOUNDED_BOT_TURN_SPEND_USD) {
+    return null;
+  }
+  if (typeof raw !== "number" || !Number.isFinite(raw) || raw < 0) {
+    throw new RangeError(
+      `InvalidSpendCapUsd: ${label} must be a positive finite USD amount or null (got ${String(raw)})`,
+    );
+  }
+  if (raw < EXPLICIT_TURN_SPEND_CAP_MIN_USD) {
+    throw new UnrepresentableSpendCapError({
+      requestedUsd: raw,
+      minimumRepresentableUsd: EXPLICIT_TURN_SPEND_CAP_MIN_USD,
+    });
+  }
+  if (raw > EXPLICIT_TURN_SPEND_CAP_MAX_USD) {
+    throw new RangeError(
+      `InvalidSpendCapUsd: ${label} ($${raw}) exceeds maximum explicit cap ($${EXPLICIT_TURN_SPEND_CAP_MAX_USD})`,
+    );
+  }
+  return raw;
+}
+
+export function isSpendRecordUnpriced(
+  rec: SpendRecord,
+  resolvePricingStatus?: (provider: string, modelId: string) => "known" | "unknown",
+): boolean {
+  if (rec.usageOrigin === "unavailable") return true;
+  if (rec.pricingStatus === "unknown") return true;
+  if (rec.pricingStatus === "known") return false;
+  if (rec.costUsd > 0) return false;
+  if (resolvePricingStatus) {
+    return resolvePricingStatus(rec.provider, rec.model) === "unknown";
+  }
+  return false;
 }
 
 export function toUtcDayKey(ms: number): string {
@@ -32,14 +133,31 @@ export interface SpendPersistenceStore {
   getRecords?(): readonly SpendRecord[];
 }
 
+export interface SpendCheckParams {
+  taskId?: string;
+  estimatedCostUsd?: number;
+  pricingStatus?: "known" | "unknown";
+  provider?: string;
+  modelId?: string;
+  /**
+   * Single-call explicit spend ceiling (`ModelTurnRequest.maxCostUsd`), NOT a lifetime `taskId` cap.
+   * Multi-step per-turn accumulation is enforced by `S2BudgetRuntime` (`turnCapUsd` across main steps,
+   * retries, compaction, and `/resume`), while lifetime `taskId` + concurrent subtask accumulation is
+   * enforced by `SpendBudgetConfig.perTaskLimitUsd` (`activeTaskCap`) and `collaboration-admission`.
+   */
+  explicitMaxCostUsd?: number | null;
+}
+
 export interface SpendTrackerOptions {
-  budget?: Partial<SpendBudgetConfig>;
+  budget?: SpendBudgetConfigInput;
   nowMs?: () => number;
   onRecord?: (record: SpendRecord) => void | Promise<void>;
   /** Hydrate initial spend ledger from persisted records on startup/restart. */
   initialRecords?: readonly SpendRecord[];
   /** Optional live persistence store backing daily/task spend queries across restarts. */
   spendStore?: SpendPersistenceStore;
+  /** Optional resolver identifying whether `(provider, modelId)` has known vs unknown USD pricing. */
+  resolvePricingStatus?: (provider: string, modelId: string) => "known" | "unknown";
 }
 
 /**
@@ -185,11 +303,16 @@ export function estimateConservativeTurnCostUsd(params: {
 }
 
 export class SpendTracker {
-  private dailyLimitUsd: number;
-  private perTaskLimitUsd: number;
+  private enabled = false;
+  private allowUnpricedUsage = false;
+  private dailyLimitUsd: number = DEFAULT_REFERENCE_DAILY_BUDGET_USD;
+  private perTaskLimitUsd = 0;
+  private dailyCapUsd: number | null = null;
+  private perTaskCapUsd: number | null = null;
   private readonly nowMs: () => number;
   private readonly onRecord?: (record: SpendRecord) => void | Promise<void>;
   private readonly spendStore?: SpendPersistenceStore;
+  private readonly resolvePricingStatus?: (provider: string, modelId: string) => "known" | "unknown";
   private readonly records: SpendRecord[] = [];
   private readonly spentByDay = new Map<string, number>();
   private readonly spentByTask = new Map<string, number>();
@@ -197,15 +320,16 @@ export class SpendTracker {
   private readonly reservedByTask = new Map<string, number>();
 
   constructor(opts?: SpendTrackerOptions) {
-    const parsed = SpendBudgetConfigSchema.parse({
-      dailyLimitUsd: opts?.budget?.dailyLimitUsd ?? 25,
-      perTaskLimitUsd: opts?.budget?.perTaskLimitUsd ?? 5,
-    });
-    this.dailyLimitUsd = parsed.dailyLimitUsd;
-    this.perTaskLimitUsd = parsed.perTaskLimitUsd;
+    const hasExplicitBudgetInput =
+      opts?.budget !== undefined &&
+      Object.values(opts.budget).some((v) => v !== undefined);
+    if (hasExplicitBudgetInput) {
+      this.applyParsedBudget(SpendBudgetConfigSchema.parse(opts!.budget));
+    }
     this.nowMs = opts?.nowMs ?? (() => Date.now());
     this.onRecord = opts?.onRecord;
     this.spendStore = opts?.spendStore;
+    this.resolvePricingStatus = opts?.resolvePricingStatus;
 
     for (const raw of opts?.initialRecords ?? []) {
       const rec = SpendRecordSchema.parse(raw);
@@ -218,10 +342,17 @@ export class SpendTracker {
     }
   }
 
-  setBudget(next: SpendBudgetConfig): void {
-    const parsed = SpendBudgetConfigSchema.parse(next);
+  private applyParsedBudget(parsed: ParsedSpendBudgetConfig): void {
+    this.enabled = parsed.enabled;
+    this.allowUnpricedUsage = parsed.allowUnpricedUsage;
     this.dailyLimitUsd = parsed.dailyLimitUsd;
     this.perTaskLimitUsd = parsed.perTaskLimitUsd;
+    this.dailyCapUsd = parsed.dailyCapUsd;
+    this.perTaskCapUsd = parsed.perTaskCapUsd;
+  }
+
+  setBudget(next: SpendBudgetConfigInput): void {
+    this.applyParsedBudget(SpendBudgetConfigSchema.parse(next));
   }
 
   getDailySpend(dayUtc = toUtcDayKey(this.nowMs())): number {
@@ -258,28 +389,64 @@ export class SpendTracker {
     return raw;
   }
 
-  checkCanSpend(params?: { taskId?: string; estimatedCostUsd?: number }): void {
+  checkCanSpend(params?: SpendCheckParams): void {
     const est = this.assertValidEstimate(params?.estimatedCostUsd);
     const taskId = this.normalizeTaskId(params?.taskId);
     const day = toUtcDayKey(this.nowMs());
     const dailyUsed = this.getDailySpend(day) + (this.reservedByDay.get(day) ?? 0);
-    if (dailyUsed >= this.dailyLimitUsd || dailyUsed + est > this.dailyLimitUsd) {
-      throw new BudgetExceededError("daily", dailyUsed, this.dailyLimitUsd);
-    }
-    if (taskId) {
-      const taskUsed = this.getTaskSpend(taskId) + (this.reservedByTask.get(taskId) ?? 0);
-      if (taskUsed >= this.perTaskLimitUsd || taskUsed + est > this.perTaskLimitUsd) {
-        throw new BudgetExceededError("task", taskUsed, this.perTaskLimitUsd);
+    const taskUsed = taskId ? this.getTaskSpend(taskId) + (this.reservedByTask.get(taskId) ?? 0) : 0;
+    const explicitCap = resolveOptionalExplicitSpendCapUsd(params?.explicitMaxCostUsd, "explicitMaxCostUsd");
+    const activeDailyCap = this.enabled ? this.dailyCapUsd : null;
+    const activeTaskCap = this.enabled ? this.perTaskCapUsd : null;
+    const effectivePricingStatus =
+      params?.pricingStatus ??
+      (params?.provider && params?.modelId && this.resolvePricingStatus
+        ? this.resolvePricingStatus(params.provider, params.modelId)
+        : undefined);
+
+    if (effectivePricingStatus === "unknown") {
+      if (explicitCap !== null) {
+        throw new UnverifiedModelPricingError({
+          scope: "task",
+          spentUsd: taskUsed,
+          limitUsd: explicitCap,
+          provider: params?.provider,
+          modelId: params?.modelId,
+        });
       }
+      if (this.enabled && !this.allowUnpricedUsage && (activeDailyCap !== null || activeTaskCap !== null)) {
+        const isDaily = activeDailyCap !== null;
+        throw new UnverifiedModelPricingError({
+          scope: isDaily ? "daily" : "task",
+          spentUsd: isDaily ? dailyUsed : taskUsed,
+          limitUsd: (activeDailyCap ?? activeTaskCap)!,
+          provider: params?.provider,
+          modelId: params?.modelId,
+        });
+      }
+    }
+
+    if (activeDailyCap !== null && (dailyUsed >= activeDailyCap || dailyUsed + est > activeDailyCap)) {
+      throw new BudgetExceededError("daily", dailyUsed, activeDailyCap);
+    }
+    if (taskId && activeTaskCap !== null && (taskUsed >= activeTaskCap || taskUsed + est > activeTaskCap)) {
+      throw new BudgetExceededError("task", taskUsed, activeTaskCap);
+    }
+    if (explicitCap !== null && est > explicitCap) {
+      throw new BudgetExceededError("task", est, explicitCap);
     }
   }
 
   /** Reserves estimated spend across concurrent in-flight model turns until released. */
-  reserve(params?: { taskId?: string; estimatedCostUsd?: number }): () => void {
+  reserve(params?: SpendCheckParams): () => void {
     const est = this.assertValidEstimate(params?.estimatedCostUsd);
     const taskId = this.normalizeTaskId(params?.taskId);
     const day = toUtcDayKey(this.nowMs());
-    this.checkCanSpend({ taskId, estimatedCostUsd: est });
+    this.checkCanSpend({
+      ...params,
+      taskId,
+      estimatedCostUsd: est,
+    });
     if (est > 0) {
       this.reservedByDay.set(day, (this.reservedByDay.get(day) ?? 0) + est);
       if (taskId) {
@@ -316,19 +483,46 @@ export class SpendTracker {
 
   getBudgetStatus(): {
     utcDay: string;
+    enabled: boolean;
+    allowUnpricedUsage: boolean;
     dailyLimitUsd: number;
     perTaskLimitUsd: number;
+    dailyCapUsd: number | null;
+    perTaskCapUsd: number | null;
     dailySpentUsd: number;
     remainingDailyUsd: number;
+    unpricedRecordCount: number;
+    hasUnpricedUsage: boolean;
+    costKnown: boolean;
   } {
     const utcDay = toUtcDayKey(this.nowMs());
     const dailySpentUsd = this.getDailySpend(utcDay);
+    const activeDailyCap = this.enabled ? this.dailyCapUsd : null;
+    const remainingDailyUsd =
+      activeDailyCap !== null
+        ? Math.max(0, activeDailyCap - dailySpentUsd)
+        : UNBOUNDED_SPEND_BUDGET_USD;
+    const allRecords = this.getRecords();
+    let unpricedRecordCount = 0;
+    for (const rec of allRecords) {
+      if (isSpendRecordUnpriced(rec, this.resolvePricingStatus)) {
+        unpricedRecordCount += 1;
+      }
+    }
+    const hasUnpricedUsage = unpricedRecordCount > 0;
     return {
       utcDay,
+      enabled: this.enabled,
+      allowUnpricedUsage: this.allowUnpricedUsage,
       dailyLimitUsd: this.dailyLimitUsd,
       perTaskLimitUsd: this.perTaskLimitUsd,
+      dailyCapUsd: activeDailyCap,
+      perTaskCapUsd: this.enabled ? this.perTaskCapUsd : null,
       dailySpentUsd,
-      remainingDailyUsd: Math.max(0, this.dailyLimitUsd - dailySpentUsd),
+      remainingDailyUsd,
+      unpricedRecordCount,
+      hasUnpricedUsage,
+      costKnown: !hasUnpricedUsage,
     };
   }
 

@@ -1,5 +1,9 @@
+import fs from "node:fs";
+import { z } from "zod";
+import turnToolsCatalogJson from "../../../../config/turn-tools.json" with { type: "json" };
 import { DEFAULT_S2_SYSTEM_PREAMBLE } from "../../../../packages/cognition/src/index.ts";
 import type { ModelGatewayConfig } from "../../../../packages/contracts/src/index.ts";
+import type { ExecutorPort } from "../../../../packages/ports/src/executor/index.ts";
 import {
   assertStaticPrefixCacheSafe,
   type TurnToolDefinition,
@@ -62,78 +66,144 @@ export const STATIC_SILAN_SYSTEM_PREFIX = DEFAULT_S2_SYSTEM_PREAMBLE;
 
 assertStaticPrefixCacheSafe(STATIC_SILAN_SYSTEM_PREFIX);
 
-export const SILAN_TURN_TOOLS: readonly TurnToolDefinition[] = [
-  {
-    name: "get_situation",
-    description: "Read compact zero-LLM SituationFrame for the active Space.",
-    parameters: { type: "object", properties: { spaceId: { type: "string" } }, required: ["spaceId"] },
-    tier: "core",
-    priority: 100,
-  },
-  {
-    name: "memory_search",
-    description: "Search L2 white-box memory within the active Space.",
-    parameters: {
-      type: "object",
-      properties: { query: { type: "string" }, limit: { type: "integer" } },
-      required: ["query"],
-    },
-    tier: "core",
-    priority: 90,
-  },
-  {
-    name: "open_memory",
-    description: "Open a single memory entry and its verbatim evidenceQuote.",
-    parameters: { type: "object", properties: { memoryId: { type: "string" } }, required: ["memoryId"] },
-    tier: "core",
-    priority: 80,
-  },
-  {
-    name: "read_mounted_file",
-    description: "Read a whitelisted file inside the Space's mounted plain folders via PathGuard.",
-    parameters: { type: "object", properties: { path: { type: "string" } }, required: ["path"] },
-    tier: "heavy",
-    priority: 70,
-  },
-  {
-    name: "write_mounted_file",
-    description: "Write a file via Ring-0 2PC with encrypted pre-image capture and 1-click undo.",
-    parameters: {
-      type: "object",
-      properties: { path: { type: "string" }, content: { type: "string" }, requireApproval: { type: "boolean" } },
-      required: ["path", "content"],
-    },
-    tier: "heavy",
-    priority: 65,
-    requiresFileWrite: true,
-  },
-  {
-    name: "undo_file_effect",
-    description: "Conflict-safe undo of a confirmed local file write (preserves external human edits).",
-    parameters: { type: "object", properties: { effectId: { type: "string" } }, required: ["effectId"] },
-    tier: "heavy",
-    priority: 60,
-    requiresFileWrite: true,
-  },
-  {
-    name: "revise_living_synthesis",
-    description: "Submit line-hash guarded incremental revision to the 6-section Living Synthesis.",
-    parameters: {
-      type: "object",
-      properties: { expectedBaseRevision: { type: "integer" }, operations: { type: "array" } },
-      required: ["operations"],
-    },
-    tier: "heavy",
-    priority: 55,
-  },
-  {
-    name: "retrieve_structural_tensions",
-    description: "Query de-nouned TensionCards for zero-keyword cross-domain analogies with silence gate.",
-    parameters: { type: "object", properties: { text: { type: "string" } }, required: ["text"] },
-    tier: "heavy",
-    priority: 50,
-  },
-];
+export interface TurnToolCapabilityPolicy {
+  readonly requiresFileWrite: boolean;
+}
+
+/**
+ * Single code-owned executable registry and write-authorization table for the legacy turn tools.
+ * Version-controlled `config/turn-tools.json` supplies descriptions, parameter schemas, tiers,
+ * and priorities, but can neither register new executable tools nor weaken write gating.
+ */
+export const EXECUTABLE_TURN_TOOL_CAPABILITIES = Object.freeze({
+  get_situation: Object.freeze({ requiresFileWrite: false }),
+  memory_search: Object.freeze({ requiresFileWrite: false }),
+  open_memory: Object.freeze({ requiresFileWrite: false }),
+  read_mounted_file: Object.freeze({ requiresFileWrite: false }),
+  write_mounted_file: Object.freeze({ requiresFileWrite: true }),
+  undo_file_effect: Object.freeze({ requiresFileWrite: true }),
+  revise_living_synthesis: Object.freeze({ requiresFileWrite: false }),
+  retrieve_structural_tensions: Object.freeze({ requiresFileWrite: false }),
+} as const satisfies Record<string, TurnToolCapabilityPolicy>);
+
+export type TurnToolName = keyof typeof EXECUTABLE_TURN_TOOL_CAPABILITIES;
+
+const TurnToolParametersSchema = z
+  .object({
+    type: z.literal("object"),
+    properties: z.record(
+      z.string().min(1),
+      z.record(z.string(), z.unknown()).refine((node) => Object.keys(node).length > 0, {
+        message: "Parameter property schema must not be empty",
+      }),
+    ),
+    required: z.array(z.string().min(1)).optional(),
+  })
+  .catchall(z.unknown())
+  .superRefine((params, ctx) => {
+    if (!params.required) return;
+    const seen = new Set<string>();
+    for (const key of params.required) {
+      if (seen.has(key)) {
+        ctx.addIssue({ code: "custom", path: ["required"], message: `Duplicate required parameter '${key}'` });
+      }
+      seen.add(key);
+      if (!Object.hasOwn(params.properties, key)) {
+        ctx.addIssue({
+          code: "custom",
+          path: ["required"],
+          message: `Required parameter '${key}' is not declared in properties`,
+        });
+      }
+    }
+  });
+
+export const TurnToolCatalogEntrySchema = z
+  .object({
+    name: z.string().min(1).max(64),
+    description: z.string().trim().min(1).max(1000),
+    parameters: TurnToolParametersSchema,
+    tier: z.enum(["core", "heavy"]),
+    priority: z.number().int().min(0).max(10_000),
+  })
+  .strict();
+
+export const TurnToolCatalogSchema = z
+  .object({
+    schemaVersion: z.literal(1),
+    tools: z.array(TurnToolCatalogEntrySchema).min(1),
+  })
+  .strict();
+
+export type TurnToolCatalogEntry = z.infer<typeof TurnToolCatalogEntrySchema>;
+export type TurnToolCatalogDocument = z.infer<typeof TurnToolCatalogSchema>;
+
+function deepFreeze<T>(value: T): T {
+  if (value !== null && typeof value === "object" && !Object.isFrozen(value)) {
+    Object.freeze(value);
+    for (const child of Object.values(value as Record<string, unknown>)) {
+      deepFreeze(child);
+    }
+  }
+  return value;
+}
+
+/**
+ * Validates version-controlled turn-tool catalog JSON against a code-owned executable
+ * capability registry and materializes immutable `TurnToolDefinition` entries with
+ * code-owned `requiresFileWrite`.
+ */
+export function buildTurnToolCatalog(
+  rawCatalog: unknown,
+  capabilities: Readonly<Record<string, TurnToolCapabilityPolicy>> = EXECUTABLE_TURN_TOOL_CAPABILITIES,
+): readonly TurnToolDefinition[] {
+  const parsed = TurnToolCatalogSchema.parse(rawCatalog);
+  const seen = new Set<string>();
+  const built: TurnToolDefinition[] = [];
+
+  for (const entry of parsed.tools) {
+    if (!Object.hasOwn(capabilities, entry.name)) {
+      throw new Error(
+        `TurnToolCatalogError: unknown tool '${entry.name}' is not registered in executable capabilities`,
+      );
+    }
+    if (seen.has(entry.name)) {
+      throw new Error(`TurnToolCatalogError: duplicate tool entry '${entry.name}'`);
+    }
+    seen.add(entry.name);
+
+    const capability = capabilities[entry.name]!;
+    const parameters = deepFreeze(structuredClone(entry.parameters));
+    const def: TurnToolDefinition = capability.requiresFileWrite
+      ? {
+          name: entry.name,
+          description: entry.description,
+          parameters,
+          tier: entry.tier,
+          priority: entry.priority,
+          requiresFileWrite: true,
+        }
+      : {
+          name: entry.name,
+          description: entry.description,
+          parameters,
+          tier: entry.tier,
+          priority: entry.priority,
+        };
+    built.push(Object.freeze(def));
+  }
+
+  const missing = Object.keys(capabilities).filter((name) => !seen.has(name));
+  if (missing.length > 0) {
+    throw new Error(
+      `TurnToolCatalogError: missing tool definition(s) for executable capability: ${missing.join(", ")}`,
+    );
+  }
+
+  return Object.freeze(built);
+}
+
+export const SILAN_TURN_TOOLS: readonly TurnToolDefinition[] = buildTurnToolCatalog(turnToolsCatalogJson);
 
 /** Built-in provider secret lookup aliases aligned 100% with packages/ports/src/model/probe.ts. */
 const PROVIDER_VAULT_ALIASES: Readonly<Record<string, readonly string[]>> = {
@@ -186,6 +256,84 @@ export function canCallProviderModel(
     return customGw.secretName === null || Boolean(apiKey);
   }
   return Boolean(deps.hasInjectedModels || apiKey);
+}
+
+function hasPopulatedDirectory(dirPath: string | undefined): boolean {
+  if (!dirPath) return false;
+  try {
+    return fs.statSync(dirPath).isDirectory() && fs.readdirSync(dirPath).length > 0;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Checks whether a stored Bot's configured external CLI harness (`defaultHarness` / `harnessOverride`)
+ * is actually runnable without an explicit per-turn `body.harness` request:
+ * - Custom test factories/shims (`codexFactory`, `codexPathOverride`, `targetFactory`, custom `binaryPath`,
+ *   `createSessionFn`, `configureModelRuntime`, or custom `ExecutorPort` mocks) run whenever `isAvailable()` is true.
+ * - Default host CLIs run inside `--unshare-all` confinement (no host `~/.codex` or `~/.claude`), so they require
+ *   an active credential (`apiKey`), an enabled custom gateway, or a populated `authProfileDir` (e.g. `antigravity`),
+ *   and must not hijack in-memory test providers (`allowedEgressCount === 0`).
+ */
+export async function isConfiguredExternalHarnessRunnable(
+  deps: GatewayLookupDeps & {
+    readonly disableExternalHarnesses?: boolean;
+    readonly executorRegistry: { getExact(harness: string): ExecutorPort | undefined };
+  },
+  params: {
+    readonly lookupHarness: string;
+    readonly provider?: string;
+    readonly apiKey?: string;
+    readonly allowedEgressCount: number;
+  },
+): Promise<boolean> {
+  if (deps.disableExternalHarnesses) return false;
+  const extAdapter = deps.executorRegistry.getExact(params.lookupHarness);
+  if (!extAdapter) return false;
+  const extRec = extAdapter as unknown as {
+    usesDefaultHostBinary?: boolean;
+    hasCustomFactory?: boolean;
+    codexPathOverride?: string;
+    hasCustomSessionFactory?: boolean;
+    configureModelRuntime?: unknown;
+    opts?: {
+      targetFactory?: unknown;
+      command?: string;
+      authProfileDir?: string;
+    };
+  };
+  const isDefaultHostCodex =
+    params.lookupHarness === "codex" && extRec.hasCustomFactory === false && !extRec.codexPathOverride;
+  const isDefaultHostClaude = params.lookupHarness === "claude" && extRec.usesDefaultHostBinary === true;
+  const isDefaultHostPi =
+    params.lookupHarness === "pi" && extRec.hasCustomSessionFactory === false && !extRec.configureModelRuntime;
+  const isDefaultHostAcp =
+    (params.lookupHarness === "acp" || params.lookupHarness === "antigravity") &&
+    Boolean(extRec.opts) &&
+    !extRec.opts?.targetFactory &&
+    (!extRec.opts?.command || extRec.opts.command === "agy");
+  const usesDefaultHostCli = isDefaultHostCodex || isDefaultHostClaude || isDefaultHostPi || isDefaultHostAcp;
+  if (usesDefaultHostCli) {
+    if (
+      params.provider &&
+      deps.modelPort.hasRegisteredProvider(params.provider) &&
+      params.allowedEgressCount === 0
+    ) {
+      return false;
+    }
+    const customGw = params.provider ? findConfiguredCustomGateway(deps, params.provider) : undefined;
+    const hasCustomGwAuth = Boolean(
+      customGw && customGw.enabled && (customGw.secretName === null || Boolean(params.apiKey)),
+    );
+    const hasApiKeyAuth = Boolean(params.apiKey);
+    const hasAcpProfileAuth = isDefaultHostAcp && hasPopulatedDirectory(extRec.opts?.authProfileDir);
+    if (!(hasApiKeyAuth || hasCustomGwAuth || hasAcpProfileAuth)) {
+      return false;
+    }
+  }
+  const avail = await extAdapter.isAvailable().catch(() => ({ available: false }));
+  return Boolean(avail.available);
 }
 
 function readEnvValue(varName: string): string | undefined {

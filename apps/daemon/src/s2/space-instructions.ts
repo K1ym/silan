@@ -7,8 +7,11 @@ import {
   computePolicyHash,
   computePromptBundleHash,
   DEFAULT_S2_PROMPT_BUNDLE,
+  DEFAULT_S2_PROMPT_FRAGMENTS,
   DEFAULT_S2_SOFT_HARNESS_POLICY,
+  renderSafePromptTemplate,
   resolveScopedS2Policy,
+  type S2PromptFragments,
   type S2PromptWorkspaceSummary,
 } from "../../../../packages/cognition/src/index.ts";
 import type {
@@ -18,6 +21,7 @@ import type {
   Space,
 } from "../../../../packages/contracts/src/index.ts";
 import { PathGuard } from "../../../../packages/ports/src/fs/index.ts";
+import { assertStaticPrefixCacheSafe } from "../../../../packages/ports/src/model/index.ts";
 import {
   scrubSecretPatterns,
   type OutputRedactor,
@@ -143,17 +147,21 @@ export interface RuntimeS2RunConfig {
   readonly workspaceSummary?: S2PromptWorkspaceSummary;
 }
 
+for (const guideline of DEFAULT_S2_PROMPT_FRAGMENTS.explicitDirectoryGrantGuidelines) {
+  assertStaticPrefixCacheSafe(guideline);
+}
+
 /**
  * Concise mode-gated guidelines injected strictly when `authorizationMode === "explicit_default_b"`
  * AND `ownerGrantEligible === true` (never in `legacy_trust_cell`, Bot turns, shared spaces, or revoke continuations).
  */
-export function buildExplicitDirectoryGrantGuidelines(): readonly string[] {
-  return [
-    "Default to one-off edits with files_patch_batch (omit proposeDirectoryGrant) unless the user explicitly asks for ongoing directory authority.",
-    "Only when the user explicitly requests ongoing directory authority, pass proposeDirectoryGrant=true with an explicit requestedTerm (use { kind: 'finite', durationMs } whenever a finite duration is stated; use { kind: 'until_revoked' } only when ongoing authority is requested without a time limit). Use files_patch_batch for edit+entrust or request_confirmation for entrust-only, and never claim authority is granted before human card confirmation.",
-    "When the user asks to check or revoke standing directory authority in chat, first call doc_catalog({ includeGrants: true }) to inspect live active grants, then call request_confirmation({ proposeDirectoryRevoke: true, entrustmentTargetPath? }) to show an in-chat confirmation card; ask a clarifying question if multiple grants are ambiguous.",
-    "Never direct the user to a Settings page for directory entrustment or revocation, and never claim a grant has been revoked before the user confirms the in-chat card.",
-  ];
+export function buildExplicitDirectoryGrantGuidelines(
+  promptFragments: S2PromptFragments = DEFAULT_S2_PROMPT_FRAGMENTS,
+): readonly string[] {
+  for (const guideline of promptFragments.explicitDirectoryGrantGuidelines) {
+    assertStaticPrefixCacheSafe(guideline);
+  }
+  return Object.freeze([...promptFragments.explicitDirectoryGrantGuidelines]);
 }
 
 /** Codepoint-safe UTF-8 byte-ceiling slicer (never splits multi-byte codepoints into U+FFFD). */
@@ -182,9 +190,11 @@ export function loadFrozenSpaceInstructions(params: {
   dataDir: string;
   redactor?: OutputRedactor;
   scanner?: PreSendSecretScanner;
+  promptFragments?: S2PromptFragments;
 }): { spaceInstructions?: string; workspaceSummary?: S2PromptWorkspaceSummary } {
   const { space, dataDir, redactor, scanner } = params;
   if (!space) return {};
+  const labelFragments = (params.promptFragments ?? DEFAULT_S2_PROMPT_FRAGMENTS).spaceInstructions;
 
   const capFlags: string[] = [];
   if (space.mountedFolders.length > 0) capFlags.push("mounted_files");
@@ -212,10 +222,10 @@ export function loadFrozenSpaceInstructions(params: {
   };
 
   if (space.description?.trim()) {
-    appendPart("Space description:", space.description);
+    appendPart(labelFragments.descriptionLabel, space.description);
   }
   if (space.capabilities?.customInstructions?.trim()) {
-    appendPart("Space instructions:", space.capabilities.customInstructions);
+    appendPart(labelFragments.customInstructionsLabel, space.capabilities.customInstructions);
   }
 
   if (space.mountedFolders.length > 0) {
@@ -240,7 +250,7 @@ export function loadFrozenSpaceInstructions(params: {
             if (!read.existed) continue;
             const text = read.content.toString("utf8");
             if (text.trim().length > 0) {
-              appendPart(`Space instruction file (${relName}):`, text);
+              appendPart(renderSafePromptTemplate(labelFragments.instructionFileLabel, { fileName: relName }), text);
               break;
             }
           } catch {

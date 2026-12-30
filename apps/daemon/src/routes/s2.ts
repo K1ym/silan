@@ -21,8 +21,14 @@ import { isBotCompartmentShredded, isSpaceCompartmentShredded } from "../runtime
 import { createLinkedTurnAbort } from "../runtime/bot-turn.ts";
 import { getCallerSpaceScanner } from "../runtime/tools.ts";
 import { deriveFiberEntrustmentScopeCandidate } from "../s2/resume-delta-context.ts";
+import {
+  hasNodeProposalFiber,
+  loadNodeProposalPublicSummary,
+  withSpaceNodeToolsDeps,
+} from "../s2/node-tools-plugin.ts";
 import { executeS2FiberResume } from "../s2/resume-runner.ts";
 import { isS2FiberShredded } from "../s2/saga-backend.ts";
+import { loadS2ResumeSnapshot } from "../s2/trajectory-store.ts";
 import {
   createS2BatchSagaBackend,
   mintSpaceS2Cap,
@@ -226,6 +232,7 @@ export function registerS2Routes(
       bot: null,
     });
     const manifest = fiber.batchId ? backend.loadBatchManifest(fiber.batchId) : undefined;
+    const nodeProposal = loadNodeProposalPublicSummary(deps.envelopeStore, space.compartmentId, fiber.fiberId);
     const inPlaceMeta = deriveFiberEntrustmentScopeCandidate({
       fiber,
       manifest,
@@ -247,7 +254,14 @@ export function registerS2Routes(
             unifiedDiffs: fiber.unifiedDiffs,
             authorityEpoch: fiber.authorityEpoch,
             mandateFingerprint: fiber.mandateFingerprint,
-            hasResumeSnapshot: Boolean(fiber.hasResumeSnapshot),
+            hasResumeSnapshot:
+              Boolean(fiber.hasResumeSnapshot) &&
+              loadS2ResumeSnapshot({
+                dataDir: deps.dataDir,
+                kernel: deps.kernel,
+                compartmentId: space.compartmentId,
+                fiberId: fiber.fiberId,
+              }) !== null,
             ...(fiber.staleReason !== undefined ? { staleReason: fiber.staleReason } : {}),
             ...(fiber.explicitOnceEligible !== undefined ? { explicitOnceEligible: fiber.explicitOnceEligible } : {}),
             ...(fiber.approvalHorizon !== undefined ? { approvalHorizon: fiber.approvalHorizon } : {}),
@@ -268,6 +282,7 @@ export function registerS2Routes(
             ...(fiber.conversationId !== undefined ? { conversationId: fiber.conversationId } : {}),
             ...(fiber.turnId !== undefined ? { turnId: fiber.turnId } : {}),
             ...(fiber.toolName !== undefined ? { toolName: fiber.toolName } : {}),
+            ...(nodeProposal ? { nodeProposal } : {}),
             createdAtMs: fiber.createdAtMs,
             updatedAtMs: fiber.updatedAtMs,
           },
@@ -540,6 +555,21 @@ export function registerS2Routes(
       }
     }
 
+    const isNodeProposal = hasNodeProposalFiber(deps.envelopeStore, space.compartmentId, fiberId);
+    if (isNodeProposal) {
+      if (parsed.data.grantDecision !== undefined) {
+        return c.json({ error: "GrantProposalMissing: node confirmation fibers do not support directory workspace grants" }, 400);
+      }
+      if (parsed.data.approved && !isUnrestrictedHuman(auth)) {
+        return c.json(
+          { error: "SovereignGateDenied: approving cross-device original transfer or write-back requires unrestricted human authority" },
+          403,
+        );
+      }
+    }
+
+    const resumeDeps = withSpaceNodeToolsDeps(deps);
+
     if (parsed.data.stream && parsed.data.continueRun) {
       const enc = new TextEncoder();
       const linked = detachRequested ? null : createLinkedTurnAbort(c.req.raw.signal);
@@ -564,7 +594,7 @@ export function registerS2Routes(
             try {
               let detachedCompletion: Promise<{ httpStatus: number; body: Record<string, unknown> }> | null = null;
               const outcome = await executeS2FiberResume({
-                deps, auth, space, fiberId,
+                deps: resumeDeps, auth, space, fiberId,
                 approved: parsed.data.approved, reason: parsed.data.reason,
                 continueRun: true, grantDecision: parsed.data.grantDecision,
                 detachOnDisconnect: detachRequested,
@@ -638,7 +668,7 @@ export function registerS2Routes(
     }
 
     const outcome = await executeS2FiberResume({
-      deps, auth, space, fiberId,
+      deps: resumeDeps, auth, space, fiberId,
       approved: parsed.data.approved, reason: parsed.data.reason,
       continueRun: parsed.data.continueRun, grantDecision: parsed.data.grantDecision,
       detachOnDisconnect: detachRequested,

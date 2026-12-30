@@ -54,7 +54,11 @@ function createGrantHarness(
   const mountB = fs.realpathSync(fs.mkdtempSync(path.join(dir, "dir-b-")));
   const dataDir = path.join(dir, "data");
   const clockCtrl = createManualClock();
-  const faux = fauxProvider({ api: "openai-responses", provider: "faux-wg" });
+  const faux = fauxProvider({
+    api: "openai-responses",
+    provider: "faux-wg",
+    models: [{ id: "faux-1", cost: { input: 1, output: 2, cacheRead: 0, cacheWrite: 0 } }],
+  });
   const models = createModels();
   models.setProvider(faux.provider);
 

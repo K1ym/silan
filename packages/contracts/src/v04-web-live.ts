@@ -20,28 +20,102 @@ export type GatewayApiFormat = z.infer<typeof GatewayApiFormatSchema>;
 // v0.4 Web-Live Contracts (Batch W2: Model Gateways, Runtime Settings, Memory Update)
 // ============================================================================
 
+export const GatewayModelPricingModeSchema = z.enum(["known", "free", "unknown"]);
+export type GatewayModelPricingMode = z.infer<typeof GatewayModelPricingModeSchema>;
+
+export const GatewayModelCostTierSchema = z
+  .object({
+    inputTokensAbove: z.number().int().min(1_000).max(10_000_000),
+    input: z.number().finite().nonnegative(),
+    output: z.number().finite().nonnegative(),
+    cacheRead: z.number().finite().nonnegative().default(0),
+    cacheWrite: z.number().finite().nonnegative().default(0),
+  })
+  .strict();
+export type GatewayModelCostTier = z.infer<typeof GatewayModelCostTierSchema>;
+
 export const GatewayModelCostSchema = z
   .object({
     input: z.number().finite().nonnegative().default(0),
     output: z.number().finite().nonnegative().default(0),
     cacheRead: z.number().finite().nonnegative().default(0),
     cacheWrite: z.number().finite().nonnegative().default(0),
+    tiers: z.array(GatewayModelCostTierSchema).max(8).optional(),
   })
   .strict();
 export type GatewayModelCost = z.infer<typeof GatewayModelCostSchema>;
+
+function hasPositiveGatewayCost(cost: GatewayModelCost | undefined): boolean {
+  if (!cost) return false;
+  if (cost.input > 0 || cost.output > 0 || cost.cacheRead > 0 || cost.cacheWrite > 0) return true;
+  return Boolean(
+    cost.tiers?.some((t) => t.input > 0 || t.output > 0 || t.cacheRead > 0 || t.cacheWrite > 0),
+  );
+}
 
 export const GatewayModelEntrySchema = z
   .object({
     id: z.string().trim().min(1).max(128),
     name: z.string().trim().min(1).max(160).optional(),
     contextWindow: z.number().int().min(1_000).max(10_000_000).default(128_000),
-    maxTokens: z.number().int().min(16).max(200_000).default(16_384),
+    workingContextWindow: z.number().int().min(1_000).max(10_000_000).optional(),
+    maxTokens: z.number().int().min(16).max(200_000).optional(),
     reasoning: z.boolean().default(false),
     thinkingEfforts: z.array(ThinkingEffortSchema).max(7).optional(),
     cost: GatewayModelCostSchema.default({ input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }),
+    pricingMode: GatewayModelPricingModeSchema.optional(),
   })
-  .strict();
+  .strict()
+  .superRefine((v, ctx) => {
+    if (v.workingContextWindow !== undefined && v.workingContextWindow > v.contextWindow) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["workingContextWindow"],
+        message: `workingContextWindow (${v.workingContextWindow}) must be <= contextWindow (${v.contextWindow})`,
+      });
+    }
+    if ((v.pricingMode === "free" || v.pricingMode === "unknown") && hasPositiveGatewayCost(v.cost)) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["pricingMode"],
+        message: `pricingMode '${v.pricingMode}' cannot be combined with non-zero cost rates`,
+      });
+    }
+  });
 export type GatewayModelEntry = z.infer<typeof GatewayModelEntrySchema>;
+
+export const ModelMetadataOverrideSchema = z
+  .object({
+    contextWindow: z.number().int().min(1_000).max(10_000_000).optional(),
+    workingContextWindow: z.number().int().min(1_000).max(10_000_000).optional(),
+    maxTokens: z.number().int().min(16).max(200_000).optional(),
+    cost: GatewayModelCostSchema.optional(),
+    pricingMode: GatewayModelPricingModeSchema.optional(),
+  })
+  .strict()
+  .superRefine((v, ctx) => {
+    if (
+      v.contextWindow !== undefined &&
+      v.workingContextWindow !== undefined &&
+      v.workingContextWindow > v.contextWindow
+    ) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["workingContextWindow"],
+        message: `workingContextWindow (${v.workingContextWindow}) must be <= contextWindow (${v.contextWindow})`,
+      });
+    }
+    if ((v.pricingMode === "free" || v.pricingMode === "unknown") && hasPositiveGatewayCost(v.cost)) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["pricingMode"],
+        message: `pricingMode '${v.pricingMode}' cannot be combined with non-zero cost rates`,
+      });
+    }
+  });
+export type ModelMetadataOverride = z.infer<typeof ModelMetadataOverrideSchema>;
+
+const MODEL_OVERRIDE_KEY_RX = /^[a-z0-9][a-z0-9._-]{0,63}\/[^\u0000-\u001f\u007f]{1,128}$/;
 
 export const ModelGatewayConfigSchema = z
   .object({
@@ -68,6 +142,13 @@ export const RuntimeModelSettingsSchema = z
     defaultModelId: z.string().trim().min(1).max(128).nullable().default(null),
     defaultThinkingEffort: ThinkingEffortSchema.default("off"),
     customGateways: z.array(ModelGatewayConfigSchema).max(16).default([]),
+    modelOverrides: z
+      .record(
+        z.string().regex(MODEL_OVERRIDE_KEY_RX, "modelOverrides keys must use exact 'provider/modelId' format"),
+        ModelMetadataOverrideSchema,
+      )
+      .refine((m) => Object.keys(m).length <= 128, "modelOverrides exceeds maximum 128 entries")
+      .optional(),
   })
   .strict();
 export type RuntimeModelSettings = z.infer<typeof RuntimeModelSettingsSchema>;
@@ -108,9 +189,12 @@ export const FetchedGatewayModelEntrySchema = z
     id: z.string().trim().min(1).max(128),
     name: z.string().trim().min(1).max(160).optional(),
     contextWindow: z.number().int().min(1_000).max(10_000_000).optional(),
+    workingContextWindow: z.number().int().min(1_000).max(10_000_000).optional(),
     maxTokens: z.number().int().min(16).max(200_000).optional(),
     reasoning: z.boolean().optional(),
     thinkingEfforts: z.array(ThinkingEffortSchema).max(7).optional(),
+    cost: GatewayModelCostSchema.optional(),
+    pricingMode: GatewayModelPricingModeSchema.optional(),
   })
   .strict();
 export type FetchedGatewayModelEntry = z.infer<typeof FetchedGatewayModelEntrySchema>;

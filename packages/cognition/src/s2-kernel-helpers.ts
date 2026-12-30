@@ -15,7 +15,7 @@ import type { S2ChunkFolder, S2FoldableHistoryEntry } from "./s2-folding.ts";
 import type { S2Middleware, S2ToolRegistry } from "./s2-middleware.ts";
 import type { S2PromptModelInfo, S2PromptWorkspaceSummary } from "./s2-prompt.ts";
 import type { S2RecoveryAdapter } from "./s2-recovery.ts";
-import type { S2MessageQueue, S2QueuedMessage } from "./s2-steering.ts";
+import type { S2DeliveredQueuedMessage, S2MessageQueue, S2QueuedMessage } from "./s2-steering.ts";
 
 export const S2_DEFAULT_MAX_TOOL_STEPS = 12;
 export const S2_HARD_MAX_TOOL_STEPS = S2_HARD_KERNEL_CEILINGS.absoluteMaxToolSteps;
@@ -204,6 +204,8 @@ export interface RunS2KernelResult {
   readonly authorizedToolNames?: string[];
   readonly pendingToolCallId?: string | null;
   readonly pendingToolName?: string | null;
+  /** Actually-delivered `/steer` and `/follow-up` user messages recorded from the queue in delivery order. */
+  readonly deliveredQueuedMessages?: readonly S2DeliveredQueuedMessage[];
 }
 
 export interface SingleToolExecOutcome {
@@ -440,6 +442,8 @@ export function recordTruncatedToolStep(params: {
   }
 }
 
+const MAX_REJECTED_TOOL_CALL_ARGS_CHARS = 8_192;
+
 export function recordToolBatchOutcomes(params: {
   stepIndex: number;
   outcomes: readonly SingleToolExecOutcome[];
@@ -449,6 +453,32 @@ export function recordToolBatchOutcomes(params: {
   batchIds: string[];
   nowMs: () => number;
 }): { suspendedFiberId: string | null; newlyActivatedAll: S2ToolDescriptor[] } {
+  const assistantHistoryIdx = params.history.length - 1;
+  const assistantMsg = assistantHistoryIdx >= 0 ? params.history[assistantHistoryIdx] : undefined;
+  if (assistantMsg && assistantMsg.role === "assistant" && assistantMsg.toolCalls && assistantMsg.toolCalls.length > 0) {
+    const failedCallIds = new Set(params.outcomes.filter((o) => o.isError).map((o) => o.callId));
+    if (failedCallIds.size > 0) {
+      let mutated = false;
+      const scrubbedCalls = assistantMsg.toolCalls.map((c) => {
+        if (!failedCallIds.has(c.id)) return c;
+        const rawJson = formatToolPayload(c.arguments);
+        if (rawJson.length <= MAX_REJECTED_TOOL_CALL_ARGS_CHARS) return c;
+        mutated = true;
+        return {
+          ...c,
+          arguments: {
+            _rejectedOversizedArguments: true,
+            originalChars: rawJson.length,
+            preview: sliceUtf16Safe(rawJson, 512),
+          },
+        };
+      });
+      if (mutated) {
+        params.history[assistantHistoryIdx] = { ...assistantMsg, toolCalls: scrubbedCalls };
+      }
+    }
+  }
+
   let suspendedFiberId: string | null = null;
   const newlyActivatedAll: S2ToolDescriptor[] = [];
   for (const out of params.outcomes) {

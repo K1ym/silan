@@ -34,6 +34,8 @@ export interface CompactOldestOptions {
   previewChars?: number;
   /** Tool name hinted inside compacted stubs (defaults to vault's `recallToolName` or `"recall_evidence"`). */
   recallToolName?: string;
+  /** Result IDs to skip during this compaction pass (e.g. untracked hydrated entries or unread `recall_evidence` pages). */
+  excludeResultIds?: ReadonlySet<string>;
   nowMs?: number;
 }
 
@@ -226,6 +228,7 @@ export class ToolResultVault {
     for (const id of this.insertionOrder) {
       if (compactedIds.length >= maxToCompact) break;
       if (compactByBudget && currentTokens <= targetTokens!) break;
+      if (opts.excludeResultIds?.has(id)) continue;
 
       const entry = this.items.get(id)!;
       if (entry.compacted) continue;

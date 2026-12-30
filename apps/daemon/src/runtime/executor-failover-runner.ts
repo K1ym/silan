@@ -26,15 +26,20 @@ import {
   startEphemeralMcpBridge,
   type ExecutorStepRequest,
   type ExecutorStepResult,
+  type FailoverRebudgetDiagnostics,
 } from "../../../../packages/ports/src/executor/index.ts";
 import { buildNativeSessionHistoryWatermark } from "../../../../packages/ports/src/executor/s2-adapter-helpers.ts";
 import {
   resolveContextWindow,
+  resolveRunModelProfile,
+  type ModelPort,
   type ModelStreamEvent,
   type ModelTurnResult,
   type OpenAiCompatibleConfig,
   type ToolSelectionResult,
 } from "../../../../packages/ports/src/model/index.ts";
+import { resolveTurnContextBudgets } from "../s2/turn-context-budget.ts";
+import { rebudgetFailoverStepRequest } from "./failover-rebudget.ts";
 import { OutputRedactor, type PreSendSecretScanner } from "../../../../packages/secrets/src/index.ts";
 import { resolveProviderApiKey } from "./tools.ts";
 import {
@@ -228,16 +233,27 @@ export function synthesizeModelTurnResultFromExecutor(params: {
   turnWeight: TurnWeight;
   toolSelection: ToolSelectionResult;
   nowMs: number;
+  modelPort?: Pick<ModelPort, "resolveModelProfile">;
+  s2ContextWindowOverride?: number;
+  s2Policy?: ExecutorStepRequest["s2Policy"];
 }): ModelTurnResult {
   const { res } = params;
   const totalTokens =
     res.usage.inputTokens + res.usage.outputTokens + (res.usage.cacheReadTokens ?? 0) + (res.usage.cacheWriteTokens ?? 0);
   const inputTotal = res.usage.inputTokens + (res.usage.cacheReadTokens ?? 0);
   const cachedRatio = inputTotal > 0 ? (res.usage.cacheReadTokens ?? 0) / inputTotal : 0;
+  const resolvedCandidateContext = params.modelPort
+    ? resolveRunModelProfile(params.modelPort.resolveModelProfile(res.provider, res.modelId), {
+        requestCap: params.s2ContextWindowOverride, softRatio: params.s2Policy?.compaction.softCompactionRatio,
+      })
+    : resolveContextWindow({ provider: res.provider, modelId: res.modelId });
+  const pricingStatus = resolvedCandidateContext.pricing?.status ?? "unknown";
   const spendRecord: SpendRecord = {
     id: `spd_exec_${crypto.randomBytes(8).toString("hex")}`,
     spaceId: params.spaceId,
     taskId: params.taskId,
+    ...(res.usageOrigin ? { usageOrigin: res.usageOrigin } : {}),
+    pricingStatus,
     provider: res.provider,
     model: res.modelId,
     inputTokens: res.usage.inputTokens,
@@ -249,6 +265,8 @@ export function synthesizeModelTurnResultFromExecutor(params: {
     turnWeight: params.turnWeight,
     recordedAtMs: params.nowMs,
   };
+  const costKnown =
+    res.usageOrigin !== "unavailable" && (pricingStatus === "known" || res.usage.costUsd > 0);
   return {
     provider: res.provider,
     modelId: res.modelId,
@@ -259,7 +277,7 @@ export function synthesizeModelTurnResultFromExecutor(params: {
     turnWeight: params.turnWeight,
     mountedToolNames: params.toolSelection.tools.map((t) => t.name),
     estimatedToolSchemaTokens: params.toolSelection.estimatedTokens,
-    contextWindow: resolveContextWindow({ provider: res.provider, modelId: res.modelId }),
+    contextWindow: resolvedCandidateContext,
     usage: {
       inputTokens: res.usage.inputTokens,
       outputTokens: res.usage.outputTokens,
@@ -268,6 +286,9 @@ export function synthesizeModelTurnResultFromExecutor(params: {
       totalTokens,
       cachedRatio,
       costUsd: res.usage.costUsd,
+      ...(res.usageOrigin ? { usageOrigin: res.usageOrigin } : {}),
+      pricingStatus,
+      costKnown,
     },
     spendRecord,
     latencyMs: res.usage.durationMs ?? 0,
@@ -311,6 +332,7 @@ export interface SafeFailoverRunResult {
   executedHarness: string;
   handoffIds: string[];
   attemptId: string;
+  failoverRebudget?: FailoverRebudgetDiagnostics;
 }
 
 /**
@@ -329,6 +351,7 @@ export async function executeStepWithSafeFailover(params: SafeFailoverRunParams)
     attenuatedBotCap: effectiveCap,
   });
 
+  const runPromptBundle = params.baseStepReq.s2PromptBundle ?? deps.s2AssetRegistry?.getSnapshot().prompts;
   let currentDynamicContext = params.baseStepReq.dynamicContext;
   const handoffIds: string[] = [];
 
@@ -467,6 +490,9 @@ export async function executeStepWithSafeFailover(params: SafeFailoverRunParams)
               : params.baseStepReq.allowedTools.length > 0
                 ? params.baseStepReq.allowedTools
                 : undefined,
+          promptBundle: runPromptBundle,
+          kernel: deps.kernel,
+          validateRunBasis: params.validateRunBasis,
           redactor: attemptRedactor,
           outboundRedactor: deps.redactor,
           signal: params.baseStepReq.signal,
@@ -501,12 +527,38 @@ export async function executeStepWithSafeFailover(params: SafeFailoverRunParams)
         !currentDynamicContext.includes(resolvedActiveWorkBlock)
           ? [currentDynamicContext, resolvedActiveWorkBlock].filter(Boolean).join("\n\n")
           : currentDynamicContext;
+      const candidateBudgets = resolveTurnContextBudgets({
+        modelPort: deps.modelPort,
+        provider: cand.provider,
+        modelId: cand.modelId,
+        requestedContextWindowTokens: params.baseStepReq.s2ContextWindowOverride,
+        policy: params.baseStepReq.s2Policy,
+      });
+      const failoverRebudgeted =
+        idx > 0
+          ? rebudgetFailoverStepRequest({
+              modelPort: deps.modelPort,
+              primary: params.primary,
+              candidate: cand,
+              baseStepReq: params.baseStepReq,
+              effectiveDynamicContext,
+              toolSelection: params.toolSelection,
+              candidateBudgets,
+            })
+          : null;
       const stepReq: ExecutorStepRequest = {
         ...params.baseStepReq,
+        s2ContextWindowOverride: candidateBudgets.requestCapApplied ? candidateBudgets.hardContextWindow : undefined,
+        ...(failoverRebudgeted
+          ? {
+              history: failoverRebudgeted.history,
+              s2FailoverRebudgetDiagnostics: failoverRebudgeted.diagnostics,
+            }
+          : {}),
         ...(resolvedActiveWorkBlock ? { activeWorkContextBlock: resolvedActiveWorkBlock } : {}),
         provider: cand.provider,
         modelId: cand.modelId,
-        dynamicContext: effectiveDynamicContext,
+        dynamicContext: failoverRebudgeted ? failoverRebudgeted.dynamicContext : effectiveDynamicContext,
         apiKey: attemptApiKey,
         redactor: attemptRedactor,
         ...(brainSlotKey
@@ -555,6 +607,15 @@ export async function executeStepWithSafeFailover(params: SafeFailoverRunParams)
         ? sanitizeExternalExecutorStepRequest(stepReq, params.scanner, attemptRedactor)
         : stepReq;
       const stepRes = await adapter.executeStep(dispatchedStepReq);
+      if (bridgeHandle) {
+        const obs = bridgeHandle.getObservedEffects();
+        if (obs.batchIds.length > 0) {
+          stepRes.batchIds = [...new Set([...(stepRes.batchIds ?? []), ...obs.batchIds])];
+        }
+        if (!stepRes.suspendedFiberId && obs.suspendedFiberIds.length > 0) {
+          stepRes.suspendedFiberId = obs.suspendedFiberIds[obs.suspendedFiberIds.length - 1];
+        }
+      }
       if (fallbackKeyRedactor) {
         stepRes.text = fallbackKeyRedactor.redactText(stepRes.text);
         if (stepRes.modelTurnResult) {
@@ -680,6 +741,9 @@ export async function executeStepWithSafeFailover(params: SafeFailoverRunParams)
           turnWeight: params.turnWeight,
           toolSelection: params.toolSelection,
           nowMs: deps.nowMs(),
+          modelPort: deps.modelPort,
+          s2ContextWindowOverride: params.baseStepReq.s2ContextWindowOverride,
+          s2Policy: params.baseStepReq.s2Policy,
         });
 
       if (!adapter.recordsSpendDirectly && stepRes.usage.costUsd > 0) {
@@ -697,6 +761,7 @@ export async function executeStepWithSafeFailover(params: SafeFailoverRunParams)
         executedHarness: cand.harness,
         handoffIds,
         attemptId: attempt.attemptId,
+        ...(failoverRebudgeted ? { failoverRebudget: failoverRebudgeted.diagnostics } : {}),
       };
     } catch (err) {
       if (brainSessionKey && existingBrainSlot && deps.brainExecutorSessions) {

@@ -1,6 +1,10 @@
 import { z } from "zod";
 import { CompartmentIdSchema, IdSchema, NonNegativeEpochMsSchema, Sha256HexSchema, SpaceIdSchema } from "./common.ts";
-import { BotHarnessSchema } from "./v04-bots.ts";
+import {
+  BotHarnessSchema,
+  EXPLICIT_TURN_SPEND_CAP_MAX_USD,
+  UNBOUNDED_BOT_TURN_SPEND_USD,
+} from "./v04-bots.ts";
 
 export const PlanStepExecutorBindingSchema = z.union([z.literal("deterministic"), BotHarnessSchema]);
 export type PlanStepExecutorBinding = z.infer<typeof PlanStepExecutorBindingSchema>;
@@ -288,7 +292,14 @@ export const TrustCellEnvelopeSchema = z
   .object({
     maxBytesChanged: z.number().int().positive().max(16 * 1024 * 1024).default(8192),
     maxFilesPerAction: z.number().int().min(1).max(100).default(1),
-    maxCostUsdPerOp: z.number().finite().nonnegative().max(10).default(0.1),
+    maxCostUsdPerOp: z
+      .union([
+        z.number().finite().nonnegative().max(EXPLICIT_TURN_SPEND_CAP_MAX_USD),
+        z.literal(UNBOUNDED_BOT_TURN_SPEND_USD),
+      ])
+      .nullable()
+      .optional()
+      .transform((v) => v ?? UNBOUNDED_BOT_TURN_SPEND_USD),
     maxOpsPerHour: z.number().int().min(1).max(500).default(20),
   })
   .strict();

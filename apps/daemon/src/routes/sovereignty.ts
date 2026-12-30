@@ -1,6 +1,12 @@
 import type { Hono } from "hono";
 import { z } from "zod";
-import { detectPreferredLocale, renderSafePromptTemplate } from "../../../../packages/cognition/src/index.ts";
+import {
+  DEFAULT_S2_PROMPT_BUNDLE,
+  DEFAULT_S2_PROMPT_FRAGMENTS,
+  detectPreferredLocale,
+  renderSafePromptTemplate,
+  type S2PromptFragments,
+} from "../../../../packages/cognition/src/index.ts";
 import {
   CLIPPER_MAX_BYTES_CEILING,
   CLIPPER_MAX_REDIRECTS_CEILING,
@@ -8,6 +14,7 @@ import {
   SpaceIdSchema,
   SupportedAudioMimeTypeSchema,
   type CustomGatewayProbeSummary,
+  type S2PromptBundle,
 } from "../../../../packages/contracts/src/index.ts";
 import { AsrUnconfiguredError, AudioValidationError } from "../../../../packages/ports/src/audio/index.ts";
 import { ClipperFetchError, ClipperSsrfBlockedError } from "../../../../packages/ports/src/clipper/index.ts";
@@ -98,6 +105,48 @@ const QuickSummonBodySchema = z
     stream: z.boolean().default(false),
   })
   .strict();
+
+/** Builds the localized Quick Summon rewrite prompt from the live or bundled `rewriteAssist` template and versioned bilingual headers. */
+export function buildQuickSummonRewritePrompt(params: {
+  locale: "zh" | "en";
+  text: string;
+  instruction?: string;
+  rewriteTemplate?: string;
+  promptBundle?: S2PromptBundle;
+  promptFragments?: S2PromptFragments;
+}): string {
+  const localeFrag = (params.promptFragments ?? DEFAULT_S2_PROMPT_FRAGMENTS).quickSummon.rewrite[params.locale];
+  const instructionHeader = params.instruction
+    ? localeFrag.withInstructionHeader
+    : localeFrag.defaultInstructionHeader;
+  const template =
+    params.rewriteTemplate?.trim() ||
+    params.promptBundle?.templates.rewriteAssist?.trim() ||
+    DEFAULT_S2_PROMPT_BUNDLE.templates.rewriteAssist?.trim();
+  if (!template) {
+    throw new Error("MissingPromptTemplate: templates.rewriteAssist is not configured");
+  }
+  return renderSafePromptTemplate(template, {
+    instructionHeader,
+    instruction: params.instruction ?? "",
+    sourceHeader: localeFrag.sourceHeader,
+    text: params.text,
+  }).trim();
+}
+
+/** Formats local Space memory citations for Quick Summon `dynamicContext` using versioned bilingual fragments. */
+export function buildQuickSummonMemoryContext(params: {
+  locale: "zh" | "en";
+  citations: ReadonlyArray<{ title: string; excerpt: string }>;
+  promptFragments?: S2PromptFragments;
+}): string | undefined {
+  if (params.citations.length === 0) return undefined;
+  const frag = (params.promptFragments ?? DEFAULT_S2_PROMPT_FRAGMENTS).quickSummon.memoryContext;
+  const lines = params.citations.map((c) =>
+    renderSafePromptTemplate(frag.citationItem, { title: c.title, excerpt: c.excerpt }),
+  );
+  return `${frag.header[params.locale]}\n${lines.join("\n")}`;
+}
 
 /**
  * Registers Onboarding Probe (`F-01.01`), SSRF-safe Web Clipper (`F-03.05`),
@@ -689,35 +738,6 @@ export function registerSovereigntyRoutes(
       return c.json(localPayload);
     }
 
-    const buildRewritePrompt = (): string => {
-      const rewriteTemplate = deps.s2AssetRegistry?.getSnapshot().prompts.templates.rewriteAssist;
-      if (rewriteTemplate) {
-        const instructionHeader =
-          effectiveLocale === "zh"
-            ? body.instruction
-              ? "请按以下要求改写内容："
-              : "请清晰、简洁地改写以下内容，保留原意："
-            : body.instruction
-              ? "Rewrite according to these instructions:"
-              : "Rewrite clearly and concisely while preserving the original meaning:";
-        const sourceHeader = effectiveLocale === "zh" ? "原文：" : "Original text:";
-        return renderSafePromptTemplate(rewriteTemplate, {
-          instructionHeader,
-          instruction: body.instruction ?? "",
-          sourceHeader,
-          text: body.text,
-        }).trim();
-      }
-      if (effectiveLocale === "zh") {
-        return body.instruction
-          ? `请按以下要求改写内容：\n${body.instruction}\n\n原文：\n${body.text}`
-          : `请清晰、简洁地改写以下内容，保留原意：\n${body.text}`;
-      }
-      return body.instruction
-        ? `Rewrite according to these instructions:\n${body.instruction}\n\nOriginal text:\n${body.text}`
-        : `Rewrite clearly and concisely while preserving the original meaning:\n${body.text}`;
-    };
-
     const baseSummonRedactor = isSharedTarget && targetSpace ? deps.getRedactorForSpace(targetSpace.id) : deps.getRedactorForAuth(auth);
     const turnRedactor = buildTurnRedactor(baseSummonRedactor, apiKey);
     const summonAbort = createLinkedTurnAbort(c.req.raw.signal);
@@ -744,14 +764,21 @@ export function registerSovereigntyRoutes(
         modelId: modelId!,
         spaceId: effectiveSpaceId ?? null,
         staticSystemPrefix: STATIC_SILAN_SYSTEM_PREFIX,
-        dynamicContext:
-          localCitations.length > 0
-            ? `${effectiveLocale === "zh" ? "本地记忆参考" : "Local memory context"}:\n${localCitations.map((c) => `- ${c.title}: ${c.excerpt}`).join("\n")}`
-            : undefined,
-        userText: body.mode === "rewrite" ? buildRewritePrompt() : body.text,
+        dynamicContext: buildQuickSummonMemoryContext({
+          locale: effectiveLocale,
+          citations: localCitations,
+        }),
+        userText:
+          body.mode === "rewrite"
+            ? buildQuickSummonRewritePrompt({
+                locale: effectiveLocale,
+                text: body.text,
+                instruction: body.instruction,
+                rewriteTemplate: deps.s2AssetRegistry?.getSnapshot().prompts.templates.rewriteAssist,
+              })
+            : body.text,
         explicitWeight: "lightweight",
         thinkingEffort: "off",
-        maxTokens: 512,
         apiKey,
         signal: summonAbort.controller.signal,
       });

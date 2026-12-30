@@ -217,6 +217,30 @@ export interface ListNotesOptions {
   includeMounted?: boolean;
 }
 
+export interface ListNoteSummariesOptions extends ListNotesOptions {
+  /** Exclude notes with `wiki_status = 'archived'` at the SQL layer (default false). */
+  excludeArchivedWikiStatus?: boolean;
+}
+
+/** Storage-layer metadata-only note projection (never hydrates `note_blocks.content` or `note_sections.summary`). */
+export interface NoteSummary {
+  id: string;
+  spaceId: string;
+  compartmentId: string;
+  title: string;
+  revision: number;
+  tags: string[];
+  ownershipMode: NoteOwnershipMode;
+  pageKind: NotePageKind;
+  dailyDate: DailyDateKey | null;
+  canonicalSlug: string | null;
+  wikiStatus: WikiPageStatus;
+  blockCount: number;
+  sectionCount: number;
+  createdAtMs: number;
+  updatedAtMs: number;
+}
+
 export interface ImportMarkdownIntoNoteInput {
   baseRevision: number;
   markdown: string;

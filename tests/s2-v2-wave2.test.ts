@@ -1034,7 +1034,11 @@ test("W2-4: Red-Team & Black-Box QA R1 closures (RT-W2-B1..B4, QA-W2-B1, RT-W2-N
 
     // 5. RT-W2-B3 (3c): Synthesized [S2 Working Checkpoint] MUST redact OutputRedactor-only provider_api_key!
     const ENV_KEY = "CustomEnvGatewayKey_NotInVault_991122";
-    const faux3c = fauxProvider({ api: "openai-responses", provider: "faux-3c" });
+    const faux3c = fauxProvider({
+      api: "openai-responses",
+      provider: "faux-3c",
+      models: [{ id: "faux-1", cost: { input: 1, output: 2, cacheRead: 0, cacheWrite: 0 } }],
+    });
     const wire3c: Context[] = [];
     faux3c.setResponses([
       (ctx) => { wire3c.push(ctx); return fauxAssistantMessage([fauxToolCall("doc_read_window", { path: `leak_${ENV_KEY}.txt` }, { id: "c3_0" })], { stopReason: "toolUse" }); },

@@ -9,7 +9,7 @@ import {
   IdSchema,
   normalizeBotHarness,
 } from "../../../../packages/contracts/src/index.ts";
-import { saveCollaborationRunBaseline } from "../runtime/collaboration-baseline.ts";
+import { isIndependentSubtaskParticipant, saveCollaborationRunBaseline } from "../runtime/collaboration-baseline.ts";
 import {
   buildCollaborationSummary,
   captureCollaborationRunBasis,
@@ -37,10 +37,21 @@ function isBundleShreddedOrPending(
   spaceCompartmentId: string,
   participants: ReadonlyArray<{ botId: string; botCompartmentId: string }>,
   runBasisJson?: string,
+  recipeTag?: string | null,
 ): boolean {
   if (isCompartmentShreddedAnywhere(deps, spaceCompartmentId)) return true;
   for (const p of participants) {
     if (isCompartmentShreddedAnywhere(deps, p.botCompartmentId)) return true;
+    if (
+      isIndependentSubtaskParticipant({
+        recipeTag,
+        spaceCompartmentId,
+        participant: p,
+        runBasisJson,
+      })
+    ) {
+      continue;
+    }
     const bot = deps.store.bots.getBot(p.botId);
     if (!bot || isBotCompartmentShredded(deps, bot)) return true;
   }
@@ -273,7 +284,7 @@ export function registerCollaborationRoutes(
       excludedCompartmentIds: excluded.compartmentIds,
     });
     const visible = bundles.filter(
-      (b) => !isBundleShreddedOrPending(deps, b.run.compartmentId, b.participants, b.runBasisJson),
+      (b) => !isBundleShreddedOrPending(deps, b.run.compartmentId, b.participants, b.runBasisJson, b.run.recipeTag),
     );
     return c.json({
       collaborations: visible.map((b) => ({
@@ -292,7 +303,7 @@ export function registerCollaborationRoutes(
     const scope = resolveAuthorizedSpaceId(auth, bundle.run.spaceId);
     if (!scope.ok) return c.json({ error: scope.error }, scope.status);
 
-    if (isBundleShreddedOrPending(deps, bundle.run.compartmentId, bundle.participants, bundle.runBasisJson)) {
+    if (isBundleShreddedOrPending(deps, bundle.run.compartmentId, bundle.participants, bundle.runBasisJson, bundle.run.recipeTag)) {
       return c.json({ error: "CompartmentShredded" }, 410);
     }
     return c.json({
@@ -314,7 +325,7 @@ export function registerCollaborationRoutes(
     if (!existing) return c.json({ error: "CollaborationRunNotFound" }, 404);
     const scope = resolveAuthorizedSpaceId(auth, existing.run.spaceId);
     if (!scope.ok) return c.json({ error: scope.error }, scope.status);
-    if (isBundleShreddedOrPending(deps, existing.run.compartmentId, existing.participants, existing.runBasisJson)) {
+    if (isBundleShreddedOrPending(deps, existing.run.compartmentId, existing.participants, existing.runBasisJson, existing.run.recipeTag)) {
       return c.json({ error: "CompartmentShredded" }, 410);
     }
 
@@ -364,7 +375,7 @@ export function registerCollaborationRoutes(
     if (!existing) return c.json({ error: "CollaborationRunNotFound" }, 404);
     const scope = resolveAuthorizedSpaceId(auth, existing.run.spaceId);
     if (!scope.ok) return c.json({ error: scope.error }, scope.status);
-    if (isBundleShreddedOrPending(deps, existing.run.compartmentId, existing.participants, existing.runBasisJson)) {
+    if (isBundleShreddedOrPending(deps, existing.run.compartmentId, existing.participants, existing.runBasisJson, existing.run.recipeTag)) {
       return c.json({ error: "CompartmentShredded" }, 410);
     }
 
@@ -474,7 +485,7 @@ export function registerCollaborationRoutes(
     const scope = resolveAuthorizedSpaceId(auth, bundle.run.spaceId);
     if (!scope.ok) return c.json({ error: scope.error }, scope.status);
 
-    if (isBundleShreddedOrPending(deps, bundle.run.compartmentId, bundle.participants, bundle.runBasisJson)) {
+    if (isBundleShreddedOrPending(deps, bundle.run.compartmentId, bundle.participants, bundle.runBasisJson, bundle.run.recipeTag)) {
       return c.json({ error: "CompartmentShredded" }, 410);
     }
 
@@ -547,7 +558,7 @@ export function registerCollaborationRoutes(
     const scope = resolveAuthorizedSpaceId(auth, bundle.run.spaceId);
     if (!scope.ok) return c.json({ error: scope.error }, scope.status);
 
-    if (isBundleShreddedOrPending(deps, bundle.run.compartmentId, bundle.participants, bundle.runBasisJson)) {
+    if (isBundleShreddedOrPending(deps, bundle.run.compartmentId, bundle.participants, bundle.runBasisJson, bundle.run.recipeTag)) {
       return c.json({ error: "CompartmentShredded" }, 410);
     }
 

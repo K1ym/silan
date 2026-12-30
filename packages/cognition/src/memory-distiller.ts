@@ -12,6 +12,7 @@ import {
   type MemCellSourceItem,
 } from "../../contracts/src/index.ts";
 import {
+  extractMemoryTargetRefKeys,
   findMatchingSuppression,
   mapMemoryEntryRow,
   type MemoryEntryRow,
@@ -20,6 +21,13 @@ import {
 } from "../../memory/src/index.ts";
 import { tokenizeBilingualWords } from "./bilingual-tokens.ts";
 import type { CommitmentStore } from "./commitments.ts";
+import {
+  addArtifactMemorySupportEdgesInDb,
+  initDerivedArtifactProvenanceSchema,
+  purgeDerivedArtifactSupportEdgesInTx,
+  type DerivedMemorySupportRef,
+} from "./derived-artifact-provenance.ts";
+import { areDisjointSpeakerActors, extractSpeakerActorTag } from "./speaker-attribution.ts";
 
 export interface DistilledFactDraft {
   title: string;
@@ -51,6 +59,12 @@ export interface MemCellDistillerDeps {
   commitmentStore?: CommitmentStore;
   scanSecret?: (text: string) => { clean: boolean };
   extractWithModel?: (item: MemCellSourceItem) => Promise<MemCellExtractionOutput> | MemCellExtractionOutput;
+  /**
+   * Internal opt-in: ONLY when `extractWithModel` is also provided AND this flag is `true`
+   * may `distillMemCells` bypass the heuristic `isLowEntropyChitchat` pre-filter; all other
+   * safety checks (secret scan, watermark dedup, suppression, caps, cancellation) remain enforced.
+   */
+  semanticEvidenceValidated?: boolean;
   fallbackCommitmentSpaceId?: string;
   strictCompartmentIds?: readonly string[];
   maxFactsPerItem?: number;
@@ -87,6 +101,53 @@ const OWED_BY_ME_RX =
 const PREFERENCE_HINT_RX = /(?:偏好|习惯|喜欢|常用|不要用|prefer|preference|always\s+use|avoid\s+using)/i;
 const BULLET_PREFIX_RX = /^(?:[•·]\s*|[-*]\s+|\d{1,6}(?:\.\s+|[)）、]\s*))/;
 
+// Meta-memory opt-out commands only (strictly references memory/memo persistence, zero user domain vocabulary).
+const EXPLICIT_MEMORY_OPT_OUT_CN_RX =
+  /(?:别|不要|不用|不必|勿|请勿|切勿|无需|没必要)(?:把[^\s，。；,.!?！？]{1,16})?(?:(?:放|写|存|加|记|录)(?:进|入|到)?(?:备忘|记忆)(?:里|中|录)?|记作(?:备忘|记忆)|当成(?:备忘|记忆)|算作(?:备忘|记忆)|存成(?:备忘|记忆))|(?:别|不要|不用|不必|勿|请勿|切勿|无需|没必要)往(?:备忘|记忆)(?:录)?(?:里|中)?(?:放|写|存|加|记)|(?:别|不要|不用|不必|勿|请勿|切勿|无需|没必要)(?:备忘|记(?:住|下来|下)?)(?:这(?:句|条|事|个|段|番话)?|那(?:句|条|事|个|段|番话)?|它|此(?:事|条)?|刚才[^\s，。；,.!?！？]{0,10})?(?:了|啦|哈|啊|哦|吧)?(?:$|[，。；,.!?！？\s”"」』）)])/;
+const EXPLICIT_MEMORY_OPT_OUT_EN_RX =
+  /\b(?:do\s+not|don'?t|never|no\s+need\s+to|please\s+don'?t)\s+(?:remember\s+(?:this|that|it)\b|(?:note|jot|write)\s+(?:this|that|it)\s+down\b|(?:save|store|put|add|write|record|log)\s+(?:this|that|it)\s+(?:to|in|into)\s+(?:memory|notes?|memos?)\b|keep\s+(?:this|that|it)\s+in\s+mind\b)/i;
+const PREV_SENTENCE_OPT_OUT_RX =
+  /(?:上一(?:句|条|段)|(?:刚才|前面|上面)那(?:句|条|段)|\b(?:previous\s+(?:sentence|remark|line)|that\s+remark\s+just\s+now|(?:sentence|remark)\s+above)\b)/i;
+
+/** Linear-time O(N) check for explicit user meta-memory directives forbidding memory/memo persistence. */
+export function hasExplicitMemoryOptOut(text: string): boolean {
+  if (!text) return false;
+  const bounded = text.length > 4_096 ? `${text.slice(0, 2_048)}\n${text.slice(-2_048)}` : text;
+  return EXPLICIT_MEMORY_OPT_OUT_CN_RX.test(bounded) || EXPLICIT_MEMORY_OPT_OUT_EN_RX.test(bounded);
+}
+
+/**
+ * Drops user prompt sentence segments that explicitly forbid memory persistence or are retracted
+ * by an immediately following previous-sentence opt-out remark (preserving earlier and later independent remarks).
+ */
+export function filterNonOptedOutUserSegments(segments: readonly string[]): string[] {
+  if (segments.length === 0) return [];
+  const optedOut = new Array<boolean>(segments.length).fill(false);
+  for (let i = 0; i < segments.length; i += 1) {
+    const seg = segments[i]!;
+    if (hasExplicitMemoryOptOut(seg)) {
+      optedOut[i] = true;
+      if (i > 0 && PREV_SENTENCE_OPT_OUT_RX.test(seg)) {
+        optedOut[i - 1] = true;
+      }
+    }
+  }
+  return segments.filter((_, idx) => !optedOut[idx]);
+}
+
+/**
+ * Fail-closed check rejecting even a partial substring `quote` sliced by a semantic judge
+ * out of a sentence the user explicitly forbade persisting.
+ */
+export function isQuoteOptedOutInUserPrompt(userPrompt: string, quote: string): boolean {
+  const trimmedQuote = quote.trim();
+  if (!trimmedQuote || !userPrompt) return false;
+  if (hasExplicitMemoryOptOut(trimmedQuote)) return true;
+  const allowed = filterNonOptedOutUserSegments(splitMemCellSegments(userPrompt));
+  if (allowed.length === 0) return true;
+  return !allowed.join("\n").includes(trimmedQuote) && !allowed.join(" ").includes(trimmedQuote);
+}
+
 function normalizeText(text: string): string {
   return text.normalize("NFKD").replace(/[\u0300-\u036f]/g, "").normalize("NFKC").replace(/[\u200B-\u200D\uFEFF]/g, "").toLowerCase().trim();
 }
@@ -102,15 +163,93 @@ export function initMemoryDistillerSchema(db: DatabaseSync): void {
       PRIMARY KEY (source_kind, source_id, compartment_id)
     );
     CREATE INDEX IF NOT EXISTS idx_ingest_watermarks_compartment ON ingest_watermarks(compartment_id);
+    CREATE TABLE IF NOT EXISTS distiller_retracted_facts (
+      compartment_id TEXT NOT NULL,
+      source_key TEXT NOT NULL,
+      content_hash TEXT NOT NULL,
+      retracted_at_ms INTEGER NOT NULL,
+      PRIMARY KEY (compartment_id, source_key, content_hash)
+    );
+    CREATE INDEX IF NOT EXISTS idx_distiller_retracted_compartment ON distiller_retracted_facts(compartment_id);
   `);
+  initDerivedArtifactProvenanceSchema(db);
 }
 
 export function purgeCompartmentIngestWatermarksInTx(db: DatabaseSync, compartmentId: string): number {
   const valid = CompartmentIdSchema.parse(compartmentId);
+  if (db.prepare(`SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'distiller_retracted_facts'`).get()) {
+    db.prepare(`DELETE FROM distiller_retracted_facts WHERE compartment_id = ?`).run(valid);
+  }
+  purgeDerivedArtifactSupportEdgesInTx(db, valid);
   return Number(db.prepare(`DELETE FROM ingest_watermarks WHERE compartment_id = ?`).run(valid).changes);
 }
 
-/** Shared bilingual commitment detector (`我来跟进` / `对方跟进`) reused by post-turn distillation. */
+function collectSourceKeysForEntry(
+  sourceRef: string | null | undefined,
+  tags?: readonly string[],
+): string[] {
+  const keys = new Set<string>();
+  if (typeof sourceRef === "string" && sourceRef.trim()) {
+    keys.add(sha256Hex(sourceRef.trim()));
+  }
+  for (const raw of tags ?? []) {
+    const t = raw.trim();
+    if (t.startsWith("src:turn:") && t.length > "src:turn:".length) {
+      const turnPrefix = t.slice("src:turn:".length);
+      keys.add(sha256Hex(`turn_tag:${turnPrefix}`));
+      keys.add(sha256Hex(`chat_turn:${turnPrefix}`));
+    }
+  }
+  return [...keys];
+}
+
+/**
+ * Records zero-plaintext SHA-256 non-resurrection tombstones for explicitly deleted memories
+ * so re-distilling the same historical turn or note never silently re-creates retracted facts.
+ */
+export function recordRetractedDistillerSourceFactsInDb(
+  db: DatabaseSync,
+  entries: readonly Pick<ProjectedMemoryEntry, "compartmentId" | "sourceRef" | "content" | "tags">[],
+  nowMs: number,
+): number {
+  initMemoryDistillerSchema(db);
+  const ins = db.prepare(
+    `INSERT OR REPLACE INTO distiller_retracted_facts(compartment_id, source_key, content_hash, retracted_at_ms)
+     VALUES (?, ?, ?, ?)`,
+  );
+  let recorded = 0;
+  for (const entry of entries) {
+    const contentHash = sha256Hex(normalizeText(entry.content));
+    const sourceKeys = collectSourceKeysForEntry(entry.sourceRef, entry.tags);
+    for (const sk of sourceKeys) {
+      ins.run(entry.compartmentId, sk, contentHash, nowMs);
+      recorded += 1;
+    }
+  }
+  return recorded;
+}
+
+function isFactRetractedForSourceInDb(
+  db: DatabaseSync,
+  compartmentId: string,
+  sourceRef: string,
+  content: string,
+  tags?: readonly string[],
+): boolean {
+  const contentHash = sha256Hex(normalizeText(content));
+  const candidateKeys = collectSourceKeysForEntry(sourceRef, tags);
+  if (sourceRef.startsWith("chat_turn:")) {
+    const rawId = sourceRef.slice("chat_turn:".length);
+    candidateKeys.push(sha256Hex(`turn_tag:${rawId.slice(0, 52)}`));
+  }
+  if (candidateKeys.length === 0) return false;
+  const stmt = db.prepare(
+    `SELECT 1 FROM distiller_retracted_facts WHERE compartment_id = ? AND source_key = ? AND content_hash = ? LIMIT 1`,
+  );
+  return candidateKeys.some((sk) => stmt.get(compartmentId, sk, contentHash) !== undefined);
+}
+
+/** Shared bilingual commitment detector (`我来跟进` / `对方跟进`) reused by post-turn heuristic fallback. */
 export function hasCommitmentSignal(text: string): boolean {
   return OWED_TO_ME_RX.test(text) || OWED_BY_ME_RX.test(text);
 }
@@ -123,11 +262,11 @@ export function findCommitmentSignalIndex(text: string): number {
   return m1 ? m1.index : m2 ? m2.index : -1;
 }
 
-/** Splits source text into trimmed non-empty sentence/line segments cleanly. */
+/** Splits source text into trimmed non-empty sentence/line segments cleanly (keeping closing quotes/brackets attached). */
 export function splitMemCellSegments(text: string): string[] {
   return text
     .split(/\r?\n+/)
-    .flatMap((line) => line.split(/(?<=[。！？!?])\s*/))
+    .flatMap((line) => line.split(/(?<=[。！？!?][”"」』）)]*)(?![”"」』）)])\s*/))
     .map((seg) => seg.trimStart().replace(BULLET_PREFIX_RX, "").trim())
     .filter((seg) => seg.length > 0);
 }
@@ -165,6 +304,7 @@ interface PreparedConflictItem {
   titleTokens: Set<string>;
   nums: string[];
   hasNeg: boolean;
+  actorTag: string | null;
 }
 
 const inFlightDistillLocks = new WeakMap<DatabaseSync, Map<string, Promise<void>>>();
@@ -213,7 +353,13 @@ function boundConflictContent(content: string, maxChars: number): string {
   return `${head}\n${midSlice}\n${tail}`;
 }
 
-function prepareConflictItem(id: string, title: string, content: string, maxContentChars: number): PreparedConflictItem {
+function prepareConflictItem(
+  id: string,
+  title: string,
+  content: string,
+  maxContentChars: number,
+  tags?: readonly string[],
+): PreparedConflictItem {
   const boundedContent = boundConflictContent(content, maxContentChars);
   const full = `${title} ${boundedContent}`;
   return {
@@ -223,6 +369,7 @@ function prepareConflictItem(id: string, title: string, content: string, maxCont
     titleTokens: extractTopicTokens(title),
     nums: extractNumbers(full),
     hasNeg: NEGATION_POLARITY_RX.test(normalizeText(full)),
+    actorTag: extractSpeakerActorTag(tags),
   };
 }
 
@@ -230,6 +377,9 @@ function detectPreparedFactConflict(
   existing: PreparedConflictItem,
   candidate: PreparedConflictItem,
 ): { topicKey: string; reason: string } | null {
+  if (existing.actorTag !== null && candidate.actorTag !== null && existing.actorTag !== candidate.actorTag) {
+    return null;
+  }
   const sharedTokens: string[] = [];
   for (const tok of candidate.tokens) {
     if (existing.tokens.has(tok)) sharedTokens.push(tok);
@@ -271,7 +421,7 @@ function deriveFactTitle(segment: string, fallbackTitle?: string): string {
   return Array.from(clean).slice(0, 42).join("").trim() || "Distilled memory";
 }
 
-function extractCommitmentsFromSegment(segment: string): DistilledCommitmentDraft[] {
+export function extractCommitmentsFromSegment(segment: string): DistilledCommitmentDraft[] {
   const results: DistilledCommitmentDraft[] = [];
   const clauses = segment.split(/[；;。\n]+/).map((c) => c.trim()).filter((c) => c.length >= 4);
   for (const clause of clauses) {
@@ -295,7 +445,11 @@ function extractCommitmentsFromSegment(segment: string): DistilledCommitmentDraf
 }
 
 function extractMemCellsDeterministic(item: MemCellSourceItem, maxFacts: number): MemCellExtractionOutput {
-  const rawSegments = splitMemCellSegments(item.text).filter((seg) => !isLowEntropyChitchat(seg));
+  const nonOptedOut = filterNonOptedOutUserSegments(splitMemCellSegments(item.text));
+  if (nonOptedOut.length === 0 && hasExplicitMemoryOptOut(item.text)) {
+    return { facts: [], commitments: [] };
+  }
+  const rawSegments = nonOptedOut.filter((seg) => !isLowEntropyChitchat(seg));
   const segments = rawSegments.length > 0 ? rawSegments : [item.text.trim()];
   const seenNorm = new Set<string>();
   const facts: DistilledFactDraft[] = [];
@@ -330,6 +484,10 @@ function loadActiveCompartmentHeads(memDb: DatabaseSync, compartmentId: string, 
   return rows.map(mapMemoryEntryRow);
 }
 
+function sourceFactKey(title: string, content: string, tags?: readonly string[]): string {
+  return JSON.stringify([normalizeText(title), normalizeText(content), extractMemoryTargetRefKeys(tags).sort()]);
+}
+
 function loadExistingSourceRefFactKeys(
   memDb: DatabaseSync,
   compartmentId: string,
@@ -338,12 +496,12 @@ function loadExistingSourceRefFactKeys(
 ): Set<string> {
   const sql =
     spaceId !== null
-      ? `SELECT title, content FROM memory_entries WHERE compartment_id = ? AND space_id = ? AND source_ref = ? AND is_head = 1 AND superseded_at IS NULL AND lifecycle_state = 'active'`
-      : `SELECT title, content FROM memory_entries WHERE compartment_id = ? AND space_id IS NULL AND source_ref = ? AND is_head = 1 AND superseded_at IS NULL AND lifecycle_state = 'active'`;
+      ? `SELECT title, content, tags_json FROM memory_entries WHERE compartment_id = ? AND space_id = ? AND source_ref = ? AND is_head = 1 AND superseded_at IS NULL AND lifecycle_state = 'active'`
+      : `SELECT title, content, tags_json FROM memory_entries WHERE compartment_id = ? AND space_id IS NULL AND source_ref = ? AND is_head = 1 AND superseded_at IS NULL AND lifecycle_state = 'active'`;
   const rows = (spaceId !== null
     ? memDb.prepare(sql).all(compartmentId, spaceId, sourceRef)
-    : memDb.prepare(sql).all(compartmentId, sourceRef)) as Array<{ title: string; content: string }>;
-  return new Set(rows.map((r) => `${normalizeText(r.title)}\0${normalizeText(r.content)}`));
+    : memDb.prepare(sql).all(compartmentId, sourceRef)) as Array<{ title: string; content: string; tags_json: string }>;
+  return new Set(rows.map((r) => sourceFactKey(r.title, r.content, JSON.parse(r.tags_json))));
 }
 
 function insertConflictCandidateIfAbsent(
@@ -401,7 +559,8 @@ export async function distillMemCells(
       skippedSecretCount += 1;
       continue;
     }
-    if (isLowEntropyChitchat(item.text) && (!item.title || isLowEntropyChitchat(item.title))) {
+    const bypassLowEntropy = Boolean(deps.extractWithModel && deps.semanticEvidenceValidated === true);
+    if (!bypassLowEntropy && isLowEntropyChitchat(item.text) && (!item.title || isLowEntropyChitchat(item.title))) {
       skippedLowEntropyCount += 1;
       continue;
     }
@@ -447,9 +606,11 @@ export async function distillMemCells(
         }
         const h = priorHeads[hi]!;
         if (deps.skipSiblingConflicts && h.sourceRef === sourceRef) continue;
-        preparedPriorHeads.push(prepareConflictItem(h.id, h.title, h.content, conflictHeadMaxChars));
+        if (areDisjointSpeakerActors(h.tags, item.tags)) continue;
+        preparedPriorHeads.push(prepareConflictItem(h.id, h.title, h.content, conflictHeadMaxChars, h.tags));
       }
       let itemConflictCount = 0;
+      const itemCreatedSupportRefs: DerivedMemorySupportRef[] = [];
 
       const boundedFacts = Number.isFinite(maxFactsPerItem) ? extracted.facts.slice(0, maxFactsPerItem) : extracted.facts;
       for (let fi = 0; fi < boundedFacts.length; fi++) {
@@ -461,8 +622,12 @@ export async function distillMemCells(
         const content = draft.content.trim().slice(0, 16_000);
         const evidenceQuote = draft.evidenceQuote.trim().slice(0, 1500);
         if (!title || !content || !evidenceQuote) continue;
-        const factKey = `${normalizeText(title)}\0${normalizeText(content)}`;
+        const factKey = sourceFactKey(title, content, draft.tags ?? item.tags);
         if (existingSourceFactKeys.has(factKey)) continue;
+        if (isFactRetractedForSourceInDb(deps.db, compartmentId, sourceRef, content, draft.tags ?? item.tags)) {
+          skippedSuppressedCount += 1;
+          continue;
+        }
         if (deps.scanSecret && !deps.scanSecret(`${title}\n${content}\n${evidenceQuote}`).clean) {
           skippedSecretCount += 1;
           continue;
@@ -493,11 +658,16 @@ export async function distillMemCells(
         });
         existingSourceFactKeys.add(factKey);
         createdMemoryIds.push(created.id);
+        itemCreatedSupportRefs.push({
+          id: created.id,
+          lineageId: created.lineageId,
+          compartmentId: created.compartmentId,
+        });
 
         const needCandPrepare =
           (preparedPriorHeads.length > 0 && itemConflictCount < maxConflictsPerItem && maxConflictsPerFact > 0) || !deps.skipSiblingConflicts;
         if (needCandPrepare) {
-          const preparedCand = prepareConflictItem(created.id, created.title, created.content, conflictHeadMaxChars);
+          const preparedCand = prepareConflictItem(created.id, created.title, created.content, conflictHeadMaxChars, created.tags);
           if (preparedPriorHeads.length > 0 && itemConflictCount < maxConflictsPerItem && maxConflictsPerFact > 0) {
             let factConflicts = 0;
             for (const prev of preparedPriorHeads) {
@@ -546,6 +716,16 @@ export async function distillMemCells(
             status: "proposed",
             title: cleanTitle, counterparty: draft.counterparty, description: draft.description, dueAtMs: draft.dueAtMs, sourceRef, nowMs: now,
           });
+          if (itemCreatedSupportRefs.length > 0) {
+            addArtifactMemorySupportEdgesInDb(deps.db, {
+              artifactKind: "proposed_commitment",
+              artifactId: createdCmt.id,
+              artifactSpaceId: createdCmt.spaceId,
+              artifactCompartmentId: createdCmt.compartmentId,
+              supportingEntries: itemCreatedSupportRefs,
+              nowMs: now,
+            });
+          }
           itemCommitmentCount += 1;
           proposedCommitments.push({
             id: createdCmt.id, title: createdCmt.title, direction: createdCmt.direction,

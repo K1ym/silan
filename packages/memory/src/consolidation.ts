@@ -6,6 +6,7 @@ import {
   assertConflictUndoNotExcluded,
   assertUndoRowsNotExcluded,
   buildConsolidationExclusionSql,
+  createMergeGuard,
   purgeCompartmentConsolidationInTx as purgeCompartmentConsolidationBaseInTx,
   restoreEntryRowInTx,
   type ConsolidationExclusionOpts,
@@ -466,6 +467,7 @@ export function runIdleConsolidationInTx(
     }
 
     const consumedIds = new Set<string>();
+    const canMerge = createMergeGuard(db);
     outer: for (const group of byGroup.values()) {
       const groupVectors = loadMemoryVectorsForIds(
         db,
@@ -552,7 +554,7 @@ export function runIdleConsolidationInTx(
               eligibleMerge = true;
             }
           }
-          if (!eligibleMerge) continue;
+          if (!eligibleMerge || !canMerge(left.entry, right.entry)) continue;
           if (!checkBudget(budget.costPerItemUsd)) break outer;
 
           const { survivor, duplicate } = pickCanonicalSurvivor(left.entry, right.entry);

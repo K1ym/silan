@@ -14,6 +14,7 @@ import type {
 import { calculateCost } from "@earendil-works/pi-ai";
 import { IdSchema, SpaceIdSchema, type UsageOrigin } from "../../../contracts/src/index.ts";
 import { createPatternStreamingScrubber, type OutputRedactor } from "../../../secrets/src/index.ts";
+import type { ResolvedModelPricing } from "./context-window.ts";
 import { buildTranscriptPiContext } from "./model-transcript.ts";
 import type { ModelTurnMessage, ModelTurnRequest, ModelTurnUsageSummary } from "./types.ts";
 import type { ToolSelectionResult } from "./turn-routing.ts";
@@ -130,7 +131,11 @@ function toSafeNonNegInt(n: number | undefined): number {
   return Math.min(Number.MAX_SAFE_INTEGER, Math.ceil(n));
 }
 
-export function summarizeModelUsage(model: Model<Api>, usage: Usage | undefined): ModelTurnUsageSummary {
+export function summarizeModelUsage(
+  model: Model<Api>,
+  usage: Usage | undefined,
+  opts?: { readonly pricing?: ResolvedModelPricing },
+): ModelTurnUsageSummary {
   const inputTokens = toSafeNonNegInt(usage?.input);
   const outputTokens = toSafeNonNegInt(usage?.output);
   const cacheReadTokens = toSafeNonNegInt(usage?.cacheRead);
@@ -140,7 +145,12 @@ export function summarizeModelUsage(model: Model<Api>, usage: Usage | undefined)
   const totalPromptTokens = inputTokens + cacheReadTokens + cacheWriteTokens;
   const cachedRatio = totalPromptTokens > 0 ? Math.min(1, Math.max(0, cacheReadTokens / totalPromptTokens)) : 0;
 
-  let costUsd = typeof usage?.cost?.total === "number" && Number.isFinite(usage.cost.total) && usage.cost.total >= 0 ? usage.cost.total : 0;
+  const rawProviderTotal =
+    typeof usage?.cost?.total === "number" && Number.isFinite(usage.cost.total) && usage.cost.total >= 0
+      ? usage.cost.total
+      : 0;
+  const providerReportedCost = usage?.cost?.totalFromProvider === true || rawProviderTotal > 0;
+  let costUsd = rawProviderTotal;
   if (costUsd === 0 && usage && (inputTokens > 0 || outputTokens > 0 || cacheReadTokens > 0 || cacheWriteTokens > 0)) {
     const computed = calculateCost(model, {
       ...usage,
@@ -159,6 +169,12 @@ export function summarizeModelUsage(model: Model<Api>, usage: Usage | undefined)
     });
     costUsd = Number.isFinite(computed.total) && computed.total >= 0 ? computed.total : 0;
   }
+  const pricingMeta = opts?.pricing
+    ? {
+        pricingStatus: opts.pricing.status,
+        costKnown: providerReportedCost || opts.pricing.status === "known",
+      }
+    : {};
   return {
     inputTokens,
     outputTokens,
@@ -167,6 +183,7 @@ export function summarizeModelUsage(model: Model<Api>, usage: Usage | undefined)
     totalTokens,
     cachedRatio,
     costUsd: Math.max(0, costUsd),
+    ...pricingMeta,
   };
 }
 
@@ -201,9 +218,11 @@ export function computeFinalTurnUsageSummary(params: {
   sawProviderActivity: boolean;
   emittedOutputChars: number;
   estInputTokens: number;
+  pricing?: ResolvedModelPricing;
 }): FinalTurnUsageSummary {
-  const { model, msg, allowActivityFallback, sawProviderActivity, emittedOutputChars, estInputTokens } = params;
-  let usageSummary = summarizeModelUsage(model, msg?.usage);
+  const { model, msg, allowActivityFallback, sawProviderActivity, emittedOutputChars, estInputTokens, pricing } = params;
+  const usageOpts = pricing ? { pricing } : undefined;
+  let usageSummary = summarizeModelUsage(model, msg?.usage, usageOpts);
   const parts = msg ? extractAssistantMessageParts(msg) : null;
   const msgOutputChars = parts ? parts.text.length + parts.thinking.length : 0;
   const observedOutputChars = Math.max(emittedOutputChars, msgOutputChars);
@@ -217,33 +236,46 @@ export function computeFinalTurnUsageSummary(params: {
     usageSummary.cacheReadTokens > 0 ||
     usageSummary.cacheWriteTokens > 0;
 
+  const unavailableWithPricing = (): FinalTurnUsageSummary => ({
+    ...UNAVAILABLE_USAGE_SUMMARY,
+    ...(pricing ? { pricingStatus: pricing.status, costKnown: false } : {}),
+  });
+
   if (allowActivityFallback) {
     if (!hasReportedUsage) {
-      if (!hadActivity) return { ...UNAVAILABLE_USAGE_SUMMARY };
+      if (!hadActivity) return unavailableWithPricing();
       const estOut = observedOutputChars > 0 ? Math.max(1, Math.ceil(observedOutputChars / 4)) : 0;
       const input = Math.max(0, Math.ceil(estInputTokens));
-      if (input === 0 && estOut === 0) return { ...UNAVAILABLE_USAGE_SUMMARY };
-      usageSummary = summarizeModelUsage(model, {
-        input,
-        output: estOut,
-        cacheRead: 0,
-        cacheWrite: 0,
-        totalTokens: input + estOut,
-        cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
-      });
+      if (input === 0 && estOut === 0) return unavailableWithPricing();
+      usageSummary = summarizeModelUsage(
+        model,
+        {
+          input,
+          output: estOut,
+          cacheRead: 0,
+          cacheWrite: 0,
+          totalTokens: input + estOut,
+          cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
+        },
+        usageOpts,
+      );
       return { ...usageSummary, usageOrigin: "estimated" };
     }
     if (usageSummary.outputTokens === 0 && observedOutputChars > 0) {
       const estOut = Math.max(1, Math.ceil(observedOutputChars / 4));
-      const recomputed = summarizeModelUsage(model, {
-        input: usageSummary.inputTokens,
-        output: estOut,
-        cacheRead: usageSummary.cacheReadTokens,
-        cacheWrite: usageSummary.cacheWriteTokens,
-        totalTokens:
-          usageSummary.inputTokens + estOut + usageSummary.cacheReadTokens + usageSummary.cacheWriteTokens,
-        cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
-      });
+      const recomputed = summarizeModelUsage(
+        model,
+        {
+          input: usageSummary.inputTokens,
+          output: estOut,
+          cacheRead: usageSummary.cacheReadTokens,
+          cacheWrite: usageSummary.cacheWriteTokens,
+          totalTokens:
+            usageSummary.inputTokens + estOut + usageSummary.cacheReadTokens + usageSummary.cacheWriteTokens,
+          cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
+        },
+        usageOpts,
+      );
       return {
         ...recomputed,
         costUsd: Math.max(usageSummary.costUsd, recomputed.costUsd),

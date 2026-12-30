@@ -21,29 +21,26 @@ import {
 import type { BatchNoteSnapshotRestoreItem, NoteStore } from "../../notes/src/index.ts";
 import { tokenizeBilingualWords } from "./bilingual-tokens.ts";
 import { MarginNoteNotFoundError, MarginNoteValidationError, type MarginNoteStore } from "./margin-notes.ts";
+import {
+  deleteArtifactMemorySupportEdgesByPrefixInDb,
+  initDerivedArtifactProvenanceSchema,
+  replaceArtifactMemorySupportEdgesInDb,
+} from "./derived-artifact-provenance.ts";
+import { reconcileCompiledWikiPagesOnRetraction } from "./memory-retraction-cascade.ts";
 
 export const MAX_WIKI_COMPILE_DAILY_RATIO = 0.05;
 export const DEFAULT_MAX_WIKI_BLOCKS_PER_PAGE = 64;
 
-export type WikiCompileBudgetStatus =
-  | "completed"
-  | "skipped_budget_inquiry"
-  | "skipped_paused"
-  | "aborted"
-  | "blocked_security";
+export type WikiCompileBudgetStatus = "completed" | "skipped_budget_inquiry" | "skipped_paused" | "aborted" | "blocked_security";
 
 export interface WikiCompileBudgetDecision {
-  readonly status: WikiCompileBudgetStatus;
-  readonly exemptFromMeteredRatioCap: boolean;
-  readonly reason: string;
-  readonly inferenceResult?: BackgroundCognitionInferenceResult;
+  readonly status: WikiCompileBudgetStatus; readonly exemptFromMeteredRatioCap: boolean;
+  readonly reason: string; readonly inferenceResult?: BackgroundCognitionInferenceResult;
 }
 
 export interface WikiCompileWithBudgetResult {
-  readonly result: WikiCompileResult;
-  readonly budgetStatus: WikiCompileBudgetStatus;
-  readonly exemptFromMeteredRatioCap: boolean;
-  readonly reason: string;
+  readonly result: WikiCompileResult; readonly budgetStatus: WikiCompileBudgetStatus;
+  readonly exemptFromMeteredRatioCap: boolean; readonly reason: string;
   readonly inferenceResult?: BackgroundCognitionInferenceResult;
 }
 
@@ -53,39 +50,20 @@ export interface PersonalWikiCompilerDeps {
   defaultDailyBudgetUsd?: number; minClusterEvidence?: number; costPerPageUsd?: number;
   excludedCompartmentIds?: readonly string[]; excludedBotIds?: readonly string[];
   strictCompartmentIds?: readonly string[]; nowMs?: () => number;
-  /** Optional user-owned `D3③` budget policy; omitted preserves legacy 5% daily cap compatibility. */
   budgetPolicy?: BackgroundCognitionBudgetPolicy;
-  /** Optional shared daily spend total (e.g. from `BackgroundCognitionBudgetStore`) so Wiki shares the global ledger. */
-  dailySpendUsd?: number;
-  /** Optional monthly spend total used when enforcing `budgetPolicy.monthlyReminderLimitUsd`. */
-  monthlySpendUsd?: number;
-  /** Optional shared budget gate callback (updates global `awaiting_threshold_decision` state atomically). */
+  dailySpendUsd?: number; monthlySpendUsd?: number;
   evaluateBudgetGate?: (params: {
-    readonly taskKind: "wiki_compile";
-    readonly estimatedCostUsd: number;
-    readonly isManualOnDemand?: boolean;
-    readonly nowMs: number;
+    readonly taskKind: "wiki_compile"; readonly estimatedCostUsd: number;
+    readonly isManualOnDemand?: boolean; readonly nowMs: number;
   }) => {
-    readonly allowed: boolean;
-    readonly status: "allowed" | "skipped_budget_inquiry" | "skipped_paused";
-    readonly reason: string;
-    readonly exemptFromMeteredRatioCap?: boolean;
+    readonly allowed: boolean; readonly status: "allowed" | "skipped_budget_inquiry" | "skipped_paused";
+    readonly reason: string; readonly exemptFromMeteredRatioCap?: boolean;
   };
-  /** Marks whether this compile run was explicitly triggered on demand by the human user. */
   isManualOnDemand?: boolean;
-  /** Optional Rank-2 background cognition inference port (zero Rank-7 reverse deps in packages/cognition). */
   inferencePort?: BackgroundCognitionInferencePort;
-  /** Optional harness security spec forwarded when `budgetPolicy.routeMode === "controlled_harness"`. */
   harnessSecurity?: BackgroundCognitionHarnessSecuritySpec;
-  /** Optional 2D taint state of source inputs (defaults to space_private + trusted). */
-  taintState?: S2TaintState;
-  /** Optional foreground-active abort signal for immediate yield with zero half-written state. */
-  signal?: AbortSignal;
-  /** Optional Guardrail #2 cluster cap per Wiki topic page (default 8). */
-  maxClusterSize?: number;
-  /** Optional Wiki page role boundary block limit (default 64). */
-  maxBlocksPerWikiPage?: number;
-  /** Optional observer receiving structured budget/security/abort decision status alongside contract result. */
+  taintState?: S2TaintState; signal?: AbortSignal;
+  maxClusterSize?: number; maxBlocksPerWikiPage?: number;
   onBudgetDecision?: (decision: WikiCompileBudgetDecision) => void;
 }
 
@@ -111,6 +89,7 @@ function normalizeText(text: string): string {
 }
 
 export function initPersonalWikiCompilerSchema(db: DatabaseSync): void {
+  initDerivedArtifactProvenanceSchema(db);
   db.exec(`
     PRAGMA foreign_keys = ON;
     CREATE TABLE IF NOT EXISTS wiki_compile_batches (
@@ -639,11 +618,21 @@ export async function compilePersonalWikiWithBudget(
       decisionReason = "已触达用户自定义 Wiki 整理提醒阈值，已暂停并轻询问（0 静默扣费）";
     }
   } else {
+    const stalePruned = reconcileCompiledWikiPagesOnRetraction({
+      cognitionDb: deps.db,
+      noteStore: deps.noteStore,
+      compartmentId: targetCompartmentId,
+      kind: "deleted",
+      strictCompartmentIds: new Set(deps.strictCompartmentIds ?? []),
+      nowMs: now,
+    });
     const memories = loadCandidateMemories(deps, {
       spaceId: input.spaceId, compartmentId: input.compartmentId, excludedCompartmentIds, excludedBotIds, maxItems: input.maxItems,
     });
     if (memories.length === 0) {
-      stoppedReason = "nothing_to_compile";
+      if (stalePruned.updatedWikiNoteIds.length === 0 && stalePruned.deletedOrPrunedWikiNoteIds.length === 0) {
+        stoppedReason = "nothing_to_compile";
+      }
     } else {
       // Optional Rank-2 background cognition inference port check (structured candidates only, never mutates DB/FS directly)
       let blockedByInference = false;
@@ -676,7 +665,6 @@ export async function compilePersonalWikiWithBudget(
               systemPrompt: "Synthesize structured Personal Wiki topic candidates without modifying canonical user blocks.",
               inputText: modelMemories.slice(0, 24).map((m) => `${m.title}: ${m.content.slice(0, 300)}`).join("\n"),
               taintState: derivedTaintState,
-              maxOutputTokens: 2048,
               timeoutMs: 30_000,
               requestedAtMs: now,
             },
@@ -782,7 +770,9 @@ export async function compilePersonalWikiWithBudget(
             safeSrcCmpsSet,
           );
           const compiledContent = formatCompiledBlockContent(doc.title, safeMems, updateInsights);
-          const existingManaged = doc.blocks.find((b) => b.author === "silan" && b.attribution.sourceRef === compiledSourceRef);
+          const existingManaged = doc.blocks.find(
+            (b) => b.author === "silan" && b.kind !== "heading" && b.attribution.sourceRef === compiledSourceRef,
+          );
           if (existingManaged && existingManaged.content === compiledContent) continue;
 
           const targetBlockId = existingManaged ? existingManaged.id : `blk_wiki_${crypto.randomUUID().slice(0, 10)}`;
@@ -803,6 +793,14 @@ export async function compilePersonalWikiWithBudget(
           if (outcome) {
             const safeSrcCmps = [...new Set(safeMems.map((m) => m.compartmentId))];
             deps.wikiStorage.registerBlockSourceCompartments(doc.id, targetBlockId, safeSrcCmps);
+            replaceArtifactMemorySupportEdgesInDb(deps.db, {
+              artifactKind: "wiki_block",
+              artifactId: `${doc.id}:${targetBlockId}`,
+              artifactSpaceId: doc.spaceId,
+              artifactCompartmentId: doc.compartmentId,
+              supportingEntries: safeMems,
+              nowMs: now,
+            });
             updatedSnapshots.push({ ...outcome.priorSnapshot, spaceId: doc.spaceId });
             for (const cmp of safeSrcCmps) touchedCompartments.add(cmp);
             touchedCompartments.add(doc.compartmentId);
@@ -852,6 +850,14 @@ export async function compilePersonalWikiWithBudget(
             });
             deps.wikiStorage.registerBlockSourceCompartments(created.id, headingId, sourceCompartmentIds);
             deps.wikiStorage.registerBlockSourceCompartments(created.id, bodyId, sourceCompartmentIds);
+            replaceArtifactMemorySupportEdgesInDb(deps.db, {
+              artifactKind: "wiki_block",
+              artifactId: `${created.id}:${bodyId}`,
+              artifactSpaceId: created.spaceId,
+              artifactCompartmentId: created.compartmentId,
+              supportingEntries: cluster.memories,
+              nowMs: now,
+            });
             createdNoteIds.push(created.id);
             for (const cmp of sourceCompartmentIds) touchedCompartments.add(cmp);
             touchedCompartments.add(created.compartmentId);
@@ -952,6 +958,9 @@ export function undoWikiCompileBatch(
   }
 
   const deletedSeedNoteIds = createdNoteIds.filter((seedId) => deps.wikiStorage.deleteNoteIfUntouched(seedId, 1));
+  for (const seedId of deletedSeedNoteIds) {
+    deleteArtifactMemorySupportEdgesByPrefixInDb(deps.db, "wiki_block", `${seedId}:`);
+  }
   const dismissedMarginNoteIds: string[] = [];
   for (const mgnId of createdMarginNoteIds) {
     try {

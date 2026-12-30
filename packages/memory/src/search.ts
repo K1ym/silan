@@ -14,6 +14,7 @@ import {
 import type { NormalizedAccessContext } from "./query.ts";
 import { mapMemoryEntryRow } from "./schema.ts";
 import type { MemoryEntryRow } from "./schema.ts";
+import { MEMORY_TARGET_REF_TAG_PREFIX, normalizeMemoryTargetRefKey } from "./target-ref.ts";
 import { CrossSpaceMemoryAccessError } from "./types.ts";
 import type { ProjectedMemoryEntry, SearchMemoryHit, SearchMemoryParams } from "./types.ts";
 
@@ -43,6 +44,7 @@ export function executeMemorySearch(
     includeHistory: params.includeHistory,
     includeArchived: params.includeArchived,
     validAtMs: params.validAtMs ?? ctx.validAtMs ?? undefined,
+    ...(params.targetRef !== undefined ? { targetRef: params.targetRef } : {}),
   });
   const compiledSuppressions = loadCompiledSuppressions(db);
   const strictCmps = ctx.strictCompartmentId ? new Set([ctx.strictCompartmentId]) : new Set<string>();
@@ -62,6 +64,20 @@ export function executeMemorySearch(
     if (!prev || score > prev.score || (prev.matchKind === "substring_fallback" && matchKind === "fts5")) {
       hitMap.set(entry.id, { entry, score, matchKind });
     }
+  };
+
+  const addScopedCandidate = (row: MemoryEntryRow) => {
+    const entry = mapMemoryEntryRow(row);
+    if (hitMap.has(entry.id)) return;
+    if (matchesCompiledSuppression(compiledSuppressions, entry, strictCmps) !== null) return;
+    const weight = 0.65 + 0.35 * Math.min(1, entry.confidence * entry.decayScore);
+    const lexicalScore = scoreTextMatch(
+      { title: entry.title, body: entry.content, extra: `${entry.tags.join(" ")} ${entry.evidenceQuote}` },
+      parsed,
+      { baseWeight: weight },
+    );
+    const score = Math.max(lexicalScore, Number((0.45 * weight).toFixed(6)));
+    hitMap.set(entry.id, { entry, score, matchKind: "substring_fallback" });
   };
 
   const runFts = (matchExpr: string, shortTokens?: readonly string[], shortMode: "AND" | "OR" = "AND") => {
@@ -129,6 +145,81 @@ export function executeMemorySearch(
     if (hitMap.size < limit && parsed.shortTokens.length > 1) {
       runTokenLike(parsed.shortTokens, "OR");
     }
+  }
+
+  // Scoped active co-recall (strictly gated by `whereSql` visibility + compiled suppressions):
+  // 1. Same-turn (`source_ref`) active time-bounded sibling exceptions of matched baseline facts
+  //    (e.g. searching "晚饭" recalls active sibling "不过这周六孩子有演出，那顿提前到五点半" on Saturday only).
+  if (hitMap.size > 0 && hitMap.size < limit) {
+    const baselineSourceRefs = [
+      ...new Set(
+        [...hitMap.values()]
+          .filter(
+            (h) =>
+              h.entry.validToMs === null &&
+              h.entry.expiresAtMs === null &&
+              typeof h.entry.sourceRef === "string" &&
+              h.entry.sourceRef.startsWith("chat_turn:"),
+          )
+          .map((h) => h.entry.sourceRef!),
+      ),
+    ].slice(0, 8);
+    if (baselineSourceRefs.length > 0) {
+      const ph = baselineSourceRefs.map(() => "?").join(", ");
+      const sql = `
+        SELECT e.* FROM memory_entries e
+        WHERE ${whereSql}
+          AND e.source_ref IN (${ph})
+          AND (e.valid_until IS NOT NULL OR e.expires_at IS NOT NULL)
+        ORDER BY ${RANK_ORDER_SQL}
+        LIMIT ?
+      `;
+      const rows = db
+        .prepare(sql)
+        .all(...baseParams, ...baselineSourceRefs, Math.max(4, limit)) as unknown as MemoryEntryRow[];
+      for (const r of rows) addScopedCandidate(r);
+    }
+  }
+
+  // 2. Explicit `params.targetRef` active item-bound overrides (e.g. searching "快递" or "投递" with
+  //    `targetRef: "SF1042"` recalls `target_ref:sf1042` entries without leaking to `SF2099`).
+  if (params.targetRef !== undefined && params.targetRef !== null && hitMap.size < limit) {
+    const requestedTargetKey = normalizeMemoryTargetRefKey(params.targetRef);
+    const allowedTargetKey =
+      requestedTargetKey !== null && (ctx.targetRefKey === null || ctx.targetRefKey === requestedTargetKey)
+        ? requestedTargetKey
+        : null;
+    if (allowedTargetKey !== null) {
+      const sql = `
+        SELECT e.* FROM memory_entries e
+        WHERE ${whereSql}
+          AND EXISTS (SELECT 1 FROM json_each(e.tags_json) jt WHERE lower(trim(jt.value)) = ?)
+        ORDER BY ${RANK_ORDER_SQL}
+        LIMIT ?
+      `;
+      const rows = db
+        .prepare(sql)
+        .all(...baseParams, `${MEMORY_TARGET_REF_TAG_PREFIX}${allowedTargetKey}`, Math.max(4, limit)) as unknown as MemoryEntryRow[];
+      for (const r of rows) addScopedCandidate(r);
+    }
+  }
+
+  // 3. Explicit `params.validAtMs` active calendar-window exceptions (recalls date-scheduled overrides
+  //    even when stated in a separate turn using anaphora, while excluding 14-day cycle overrides & permanent facts).
+  if (params.validAtMs !== undefined && hitMap.size < limit) {
+    const sql = `
+      SELECT e.* FROM memory_entries e
+      WHERE ${whereSql}
+        AND e.valid_until IS NOT NULL
+        AND (
+          e.valid_from > e.recorded_at
+          OR EXISTS (SELECT 1 FROM json_each(e.tags_json) jt WHERE jt.value = 'exception:calendar_window')
+        )
+      ORDER BY ${RANK_ORDER_SQL}
+      LIMIT ?
+    `;
+    const rows = db.prepare(sql).all(...baseParams, Math.max(4, limit)) as unknown as MemoryEntryRow[];
+    for (const r of rows) addScopedCandidate(r);
   }
 
   return [...hitMap.values()]

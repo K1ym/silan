@@ -32,6 +32,7 @@ import {
   getSharedSpaceStrictCompartment,
   markSharedSpaceResponse,
 } from "../security/shared-space-policy.ts";
+import { ensureMountedFsBaselineSnapshot } from "../services/space-activity-fs-sync.ts";
 import { resolveCognitionQueries } from "../stores/cognition-queries.ts";
 import type {
   AuthSecurityDeps,
@@ -42,17 +43,16 @@ import type {
   RouteStorageCoreDeps,
 } from "../types.ts";
 import {
-  deriveActorId,
   isIsolatedCompartmentId,
   readRawJsonBody,
   resolveAuthorizedSpaceId,
 } from "./helpers.ts";
-import { deriveNoteAuthor } from "./notes.ts";
+import { deriveVerifiedRouteActor, toPersistedActorPayload } from "./notes.ts";
 
 type CanvasRouteDeps = Pick<RouteStorageCoreDeps, "kernel" | "store"> &
-  Partial<Pick<RouteStorageCoreDeps, "nowMs">> &
+  Partial<Pick<RouteStorageCoreDeps, "dataDir" | "envelopeStore" | "nowMs">> &
   Pick<AuthSecurityDeps, "scanner" | "getScannerForSpace"> &
-  Partial<Pick<AuthSecurityDeps, "leakFirewall" | "getLeakFirewallForAuth" | "getLeakFirewallForSpace">> &
+  Partial<Pick<AuthSecurityDeps, "kekManager" | "leakFirewall" | "getLeakFirewallForAuth" | "getLeakFirewallForSpace">> &
   Pick<RouteMemoryWikiDeps, "memoryStore" | "cognitionQueries" | "idleCognitionScheduler"> &
   Pick<RouteNotesDeps, "noteStore">;
 
@@ -277,6 +277,7 @@ export function registerCanvasRoutes(
     }
     const strictCompartmentId = getSharedSpaceStrictCompartment(deps, space.id);
     markSharedSpaceResponse(c, deps, space.id);
+    ensureMountedFsBaselineSnapshot(deps, space, auth);
     return { ok: true, space, strictCompartmentId };
   };
 
@@ -380,7 +381,8 @@ export function registerCanvasRoutes(
       return c.json({ error: "SecretPasteBlocked", clean: false, findings: scanRes.findings }, 400);
     }
 
-    const { author, actorId } = deriveNoteAuthor(auth);
+    const actorMeta = deriveVerifiedRouteActor(auth);
+    const { author, actorId } = actorMeta;
     try {
       const canvas = deps.noteStore.createCanvas({
         id: parsed.data.id,
@@ -393,6 +395,22 @@ export function registerCanvasRoutes(
         edges: parsed.data.edges,
         author,
         actorId,
+      });
+      deps.store.emitEvent({
+        type: "canvas.created",
+        spaceId: space.id,
+        entityId: canvas.id,
+        authorityEpoch: deps.kernel.getAuthorityEpoch(),
+        payload: {
+          title: canvas.title,
+          kind: canvas.kind,
+          revision: canvas.revision,
+          nodeCount: canvas.nodes.length,
+          edgeCount: canvas.edges.length,
+          author,
+          ...toPersistedActorPayload(actorMeta),
+          source: "canvas.create",
+        },
       });
       if (auth.isHuman) deps.idleCognitionScheduler?.recordForegroundActivity();
       return c.json({ canvas }, 201);
@@ -452,7 +470,8 @@ export function registerCanvasRoutes(
       return c.json({ error: "SecretPasteBlocked", clean: false, findings: scanRes.findings }, 400);
     }
 
-    const { author, actorId } = deriveNoteAuthor(auth);
+    const actorMeta = deriveVerifiedRouteActor(auth);
+    const { author, actorId } = actorMeta;
     try {
       const canvas = deps.noteStore.importJsonCanvas10({
         id: importPayload.id,
@@ -464,6 +483,22 @@ export function registerCanvasRoutes(
         canvas: importPayload.canvas,
         author,
         actorId,
+      });
+      deps.store.emitEvent({
+        type: "canvas.created",
+        spaceId: space.id,
+        entityId: canvas.id,
+        authorityEpoch: deps.kernel.getAuthorityEpoch(),
+        payload: {
+          title: canvas.title,
+          kind: canvas.kind,
+          revision: canvas.revision,
+          nodeCount: canvas.nodes.length,
+          edgeCount: canvas.edges.length,
+          author,
+          ...toPersistedActorPayload(actorMeta),
+          source: "canvas.import",
+        },
       });
       if (auth.isHuman) deps.idleCognitionScheduler?.recordForegroundActivity();
       return c.json({ canvas }, 201);
@@ -539,7 +574,8 @@ export function registerCanvasRoutes(
       return c.json({ error: "SecretPasteBlocked", clean: false, findings: scanRes.findings }, 400);
     }
 
-    const { author, actorId } = deriveNoteAuthor(auth);
+    const actorMeta = deriveVerifiedRouteActor(auth);
+    const { author, actorId } = actorMeta;
     try {
       const { canvas, rebased } = deps.noteStore.applyCanvasPatch(canvasId, {
         baseRevision: parsed.data.baseRevision,
@@ -547,6 +583,24 @@ export function registerCanvasRoutes(
         author,
         actorId,
         spaceId: space.id,
+      });
+      deps.store.emitEvent({
+        type: "canvas.updated",
+        spaceId: space.id,
+        entityId: canvas.id,
+        authorityEpoch: deps.kernel.getAuthorityEpoch(),
+        payload: {
+          title: canvas.title,
+          kind: canvas.kind,
+          revision: canvas.revision,
+          nodeCount: canvas.nodes.length,
+          edgeCount: canvas.edges.length,
+          opCount: parsed.data.operations.length,
+          rebased,
+          author,
+          ...toPersistedActorPayload(actorMeta),
+          source: "canvas.patch",
+        },
       });
       if (auth.isHuman) deps.idleCognitionScheduler?.recordForegroundActivity();
       return c.json({ canvas, rebased });
@@ -566,6 +620,14 @@ export function registerCanvasRoutes(
     const canvasId = c.req.param("canvasId");
     try {
       const deleted = deps.noteStore.deleteCanvas(canvasId, space.id);
+      const actorMeta = deriveVerifiedRouteActor(auth);
+      deps.store.emitEvent({
+        type: "canvas.deleted",
+        spaceId: space.id,
+        entityId: canvasId,
+        authorityEpoch: deps.kernel.getAuthorityEpoch(),
+        payload: { author: "user", ...toPersistedActorPayload(actorMeta), deleted: true },
+      });
       deps.idleCognitionScheduler?.recordForegroundActivity();
       return c.json(deleted);
     } catch (err) {
@@ -619,7 +681,8 @@ export function registerCanvasRoutes(
     if (!scanRes.clean) {
       return c.json({ error: "SecretPasteBlocked", clean: false, findings: scanRes.findings }, 400);
     }
-    const { actorId } = deriveNoteAuthor(auth);
+    const actorMeta = deriveVerifiedRouteActor(auth);
+    const { author, actorId } = actorMeta;
     try {
       const record = deps.noteStore.savePersonalAppRecord({
         ...parsed.data,
@@ -628,6 +691,20 @@ export function registerCanvasRoutes(
         spaceId: space.id,
         actorId,
         isHuman: auth.isHuman === true,
+      });
+      deps.store.emitEvent({
+        type: "surface.record_saved",
+        spaceId: space.id,
+        entityId: canvasId,
+        authorityEpoch: deps.kernel.getAuthorityEpoch(),
+        payload: {
+          canvasId,
+          nodeId,
+          recordId: record.recordId,
+          label: record.label,
+          author,
+          ...toPersistedActorPayload(actorMeta),
+        },
       });
       if (auth.isHuman) deps.idleCognitionScheduler?.recordForegroundActivity();
       return c.json({ record }, 201);
@@ -701,7 +778,8 @@ export function registerCanvasRoutes(
     if (!scanRes.clean) {
       return c.json({ error: "SecretPasteBlocked", clean: false, findings: scanRes.findings }, 400);
     }
-    const { actorId } = deriveNoteAuthor(auth);
+    const actorMeta = deriveVerifiedRouteActor(auth);
+    const { actorId } = actorMeta;
     try {
       const result = deps.noteStore.resolveRuleEvolutionProposal({
         canvasId,
@@ -715,6 +793,21 @@ export function registerCanvasRoutes(
         baseRevision: parsed.data.baseRevision,
         actorId,
         isHuman: true,
+      });
+      deps.store.emitEvent({
+        type: "surface.rules_resolved",
+        spaceId: space.id,
+        entityId: canvasId,
+        authorityEpoch: deps.kernel.getAuthorityEpoch(),
+        payload: {
+          canvasId,
+          nodeId,
+          decision: parsed.data.decision,
+          ruleVersion: result.ruleVersion,
+          revision: result.canvasRevision,
+          author: "user",
+          ...toPersistedActorPayload(actorMeta),
+        },
       });
       deps.idleCognitionScheduler?.recordForegroundActivity();
       return c.json({ result });
@@ -762,7 +855,7 @@ export function registerCanvasRoutes(
         nowMs,
         resolveSpaceMemorySummary: (targetId, maxItems) => {
           const memCtx = enforceSharedSpacePolicy(deps, {
-            actorId: deriveActorId(auth),
+            actorId: deriveVerifiedRouteActor(auth).actorId,
             spaceId: targetId,
             conversationId: null,
             botId: null,

@@ -1,4 +1,5 @@
 import crypto from "node:crypto";
+import { DEFAULT_S2_PROMPT_FRAGMENTS } from "./s2-prompt.ts";
 
 export const S2_QUEUE_MAX_ITEMS = 8;
 export const S2_QUEUE_MAX_MESSAGE_BYTES = 32 * 1024;
@@ -12,6 +13,29 @@ export interface S2QueuedMessage {
   readonly actorId: string;
   readonly enqueuedAtMs: number;
   readonly mode?: S2QueueDeliveryMode;
+}
+
+export interface S2DeliveredQueuedMessage {
+  readonly id: string;
+  readonly kind: "steer" | "follow_up";
+  readonly text: string;
+  readonly actorId: string;
+  readonly enqueuedAtMs: number;
+  readonly deliveredAtMs: number;
+  readonly stepIndex: number;
+}
+
+export interface DeliveredUserPromptInput {
+  readonly id: string;
+  readonly kind: "steer" | "follow_up";
+  readonly text: string;
+  readonly actorId?: string;
+}
+
+export interface ComposedDeliveredUserMessage {
+  readonly id: string;
+  readonly kind: "steer" | "follow_up";
+  readonly text: string;
 }
 
 export type S2QueueEnqueueResult =
@@ -168,15 +192,28 @@ export async function injectQueuedMessages(params: {
   assistantPrelude?: string;
   nowMs: () => number;
   onDelivered?: (ev: { type: "steering_delivered" | "followup_delivered"; stepIndex: number; count: number; preview: string }) => void;
+  onDeliveredMessages?: (messages: readonly S2DeliveredQueuedMessage[]) => void;
 }): Promise<number> {
   const msgs = await pullQueuedMessages(params.kind, params.queue, params.getter);
   if (msgs.length === 0) return 0;
   if (params.assistantPrelude !== undefined) {
     params.history.push({ role: "assistant", content: params.assistantPrelude, timestampMs: params.nowMs() });
   }
+  const delivered: S2DeliveredQueuedMessage[] = [];
   for (const m of msgs) {
-    params.history.push({ role: "user", content: m.text, timestampMs: m.enqueuedAtMs || params.nowMs() });
+    const deliveredAtMs = params.nowMs();
+    params.history.push({ role: "user", content: m.text, timestampMs: m.enqueuedAtMs || deliveredAtMs });
+    delivered.push({
+      id: m.id,
+      kind: params.kind,
+      text: m.text,
+      actorId: m.actorId,
+      enqueuedAtMs: m.enqueuedAtMs,
+      deliveredAtMs,
+      stepIndex: params.stepIndex,
+    });
   }
+  params.onDeliveredMessages?.(delivered);
   params.onDelivered?.({
     type: params.kind === "steer" ? "steering_delivered" : "followup_delivered",
     stepIndex: params.stepIndex,
@@ -184,4 +221,118 @@ export async function injectQueuedMessages(params: {
     preview: formatQueuedPreview(msgs),
   });
   return msgs.length;
+}
+
+/**
+ * Pure Ring-1.5 helper combining a turn's initial user prompt with actually-delivered
+ * `/steer` and `/follow-up` queue messages in chronological delivery order.
+ *
+ * Never infers human utterances from mixed `role: "user"` history entries; enforces optional
+ * owner `expectedActorId`, per-message `id` deduplication (idempotent), and caller-supplied
+ * redaction/scrubbing (`transformText`). Returns `initialPrompt` unchanged when none apply.
+ */
+export function composeTurnUserPromptWithDelivered(params: {
+  readonly initialPrompt: string;
+  readonly deliveredMessages?: readonly DeliveredUserPromptInput[];
+  readonly expectedActorId?: string;
+  readonly transformText?: (text: string) => string;
+}): {
+  readonly userPrompt: string;
+  readonly deliveredMessages: readonly ComposedDeliveredUserMessage[];
+} {
+  const rawList = params.deliveredMessages;
+  if (!rawList || rawList.length === 0) {
+    return { userPrompt: params.initialPrompt, deliveredMessages: [] };
+  }
+
+  const seenIds = new Set<string>();
+  const normalized: ComposedDeliveredUserMessage[] = [];
+  for (const msg of rawList) {
+    if (params.expectedActorId !== undefined && msg.actorId !== params.expectedActorId) {
+      continue;
+    }
+    if (msg.id.length > 0) {
+      if (seenIds.has(msg.id)) continue;
+      seenIds.add(msg.id);
+    }
+    const transformed = (params.transformText ? params.transformText(msg.text) : msg.text).trim();
+    if (transformed.length === 0) continue;
+    normalized.push({
+      id: msg.id,
+      kind: msg.kind,
+      text: transformed,
+    });
+  }
+
+  if (normalized.length === 0) {
+    return { userPrompt: params.initialPrompt, deliveredMessages: [] };
+  }
+
+  const parts: string[] = [];
+  const base = params.initialPrompt.trimEnd();
+  if (base.length > 0) parts.push(base);
+  for (const msg of normalized) {
+    const label = DEFAULT_S2_PROMPT_FRAGMENTS.turnUpdates[msg.kind];
+    parts.push(`${label}\n${msg.text}`);
+  }
+  return {
+    userPrompt: parts.join("\n\n"),
+    deliveredMessages: normalized,
+  };
+}
+
+const DEFAULT_ACTIVE_WORK_GOAL_MAX_CHARS = 1000;
+
+function collapseGoalWhitespace(text: string): string {
+  return text.replace(/[\r\n\t]+/g, " ").replace(/\s{2,}/g, " ").trim();
+}
+
+function truncateGoalUtf16Safe(text: string, maxChars: number): string {
+  if (maxChars <= 0) return "";
+  if (text.length <= maxChars) return text;
+  if (maxChars === 1) return "…";
+  let end = maxChars - 1;
+  const lastCode = text.charCodeAt(end - 1);
+  if (lastCode >= 0xd800 && lastCode <= 0xdbff) end -= 1;
+  return `${text.slice(0, Math.max(0, end)).trimEnd()}…`;
+}
+
+/**
+ * Builds a bounded `activeWorkStore.currentGoal` summary (`<= maxChars`, default 1000) when
+ * mid-turn `/steer` or `/follow-up` messages were delivered.
+ *
+ * Leads with the newest delivered intervention(s) plus an explicit reminder to check turn history
+ * instead of putting a potentially long/superseded initial prompt first (avoiding prefix slicing
+ * that leaves only an outdated decision, without using keyword heuristics).
+ */
+export function buildActiveWorkGoalWithDelivered(params: {
+  readonly initialPrompt: string;
+  readonly deliveredMessages?: readonly ComposedDeliveredUserMessage[];
+  readonly maxChars?: number;
+}): string {
+  const delivered = params.deliveredMessages;
+  if (!delivered || delivered.length === 0) return params.initialPrompt;
+  const maxChars = Math.max(64, Math.floor(params.maxChars ?? DEFAULT_ACTIVE_WORK_GOAL_MAX_CHARS));
+
+  const labels = DEFAULT_S2_PROMPT_FRAGMENTS.turnUpdates;
+  const prefix = `${labels.historyHint} `;
+  const parts: string[] = [];
+  let used = prefix.length;
+  for (let i = delivered.length - 1; i >= 0; i -= 1) {
+    const msg = delivered[i]!;
+    const tag = `${labels[msg.kind]} `;
+    const entry = `${tag}${collapseGoalWhitespace(msg.text)}`;
+    const sep = parts.length > 0 ? " | " : "";
+    if (used + sep.length + entry.length <= maxChars) {
+      parts.push(entry);
+      used += sep.length + entry.length;
+    } else {
+      const remaining = maxChars - used - sep.length;
+      if ((parts.length === 0 && remaining > 1) || remaining > tag.length + 8) {
+        parts.push(truncateGoalUtf16Safe(entry, remaining));
+      }
+      break;
+    }
+  }
+  return truncateGoalUtf16Safe(`${prefix}${parts.join(" | ")}`, maxChars);
 }

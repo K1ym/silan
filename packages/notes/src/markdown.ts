@@ -54,12 +54,12 @@ function formatCodeContent(content: string): string {
   return `${fence}\n${normalized}\n${fence}`;
 }
 
-function formatSurfaceMarkdown(content: string): string {
+export function formatSurfaceMarkdown(content: string): string {
   const normalized = content.replace(/\r\n/g, "\n").trim();
   try {
     const raw = JSON.parse(normalized);
     const v1 = SurfaceSpecV1Schema.safeParse(raw);
-    if (v1.success) return surfaceSpecToCleanMarkdown(v1.data);
+    if (v1.success) return surfaceSpecToCleanMarkdown(v1.data).replace(/\r\n/g, "\n").trim();
     const legacy = SurfaceBlockPayloadSchema.safeParse(raw);
     if (legacy.success) return legacy.data.fallbackMarkdown.replace(/\r\n/g, "\n").trim();
   } catch {
@@ -133,13 +133,70 @@ export function exportBlocksToMarkdown(
   return blocks.map((b) => formatNoteBlockMarkdown(b, opts)).join("\n\n");
 }
 
+function matchSurfaceProjectionAt(
+  lines: readonly string[],
+  startIdx: number,
+  expectedRendered: string,
+): { matched: true; nextIndex: number } | { matched: false } {
+  let j = startIdx;
+  while (j < lines.length && lines[j].trim().length === 0) {
+    j += 1;
+  }
+
+  if (expectedRendered.length === 0) {
+    if (j >= lines.length || ANCHOR_LINE_RX.test(lines[j].trim())) {
+      return { matched: true, nextIndex: j };
+    }
+    return { matched: false };
+  }
+
+  const expectedLines = expectedRendered.split("\n");
+  const endIdx = j + expectedLines.length;
+  if (endIdx > lines.length) {
+    return { matched: false };
+  }
+  for (let k = 0; k < expectedLines.length; k += 1) {
+    if (lines[j + k] !== expectedLines[k]) {
+      return { matched: false };
+    }
+  }
+
+  const cleanBoundary =
+    endIdx === lines.length ||
+    lines[endIdx].trim().length === 0 ||
+    ANCHOR_LINE_RX.test(lines[endIdx].trim());
+  if (!cleanBoundary) {
+    return { matched: false };
+  }
+  return { matched: true, nextIndex: endIdx };
+}
+
 /**
  * Deterministic Markdown parser recognizing heading hierarchy, fenced code,
  * quotes, lists, tables, dividers, paragraphs, and `<!-- silan:block ... -->` anchors.
+ * When `opts.existingBlocksById` is supplied (same-document merge import), preserves
+ * untouched multi-line `surface` projections verbatim without swallowing subsequent blocks
+ * and reports duplicate or invalid/modified surface anchors via `opts.onAnchorError`.
  */
-export function parseMarkdownToBlocks(markdown: string): ParsedMarkdownBlock[] {
+export function parseMarkdownToBlocks(
+  markdown: string,
+  opts?: {
+    existingBlocksById?: ReadonlyMap<string, Pick<NoteBlock, "id" | "kind" | "content">>;
+    onAnchorError?: (
+      error:
+        | { code: "duplicate_anchor"; anchorId: string }
+        | {
+            code: "surface_projection_modified" | "surface_kind_mismatch" | "surface_anchor_not_found";
+            anchorId: string;
+            anchorKind?: string;
+          },
+    ) => void;
+  },
+): ParsedMarkdownBlock[] {
   const lines = markdown.replace(/\r\n/g, "\n").split("\n");
   const blocks: ParsedMarkdownBlock[] = [];
+  const existingBlocksById = opts?.existingBlocksById;
+  const seenAnchorIds = existingBlocksById ? new Set<string>() : null;
 
   let pendingAnchor: { id?: string; author?: NoteBlockAuthor; kind?: NoteBlockKind } | null = null;
   let i = 0;
@@ -167,6 +224,63 @@ export function parseMarkdownToBlocks(markdown: string): ParsedMarkdownBlock[] {
       const validId = IdSchema.safeParse(rawId).success ? rawId : undefined;
       const validAuthor = rawAuthor && VALID_AUTHORS.has(rawAuthor) ? (rawAuthor as NoteBlockAuthor) : undefined;
       const validKind = rawKind && VALID_KINDS.has(rawKind) ? (rawKind as NoteBlockKind) : undefined;
+
+      if (existingBlocksById) {
+        if (validId) {
+          if (seenAnchorIds!.has(validId)) {
+            opts?.onAnchorError?.({ code: "duplicate_anchor", anchorId: validId });
+            pendingAnchor = null;
+            i += 1;
+            continue;
+          }
+          seenAnchorIds!.add(validId);
+        }
+
+        const existing = validId ? existingBlocksById.get(validId) : undefined;
+        if (existing?.kind === "surface") {
+          pendingAnchor = null;
+          if (rawKind !== undefined && rawKind !== "surface") {
+            opts?.onAnchorError?.({
+              code: "surface_kind_mismatch",
+              anchorId: existing.id,
+              anchorKind: rawKind,
+            });
+            i += 1;
+            continue;
+          }
+          const match = matchSurfaceProjectionAt(lines, i + 1, formatSurfaceMarkdown(existing.content));
+          if (match.matched) {
+            blocks.push({
+              anchorId: existing.id,
+              anchorAuthor: validAuthor,
+              kind: "surface",
+              headingLevel: null,
+              content: existing.content,
+            });
+            i = match.nextIndex;
+            continue;
+          }
+          opts?.onAnchorError?.({
+            code: "surface_projection_modified",
+            anchorId: existing.id,
+            anchorKind: rawKind,
+          });
+          i += 1;
+          continue;
+        }
+
+        if (validKind === "surface") {
+          pendingAnchor = null;
+          opts?.onAnchorError?.({
+            code: "surface_anchor_not_found",
+            anchorId: validId ?? rawId,
+            anchorKind: "surface",
+          });
+          i += 1;
+          continue;
+        }
+      }
+
       pendingAnchor = { id: validId, author: validAuthor, kind: validKind };
       i += 1;
       continue;
@@ -314,7 +428,7 @@ export function parseMarkdownToBlocks(markdown: string): ParsedMarkdownBlock[] {
     blocks.push({
       anchorId: anchor?.id,
       anchorAuthor: anchor?.author,
-      kind: anchor?.kind === "surface" ? "surface" : "paragraph",
+      kind: "paragraph",
       headingLevel: null,
       content: paraLines.join("\n"),
     });

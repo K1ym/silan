@@ -14,6 +14,7 @@ import type { ExecutorToolTranscript } from "../../../../packages/ports/src/exec
 import { zeroBuffer } from "../../../../packages/secrets/src/index.ts";
 import {
   exportCanonicalNoteEvidenceMarkdown,
+  type CollaborationBaselineScope,
   type CollaborationBaselineSnapshot,
 } from "./collaboration-baseline.ts";
 import { collectLiveMemoryExclusions } from "./bot-turn.ts";
@@ -92,6 +93,71 @@ function hasAuthorizedPreimagePreHash(
   return false;
 }
 
+interface ResolvedEvidenceAllowlist {
+  readonly allowWorkspaceRead: boolean;
+  readonly restrictTargets: boolean;
+  readonly allowMemoryEvidence: boolean;
+  readonly allowedNoteIds: ReadonlySet<string>;
+  readonly allowedFilePaths: ReadonlySet<string>;
+}
+
+function resolveFileRefWithinMounts(folderPort: PlainFolderPort, requestedPath: string): string | null {
+  try {
+    const trimmed = requestedPath.trim();
+    const mounts = folderPort.getMountedFolders();
+    if (mounts.length === 0) return null;
+    return folderPort.resolveSafePath(path.isAbsolute(trimmed) ? trimmed : path.resolve(mounts[0]!, trimmed));
+  } catch {
+    return null;
+  }
+}
+
+function buildEvidenceAllowlist(
+  scope: CollaborationBaselineScope | undefined,
+  folderPort: PlainFolderPort | null,
+): ResolvedEvidenceAllowlist | null {
+  if (!scope) return null;
+  const allowedNoteIds = new Set<string>();
+  const allowedFilePaths = new Set<string>();
+  const restrictTargets = Boolean(scope.targetRefs && scope.targetRefs.length > 0);
+  if (scope.allowWorkspaceRead && restrictTargets && scope.targetRefs) {
+    for (const ref of scope.targetRefs) {
+      if (ref.kind === "note") {
+        const cleanId = ref.ref.startsWith("note:") ? ref.ref.slice(5).trim() : ref.ref.trim();
+        if (cleanId) allowedNoteIds.add(cleanId);
+      } else if (folderPort) {
+        const canon = resolveFileRefWithinMounts(folderPort, ref.ref);
+        if (canon) allowedFilePaths.add(canon);
+      }
+    }
+  }
+  return {
+    allowWorkspaceRead: scope.allowWorkspaceRead,
+    restrictTargets,
+    allowMemoryEvidence: false,
+    allowedNoteIds,
+    allowedFilePaths,
+  };
+}
+
+function isNoteEvidenceAllowed(allowlist: ResolvedEvidenceAllowlist | null, noteId: string): boolean {
+  if (!allowlist) return true;
+  if (!allowlist.allowWorkspaceRead) return false;
+  return !allowlist.restrictTargets || allowlist.allowedNoteIds.has(noteId);
+}
+
+function isFileEvidenceAllowed(
+  allowlist: ResolvedEvidenceAllowlist | null,
+  folderPort: PlainFolderPort | null,
+  requestedPath: string,
+): boolean {
+  if (!allowlist) return true;
+  if (!allowlist.allowWorkspaceRead || !folderPort) return false;
+  if (!allowlist.restrictTargets) return true;
+  const canon = resolveFileRefWithinMounts(folderPort, requestedPath);
+  return canon !== null && allowlist.allowedFilePaths.has(canon);
+}
+
 function verifySingleCandidate(
   deps: RouteSafeDaemonDeps,
   space: Space,
@@ -103,11 +169,13 @@ function verifySingleCandidate(
   redact: (s: string) => string,
   stepBaseline?: CollaborationBaselineSnapshot | null,
   runBaseline?: CollaborationBaselineSnapshot | null,
+  allowlist?: ResolvedEvidenceAllowlist | null,
 ): CollaborationEvidenceItem | null {
   const id = `ev_${crypto.randomUUID().slice(0, 12)}`;
 
   if (candidate.kind === "note_diff") {
     const noteId = candidate.noteId ?? (candidate.sourceRef.startsWith("note:") ? candidate.sourceRef.slice(5) : candidate.sourceRef);
+    if (!isNoteEvidenceAllowed(allowlist ?? null, noteId)) return null;
     try {
       const note = deps.noteStore.getNote(noteId, { spaceId: space.id });
       if (!note || note.revision < 2) return null;
@@ -159,6 +227,7 @@ function verifySingleCandidate(
 
   if (candidate.kind === "file_diff") {
     if (!folderPort || candidate.preContent === undefined) return null;
+    if (!isFileEvidenceAllowed(allowlist ?? null, folderPort, candidate.sourceRef)) return null;
     try {
       const read = folderPort.readFile(candidate.sourceRef);
       const preSha256 = sha256(candidate.preContent);
@@ -188,6 +257,7 @@ function verifySingleCandidate(
   if (candidate.kind === "file_excerpt") {
     if (candidate.noteId || candidate.sourceRef.startsWith("note:")) {
       const noteId = candidate.noteId ?? candidate.sourceRef.slice(5);
+      if (!isNoteEvidenceAllowed(allowlist ?? null, noteId)) return null;
       try {
         if (candidate.sectionId) {
           const sec = deps.noteStore.readSection(noteId, candidate.sectionId, { spaceId: space.id });
@@ -218,6 +288,7 @@ function verifySingleCandidate(
       }
     }
     if (!folderPort) return null;
+    if (!isFileEvidenceAllowed(allowlist ?? null, folderPort, candidate.sourceRef)) return null;
     try {
       const read = folderPort.readFile(candidate.sourceRef);
       const lines = read.text.split("\n");
@@ -243,6 +314,11 @@ function verifySingleCandidate(
     const entityId = candidate.entityId;
     const quote = candidate.quote?.trim() ?? "";
     if (!kind || !entityId || !quote) return null;
+    if (allowlist) {
+      if (!allowlist.allowWorkspaceRead) return null;
+      if (kind === "memory") return null;
+      if (allowlist.restrictTargets && (kind === "deliberation" || kind === "mandate")) return null;
+    }
     let haystack = "";
     if (kind === "deliberation") {
       const d = deps.store.getDeliberation(entityId);
@@ -277,7 +353,12 @@ function verifySingleCandidate(
       haystack = `${found.title}\n${found.content}\n${found.evidenceQuote}`;
     } else if (kind === "note_block") {
       try {
-        const notes = deps.noteStore.listNotes({ spaceId: space.id });
+        const notes = allowlist?.restrictTargets
+          ? [...allowlist.allowedNoteIds].flatMap((nid) => {
+              const n = deps.noteStore.getNote(nid, { spaceId: space.id });
+              return n ? [n] : [];
+            })
+          : deps.noteStore.listNotes({ spaceId: space.id });
         const blk = notes.flatMap((n) => n.blocks).find((b) => b.id === entityId);
         if (!blk) return null;
         haystack = blk.content;
@@ -285,7 +366,7 @@ function verifySingleCandidate(
         return null;
       }
     } else if (kind === "external_artifact") {
-      if (!folderPort) return null;
+      if (!folderPort || !isFileEvidenceAllowed(allowlist ?? null, folderPort, candidate.sourceRef)) return null;
       try {
         haystack = folderPort.readFile(candidate.sourceRef).text;
       } catch {
@@ -386,13 +467,15 @@ export function verifyRoundEvidenceCandidates(params: {
   redact: (s: string) => string;
   stepBaseline?: CollaborationBaselineSnapshot | null;
   runBaseline?: CollaborationBaselineSnapshot | null;
+  evidenceScope?: CollaborationBaselineScope;
 }): { verified: CollaborationEvidenceItem[]; unverifiableCount: number } {
   const rawCandidates: unknown[] = [];
   const payloadEv = params.structuredPayload?.evidence;
   if (Array.isArray(payloadEv)) rawCandidates.push(...payloadEv);
   if (params.evidenceHints) rawCandidates.push(...params.evidenceHints);
 
-  const folderPort = createFolderPort(params.deps, params.space);
+  const folderPort = params.evidenceScope?.allowWorkspaceRead === false ? null : createFolderPort(params.deps, params.space);
+  const allowlist = buildEvidenceAllowlist(params.evidenceScope, folderPort);
   const participantSet = new Set(params.participantBotIds);
   const verified: CollaborationEvidenceItem[] = [];
   let unverifiableCount = 0;
@@ -414,6 +497,7 @@ export function verifyRoundEvidenceCandidates(params: {
       params.redact,
       params.stepBaseline,
       params.runBaseline,
+      allowlist,
     );
     if (item) verified.push(item);
     else unverifiableCount += 1;

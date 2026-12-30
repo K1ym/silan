@@ -39,10 +39,11 @@ async function main(): Promise<void> {
         res.end("BadRequest");
         return;
       }
-      const headers: http.OutgoingHttpHeaders = { ...req.headers };
+      const headers: http.OutgoingHttpHeaders = { ...req.headers, connection: "close" };
       delete headers["proxy-authorization"];
+      delete headers["proxy-connection"];
       if (egressAuth) headers["proxy-authorization"] = egressAuth;
-      const up = http.request({ socketPath: egressSock, method: req.method, path: req.url, headers }, (upRes) => {
+      const up = http.request({ socketPath: egressSock, agent: false, method: req.method, path: req.url, headers }, (upRes) => {
         res.writeHead(upRes.statusCode ?? 502, upRes.headers);
         upRes.pipe(res);
       });

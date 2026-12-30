@@ -11,16 +11,34 @@ import type {
 } from "@earendil-works/pi-ai";
 import { clampThinkingLevel } from "@earendil-works/pi-ai";
 import { builtinModels } from "@earendil-works/pi-ai/providers/all";
-import type { ModelGatewayConfig, SpendBudgetConfig, SpendRecord, TurnWeight } from "../../../contracts/src/index.ts";
+import type {
+  ModelGatewayConfig,
+  ModelMetadataOverride,
+  SpendBudgetConfigInput,
+  SpendRecord,
+  TurnWeight,
+} from "../../../contracts/src/index.ts";
 import type { OutputRedactor } from "../../../secrets/src/index.ts";
-import type { ResolvedContextWindow } from "./context-window.ts";
-import { resolveContextWindow } from "./context-window.ts";
+import {
+  applyModelProfileOverridesToPiModel,
+  resolveModelProfile,
+  type ResolvedContextWindow,
+  type ResolvedModelProfile,
+} from "./context-window.ts";
 import { OpenAiCompatibleGatewayRegistry } from "./model-gateways.ts";
 import {
   buildTranscriptPiContext,
   estimateModelTurnInputTokens,
   prepareCacheSafePromptSlots,
 } from "./model-transcript.ts";
+import {
+  ModelProfileCalibrator,
+  normalizeCalibrationIdentity,
+  type CalibrationFeedbackEvent,
+  type MeasuredWorkingWindowRecord,
+  type ModelCalibrationIdentity,
+  type ModelCalibrationSnapshot,
+} from "./profile-calibration.ts";
 import { BudgetExceededError, estimateConservativeTurnCostUsd, SpendTracker } from "./spend-tracker.ts";
 import {
   computeFinalTurnUsageSummary,
@@ -35,10 +53,12 @@ import type { ToolSelectionResult } from "./turn-routing.ts";
 import { classifyTurnWeight, selectTurnTools } from "./turn-routing.ts";
 import {
   buildTerminalAssistantMeta,
+  extractRetryAfterMs,
   makeModelTurnFailedError,
   ModelTurnFailedError,
   type ModelPortOptions,
   type ModelProbeResult,
+  type ModelProviderRateLimitEvent,
   type ModelStreamEvent,
   type ModelStreamHandle,
   type ModelTurnRequest,
@@ -48,6 +68,7 @@ import {
 export type {
   ModelPortOptions,
   ModelProbeResult,
+  ModelProviderRateLimitEvent,
   ModelStreamEvent,
   ModelStreamHandle,
   ModelTurnMessage,
@@ -65,15 +86,21 @@ export class ModelPort {
   private modelsInstance: Models | null;
   private readonly gatewayRegistry: OpenAiCompatibleGatewayRegistry;
   private readonly contextWindowOverrides?: Readonly<Record<string, number>>;
+  private readonly workingContextWindowOverrides?: Readonly<Record<string, number>>;
+  private modelMetadataOverrides: Readonly<Record<string, ModelMetadataOverride>>;
   private readonly spendTracker: SpendTracker;
+  private readonly calibrator: ModelProfileCalibrator;
   private readonly redactor?: OutputRedactor;
   private readonly nowMs: () => number;
   private readonly defaultCacheRetention: CacheRetention;
+  private readonly rateLimitListeners = new Set<(event: ModelProviderRateLimitEvent) => void>();
 
   constructor(opts?: ModelPortOptions) {
     this.modelsInstance = opts?.models ?? null;
     this.gatewayRegistry = new OpenAiCompatibleGatewayRegistry(opts?.openAiCompatible);
     this.contextWindowOverrides = opts?.contextWindowOverrides;
+    this.workingContextWindowOverrides = opts?.workingContextWindowOverrides;
+    this.modelMetadataOverrides = opts?.modelMetadataOverrides ? { ...opts.modelMetadataOverrides } : {};
     this.redactor = opts?.redactor;
     this.nowMs = opts?.nowMs ?? (() => Date.now());
     this.defaultCacheRetention = opts?.defaultCacheRetention ?? "short";
@@ -90,7 +117,9 @@ export class ModelPort {
       onRecord: opts?.onSpendRecord,
       initialRecords: opts?.initialSpendRecords,
       spendStore: opts?.spendStore,
+      resolvePricingStatus: (provider, modelId) => this.resolveModelProfile(provider, modelId).pricing.status,
     });
+    this.calibrator = opts?.calibrator ?? new ModelProfileCalibrator({ nowMs: this.nowMs });
   }
 
   private getModels(): Models {
@@ -106,6 +135,36 @@ export class ModelPort {
 
   syncOpenAiCompatibleGateways(configs: readonly ModelGatewayConfig[]): void {
     this.gatewayRegistry.syncCustomGateways(this.getModels(), configs);
+  }
+
+  syncModelMetadataOverrides(overrides?: Readonly<Record<string, ModelMetadataOverride>>): void {
+    this.modelMetadataOverrides = overrides ? { ...overrides } : {};
+  }
+
+  /** Subscribes to real provider HTTP 429 / Retry-After signals observed during model turns. */
+  onRateLimit(listener: (event: ModelProviderRateLimitEvent) => void): () => void {
+    this.rateLimitListeners.add(listener);
+    return () => {
+      this.rateLimitListeners.delete(listener);
+    };
+  }
+
+  private emitRateLimitSignal(provider: string, modelId: string, status: number, retryAfterMs?: number): void {
+    if (this.rateLimitListeners.size === 0) return;
+    const ev: ModelProviderRateLimitEvent = {
+      provider,
+      modelId,
+      status,
+      ...(retryAfterMs !== undefined ? { retryAfterMs } : {}),
+      atMs: this.nowMs(),
+    };
+    for (const listener of this.rateLimitListeners) {
+      try {
+        listener(ev);
+      } catch {
+        // Observer errors never disrupt model turn handling
+      }
+    }
   }
 
   hasRegisteredProvider(providerId: string): boolean {
@@ -127,16 +186,118 @@ export class ModelPort {
     return this.gatewayRegistry.ensureModel(provider, modelId);
   }
 
-  resolveContextWindow(provider: string | undefined, modelId: string): ResolvedContextWindow {
-    return resolveContextWindow({
-      provider,
+  /**
+   * Resolves the exact normalized `(provider, modelId, gatewayOrigin?, apiFormat?)` identity used
+   * to isolate calibration and same-task quality evidence (zero secrets).
+   */
+  getCalibrationIdentity(provider: string | undefined, modelId: string): ModelCalibrationIdentity | null {
+    const cleanProvider = provider?.trim() || undefined;
+    const gwId = cleanProvider ? this.gatewayRegistry.getGatewayIdentity(cleanProvider) : undefined;
+    return normalizeCalibrationIdentity({
+      provider: cleanProvider,
       modelId,
-      overrides: this.contextWindowOverrides,
-      models: this.getModels(),
+      gatewayBaseUrl: gwId?.baseUrl,
+      apiFormat: gwId?.apiFormat,
     });
   }
 
-  setBudget(budget: SpendBudgetConfig): void {
+  getCalibrator(): ModelProfileCalibrator {
+    return this.calibrator;
+  }
+
+  getCalibrationSnapshot(provider: string | undefined, modelId: string): ModelCalibrationSnapshot | undefined {
+    const identity = this.getCalibrationIdentity(provider, modelId);
+    return identity ? this.calibrator.getSnapshot(identity) : undefined;
+  }
+
+  recordCalibrationFeedback(
+    provider: string,
+    modelId: string,
+    event:
+      | {
+          readonly kind: "hard_overflow" | "silent_overflow";
+          readonly observedInputTokens: number;
+          readonly knownHardContextWindow?: number;
+          readonly nowMs?: number;
+        }
+      | {
+          readonly kind: "proactive_compaction";
+          readonly totalTokensBefore: number;
+          readonly totalTokensAfter: number;
+          readonly achievedHysteresisTarget: boolean;
+          readonly triggerThresholdTokens?: number;
+          readonly knownHardContextWindow?: number;
+          readonly nowMs?: number;
+        },
+  ): ModelCalibrationSnapshot | null {
+    const identity = this.getCalibrationIdentity(provider, modelId);
+    if (!identity) return null;
+    const baseProfile = this.resolveModelProfile(provider, modelId);
+    const knownHardContextWindow =
+      event.knownHardContextWindow ?? (baseProfile.contextWindowKnown ? baseProfile.contextWindow : undefined);
+    return this.calibrator.recordFeedback({
+      ...event,
+      identity,
+      ...(knownHardContextWindow !== undefined ? { knownHardContextWindow } : {}),
+    } as CalibrationFeedbackEvent);
+  }
+
+  registerMeasuredWorkingWindow(record: MeasuredWorkingWindowRecord): string {
+    return this.calibrator.registerMeasuredWorkingWindow(record);
+  }
+
+  /**
+   * Resolves exact `(provider, modelId)` hard context window, max output tokens,
+   * effective working context window (explicit config / same-task measured / pricing tier / calibrated / conservative),
+   * and pricing (known/free vs unknown — never steals another provider's metadata).
+   */
+  resolveModelProfile(provider: string | undefined, modelId: string): ResolvedModelProfile {
+    const models = this.getModels();
+    const cleanProvider = provider?.trim() || undefined;
+    const isCustomGatewayProvider = cleanProvider ? this.gatewayRegistry.hasProvider(cleanProvider) : false;
+    const gatewayMetadata =
+      cleanProvider && isCustomGatewayProvider
+        ? this.gatewayRegistry.getModelMetadata(cleanProvider, modelId)
+        : undefined;
+    const calibrationIdentity = this.getCalibrationIdentity(cleanProvider, modelId);
+    return resolveModelProfile({
+      provider: cleanProvider,
+      modelId,
+      overrides: this.contextWindowOverrides,
+      workingContextOverrides: this.workingContextWindowOverrides,
+      modelOverrides: this.modelMetadataOverrides,
+      gatewayMetadata,
+      isCustomGatewayProvider,
+      models,
+      calibrationIdentity,
+      calibrator: this.calibrator,
+    });
+  }
+
+  resolveContextWindow(provider: string | undefined, modelId: string): ResolvedContextWindow {
+    return this.resolveModelProfile(provider, modelId);
+  }
+
+  /** Lists exact resolved profiles (zero secrets) for registered models, optionally filtered by exact provider. */
+  listRegisteredModelProfiles(opts?: { readonly provider?: string }): ResolvedModelProfile[] {
+    const models = this.getModels();
+    const filterProvider = opts?.provider?.trim();
+    const providers = filterProvider
+      ? (() => {
+          const exact = models.getProvider(filterProvider);
+          return exact ? [exact] : [];
+        })()
+      : models.getProviders();
+    const out: ResolvedModelProfile[] = [];
+    for (const p of providers) {
+      for (const m of p.getModels()) {
+        out.push(this.resolveModelProfile(p.id, m.id));
+      }
+    }
+    return out;
+  }
+
+  setBudget(budget: SpendBudgetConfigInput): void {
     this.spendTracker.setBudget(budget);
   }
 
@@ -157,12 +318,13 @@ export class ModelPort {
     // 1. Enforce cache-safe system prefix (supports both flat staticSystemPrefix and named staticSystemSections)
     const promptSlots = prepareCacheSafePromptSlots(req);
 
-    // 2. Classify turn weight & apply 2-tier lazy tool mounting
+    // 2. Classify turn weight & apply 2-tier lazy tool mounting (single-turn ModelPort has no dynamic tool activation)
     const hasAttachments = (req.images?.length ?? 0) > 0;
     const turnWeight = classifyTurnWeight({
       text: req.userText,
       hasAttachments,
       explicitWeight: req.explicitWeight,
+      canActivateTools: false,
     });
     const toolSelection = selectTurnTools(req.tools ?? [], turnWeight, {
       maxLightweightTokens: req.maxLightweightToolTokens,
@@ -175,8 +337,9 @@ export class ModelPort {
     if (!foundModel) {
       throw new Error(`ModelNotFound: provider=${bounds.provider} modelId=${bounds.modelId}`);
     }
-    const model = foundModel;
-    const contextWindow = this.resolveContextWindow(bounds.provider, bounds.modelId);
+    const modelProfile = this.resolveModelProfile(bounds.provider, bounds.modelId);
+    const model = applyModelProfileOverridesToPiModel(foundModel, modelProfile);
+    const contextWindow: ResolvedContextWindow = modelProfile;
 
     // 4. Compute effective thinking level, build transcript context, & reserve conservative spend pre-flight
     let effectiveReasoning: ThinkingLevel | undefined;
@@ -196,7 +359,7 @@ export class ModelPort {
       toolSelection,
       nowMs: this.nowMs(),
     });
-    const estInputTokens = estimateModelTurnInputTokens({
+    const rawEstInputTokens = estimateModelTurnInputTokens({
       piContext,
       promptSlots,
       userText: req.userText,
@@ -204,6 +367,10 @@ export class ModelPort {
       history: req.history,
       toolSelection,
     });
+    const estInputTokens = this.calibrator.scaleEstimatedTokens(
+      modelProfile.calibrationIdentity,
+      rawEstInputTokens,
+    );
     const conservativeCost = estimateConservativeTurnCostUsd({
       model,
       estimatedInputTokens: estInputTokens,
@@ -216,6 +383,10 @@ export class ModelPort {
     const releaseReservation = this.spendTracker.reserve({
       taskId: bounds.taskId,
       estimatedCostUsd: reserveUsd,
+      pricingStatus: modelProfile.pricing.status,
+      provider: bounds.provider,
+      modelId: bounds.modelId,
+      explicitMaxCostUsd: req.maxCostUsd,
     });
 
     try {
@@ -224,9 +395,11 @@ export class ModelPort {
         model,
         bounds,
         contextWindow,
+        calibrationIdentity: modelProfile.calibrationIdentity,
         piContext,
         turnWeight,
         toolSelection,
+        rawEstInputTokens,
         estInputTokens,
         effectiveReasoning,
         releaseReservation,
@@ -244,9 +417,11 @@ export class ModelPort {
       model: Model<Api>;
       bounds: NormalizedTurnBounds;
       contextWindow: ResolvedContextWindow;
+      calibrationIdentity?: ModelCalibrationIdentity;
       piContext: Context;
       turnWeight: TurnWeight;
       toolSelection: ToolSelectionResult;
+      rawEstInputTokens: number;
       estInputTokens: number;
       effectiveReasoning?: ThinkingLevel;
       releaseReservation: () => void;
@@ -257,15 +432,19 @@ export class ModelPort {
       model,
       bounds,
       contextWindow,
+      calibrationIdentity,
       piContext,
       turnWeight,
       toolSelection,
+      rawEstInputTokens,
       estInputTokens,
       effectiveReasoning,
       releaseReservation,
     } = prepared;
 
     const linkedAbort = linkAbortSignal(req.signal);
+    let lastHttpErrorResponse: { status: number; headers: Record<string, string> } | null = null;
+    let emittedRateLimitForTurn = false;
     const streamOptions: SimpleStreamOptions = {
       temperature: req.temperature,
       maxTokens: req.maxTokens,
@@ -273,6 +452,22 @@ export class ModelPort {
       sessionId: req.sessionId,
       apiKey: req.apiKey,
       signal: linkedAbort.controller.signal,
+      onResponse: (resp) => {
+        if (resp.status >= 400) {
+          lastHttpErrorResponse = { status: resp.status, headers: resp.headers };
+          if (resp.status === 429) {
+            emittedRateLimitForTurn = true;
+            this.emitRateLimitSignal(
+              bounds.provider,
+              bounds.modelId,
+              resp.status,
+              extractRetryAfterMs({ headers: resp.headers }),
+            );
+          }
+        } else {
+          lastHttpErrorResponse = null;
+        }
+      },
     };
     if (effectiveReasoning) {
       streamOptions.reasoning = effectiveReasoning;
@@ -327,6 +522,7 @@ export class ModelPort {
           sawProviderActivity,
           emittedOutputChars,
           estInputTokens,
+          pricing: contextWindow.pricing,
         });
         const recorded = await self.spendTracker.recordSpend({
           id: `sp_${crypto.randomUUID()}`,
@@ -335,6 +531,7 @@ export class ModelPort {
           ...(bounds.runId !== undefined ? { runId: bounds.runId } : {}),
           ...(bounds.turnId !== undefined ? { turnId: bounds.turnId } : {}),
           usageOrigin: usageSummary.usageOrigin,
+          ...(contextWindow.pricing?.status ? { pricingStatus: contextWindow.pricing.status } : {}),
           provider: bounds.provider,
           model: bounds.modelId,
           inputTokens: usageSummary.inputTokens,
@@ -346,6 +543,24 @@ export class ModelPort {
           turnWeight,
           recordedAtMs: Math.max(0, Math.floor(self.nowMs())),
         });
+        if (calibrationIdentity) {
+          const reportedPromptTokens =
+            usageSummary.inputTokens + usageSummary.cacheReadTokens + usageSummary.cacheWriteTokens;
+          const observedOverflow =
+            msg?.stopReason === "error" &&
+            /context_length_exceeded|prompt (?:is )?too long|context window exceeded/i.test(
+              msg.errorMessage ?? "",
+            );
+          self.calibrator.recordTrustedUsage({
+            identity: calibrationIdentity,
+            usageOrigin: usageSummary.usageOrigin,
+            estimatedInputTokens: rawEstInputTokens,
+            reportedInputTokens: reportedPromptTokens,
+            latencyMs: Math.max(0, self.nowMs() - startMs),
+            overflowed: observedOverflow,
+            nowMs: self.nowMs(),
+          });
+        }
         spendSettledCleanly = true;
         try { req.onSpendSettled?.(recorded); } catch { /* observer error never blocks spend settlement */ }
         return recorded;
@@ -419,7 +634,25 @@ export class ModelPort {
             await recordTurnSpendOnce(ev.error, true).catch((e) => { spendErr = e; });
             releaseOnce();
             const msg = self.sanitizeError(spendErr ?? ev.error.errorMessage ?? `ModelError:${ev.reason}`);
-            rejectResult(makeModelTurnFailedError({ message: msg, msg: ev.error, provider: bounds.provider, modelId: bounds.modelId, stopReason: ev.error.stopReason, rawRetrySource: ev.error.errorMessage, isSpendError: Boolean(spendErr) }));
+            const retrySource =
+              lastHttpErrorResponse && extractRetryAfterMs(lastHttpErrorResponse) !== undefined
+                ? lastHttpErrorResponse
+                : ev.error.errorMessage;
+            const failedErr = makeModelTurnFailedError({
+              message: msg,
+              msg: ev.error,
+              provider: bounds.provider,
+              modelId: bounds.modelId,
+              stopReason: ev.error.stopReason,
+              rawRetrySource: retrySource,
+              status: lastHttpErrorResponse?.status,
+              isSpendError: Boolean(spendErr),
+            });
+            if (!spendErr && !emittedRateLimitForTurn && (failedErr.status === 429 || /\b429\b|too many requests|rate[\s_-]?limit/i.test(msg))) {
+              emittedRateLimitForTurn = true;
+              self.emitRateLimitSignal(bounds.provider, bounds.modelId, 429, failedErr.retryAfterMs);
+            }
+            rejectResult(failedErr);
             yield { type: "error", errorMessage: msg };
             return;
           }
@@ -435,7 +668,25 @@ export class ModelPort {
           await recordTurnSpendOnce(finalMsg, true).catch((e) => { spendErr = e; });
           releaseOnce();
           const msg = self.sanitizeError(spendErr ?? finalMsg.errorMessage ?? `ModelError:${finalMsg.stopReason}`);
-          rejectResult(makeModelTurnFailedError({ message: msg, msg: finalMsg, provider: bounds.provider, modelId: bounds.modelId, stopReason: finalMsg.stopReason, rawRetrySource: finalMsg.errorMessage, isSpendError: Boolean(spendErr) }));
+          const retrySource =
+            lastHttpErrorResponse && extractRetryAfterMs(lastHttpErrorResponse) !== undefined
+              ? lastHttpErrorResponse
+              : finalMsg.errorMessage;
+          const failedErr = makeModelTurnFailedError({
+            message: msg,
+            msg: finalMsg,
+            provider: bounds.provider,
+            modelId: bounds.modelId,
+            stopReason: finalMsg.stopReason,
+            rawRetrySource: retrySource,
+            status: lastHttpErrorResponse?.status,
+            isSpendError: Boolean(spendErr),
+          });
+          if (!spendErr && !emittedRateLimitForTurn && (failedErr.status === 429 || /\b429\b|too many requests|rate[\s_-]?limit/i.test(msg))) {
+            emittedRateLimitForTurn = true;
+            self.emitRateLimitSignal(bounds.provider, bounds.modelId, 429, failedErr.retryAfterMs);
+          }
+          rejectResult(failedErr);
           yield { type: "error", errorMessage: msg };
           return;
         }
@@ -465,20 +716,33 @@ export class ModelPort {
         const effectiveErr = spendErr ?? err;
         const msg = self.sanitizeError(effectiveErr);
         if (!spendErr && (err instanceof BudgetExceededError || err instanceof ModelTurnFailedError)) {
+          if (err instanceof ModelTurnFailedError && !emittedRateLimitForTurn && (err.status === 429 || /\b429\b|too many requests|rate[\s_-]?limit/i.test(msg))) {
+            emittedRateLimitForTurn = true;
+            self.emitRateLimitSignal(bounds.provider, bounds.modelId, 429, err.retryAfterMs);
+          }
           rejectResult(err);
         } else {
-          rejectResult(
-            makeModelTurnFailedError({
-              message: msg,
-              msg: settledMsg,
-              provider: bounds.provider,
-              modelId: bounds.modelId,
-              stopReason: wasAborted ? "aborted" : (settledMsg?.stopReason ?? "error"),
-              rawRetrySource: spendErr ? undefined : err,
-              isSpendError: Boolean(spendErr),
-              cause: effectiveErr,
-            }),
-          );
+          const retrySource = spendErr
+            ? undefined
+            : lastHttpErrorResponse && extractRetryAfterMs(lastHttpErrorResponse) !== undefined
+              ? lastHttpErrorResponse
+              : err;
+          const failedErr = makeModelTurnFailedError({
+            message: msg,
+            msg: settledMsg,
+            provider: bounds.provider,
+            modelId: bounds.modelId,
+            stopReason: wasAborted ? "aborted" : (settledMsg?.stopReason ?? "error"),
+            rawRetrySource: retrySource,
+            status: lastHttpErrorResponse?.status,
+            isSpendError: Boolean(spendErr),
+            cause: effectiveErr,
+          });
+          if (!spendErr && !emittedRateLimitForTurn && (failedErr.status === 429 || /\b429\b|too many requests|rate[\s_-]?limit/i.test(msg))) {
+            emittedRateLimitForTurn = true;
+            self.emitRateLimitSignal(bounds.provider, bounds.modelId, 429, failedErr.retryAfterMs);
+          }
+          rejectResult(failedErr);
         }
         yield { type: "error", errorMessage: msg };
       } finally {
@@ -513,7 +777,7 @@ export class ModelPort {
       if (!spendRecord) {
         throw new Error("SpendRecordUnavailable: completed turn failed to record spend");
       }
-      const baseUsage = summarizeModelUsage(model, msg.usage);
+      const baseUsage = summarizeModelUsage(model, msg.usage, { pricing: contextWindow.pricing });
       const usageSummary = {
         ...baseUsage,
         ...(spendRecord.usageOrigin ? { usageOrigin: spendRecord.usageOrigin } : {}),
@@ -594,7 +858,7 @@ export class ModelPort {
         staticSystemPrefix: "You are a connectivity probe. Reply tersely.",
         userText: params.prompt ?? "Reply with OK.",
         explicitWeight: "lightweight",
-        maxTokens: 16,
+        thinkingEffort: "off",
         apiKey: params.apiKey,
         signal: controller.signal,
       });

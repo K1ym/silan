@@ -18,7 +18,7 @@ const ENTITY_CODE_RX = /\b(?:[A-Z]{2,8}[-_][A-Z0-9-]{2,24}|ISBN[\s:-]*[0-9X-]{9,
 const SYSTEM_TAG_PREFIXES = [
   "src:", "daily:", "turn:", "consolidated:", "temporal:", "preference:", "trial:",
   "dimension:", "level:", "provenance:", "status:", "exception:", "feedback:",
-  "override:", "valid_until:", "revert:",
+  "override:", "valid_from:", "valid_until:", "target_ref:", "actor:", "revert:",
 ] as const;
 
 const LEXICAL_STOPWORDS = new Set([

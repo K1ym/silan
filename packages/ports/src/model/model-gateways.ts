@@ -9,6 +9,7 @@ import {
   createOpenAiCompatibleProvider,
   normalizeGatewayBaseUrl,
   resolveOpenAiCompatibleEnvConfig,
+  type GatewayModelMetadataRecord,
   type OpenAiCompatibleConfig,
   type OpenAiCompatibleProviderHandle,
 } from "./openai-compatible.ts";
@@ -360,6 +361,28 @@ export class OpenAiCompatibleGatewayRegistry {
     for (const id of this.savedBuiltinProviders.keys()) builtins.add(id.toLowerCase());
     if (this.baseHandle) builtins.add(this.baseHandle.providerId.toLowerCase());
     return [...builtins];
+  }
+
+  hasProvider(provider: string): boolean {
+    return this.customHandles.has(provider) || this.baseHandle?.providerId === provider;
+  }
+
+  getGatewayIdentity(provider: string): { readonly baseUrl: string; readonly apiFormat: GatewayApiFormat } | undefined {
+    const custom = this.customHandles.get(provider);
+    if (custom) return { baseUrl: custom.baseUrl, apiFormat: custom.apiFormat };
+    if (this.baseHandle && this.baseHandle.providerId === provider) {
+      return { baseUrl: this.baseHandle.baseUrl, apiFormat: this.baseHandle.apiFormat };
+    }
+    return undefined;
+  }
+
+  getModelMetadata(provider: string, modelId: string): GatewayModelMetadataRecord | undefined {
+    const custom = this.customHandles.get(provider);
+    if (custom) return custom.getModelMetadata(modelId);
+    if (this.baseHandle && this.baseHandle.providerId === provider) {
+      return this.baseHandle.getModelMetadata(modelId);
+    }
+    return undefined;
   }
 
   ensureModel(provider: string, modelId: string): Model<Api> | undefined {

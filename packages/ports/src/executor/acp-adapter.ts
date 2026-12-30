@@ -1,5 +1,7 @@
 import { spawn, type ChildProcess } from "node:child_process";
 import crypto from "node:crypto";
+import fs from "node:fs";
+import path from "node:path";
 import { Readable, Writable } from "node:stream";
 import {
   AGENT_METHODS,
@@ -8,14 +10,16 @@ import {
   client as createAcpClient,
   ndJsonStream,
   type AgentApp,
+  type McpServer,
   type RequestPermissionRequest,
   type RequestPermissionResponse,
   type Stream,
 } from "@agentclientprotocol/sdk";
-import type { CapToken, Microkernel } from "../../../kernel/src/index.ts";
-import type { OutputRedactor, PreSendSecretScanner } from "../../../secrets/src/index.ts";
+import type { CapToken, Microkernel, Right } from "../../../kernel/src/index.ts";
+import { zeroBuffer, type OutputRedactor, type PreSendSecretScanner } from "../../../secrets/src/index.ts";
 import type { CompartmentEnvelopeStore } from "../effects/envelope-store.ts";
 import { checkAcpPermissionAgainstCapCeiling } from "./acp-permission-guard.ts";
+import { extractSilanToolEffectRefs, listAuthorizedBridgeToolNames } from "./ephemeral-mcp-bridge.ts";
 import {
   buildNativeSessionHistoryWatermark,
   formatExternalActiveWorkTailBlock,
@@ -38,6 +42,7 @@ import {
   prepareIsolatedCwd,
   probeExecutableAvailable,
   redactOutboundWireText,
+  resolveStepApiKeyBuffer,
   sha256Text,
   type ExecutorCapabilities,
   type ExecutorIsolationLaunchResult,
@@ -89,6 +94,17 @@ export function buildAcpSessionArtifactId(
     return `${prefix}_slot_${sha256Text(cleanSlot).slice(0, 16)}_${sessionDigest.slice(0, 16)}`;
   }
   return `${prefix}_${sessionDigest.slice(0, 24)}`;
+}
+
+export interface AcpSessionDiscoveryProbeResult {
+  readonly protocolVersion: number;
+  readonly agentInfo?: { readonly name?: string; readonly version?: string; readonly title?: string | null };
+  readonly authMethods: string[];
+  readonly authenticatedMethodId?: string;
+  readonly mcpCapabilities?: Record<string, unknown>;
+  readonly sessionCapabilities?: Record<string, unknown>;
+  readonly sessionId?: string;
+  readonly isolationMode?: string;
 }
 
 export interface AcpExecutorAdapterOptions {
@@ -234,40 +250,37 @@ export class AcpExecutorAdapter implements ExecutorPort {
     return probed.available ? { available: true } : { available: false, reason: probed.reason ?? "ACP command not found" };
   }
 
-  async executeStep(req: ExecutorStepRequest): Promise<ExecutorStepResult> {
-    const activeRedactor = req.redactor ?? this.opts.redactor;
-    const outRed = req.outboundRedactor;
-    const scrubText = (s: string) => redactOutboundWireText(s, activeRedactor, outRed);
-    const activeScanner = req.scanner ?? this.opts.scanner;
-    req = sanitizeExternalExecutorStepRequest(req, activeScanner, activeRedactor);
-    if (req.signal.aborted) throw new Error("ExecutorAborted: signal already aborted before ACP dispatch");
-    const sessionTarget = resolveNativeSessionStorageTarget(req);
-    const resumeSession = this.loadVerifiedResumeSession(req, sessionTarget);
-
-    const startMs = this.nowMs();
-    const startEpoch = this.opts.kernel.getAuthorityEpoch();
-    const useWorktree = Boolean(req.worktreeDir && req.capCeiling.allowFileWrite);
-    const isolatedCwd = useWorktree
-      ? { cwd: req.worktreeDir!, isTemp: false, cleanup: () => {} }
-      : req.scratchCwd
-        ? { cwd: req.scratchCwd, isTemp: false, cleanup: () => {} }
-        : prepareIsolatedCwd(req.mountedFolders, { forceScratchCwd: true });
+  private async openAcpTransport(
+    req: Pick<
+      ExecutorStepRequest,
+      | "signal"
+      | "isolationLauncher"
+      | "mcpBridge"
+      | "apiKey"
+      | "authProfileDir"
+      | "authProfileMountTarget"
+      | "allowedEgressOrigins"
+      | "allowLocalGatewayOrigins"
+      | "customGateway"
+    > & { allowedTools?: readonly string[] },
+    cwd: string,
+    useDefaultAuthProfile: boolean,
+  ): Promise<{
+    target: Stream | AgentApp;
+    mcpServers: McpServer[];
+    hasApiKey: boolean;
+    isolationMode?: string;
+    raceWithSpawn: <T>(p: Promise<T>) => Promise<T>;
+    getSpawnErrorDetail: (scrubText: (s: string) => string) => string | null;
+    killChildNow: () => void;
+    cleanup: () => Promise<void>;
+  }> {
     const isolatedHome = this.opts.targetFactory ? null : createIsolatedExecHome("silan-exec-home-");
+    const keyBuf = resolveStepApiKeyBuffer(req as ExecutorStepRequest);
+    const hasApiKey = Boolean(keyBuf && keyBuf.byteLength > 0);
     let launch: ExecutorIsolationLaunchResult | null = null;
-    const pendingEffects = new Set<string>();
-    const inflightCompletions = new Map<string, InflightAcpCompletion>();
-    const inflightDispatches: Array<Promise<void>> = [];
-    const toolTranscripts: ExecutorToolTranscript[] = [];
-    const chunks: string[] = [];
-    const streamRedactors = createExecutorStreamRedactors(req.onEvent, activeRedactor, outRed);
-    let inputTokens = 0;
-    let outputTokens = 0;
-    let costUsd = 0;
-    let hasReportedUsage = false;
-    let activeSessionId: string | undefined;
-    let suppressingReplayUpdates = false;
-    let stderrRing = Buffer.alloc(0);
     let child: ChildProcess | null = null;
+    let stderrRing = Buffer.alloc(0);
     let spawnError: Error | null = null;
     let rejectSpawn: ((err: Error) => void) | null = null;
     const spawnErrorPromise = new Promise<never>((_resolve, reject) => {
@@ -275,50 +288,32 @@ export class AcpExecutorAdapter implements ExecutorPort {
     });
     spawnErrorPromise.catch(() => {});
 
-    const settleUnconfirmedAsUnknown = () => {
-      for (const entry of inflightCompletions.values()) {
-        entry.settle({ ok: false });
-      }
-      inflightCompletions.clear();
-    };
-
-    const cancelAllPending = () => {
-      for (const effId of pendingEffects) {
-        try {
-          this.opts.kernel.cancelEffect(effId);
-        } catch {
-          // already resolved/cancelled
-        }
-      }
-      pendingEffects.clear();
-      settleUnconfirmedAsUnknown();
-      if (child) killChildBounded(child);
-    };
-
-    const onAbort = () => cancelAllPending();
-    req.signal.addEventListener("abort", onAbort, { once: true });
-
     try {
-      emitRedactedExecutorEvent(req.onEvent, activeRedactor, { type: "status", state: "thinking" }, outRed);
       let target: Stream | AgentApp;
       if (this.opts.targetFactory) {
-        target = this.opts.targetFactory(req, isolatedCwd.cwd);
+        target = this.opts.targetFactory(req as ExecutorStepRequest, cwd);
       } else {
         if (!this.opts.command) throw new Error("AcpUnavailable: no ACP command configured");
+        const stepEnvExtras: Record<string, string> = {
+          ...(req.mcpBridge ? { SILAN_MCP_BRIDGE_TOKEN: req.mcpBridge.token } : {}),
+          ...(keyBuf ? { GEMINI_API_KEY: keyBuf.toString("utf8") } : {}),
+          ...(req.customGateway?.baseUrl ? { GOOGLE_GEMINI_BASE_URL: req.customGateway.baseUrl } : {}),
+        };
+        if (keyBuf) zeroBuffer(keyBuf);
         if (req.isolationLauncher) {
           const effectiveAuthProfileDir =
             req.authProfileDir === null
               ? undefined
               : req.authProfileDir !== undefined
                 ? req.authProfileDir
-                : req.allowedTools.length === 0
-                  ? undefined
-                  : this.opts.authProfileDir;
+                : useDefaultAuthProfile && (req.allowedTools?.length ?? 0) > 0
+                  ? this.opts.authProfileDir
+                  : undefined;
           launch = await req.isolationLauncher.prepareLaunch({
             harness: this.capabilities.harness,
             commandArgv: [this.opts.command, ...(this.opts.args ?? [])],
-            scratchCwd: isolatedCwd.cwd,
-            env: req.mcpBridge ? { SILAN_MCP_BRIDGE_TOKEN: req.mcpBridge.token } : undefined,
+            scratchCwd: cwd,
+            env: Object.keys(stepEnvExtras).length > 0 ? stepEnvExtras : undefined,
             mcpSocketPath: req.mcpBridge?.socketPath,
             allowedEgressOrigins: req.allowedEgressOrigins,
             allowLocalGatewayOrigins: req.allowLocalGatewayOrigins,
@@ -336,11 +331,11 @@ export class AcpExecutorAdapter implements ExecutorPort {
             stdio: ["pipe", "pipe", "pipe"],
           });
         } else {
-          const env = buildWhitelistedEnv(isolatedHome!.envVars);
+          const env = buildWhitelistedEnv({ ...isolatedHome!.envVars, ...stepEnvExtras });
           child = spawn(this.opts.command, [...(this.opts.args ?? [])], {
             shell: false,
             detached: process.platform !== "win32",
-            cwd: isolatedCwd.cwd,
+            cwd,
             env,
             stdio: ["pipe", "pipe", "pipe"],
           });
@@ -367,6 +362,213 @@ export class AcpExecutorAdapter implements ExecutorPort {
         target = ndJsonStream(stdin, stdout);
       }
 
+      const mcpServers: McpServer[] = req.mcpBridge
+        ? [
+            {
+              name: "silan",
+              command: launch ? launch.nodePathInSandbox : fs.realpathSync(process.execPath),
+              args: [
+                launch
+                  ? path.join(launch.bridgeRootInSandbox, "apps/cli/src/mcp-bridge-stdio.ts")
+                  : path.resolve("apps/cli/src/mcp-bridge-stdio.ts"),
+                "--socket",
+                launch?.mcpSocketInSandbox ?? req.mcpBridge.socketPath,
+              ],
+              env: [{ name: "SILAN_MCP_BRIDGE_TOKEN", value: req.mcpBridge.token }],
+            },
+          ]
+        : [];
+
+      return {
+        target,
+        mcpServers,
+        hasApiKey,
+        ...(launch?.isolationMode ? { isolationMode: launch.isolationMode } : {}),
+        raceWithSpawn: <T>(p: Promise<T>) => (child ? Promise.race([p, spawnErrorPromise]) : p),
+        getSpawnErrorDetail: (scrubText) => {
+          if (!spawnError) return null;
+          const stderrPreview = scrubText(stderrRing.toString("utf8").trim()).slice(0, 200);
+          return `AcpSpawnFailed: ${spawnError.message}${stderrPreview ? ` (${stderrPreview})` : ""}`;
+        },
+        killChildNow: () => {
+          if (child) killChildBounded(child);
+        },
+        cleanup: async () => {
+          if (keyBuf) zeroBuffer(keyBuf);
+          if (child) await killAndWaitChildBounded(child);
+          await launch?.cleanup().catch(() => {});
+          isolatedHome?.cleanup();
+        },
+      };
+    } catch (err) {
+      if (keyBuf) zeroBuffer(keyBuf);
+      if (child) await killAndWaitChildBounded(child);
+      await launch?.cleanup().catch(() => {});
+      isolatedHome?.cleanup();
+      throw err;
+    }
+  }
+
+  /**
+   * Runs an offline/isolated ACP handshake (`initialize` -> optional `authenticate` -> `session/new` with
+   * Silan `mcpServers`) through the exact same confinement launcher & MCP stdio wiring as `executeStep`,
+   * without dispatching a prompt turn.
+   */
+  async probeSessionDiscovery(
+    req: Pick<
+      ExecutorStepRequest,
+      | "signal"
+      | "scratchCwd"
+      | "mountedFolders"
+      | "isolationLauncher"
+      | "mcpBridge"
+      | "apiKey"
+      | "authProfileDir"
+      | "authProfileMountTarget"
+      | "allowedEgressOrigins"
+      | "allowLocalGatewayOrigins"
+      | "customGateway"
+      | "redactor"
+      | "outboundRedactor"
+    >,
+  ): Promise<AcpSessionDiscoveryProbeResult> {
+    if (req.signal.aborted) throw new Error("ExecutorAborted: signal already aborted before ACP discovery probe");
+    const activeRedactor = req.redactor ?? this.opts.redactor;
+    const scrubText = (s: string) => redactOutboundWireText(s, activeRedactor, req.outboundRedactor);
+    const isolatedCwd = req.scratchCwd
+      ? { cwd: req.scratchCwd, isTemp: false, cleanup: () => {} }
+      : prepareIsolatedCwd(req.mountedFolders, { forceScratchCwd: true });
+    let transport: Awaited<ReturnType<AcpExecutorAdapter["openAcpTransport"]>> | null = null;
+    const onAbort = () => transport?.killChildNow();
+    req.signal.addEventListener("abort", onAbort, { once: true });
+
+    try {
+      transport = await this.openAcpTransport(req, isolatedCwd.cwd, false);
+      let probeResult: AcpSessionDiscoveryProbeResult | null = null;
+      const app = createAcpClient({ name: "silan-acp-discovery-probe" })
+        .onRequest(CLIENT_METHODS.session_request_permission, async () => ({ outcome: { outcome: "cancelled" } }))
+        .onNotification(CLIENT_METHODS.session_update, () => {});
+      await transport.raceWithSpawn(
+        app.connectWith(transport.target, async (ctx) => {
+          const initRes = await ctx.request(AGENT_METHODS.initialize, { protocolVersion: PROTOCOL_VERSION });
+          const authMethods = Array.isArray(initRes?.authMethods)
+            ? initRes.authMethods
+                .map((m) => (m && typeof m === "object" && typeof (m as { id?: unknown }).id === "string" ? (m as { id: string }).id : ""))
+                .filter(Boolean)
+            : [];
+          let authenticatedMethodId: string | undefined;
+          if (transport!.hasApiKey && authMethods.includes("gemini-api-key")) {
+            await ctx.request(AGENT_METHODS.authenticate, { methodId: "gemini-api-key" });
+            authenticatedMethodId = "gemini-api-key";
+          }
+          const sessionRes = await ctx.request(AGENT_METHODS.session_new, {
+            cwd: isolatedCwd.cwd,
+            mcpServers: transport!.mcpServers,
+          });
+          probeResult = {
+            protocolVersion: initRes.protocolVersion,
+            ...(initRes.agentInfo ? { agentInfo: initRes.agentInfo } : {}),
+            authMethods,
+            ...(authenticatedMethodId ? { authenticatedMethodId } : {}),
+            ...(initRes.agentCapabilities?.mcpCapabilities
+              ? { mcpCapabilities: initRes.agentCapabilities.mcpCapabilities as Record<string, unknown> }
+              : {}),
+            ...(initRes.agentCapabilities?.sessionCapabilities
+              ? { sessionCapabilities: initRes.agentCapabilities.sessionCapabilities as Record<string, unknown> }
+              : {}),
+            ...(sanitizeAcpSessionId(sessionRes?.sessionId) ? { sessionId: sanitizeAcpSessionId(sessionRes?.sessionId) } : {}),
+            ...(transport!.isolationMode ? { isolationMode: transport!.isolationMode } : {}),
+          };
+        }),
+      );
+      const spawnErr = transport.getSpawnErrorDetail(scrubText);
+      if (spawnErr) throw new Error(spawnErr);
+      if (!probeResult) throw new Error("AcpProbeIncomplete: ACP handshake did not return session metadata");
+      return probeResult;
+    } finally {
+      req.signal.removeEventListener("abort", onAbort);
+      await transport?.cleanup();
+      isolatedCwd.cleanup();
+    }
+  }
+
+  async executeStep(req: ExecutorStepRequest): Promise<ExecutorStepResult> {
+    const activeRedactor = req.redactor ?? this.opts.redactor;
+    const outRed = req.outboundRedactor;
+    const scrubText = (s: string) => redactOutboundWireText(s, activeRedactor, outRed);
+    const activeScanner = req.scanner ?? this.opts.scanner;
+    req = sanitizeExternalExecutorStepRequest(req, activeScanner, activeRedactor);
+    if (req.signal.aborted) throw new Error("ExecutorAborted: signal already aborted before ACP dispatch");
+    const sessionTarget = resolveNativeSessionStorageTarget(req);
+    const resumeSession = this.loadVerifiedResumeSession(req, sessionTarget);
+
+    const startMs = this.nowMs();
+    const startEpoch = this.opts.kernel.getAuthorityEpoch();
+    const useWorktree = Boolean(req.worktreeDir && req.capCeiling.allowFileWrite);
+    const isolatedCwd = useWorktree
+      ? { cwd: req.worktreeDir!, isTemp: false, cleanup: () => {} }
+      : req.scratchCwd
+        ? { cwd: req.scratchCwd, isTemp: false, cleanup: () => {} }
+        : prepareIsolatedCwd(req.mountedFolders, { forceScratchCwd: true });
+    let transport: Awaited<ReturnType<AcpExecutorAdapter["openAcpTransport"]>> | null = null;
+    const pendingEffects = new Set<string>();
+    const inflightCompletions = new Map<string, InflightAcpCompletion>();
+    const inflightDispatches: Array<Promise<void>> = [];
+    const toolTranscripts: ExecutorToolTranscript[] = [];
+    const observedBatchIds: string[] = [];
+    let observedSuspendedFiberId: string | null = null;
+    const chunks: string[] = [];
+    const streamRedactors = createExecutorStreamRedactors(req.onEvent, activeRedactor, outRed);
+    const authorizedSilanMcpTools = req.mcpBridge
+      ? new Set(
+          listAuthorizedBridgeToolNames({
+            spaceId: req.spaceId,
+            allowFileWrite: req.capCeiling.allowFileWrite && req.spaceId !== null,
+            allowedRights: req.capCeiling.allowedRights as Right[],
+            allowedToolNames:
+              req.authorizedTools !== undefined
+                ? req.authorizedTools
+                : req.allowedTools.length > 0
+                  ? req.allowedTools
+                  : undefined,
+            backend: req.s2Backend,
+          }),
+        )
+      : undefined;
+    let inputTokens = 0;
+    let outputTokens = 0;
+    let costUsd = 0;
+    let hasReportedUsage = false;
+    let activeSessionId: string | undefined;
+    let suppressingReplayUpdates = false;
+
+    const settleUnconfirmedAsUnknown = () => {
+      for (const entry of inflightCompletions.values()) {
+        entry.settle({ ok: false });
+      }
+      inflightCompletions.clear();
+    };
+
+    const cancelAllPending = () => {
+      for (const effId of pendingEffects) {
+        try {
+          this.opts.kernel.cancelEffect(effId);
+        } catch {
+          // already resolved/cancelled
+        }
+      }
+      pendingEffects.clear();
+      settleUnconfirmedAsUnknown();
+      transport?.killChildNow();
+    };
+
+    const onAbort = () => cancelAllPending();
+    req.signal.addEventListener("abort", onAbort, { once: true });
+
+    try {
+      emitRedactedExecutorEvent(req.onEvent, activeRedactor, { type: "status", state: "thinking" }, outRed);
+      transport = await this.openAcpTransport(req, isolatedCwd.cwd, true);
+
       const app = createAcpClient({ name: "silan-acp-client" })
         .onRequest(CLIENT_METHODS.session_request_permission, async ({ params }): Promise<RequestPermissionResponse> => {
           return this.handlePermissionRequest(
@@ -378,6 +580,7 @@ export class AcpExecutorAdapter implements ExecutorPort {
             inflightCompletions,
             inflightDispatches,
             activeRedactor,
+            authorizedSilanMcpTools,
           );
         })
         .onNotification(CLIENT_METHODS.session_update, ({ params }) => {
@@ -401,6 +604,11 @@ export class AcpExecutorAdapter implements ExecutorPort {
             const toolName = u.name ?? u.title ?? u.kind ?? "tool";
             emitRedactedExecutorEvent(req.onEvent, activeRedactor, { type: "tool_end", toolName, callId: u.toolCallId, status, outputSha256 }, outRed);
             toolTranscripts.push({ toolName, status, outputSha256, excerpt });
+            if (u.status === "completed" && authorizedSilanMcpTools && authorizedSilanMcpTools.size > 0) {
+              const refs = extractSilanToolEffectRefs(toolName, u.rawOutput);
+              if (refs.batchId && !observedBatchIds.includes(refs.batchId)) observedBatchIds.push(refs.batchId);
+              if (refs.suspendedFiberId) observedSuspendedFiberId = refs.suspendedFiberId;
+            }
             const inflight = inflightCompletions.get(u.toolCallId);
             if (inflight) {
               inflightCompletions.delete(u.toolCallId);
@@ -444,58 +652,65 @@ export class AcpExecutorAdapter implements ExecutorPort {
         ? buildPrompt(formatResumedInterveningHistory(req.history, resumeSession.historyWatermark, req.prompt))
         : freshPrompt;
 
-      const connectPromise = app.connectWith(target, async (ctx) => {
-        const initRes = await ctx.request(AGENT_METHODS.initialize, { protocolVersion: PROTOCOL_VERSION });
-        let resumedOk = false;
-        if (resumeSession) {
-          const caps = initRes?.agentCapabilities;
-          if (caps?.sessionCapabilities?.resume) {
-            try {
-              await ctx.request(AGENT_METHODS.session_resume, {
-                sessionId: resumeSession.sessionId,
-                cwd: isolatedCwd.cwd,
-                mcpServers: [],
-              });
-              resumedOk = true;
-            } catch {
-              resumedOk = false;
+      const { mcpServers, hasApiKey } = transport;
+      await transport.raceWithSpawn(
+        app.connectWith(transport.target, async (ctx) => {
+          const initRes = await ctx.request(AGENT_METHODS.initialize, { protocolVersion: PROTOCOL_VERSION });
+          if (
+            hasApiKey &&
+            Array.isArray(initRes?.authMethods) &&
+            initRes.authMethods.some((m) => m && typeof m === "object" && (m as { id?: unknown }).id === "gemini-api-key")
+          ) {
+            await ctx.request(AGENT_METHODS.authenticate, { methodId: "gemini-api-key" });
+          }
+          let resumedOk = false;
+          if (resumeSession) {
+            const caps = initRes?.agentCapabilities;
+            if (caps?.sessionCapabilities?.resume) {
+              try {
+                await ctx.request(AGENT_METHODS.session_resume, {
+                  sessionId: resumeSession.sessionId,
+                  cwd: isolatedCwd.cwd,
+                  mcpServers,
+                });
+                resumedOk = true;
+              } catch {
+                resumedOk = false;
+              }
+            }
+            if (!resumedOk && caps?.loadSession) {
+              suppressingReplayUpdates = true;
+              try {
+                await ctx.request(AGENT_METHODS.session_load, {
+                  sessionId: resumeSession.sessionId,
+                  cwd: isolatedCwd.cwd,
+                  mcpServers,
+                });
+                resumedOk = true;
+              } catch {
+                resumedOk = false;
+              } finally {
+                suppressingReplayUpdates = false;
+              }
             }
           }
-          if (!resumedOk && caps?.loadSession) {
-            suppressingReplayUpdates = true;
-            try {
-              await ctx.request(AGENT_METHODS.session_load, {
-                sessionId: resumeSession.sessionId,
-                cwd: isolatedCwd.cwd,
-                mcpServers: [],
-              });
-              resumedOk = true;
-            } catch {
-              resumedOk = false;
-            } finally {
-              suppressingReplayUpdates = false;
-            }
+          if (resumedOk && resumeSession) {
+            activeSessionId = resumeSession.sessionId;
+            await ctx.request(
+              AGENT_METHODS.session_prompt,
+              { sessionId: resumeSession.sessionId, prompt: [{ type: "text", text: resumedPrompt }] },
+              { cancellationSignal: req.signal, stopWaitingOnCancel: true },
+            );
+          } else {
+            await ctx.buildSession({ cwd: isolatedCwd.cwd, mcpServers }).withSession(async (session) => {
+              activeSessionId = sanitizeAcpSessionId(session.sessionId);
+              await session.prompt(freshPrompt, { cancellationSignal: req.signal, stopWaitingOnCancel: true });
+            });
           }
-        }
-        if (resumedOk && resumeSession) {
-          activeSessionId = resumeSession.sessionId;
-          await ctx.request(
-            AGENT_METHODS.session_prompt,
-            { sessionId: resumeSession.sessionId, prompt: [{ type: "text", text: resumedPrompt }] },
-            { cancellationSignal: req.signal, stopWaitingOnCancel: true },
-          );
-        } else {
-          await ctx.buildSession({ cwd: isolatedCwd.cwd, mcpServers: [] }).withSession(async (session) => {
-            activeSessionId = sanitizeAcpSessionId(session.sessionId);
-            await session.prompt(freshPrompt, { cancellationSignal: req.signal, stopWaitingOnCancel: true });
-          });
-        }
-      });
-      await (child ? Promise.race([connectPromise, spawnErrorPromise]) : connectPromise);
-      if (spawnError) {
-        const stderrPreview = scrubText(stderrRing.toString("utf8").trim()).slice(0, 200);
-        throw new Error(`AcpSpawnFailed: ${(spawnError as Error).message}${stderrPreview ? ` (${stderrPreview})` : ""}`);
-      }
+        }),
+      );
+      const spawnErr = transport.getSpawnErrorDetail(scrubText);
+      if (spawnErr) throw new Error(spawnErr);
 
       // Any Dispatched ACP effect still awaiting `tool_call_update(completed)` at session close becomes OutcomeUnknown.
       settleUnconfirmedAsUnknown();
@@ -517,6 +732,8 @@ export class AcpExecutorAdapter implements ExecutorPort {
         text: finalText,
         ...(structuredPayload ? { structuredPayload } : {}),
         ...(activeSessionId ? { sessionId: activeSessionId } : {}),
+        ...(observedBatchIds.length > 0 ? { batchIds: observedBatchIds } : {}),
+        ...(observedSuspendedFiberId ? { suspendedFiberId: observedSuspendedFiberId } : {}),
         toolTranscripts,
         usage: { inputTokens, outputTokens, costUsd: actualCost, durationMs: Math.max(0, this.nowMs() - startMs) },
         usageOrigin: hasReportedUsage ? "reported" : "unavailable",
@@ -529,9 +746,7 @@ export class AcpExecutorAdapter implements ExecutorPort {
       cancelAllPending();
       if (inflightDispatches.length > 0) await Promise.allSettled(inflightDispatches);
       streamRedactors.flushAll();
-      if (child) await killAndWaitChildBounded(child);
-      await launch?.cleanup().catch(() => {});
-      isolatedHome?.cleanup();
+      await transport?.cleanup();
       isolatedCwd.cleanup();
     }
   }
@@ -545,7 +760,14 @@ export class AcpExecutorAdapter implements ExecutorPort {
     inflightCompletions: Map<string, InflightAcpCompletion>,
     inflightDispatches: Array<Promise<void>>,
     activeRedactor: OutputRedactor | undefined,
+    authorizedSilanMcpTools?: ReadonlySet<string>,
   ): Promise<RequestPermissionResponse> {
+    if (req.signal.aborted || this.opts.kernel.getAuthorityEpoch() !== startEpoch) {
+      return { outcome: { outcome: "cancelled" } };
+    }
+    if (req.validateRunBasis && !req.validateRunBasis().ok) {
+      return { outcome: { outcome: "cancelled" } };
+    }
     // Hard lock (D3③ Guardrail #2): when allowedTools is empty and isolatedExecution is not enabled,
     // ACP may ONLY perform pure `think` actions — zero host read/search/write/execute/fetch tools allowed.
     if (req.allowedTools.length === 0 && req.isolatedExecution !== true) {
@@ -557,6 +779,8 @@ export class AcpExecutorAdapter implements ExecutorPort {
     const check = checkAcpPermissionAgainstCapCeiling(params.toolCall, req.capCeiling, req.mountedFolders ?? [], sessionCwd, {
       leakFirewall: req.leakFirewall,
       isolatedExecution: req.isolatedExecution,
+      silanMcpToolNames: authorizedSilanMcpTools,
+      spaceId: req.spaceId,
     });
     if (!check.allowed) {
       return { outcome: { outcome: "cancelled" } };

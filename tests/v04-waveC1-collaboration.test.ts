@@ -648,7 +648,7 @@ test("C1-4 & C1-5 & C1-6: Heterogeneity gate, mid-run Mandate flip instant Abort
     },
     isAvailable: async () => ({ available: true }),
     executeStep: async (req: ExecutorStepRequest) => {
-      observedMaxCostUsd = req.maxCostUsd;
+      observedMaxCostUsd = req.maxCostUsd ?? 0;
       if (req.prompt.includes("WAIT_FOR_FLIP")) {
         onStepStarted();
         await new Promise<void>((resolve) => {

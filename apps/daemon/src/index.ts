@@ -33,6 +33,7 @@ import {
 } from "./bootstrap-stores.ts";
 import type { SharedSpaceStore } from "./stores/shared-spaces.ts";
 import { abortCollaborationsForTarget, createWaveC1Runtime } from "./runtime/collaboration-bootstrap.ts";
+import { initializeAndRecoverAsyncSubtaskQueue, shutdownAsyncSubtaskQueue } from "./runtime/collaboration-queue.ts";
 import {
   drainDetachedDaemonRuns,
   flushDueOutboxBatchesAndBroadcast,
@@ -45,9 +46,12 @@ import { abortAllActiveDaemonRuns, createS2AssetAuditLogger } from "./s2/space-i
 import { abortS2RunsForTarget, createDaemonS2Factories, recoverIncompleteS2BatchesOnStartup } from "./s2/tool-backend.ts";
 import { createReadOnlyFolderSnapshotProvider } from "./services/folder-snapshot.ts";
 import { FederationService } from "./services/federation-service.ts";
+import {
+  BackgroundModelHealthTracker,
+  selectDynamicBackgroundModel,
+} from "./services/dynamic-background-model.ts";
 import { IdleCognitionScheduler } from "./services/idle-cognition-scheduler.ts";
 import { ProactiveTriggerService } from "./services/proactive-trigger-service.ts";
-import { canCallProviderModel, findConfiguredCustomGateway, resolveProviderApiKey } from "./runtime/tools.ts";
 import { createNodeHonoHandler, normalizeOriginConfig } from "./http-bridge.ts";
 import type { DaemonLockHandle } from "./lock.ts";
 import { acquireDaemonLock } from "./lock.ts";
@@ -138,6 +142,7 @@ export async function createDaemon(config: DaemonConfig): Promise<DaemonHandle> 
   let idleCognitionScheduler: IdleCognitionScheduler | null = null;
   let proactiveTriggerService: ProactiveTriggerService | null = null;
   let federationService: FederationService | null = null;
+  let bgModelHealthTracker: BackgroundModelHealthTracker | null = null;
   let kekRenewalTimer: ReturnType<typeof setInterval> | null = null;
   let unsubscribeSessionLockSignal: (() => void) | null = null;
   let detachPreferenceRecorderShred: (() => void) | null = null;
@@ -146,6 +151,7 @@ export async function createDaemon(config: DaemonConfig): Promise<DaemonHandle> 
   let detachProactiveTriggerShred: (() => void) | null = null;
   let detachFederationShred: (() => void) | null = null;
   let closed = false;
+  const daemonShutdownAbort = new AbortController();
   let closePromise: Promise<void> | null = null;
   let s2AssetRegistry: S2AssetRegistry | null = null;
   let server: http.Server | null = null;
@@ -174,6 +180,7 @@ export async function createDaemon(config: DaemonConfig): Promise<DaemonHandle> 
 
   const closeAllStores = () => {
     closed = true;
+    if (!daemonShutdownAbort.signal.aborted) daemonShutdownAbort.abort();
     stopBackgroundTimers();
     idleCognitionScheduler = null;
     proactiveTriggerService = null;
@@ -188,6 +195,8 @@ export async function createDaemon(config: DaemonConfig): Promise<DaemonHandle> 
     detachProactiveTriggerShred = null;
     detachFederationShred?.();
     detachFederationShred = null;
+    bgModelHealthTracker?.close();
+    bgModelHealthTracker = null;
     bgCognition?.close();
     bgCognition = null;
     s2AssetRegistry?.close();
@@ -209,6 +218,7 @@ export async function createDaemon(config: DaemonConfig): Promise<DaemonHandle> 
 
   const cleanupOnAbort = async () => {
     closed = true;
+    if (!daemonShutdownAbort.signal.aborted) daemonShutdownAbort.abort();
     stopBackgroundTimers();
     bgCognition?.backgroundCognitionBudgetStore.abortAllForForegroundActivity("daemon_shutdown");
     abortAllActiveDaemonRuns({ activeIsolatedRunAborts, activeCollaborationAborts, activeS2RunAborts, activeConnectorAborts });
@@ -230,7 +240,11 @@ export async function createDaemon(config: DaemonConfig): Promise<DaemonHandle> 
     recordPhase("open_kernel");
     kernel = new Microkernel({
       ...config.kernelConfig,
-      resourceLimits: { ...config.kernelConfig?.resourceLimits, disclosure: Math.max(4096, config.kernelConfig?.resourceLimits?.disclosure ?? 4096) },
+      resourceLimits: {
+        ...config.kernelConfig?.resourceLimits,
+        money: config.kernelConfig?.resourceLimits?.money ?? 1_000_000_000,
+        disclosure: Math.max(4096, config.kernelConfig?.resourceLimits?.disclosure ?? 4096),
+      },
       dir: dataDir,
       clock: config.clock,
     });
@@ -380,6 +394,7 @@ export async function createDaemon(config: DaemonConfig): Promise<DaemonHandle> 
         spendStore: spendPersistence,
         nowMs,
       });
+    store.setPricingStatusResolver((provider, modelId) => modelPort.resolveModelProfile(provider, modelId).pricing.status);
 
     const localToken = config.authenticator
       ? null
@@ -488,6 +503,9 @@ export async function createDaemon(config: DaemonConfig): Promise<DaemonHandle> 
       antigravityArgs: config.antigravityArgs, antigravityAuthProfileDir: config.antigravityAuthProfileDir,
       ...createDaemonS2Factories(() => routerDepsRef),
     });
+    bgModelHealthTracker = new BackgroundModelHealthTracker({ modelPort, nowMs });
+    const activeBgHealthTracker = bgModelHealthTracker;
+    const hasInjectedModelsFlag = Boolean(config.models || config.modelPort);
     bgCognition = initializeBackgroundCognitionServices({
       dataDir,
       daemonHost: host,
@@ -501,41 +519,31 @@ export async function createDaemon(config: DaemonConfig): Promise<DaemonHandle> 
       globalRedactor: getRedactorForAuth({ ok: true, isHuman: true, spaceId: null }),
       scanner,
       defaultModel: config.defaultModel,
-      resolveDirectModel: async ({ spaceId, provider: reqProvider, modelId: reqModelId }) => {
+      resolveDirectModel: async (req) => {
         const settings = routerDepsRef
           ? routerDepsRef.getRuntimeModelSettings()
           : readEffectiveRuntimeModelSettings(activeStoreRef.getDatabase(), modelPort, {
               daemonHost: host,
               daemonPort: boundPort,
             });
-        const activeDefault =
-          settings.defaultProvider && settings.defaultModelId
-            ? { provider: settings.defaultProvider, modelId: settings.defaultModelId }
-            : (routerDepsRef?.defaultModel ?? config.defaultModel);
-        const provider = reqProvider ?? activeDefault?.provider;
-        const modelId = reqModelId ?? activeDefault?.modelId;
-        if (!provider || !modelId) return null;
-        const lookupDeps = {
-          vault: activeVaultRef,
+        return await selectDynamicBackgroundModel({
+          spaceId: req.spaceId,
+          purpose: req.purpose,
+          explicitProvider: req.provider,
+          explicitModelId: req.modelId,
+          preferredProvider: req.preferredProvider,
+          preferredModelId: req.preferredModelId,
+          estimatedInputChars: req.estimatedInputChars,
+          excludeModels: req.excludeModels,
+          settings,
+          defaultModel: routerDepsRef?.defaultModel ?? config.defaultModel,
           modelPort,
-          getRuntimeModelSettings: () => settings,
-          hasInjectedModels: Boolean(config.models || config.modelPort),
-        };
-        const customGw = findConfiguredCustomGateway(lookupDeps, provider);
-        if (customGw && !customGw.enabled) return null;
-        const space = spaceId ? activeStoreRef.getSpace(spaceId) : null;
-        const bgAuth: DaemonAuthContext =
-          space?.spaceKind === "shared"
-            ? { ok: true, principal: "system:background_cognition", isHuman: false, spaceId }
-            : { ok: true, principal: "system:background_cognition", isHuman: true };
-        const apiKey = await resolveProviderApiKey(lookupDeps, provider, spaceId, bgAuth);
-        if (!canCallProviderModel(lookupDeps, provider, modelId, apiKey)) return null;
-        return {
-          provider,
-          modelId,
-          ...(apiKey ? { apiKey } : {}),
-          ...(customGw ? { baseUrl: customGw.baseUrl, apiFormat: customGw.apiFormat } : {}),
-        };
+          vault: activeVaultRef,
+          store: activeStoreRef,
+          hasInjectedModels: hasInjectedModelsFlag,
+          healthTracker: activeBgHealthTracker,
+          nowMs: nowMs(),
+        });
       },
       nowMs,
     });
@@ -668,8 +676,10 @@ export async function createDaemon(config: DaemonConfig): Promise<DaemonHandle> 
         return closePromise;
       }
       closed = true;
+      if (!daemonShutdownAbort.signal.aborted) daemonShutdownAbort.abort();
       closePromise = (async () => {
         stopBackgroundTimers();
+        shutdownAsyncSubtaskQueue({ activeCollaborationAborts });
         backgroundCognitionBudgetStore.abortAllForForegroundActivity("daemon_shutdown");
         for (const entry of activeS2RunAborts.values()) {
           if (entry.abortReason === undefined) entry.abortReason = "shutdown";
@@ -728,6 +738,10 @@ export async function createDaemon(config: DaemonConfig): Promise<DaemonHandle> 
       backgroundCognitionBudgetStore, backgroundCognitionPort,
       idleCognitionScheduler: activeIdleScheduler,
       proactiveTriggerService: activeProactiveTriggerService,
+      postTurnMemoryJudge: config.postTurnMemoryJudge,
+      postTurnMemoryJudgeTimeoutMs: config.postTurnMemoryJudgeTimeoutMs,
+      autoPostTurnDistill: config.autoPostTurnDistill,
+      backgroundModelHealthTracker: activeBgHealthTracker,
       federationService: activeFederationService,
       imePairing, imeInbox, clipperPort, audioPort, folderSnapshotProvider, modelPort,
       envelopeStore: waveC1.envelopeStore, executorRegistry: waveC1.executorRegistry,
@@ -771,9 +785,11 @@ export async function createDaemon(config: DaemonConfig): Promise<DaemonHandle> 
       requestControlledShutdown: () => {
         void closeDaemon({ gracefulHttp: true }).catch(() => {});
       },
+      daemonShutdownSignal: daemonShutdownAbort.signal,
       s2AssetRegistry: activeS2Assets,
       authorizationMode,
       enableDetachedRuns,
+      ...(config.subtaskHostMetricsProbe ? { subtaskHostMetricsProbe: config.subtaskHostMetricsProbe } : {}),
       outboxDeliveryStore,
       brainExecutorSessions,
       activeWorkStore,
@@ -829,6 +845,7 @@ export async function createDaemon(config: DaemonConfig): Promise<DaemonHandle> 
               outbox: outboxDeliveryStore,
             });
           }
+          initializeAndRecoverAsyncSubtaskQueue(routerDeps);
           activeIdleScheduler.start();
           activeProactiveTriggerService.start();
           const kekRenewalIntervalMs = config.kekRenewalIntervalMs ?? 6 * 60 * 60_000;

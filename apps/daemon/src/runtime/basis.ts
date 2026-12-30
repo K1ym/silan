@@ -1,9 +1,11 @@
 import { z } from "zod";
+import { isValidIanaTimeZone } from "../../../../packages/cognition/src/index.ts";
 import {
   BotHarnessSchema,
   CompartmentIdSchema,
   FailoverCandidateSchema,
   IdSchema,
+  NonNegativeEpochMsSchema,
   SpaceIdSchema,
   ThinkingEffortSchema,
   TurnWeightSchema,
@@ -59,7 +61,7 @@ export const RuntimeTurnBodySchema = z
     fallbackCandidates: z.array(FailoverCandidateSchema).max(4).optional(),
     thinkingEffort: ThinkingEffortSchema.optional(),
     maxTokens: z.number().int().min(16).max(32_000).optional(),
-    contextWindowTokens: z.number().int().min(1000).max(10_000_000).default(128_000),
+    contextWindowTokens: z.number().int().min(1000).max(10_000_000).optional(),
     includeTensions: z.boolean().optional(),
     runReflect: z.boolean().default(true),
     stream: z.boolean().default(false),
@@ -71,6 +73,9 @@ export const RuntimeTurnBodySchema = z
     includeArchived: z.boolean().default(false),
     disclosedMemoryIds: z.array(IdSchema).max(32).optional(),
     disclosedCompartmentIds: z.array(CompartmentIdSchema).max(16).optional(),
+    validAtMs: NonNegativeEpochMsSchema.optional(),
+    targetRef: z.string().trim().min(2).max(48).optional(),
+    timeZone: z.string().trim().min(1).max(64).refine(isValidIanaTimeZone, "Invalid IANA timeZone").optional(),
     locale: z.enum(["zh", "en"]).optional(),
     clientRequestId: IdSchema.optional(),
     detachOnDisconnect: z.boolean().optional(),
