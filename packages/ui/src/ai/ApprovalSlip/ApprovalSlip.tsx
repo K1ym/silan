@@ -1,6 +1,13 @@
 import { useState } from "react";
 import { Button } from "../../components/Button/Button.tsx";
+import { DiffView } from "../../components/DiffView/DiffView.tsx";
 import { Icon } from "../../components/Icon/Icon.tsx";
+import { BaseCollapsible } from "../../primitives/BaseCollapsible.tsx";
+
+export interface ApprovalSlipDiff {
+  readonly path?: string;
+  readonly diff: string;
+}
 
 export interface ApprovalSlipProps {
   readonly id: string;
@@ -10,7 +17,9 @@ export interface ApprovalSlipProps {
   readonly actorLabel?: string;
   readonly status: "pending" | "approved" | "rejected" | "unknown";
   readonly busy?: boolean;
+  readonly unifiedDiffs?: readonly ApprovalSlipDiff[];
   readonly onApprove: (note?: string) => void;
+  readonly onApproveAndContinue?: (note?: string) => void;
   readonly onReject: (note?: string) => void;
 }
 
@@ -21,11 +30,15 @@ export function ApprovalSlip({
   actorLabel,
   status,
   busy = false,
+  unifiedDiffs,
   onApprove,
+  onApproveAndContinue,
   onReject,
 }: ApprovalSlipProps) {
   const [note, setNote] = useState("");
   const [showNoteInput, setShowNoteInput] = useState(false);
+  const [diffsOpen, setDiffsOpen] = useState(status === "pending");
+  const hasDiffs = Boolean(unifiedDiffs && unifiedDiffs.length > 0);
 
   return (
     <div className="rounded-card bg-surface border border-hairline overflow-hidden">
@@ -54,12 +67,43 @@ export function ApprovalSlip({
         </span>
       </div>
 
-      <div className="px-4 py-3 space-y-2">
+      <div className="px-4 py-3 space-y-2.5">
         <p className="text-ui text-ink-secondary">{summary}</p>
         <div className="text-micro text-ink-muted flex items-center gap-2">
           <Icon name="shield" size="sm" className="shrink-0 opacity-75" />
           <span>{scopeText}</span>
         </div>
+
+        {hasDiffs && unifiedDiffs ? (
+          <BaseCollapsible
+            open={diffsOpen}
+            onOpenChange={setDiffsOpen}
+            className="pt-1"
+            triggerClassName="inline-flex items-center gap-1.5 text-micro font-medium text-ink-secondary hover:text-ink transition-colors"
+            trigger={
+              <>
+                <Icon
+                  name={diffsOpen ? "chevronDown" : "chevronRight"}
+                  size="sm"
+                  className="text-ink-muted"
+                />
+                <Icon name="gitCompare" size="sm" className="text-ink-muted" />
+                <span>
+                  {diffsOpen ? "收起变更预览" : "查看变更预览"}（{unifiedDiffs.length}）
+                </span>
+              </>
+            }
+            panelClassName="pt-2 space-y-2 max-h-60 overflow-y-auto"
+          >
+            {unifiedDiffs.map((item, index) => (
+              <DiffView
+                key={item.path ?? `diff-${index}`}
+                title={item.path ?? `变更 ${index + 1}`}
+                unifiedDiff={item.diff}
+              />
+            ))}
+          </BaseCollapsible>
+        ) : null}
       </div>
 
       {status === "pending" ? (
@@ -86,15 +130,38 @@ export function ApprovalSlip({
               <Button variant="ghost" size="xs" disabled={busy} onClick={() => onReject(note.trim() || undefined)}>
                 暂不执行
               </Button>
-              <Button
-                variant="primary"
-                size="xs"
-                className="rounded-pill px-3"
-                disabled={busy}
-                onClick={() => onApprove(note.trim() || undefined)}
-              >
-                允许本次操作
-              </Button>
+              {onApproveAndContinue ? (
+                <>
+                  <Button
+                    variant="secondary"
+                    size="xs"
+                    className="rounded-pill px-3"
+                    disabled={busy}
+                    onClick={() => onApprove(note.trim() || undefined)}
+                  >
+                    允许本次操作
+                  </Button>
+                  <Button
+                    variant="primary"
+                    size="xs"
+                    className="rounded-pill px-3"
+                    disabled={busy}
+                    onClick={() => onApproveAndContinue(note.trim() || undefined)}
+                  >
+                    允许并继续
+                  </Button>
+                </>
+              ) : (
+                <Button
+                  variant="primary"
+                  size="xs"
+                  className="rounded-pill px-3"
+                  disabled={busy}
+                  onClick={() => onApprove(note.trim() || undefined)}
+                >
+                  允许本次操作
+                </Button>
+              )}
             </div>
           </div>
         </div>

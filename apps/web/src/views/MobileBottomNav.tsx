@@ -1,4 +1,6 @@
-import { MobileGlassDock, SilanLogo, type MobileGlassDockTab, type SilanLiveStatus } from "@silan/ui";
+import { MobileGlassDock, type MobileGlassDockTab } from "@silan/ui/components";
+import { SilanLogo } from "@silan/ui/brand";
+import type { SilanLiveStatus } from "@silan/ui/foundation";
 import type { PrimaryDestination } from "./AppSidebar.tsx";
 
 export interface MobileBottomNavProps {

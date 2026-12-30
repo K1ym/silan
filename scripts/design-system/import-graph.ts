@@ -3,10 +3,13 @@ import { builtinModules } from "node:module";
 import path from "node:path";
 import { isFrontendTestSpecifier } from "./fs-guard.ts";
 import {
+  CANONICAL_APP_ALLOWED_EXTERNAL_PACKAGES,
   LAYER_RANK,
   MANIFEST_REL_PATH,
   type LayerName,
   type UiPackageLayer,
+  findUiVendorPortScope,
+  isAllowedAppExternalPackage,
   isAllowedUiLibraryPackage,
   isForbiddenWorkspacePackage,
   isPlainObject,
@@ -554,15 +557,25 @@ function validateResolvedTarget(
   }
 
   if (scope.kind === "ui" || scope.kind === "ui-lib" || scope.kind === "ui-root" || scope.kind === "ui-test") {
-    if (
-      target.kind === "external" &&
-      !scope.isTest &&
-      !isAllowedUiLibraryPackage(target.specifier)
-    ) {
-      errors.push(
-        `${fromRel}:${line} (packages/ui) imported unapproved external package '${spec}' (register MIT/Apache-2.0 UI packages in CANONICAL_UI_LIBRARY_PACKAGES first)`,
-      );
-      return;
+    if (target.kind === "external" && !scope.isTest) {
+      if (!isAllowedUiLibraryPackage(target.specifier)) {
+        errors.push(
+          `${fromRel}:${line} (packages/ui) imported unapproved external package '${spec}' (register MIT/Apache-2.0 UI packages in CANONICAL_UI_LIBRARY_PACKAGES first)`,
+        );
+        return;
+      }
+      const vendorPort = findUiVendorPortScope(target.specifier);
+      if (vendorPort) {
+        const inAllowedPort = vendorPort.allowedPrefixes.some((prefix) =>
+          prefix.endsWith("/") ? fromRel.startsWith(prefix) : fromRel === prefix,
+        );
+        if (!inAllowedPort) {
+          errors.push(
+            `${fromRel}:${line} (packages/ui single-port vendor isolation) cannot import '${spec}' outside designated '${vendorPort.vendorKey}' adapter scope [${vendorPort.allowedPrefixes.join(", ")}] (wrap or consume via internal port instead)`,
+          );
+          return;
+        }
+      }
     }
     // R3-B1: Internal packages/ui layers & root barrel cannot import root barrel `@silan/ui` / `../index.ts`
     if ((scope.kind === "ui" || scope.kind === "ui-lib" || scope.kind === "ui-root") && target.kind === "ui-root") {
@@ -625,6 +638,12 @@ function validateResolvedTarget(
   }
 
   if (scope.kind === "application") {
+    if (target.kind === "external" && !scope.isTest && !isAllowedAppExternalPackage(target.specifier)) {
+      errors.push(
+        `${fromRel}:${line} (application vendor isolation) apps/web cannot import third-party package '${spec}' directly (allowed: ${CANONICAL_APP_ALLOWED_EXTERNAL_PACKAGES.join(", ")}) — wrap UI/icon/canvas/editor/animation vendors behind a swappable port inside packages/ui and consume via '@silan/ui'`,
+      );
+      return;
+    }
     if (target.kind === "studio") {
       errors.push(`${fromRel}:${line} (application) cannot import Studio 'apps/ui-docs' via '${spec}'`);
       return;

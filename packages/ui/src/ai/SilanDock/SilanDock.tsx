@@ -5,6 +5,7 @@ import { Button } from "../../components/Button/Button.tsx";
 import { Icon } from "../../components/Icon/Icon.tsx";
 import { cn } from "../../lib/cn.ts";
 import { BaseDrawer } from "../../primitives/BaseDrawer.tsx";
+import { ApprovalSlip, type ApprovalSlipDiff } from "../ApprovalSlip/ApprovalSlip.tsx";
 import { BotAvatar, normalizeSilanBotStatus } from "../BotAvatar/BotAvatar.tsx";
 import type { SourceCitationItem } from "../SourceCitations/SourceCitations.tsx";
 import type { ToolCallStepItem } from "../ToolTrace/ToolTrace.tsx";
@@ -22,6 +23,7 @@ export interface SilanDockApproval {
   readonly scopeText: string;
   readonly actorLabel?: string;
   readonly status: "pending" | "approved" | "rejected" | "unknown";
+  readonly unifiedDiffs?: readonly ApprovalSlipDiff[];
 }
 
 export interface SilanDockReceipt {
@@ -82,8 +84,10 @@ export interface SilanDockProps {
   readonly busyAction?: boolean;
   readonly hideMobileBar?: boolean;
   readonly onSubmit: (prompt: string) => void;
+  readonly onSteer?: (instruction: string) => void;
   readonly onStop?: () => void;
   readonly onDecideApproval?: (id: string, approve: boolean, note?: string) => void;
+  readonly onApproveAndContinue?: (id: string, note?: string) => void;
   readonly onOpenArtifact?: (artifactId: string) => void;
   readonly onUndoReceipt?: (receiptId: string) => void;
   readonly onClearConversation?: () => void;
@@ -147,8 +151,10 @@ export function SilanDock({
   busyAction = false,
   hideMobileBar = false,
   onSubmit,
+  onSteer,
   onStop,
   onDecideApproval,
+  onApproveAndContinue,
   onOpenArtifact,
   onUndoReceipt,
   onClearConversation,
@@ -157,12 +163,15 @@ export function SilanDock({
 }: SilanDockProps) {
   const isDesktop = useIsDesktopMd();
   const [panelTab, setPanelTab] = useState<"chat" | "queue">("chat");
-  const [islandApprovalNote, setIslandApprovalNote] = useState("");
   const [copiedTurnId, setCopiedTurnId] = useState<string | null>(null);
 
   const handleSend = () => {
     const trimmed = draft.trim();
     if (!trimmed) return;
+    if (status === "running" && onSteer) {
+      onSteer(trimmed);
+      return;
+    }
     onSubmit(trimmed);
   };
 
@@ -268,10 +277,11 @@ export function SilanDock({
             >
               <Icon name="stop" size="sm" />
             </button>
-          ) : (
+          ) : null}
+          {status !== "running" || !onStop || (onSteer && hasDraft) ? (
             <button
               type="button"
-              aria-label="发送给 Silan"
+              aria-label={status === "running" ? "发送更正" : "发送给 Silan"}
               disabled={!hasDraft}
               onClick={handleSend}
               className={cn(
@@ -283,7 +293,7 @@ export function SilanDock({
             >
               <Icon name="arrowUp" size="md" strokeWidth={2} />
             </button>
-          )}
+          ) : null}
         </div>
       </div>
     </div>
@@ -302,45 +312,50 @@ export function SilanDock({
       copiedTurnId={copiedTurnId}
       onCopyTurn={handleCopyTurn}
       onDecideApproval={onDecideApproval}
+      onApproveAndContinue={onApproveAndContinue}
       onOpenArtifact={onOpenArtifact}
       onUndoReceipt={onUndoReceipt}
       hasCopyHandler={Boolean(onCopyMessage)}
     />
   );
 
+  const renderPanelTabs = () => (
+    <div className="inline-flex items-center gap-1 p-1 rounded-pill bg-recessed text-caption">
+      <button
+        type="button"
+        onClick={() => setPanelTab("chat")}
+        className={cn(
+          "px-3 h-7 rounded-pill cursor-pointer transition-colors inline-flex items-center gap-1",
+          panelTab === "chat"
+            ? "bg-surface text-ink font-medium shadow-[var(--shadow-card)]"
+            : "text-ink-secondary hover:text-ink",
+        )}
+      >
+        <span>对话</span>
+      </button>
+      <button
+        type="button"
+        onClick={() => setPanelTab("queue")}
+        className={cn(
+          "px-3 h-7 rounded-pill cursor-pointer transition-colors inline-flex items-center gap-1",
+          panelTab === "queue"
+            ? "bg-surface text-ink font-medium shadow-[var(--shadow-card)]"
+            : "text-ink-secondary hover:text-ink",
+        )}
+      >
+        <span>工作队列</span>
+        {tasks.length > 0 ? (
+          <span className="text-micro text-ink-muted tabular-nums">{tasks.length}</span>
+        ) : null}
+      </button>
+    </div>
+  );
+
   const renderPanelContent = (isFull: boolean) => (
     <div className="flex flex-col h-full w-full overflow-hidden">
       {/* Whisper-Clean Borderless Top Strip */}
       <header className="h-12 px-4 flex items-center justify-between gap-2 shrink-0 select-none">
-        <div className="inline-flex items-center gap-1 p-1 rounded-pill bg-recessed text-caption">
-          <button
-            type="button"
-            onClick={() => setPanelTab("chat")}
-            className={cn(
-              "px-3 h-7 rounded-pill cursor-pointer transition-colors inline-flex items-center gap-1",
-              panelTab === "chat"
-                ? "bg-surface text-ink font-medium shadow-[var(--shadow-card)]"
-                : "text-ink-secondary hover:text-ink",
-            )}
-          >
-            <span>对话</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => setPanelTab("queue")}
-            className={cn(
-              "px-3 h-7 rounded-pill cursor-pointer transition-colors inline-flex items-center gap-1",
-              panelTab === "queue"
-                ? "bg-surface text-ink font-medium shadow-[var(--shadow-card)]"
-                : "text-ink-secondary hover:text-ink",
-            )}
-          >
-            <span>工作队列</span>
-            {tasks.length > 0 ? (
-              <span className="text-micro text-ink-muted tabular-nums">{tasks.length}</span>
-            ) : null}
-          </button>
-        </div>
+        {renderPanelTabs()}
 
         <div className="flex items-center gap-1 shrink-0">
           {onClearConversation && turns.length > 0 ? (
@@ -401,35 +416,7 @@ export function SilanDock({
                       <Icon name="arrowLeft" size="md" />
                     </button>
                   ) : null}
-                  <div className="inline-flex items-center gap-1 p-1 rounded-pill bg-recessed text-caption">
-                    <button
-                      type="button"
-                      onClick={() => setPanelTab("chat")}
-                      className={cn(
-                        "px-3 h-7 rounded-pill cursor-pointer transition-colors inline-flex items-center gap-1",
-                        panelTab === "chat"
-                          ? "bg-surface text-ink font-medium shadow-[var(--shadow-card)]"
-                          : "text-ink-secondary hover:text-ink",
-                      )}
-                    >
-                      <span>对话</span>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setPanelTab("queue")}
-                      className={cn(
-                        "px-3 h-7 rounded-pill cursor-pointer transition-colors inline-flex items-center gap-1",
-                        panelTab === "queue"
-                          ? "bg-surface text-ink font-medium shadow-[var(--shadow-card)]"
-                          : "text-ink-secondary hover:text-ink",
-                      )}
-                    >
-                      <span>工作队列</span>
-                      {tasks.length > 0 ? (
-                        <span className="text-micro text-ink-muted tabular-nums">{tasks.length}</span>
-                      ) : null}
-                    </button>
-                  </div>
+                  {renderPanelTabs()}
                 </div>
 
                 {onClearConversation && turns.length > 0 ? (
@@ -729,54 +716,24 @@ export function SilanDock({
             ) : null}
 
             {hasApproval && activeApproval && onDecideApproval ? (
-              <div className="px-4 py-3 space-y-3">
-                <div className="flex items-start justify-between gap-2">
-                  <div className="flex items-center gap-2 min-w-0">
-                    <span className="h-2 w-2 rounded-pill bg-confirm-dot shrink-0" />
-                    <span className="text-caption font-semibold text-ink truncate">{activeApproval.title}</span>
-                  </div>
-                  <span className="h-5 px-2 inline-flex items-center text-micro rounded-pill bg-confirm-surface text-confirm font-medium shrink-0">
-                    等待确认
-                  </span>
-                </div>
-                <p className="text-caption text-ink-secondary">{activeApproval.summary}</p>
-                <div className="text-micro text-ink-muted flex items-center gap-2">
-                  <Icon name="shield" size="sm" className="shrink-0" />
-                  <span>{activeApproval.scopeText}</span>
-                </div>
-                <div className="flex items-center gap-2 pt-1">
-                  <input
-                    type="text"
-                    value={islandApprovalNote}
-                    onChange={(e) => setIslandApprovalNote(e.target.value)}
-                    placeholder="可选附言（仅本次生效）…"
-                    className="flex-1 min-w-0 h-8 px-3 rounded-sm bg-promptbar-surface text-caption text-ink placeholder:text-ink-muted outline-none focus:ring-1 focus:ring-accent"
-                  />
-                  <div className="flex items-center justify-end gap-2 shrink-0">
-                    <Button
-                      variant="ghost"
-                      size="xs"
-                      disabled={busyAction}
-                      onClick={() => {
-                        onDecideApproval(activeApproval.id, false, islandApprovalNote.trim() || undefined);
-                        setIslandApprovalNote("");
-                      }}
-                    >
-                      暂不执行
-                    </Button>
-                    <Button
-                      variant="primary"
-                      size="xs"
-                      disabled={busyAction}
-                      onClick={() => {
-                        onDecideApproval(activeApproval.id, true, islandApprovalNote.trim() || undefined);
-                        setIslandApprovalNote("");
-                      }}
-                    >
-                      允许本次操作
-                    </Button>
-                  </div>
-                </div>
+              <div className="p-3">
+                <ApprovalSlip
+                  id={activeApproval.id}
+                  title={activeApproval.title}
+                  summary={activeApproval.summary}
+                  scopeText={activeApproval.scopeText}
+                  actorLabel={activeApproval.actorLabel}
+                  status={activeApproval.status}
+                  unifiedDiffs={activeApproval.unifiedDiffs}
+                  busy={busyAction}
+                  onApprove={(note) => onDecideApproval(activeApproval.id, true, note)}
+                  onApproveAndContinue={
+                    onApproveAndContinue
+                      ? (note) => onApproveAndContinue(activeApproval.id, note)
+                      : undefined
+                  }
+                  onReject={(note) => onDecideApproval(activeApproval.id, false, note)}
+                />
               </div>
             ) : null}
 

@@ -21,6 +21,26 @@ export default defineConfig({
         replacement: path.resolve(rootDir, "../../packages/ui/src/foundation/tailwind-theme.css"),
       },
       {
+        find: /^@silan\/ui\/components$/,
+        replacement: path.resolve(rootDir, "../../packages/ui/src/components/index.ts"),
+      },
+      {
+        find: /^@silan\/ui\/ai$/,
+        replacement: path.resolve(rootDir, "../../packages/ui/src/ai/index.ts"),
+      },
+      {
+        find: /^@silan\/ui\/brand$/,
+        replacement: path.resolve(rootDir, "../../packages/ui/src/brand/index.ts"),
+      },
+      {
+        find: /^@silan\/ui\/foundation$/,
+        replacement: path.resolve(rootDir, "../../packages/ui/src/foundation/index.ts"),
+      },
+      {
+        find: /^@silan\/ui\/patterns$/,
+        replacement: path.resolve(rootDir, "../../packages/ui/src/patterns/index.ts"),
+      },
+      {
         find: /^@silan\/ui$/,
         replacement: path.resolve(rootDir, "../../packages/ui/src/index.ts"),
       },
@@ -47,7 +67,14 @@ export default defineConfig({
     rollupOptions: {
       output: {
         manualChunks(id) {
-          if (id.includes("@xyflow/react")) return "xyflow-canvas-vendor";
+          if (
+            id.includes("/node_modules/react/") ||
+            id.includes("/node_modules/react-dom/") ||
+            id.includes("/node_modules/scheduler/")
+          ) {
+            return "react-vendor";
+          }
+          if (id.includes("@xyflow/")) return "xyflow-canvas-vendor";
           return undefined;
         },
       },

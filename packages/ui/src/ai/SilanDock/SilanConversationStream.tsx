@@ -48,6 +48,7 @@ export interface SilanConversationStreamProps {
   readonly copiedTurnId: string | null;
   readonly onCopyTurn: (turnId: string, content: string) => void;
   readonly onDecideApproval?: (id: string, approve: boolean, note?: string) => void;
+  readonly onApproveAndContinue?: (id: string, note?: string) => void;
   readonly onOpenArtifact?: (artifactId: string) => void;
   readonly onUndoReceipt?: (receiptId: string) => void;
   readonly hasCopyHandler: boolean;
@@ -65,6 +66,7 @@ export function SilanConversationStream({
   copiedTurnId,
   onCopyTurn,
   onDecideApproval,
+  onApproveAndContinue,
   onOpenArtifact,
   onUndoReceipt,
   hasCopyHandler,
@@ -244,8 +246,14 @@ export function SilanConversationStream({
                             scopeText={turn.approval.scopeText}
                             actorLabel={turn.approval.actorLabel}
                             status={turn.approval.status}
+                            unifiedDiffs={turn.approval.unifiedDiffs}
                             busy={busyAction}
                             onApprove={(note) => onDecideApproval(turn.approval!.id, true, note)}
+                            onApproveAndContinue={
+                              onApproveAndContinue
+                                ? (note) => onApproveAndContinue(turn.approval!.id, note)
+                                : undefined
+                            }
                             onReject={(note) => onDecideApproval(turn.approval!.id, false, note)}
                           />
                         ) : null}

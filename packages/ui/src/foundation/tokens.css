@@ -690,6 +690,21 @@
     color: var(--color-welcome-ink-faint);
   }
 
+  .silan-welcome-input-scope {
+    --color-text-primary: var(--color-welcome-ink);
+    --color-text-secondary: var(--color-welcome-ink-soft);
+    --color-text-muted: var(--color-welcome-ink-muted);
+    --color-border-subtle: var(--color-welcome-line);
+    --color-accent-solid: var(--color-welcome-line-strong);
+    --color-bg-surface-hover: var(--color-welcome-cta-idle-bg);
+  }
+
+  .silan-welcome-error-scope {
+    --color-danger-bg: var(--color-welcome-error-bg);
+    --color-danger-text: var(--color-welcome-ink);
+    --color-border-hairline: var(--color-welcome-error-border);
+  }
+
   .silan-welcome-toggle {
     color: var(--color-welcome-ink-muted);
     border-radius: var(--radius-sm);
@@ -1156,6 +1171,67 @@
   .silan-flow .react-flow__controls-button:hover {
     background: var(--color-bg-surface-hover);
     color: var(--color-text-primary);
+  }
+
+  /* InfiniteCanvas (@xyflow/react) Scoped Semantic Skin */
+  .silan-xyflow {
+    --xy-background-color: var(--color-bg-surface);
+    --xy-background-pattern-dots-color-default: var(--color-canvas-dot);
+    --xy-edge-stroke-default: var(--color-border-strong);
+    --xy-edge-stroke-selected-default: var(--color-accent-solid);
+    --xy-connectionline-stroke-default: var(--color-accent-solid);
+    --xy-selection-background-color-default: var(--color-selection-bg);
+    --xy-selection-border-default: 1px solid var(--color-accent-border);
+    --xy-node-boxshadow-selected-default: none;
+  }
+
+  .silan-xyflow .react-flow__node {
+    border-radius: var(--radius-card);
+  }
+
+  .silan-xyflow .react-flow__handle.silan-xyflow-handle {
+    width: 10px;
+    height: 10px;
+    border-radius: var(--radius-pill);
+    background: var(--color-bg-surface);
+    border: 2px solid var(--color-accent-solid);
+    transition: opacity var(--duration-fast) var(--ease-silan), transform var(--duration-fast) var(--ease-silan);
+  }
+
+  .silan-xyflow .react-flow__handle.silan-xyflow-handle:hover {
+    background: var(--color-accent-solid);
+  }
+
+  .silan-xyflow .react-flow__resize-control.line.silan-xyflow-resize-line {
+    border-color: var(--color-accent-border);
+  }
+
+  .silan-xyflow .react-flow__resize-control.handle.silan-xyflow-resize-handle {
+    width: 8px;
+    height: 8px;
+    border-radius: var(--radius-pill);
+    background: var(--color-bg-surface);
+    border: 2px solid var(--color-accent-solid);
+  }
+
+  .silan-xyflow-guide-v {
+    position: absolute;
+    top: -10000px;
+    height: 20000px;
+    width: 1px;
+    background: var(--color-accent-solid);
+    opacity: 0.55;
+    pointer-events: none;
+  }
+
+  .silan-xyflow-guide-h {
+    position: absolute;
+    left: -10000px;
+    width: 20000px;
+    height: 1px;
+    background: var(--color-accent-solid);
+    opacity: 0.55;
+    pointer-events: none;
   }
 
   @media (max-width: 767px) {

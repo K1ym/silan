@@ -1,0 +1,518 @@
+import { useCallback, useEffect, useMemo, useState } from "react";
+import type { CanvasDocument, NoteDocument, Space } from "@silan/contracts";
+import {
+  SilanApiError,
+  silanApi,
+  type BotItem,
+  type CommitmentItem,
+  type ReadFileView,
+  type SpaceActivityViewModel,
+  type SpaceContentsView,
+  type TodayWidgetItem,
+} from "../transport/api.ts";
+
+export interface CreateNotePreset {
+  readonly spaceId?: string;
+  readonly title?: string;
+  readonly tags?: string[];
+  readonly blocks?: Array<{ kind: string; content: string; headingLevel?: number | null }>;
+}
+
+export interface UseWorkspaceDataOptions {
+  readonly onToast: (msg: string) => void;
+}
+
+export function useWorkspaceData({ onToast }: UseWorkspaceDataOptions) {
+  const [booting, setBooting] = useState(true);
+  const [needsAuth, setNeedsAuth] = useState(false);
+  const [sessionAuthenticated, setSessionAuthenticated] = useState(false);
+  const [startupError, setStartupError] = useState<string | null>(null);
+
+  const [spaces, setSpaces] = useState<Space[]>([]);
+  const [activeSpaceId, setActiveSpaceId] = useState<string | null>(null);
+  const [spaceNotes, setSpaceNotes] = useState<NoteDocument[]>([]);
+  const [spaceCanvases, setSpaceCanvases] = useState<CanvasDocument[]>([]);
+  const [allNotes, setAllNotes] = useState<NoteDocument[]>([]);
+  const [allCanvases, setAllCanvases] = useState<CanvasDocument[]>([]);
+  const [spaceContents, setSpaceContents] = useState<SpaceContentsView | null>(null);
+  const [spaceActivity, setSpaceActivity] = useState<SpaceActivityViewModel | null>(null);
+  const [spaceError, setSpaceError] = useState<string | null>(null);
+  const [commitments, setCommitments] = useState<CommitmentItem[]>([]);
+  const [todayWidgets, setTodayWidgets] = useState<TodayWidgetItem[]>([]);
+  const [bots, setBots] = useState<BotItem[]>([]);
+  const [modelLabel, setModelLabel] = useState<string>("本机上下文");
+  const [modelDisplayMap, setModelDisplayMap] = useState<Record<string, string>>({});
+  const [loadingSpace, setLoadingSpace] = useState(false);
+
+  const [activeCanvasId, setActiveCanvasId] = useState<string | null>(null);
+  const [activeFilePath, setActiveFilePath] = useState<string | null>(null);
+  const [fileView, setFileView] = useState<ReadFileView | null>(null);
+  const [fileLoading, setFileLoading] = useState(false);
+  const [fileError, setFileError] = useState<string | null>(null);
+
+  const upsertNote = useCallback((saved: NoteDocument) => {
+    setSpaceNotes((prev) => prev.map((n) => (n.id === saved.id ? saved : n)));
+    setAllNotes((prev) => prev.map((n) => (n.id === saved.id ? saved : n)));
+  }, []);
+
+  const removeNote = useCallback((deletedId: string) => {
+    setSpaceNotes((prev) => prev.filter((n) => n.id !== deletedId));
+    setAllNotes((prev) => prev.filter((n) => n.id !== deletedId));
+  }, []);
+
+  const upsertCanvas = useCallback((updated: CanvasDocument) => {
+    setSpaceCanvases((prev) => prev.map((c) => (c.id === updated.id ? updated : c)));
+    setAllCanvases((prev) => prev.map((c) => (c.id === updated.id ? updated : c)));
+  }, []);
+
+  const removeCanvas = useCallback((deletedId: string) => {
+    setSpaceCanvases((prev) => prev.filter((c) => c.id !== deletedId));
+    setAllCanvases((prev) => prev.filter((c) => c.id !== deletedId));
+    setActiveCanvasId((cur) => (cur === deletedId ? null : cur));
+  }, []);
+
+  const clearActiveItems = useCallback(() => {
+    setActiveCanvasId(null);
+    setActiveFilePath(null);
+    setFileView(null);
+  }, []);
+
+  const closeMountedFile = useCallback(() => {
+    setActiveFilePath(null);
+    setFileView(null);
+  }, []);
+
+  const refreshBots = useCallback(async () => {
+    const list = await silanApi.listBots();
+    setBots(list);
+  }, []);
+
+  const refreshModelSummary = useCallback(async () => {
+    const [res, catalog] = await Promise.all([
+      silanApi.getModelSettings().catch(() => null),
+      silanApi.getModelCatalog().catch(() => []),
+    ]);
+    const displayMap: Record<string, string> = {};
+    for (const entry of catalog) {
+      if (entry.displayName) displayMap[entry.id] = entry.displayName;
+    }
+    setModelDisplayMap(displayMap);
+    const rawId = res?.activeDefaultModel?.modelId ?? res?.settings?.defaultModelId ?? null;
+    if (!rawId) {
+      setModelLabel("本机上下文");
+      return;
+    }
+    setModelLabel(displayMap[rawId] ?? rawId);
+  }, []);
+
+  const resolveModelLabel = useCallback(
+    (raw?: string) => (raw ? modelDisplayMap[raw] ?? raw : undefined),
+    [modelDisplayMap],
+  );
+
+  const loadSpaceData = useCallback(async (space: Space) => {
+    setLoadingSpace(true);
+    setSpaceError(null);
+    try {
+      const [notesRes, canvasesRes, commitmentsRes, widgetsRes] = await Promise.all([
+        silanApi.listNotes(space.id),
+        silanApi.listCanvases(space.id),
+        silanApi.listCommitments().catch(() => ({ commitments: [] as CommitmentItem[] })),
+        silanApi.listTodayWidgets().catch(() => [] as TodayWidgetItem[]),
+      ]);
+
+      setSpaceNotes(notesRes.notes);
+      setSpaceCanvases(canvasesRes.canvases);
+      setCommitments(commitmentsRes.commitments);
+      setTodayWidgets(widgetsRes);
+
+      setAllNotes((prev) => [...notesRes.notes, ...prev.filter((n) => n.spaceId !== space.id)]);
+      setAllCanvases((prev) => [...canvasesRes.canvases, ...prev.filter((c) => c.spaceId !== space.id)]);
+
+      const [contentsResult, activityResult] = await Promise.allSettled([
+        silanApi.getSpaceContents(space, notesRes.notes, canvasesRes.canvases),
+        silanApi.getSpaceActivity(space.id, notesRes.notes),
+      ]);
+
+      if (contentsResult.status === "fulfilled") {
+        setSpaceContents(contentsResult.value);
+      } else {
+        setSpaceError(
+          contentsResult.reason instanceof Error
+            ? contentsResult.reason.message
+            : "读取空间目录失败",
+        );
+      }
+
+      if (activityResult.status === "fulfilled") {
+        setSpaceActivity(activityResult.value);
+      } else if (contentsResult.status === "fulfilled") {
+        setSpaceError(
+          activityResult.reason instanceof Error
+            ? activityResult.reason.message
+            : "读取空间动态失败",
+        );
+      }
+    } catch (err) {
+      setSpaceError(err instanceof Error ? err.message : "加载空间内容失败，请重试");
+    } finally {
+      setLoadingSpace(false);
+    }
+  }, []);
+
+  const bootstrapWorkspace = useCallback(
+    async (preferredSpaceId?: string) => {
+      try {
+        const boot = await silanApi.getBootstrap(preferredSpaceId);
+        setStartupError(null);
+        const activeSpaces = (boot.spaces ?? []).filter((s) => s.lifecycleState !== "archived");
+        setSpaces(activeSpaces);
+
+        const chosen =
+          activeSpaces.find((s) => s.id === preferredSpaceId) ??
+          activeSpaces.find((s) => s.id === boot.activeSpaceSnapshot?.space.id) ??
+          activeSpaces[0] ??
+          null;
+
+        setActiveSpaceId(chosen?.id ?? null);
+
+        void Promise.all([
+          refreshModelSummary(),
+          silanApi.listBots().then(setBots).catch(() => undefined),
+        ]);
+
+        if (chosen) {
+          await loadSpaceData(chosen);
+          // Load ALL remaining spaces without silent truncation (batched to avoid request storms).
+          const others = activeSpaces.filter((s) => s.id !== chosen.id);
+          if (others.length > 0) {
+            void (async () => {
+              const batchSize = 6;
+              for (let i = 0; i < others.length; i += batchSize) {
+                const slice = others.slice(i, i + batchSize);
+                const results = await Promise.all(
+                  slice.map(async (s) => {
+                    const [nr, cr] = await Promise.all([
+                      silanApi.listNotes(s.id).catch(() => ({ notes: [] as NoteDocument[] })),
+                      silanApi.listCanvases(s.id).catch(() => ({ canvases: [] as CanvasDocument[] })),
+                    ]);
+                    return { notes: nr.notes, canvases: cr.canvases };
+                  }),
+                );
+                setAllNotes((prev) => {
+                  const map = new Map(prev.map((n) => [n.id, n]));
+                  for (const n of results.flatMap((r) => r.notes)) map.set(n.id, n);
+                  return [...map.values()];
+                });
+                setAllCanvases((prev) => {
+                  const map = new Map(prev.map((c) => [c.id, c]));
+                  for (const c of results.flatMap((r) => r.canvases)) map.set(c.id, c);
+                  return [...map.values()];
+                });
+              }
+            })();
+          }
+        } else {
+          setSpaceNotes([]);
+          setSpaceCanvases([]);
+          setSpaceContents(null);
+          setSpaceActivity(null);
+          setSpaceError(null);
+        }
+      } catch (err) {
+        if (err instanceof SilanApiError && err.status === 401) {
+          setNeedsAuth(true);
+          setSessionAuthenticated(false);
+          setStartupError(null);
+          return;
+        }
+        // NEVER clear existing `spaces` into `[]` on transient/network errors (avoids fake first-space onboarding!).
+        const msg =
+          err instanceof Error && err.message
+            ? err.message
+            : "暂时无法连接到 Silan 本地服务，请确认守护进程在线后重试。";
+        setStartupError(msg);
+      }
+    },
+    [loadSpaceData, refreshModelSummary],
+  );
+
+  // Local / already-authenticated instances enter workspace immediately;
+  // Web instances (e.g. app.silan.io) without an active session show the editorial WelcomeView.
+  useEffect(() => {
+    let cancelled = false;
+    void (async () => {
+      try {
+        const session = await silanApi.getAuthSession().catch(() => null);
+        if (cancelled) return;
+        if (session && typeof session.authenticated === "boolean") {
+          if (!session.authenticated) {
+            setNeedsAuth(true);
+            setSessionAuthenticated(false);
+            return;
+          }
+          setSessionAuthenticated(true);
+          setNeedsAuth(false);
+        }
+        await bootstrapWorkspace();
+      } finally {
+        if (!cancelled) setBooting(false);
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [bootstrapWorkspace]);
+
+  const activeSpace = useMemo(
+    () => spaces.find((s) => s.id === activeSpaceId) ?? null,
+    [spaces, activeSpaceId],
+  );
+
+  const activeCanvas = useMemo(
+    () =>
+      spaceCanvases.find((c) => c.id === activeCanvasId) ??
+      allCanvases.find((c) => c.id === activeCanvasId) ??
+      null,
+    [spaceCanvases, allCanvases, activeCanvasId],
+  );
+
+  const openMountedFile = useCallback(
+    async (filePath: string) => {
+      if (!activeSpaceId) return;
+      setActiveCanvasId(null);
+      setActiveFilePath(filePath);
+      setFileView(null);
+      setFileError(null);
+      setFileLoading(true);
+      try {
+        const res = await silanApi.readSpaceFile(activeSpaceId, filePath);
+        setFileView(res);
+      } catch (err) {
+        setFileError(err instanceof Error ? err.message : "无法读取该本机文件");
+      } finally {
+        setFileLoading(false);
+      }
+    },
+    [activeSpaceId],
+  );
+
+  const createSpace = useCallback(
+    async (name: string) => {
+      const res = await silanApi.createSpace({ name });
+      await bootstrapWorkspace(res.space.id);
+      clearActiveItems();
+      onToast(`已创建空间「${res.space.name}」`);
+      return res.space;
+    },
+    [bootstrapWorkspace, clearActiveItems, onToast],
+  );
+
+  const selectSpace = useCallback(
+    (spaceId: string) => {
+      const next = spaces.find((s) => s.id === spaceId);
+      if (!next) return false;
+      setActiveSpaceId(spaceId);
+      clearActiveItems();
+      void loadSpaceData(next);
+      return true;
+    },
+    [clearActiveItems, loadSpaceData, spaces],
+  );
+
+  const createNote = useCallback(
+    async (preset?: CreateNotePreset): Promise<NoteDocument | null> => {
+      const targetSpaceId = preset?.spaceId ?? activeSpace?.id;
+      if (!targetSpaceId) {
+        onToast("请先创建一个空间");
+        return null;
+      }
+      try {
+        const res = await silanApi.createNote(targetSpaceId, {
+          title: preset?.title ?? "未命名动态笔记",
+          ...(preset?.tags && preset.tags.length > 0 ? { tags: preset.tags } : {}),
+          blocks: preset?.blocks ?? [{ kind: "paragraph", content: "" }],
+        });
+        if (targetSpaceId === activeSpace?.id) {
+          setSpaceNotes((prev) => [res.note, ...prev]);
+        }
+        setAllNotes((prev) => [res.note, ...prev]);
+        return res.note;
+      } catch (err) {
+        onToast(`新建笔记失败：${err instanceof Error ? err.message : "未知错误"}`);
+        return null;
+      }
+    },
+    [activeSpace, onToast],
+  );
+
+  const createCanvas = useCallback(async (): Promise<CanvasDocument | null> => {
+    if (!activeSpace) {
+      onToast("请先创建一个空间");
+      return null;
+    }
+    try {
+      const res = await silanApi.createCanvas(activeSpace.id, {
+        title: "未命名无边画布",
+        kind: "freeform",
+      });
+      setSpaceCanvases((prev) => [res.canvas, ...prev]);
+      setAllCanvases((prev) => [res.canvas, ...prev]);
+      return res.canvas;
+    } catch (err) {
+      onToast(`新建画布失败：${err instanceof Error ? err.message : "未知错误"}`);
+      return null;
+    }
+  }, [activeSpace, onToast]);
+
+  const mountFolder = useCallback(
+    async (spaceId: string, folderPath: string) => {
+      const targetSpace = spaces.find((s) => s.id === spaceId);
+      if (!targetSpace) return;
+      const nextFolders = [...new Set([...(targetSpace.mountedFolders ?? []), folderPath])];
+      const res = await silanApi.patchSpace(spaceId, { mountedFolders: nextFolders });
+      setSpaces((prev) => prev.map((s) => (s.id === spaceId ? res.space : s)));
+      await loadSpaceData(res.space);
+      onToast("已零拷贝挂载本机目录");
+    },
+    [loadSpaceData, onToast, spaces],
+  );
+
+  const forgetSpace = useCallback(
+    async (spaceId: string) => {
+      await silanApi.deleteSpace(spaceId);
+      clearActiveItems();
+      await bootstrapWorkspace();
+      onToast("已彻底遗忘并销毁该空间数据");
+    },
+    [bootstrapWorkspace, clearActiveItems, onToast],
+  );
+
+  const createCommitment = useCallback(
+    async (input: { title: string; direction: "owed_by_me" | "owed_to_me" }) => {
+      if (!activeSpaceId) {
+        onToast("请先创建一个空间");
+        return;
+      }
+      try {
+        const res = await silanApi.createCommitment({
+          spaceId: activeSpaceId,
+          title: input.title,
+          direction: input.direction,
+        });
+        setCommitments((prev) => [res.commitment, ...prev]);
+      } catch (err) {
+        onToast(`添加失败：${err instanceof Error ? err.message : "未知错误"}`);
+      }
+    },
+    [activeSpaceId, onToast],
+  );
+
+  const toggleCommitment = useCallback(
+    async (item: CommitmentItem) => {
+      const nextStatus = item.status === "fulfilled" ? "accepted" : "fulfilled";
+      try {
+        const res = await silanApi.patchCommitment(item.id, { status: nextStatus });
+        setCommitments((prev) => prev.map((c) => (c.id === item.id ? res.commitment : c)));
+      } catch (err) {
+        onToast(`状态更新失败：${err instanceof Error ? err.message : "未知错误"}`);
+      }
+    },
+    [onToast],
+  );
+
+  const handleSignedIn = useCallback(async () => {
+    setNeedsAuth(false);
+    setSessionAuthenticated(true);
+    setStartupError(null);
+    setBooting(true);
+    try {
+      await bootstrapWorkspace();
+    } finally {
+      setBooting(false);
+    }
+  }, [bootstrapWorkspace]);
+
+  const handleLogout = useCallback(async () => {
+    try {
+      await silanApi.logoutSession();
+    } catch {
+      // Clear local UI state even if session was already expired
+    }
+    clearActiveItems();
+    setSpaces([]);
+    setActiveSpaceId(null);
+    setSpaceNotes([]);
+    setSpaceCanvases([]);
+    setAllNotes([]);
+    setAllCanvases([]);
+    setStartupError(null);
+    setSessionAuthenticated(false);
+    setNeedsAuth(true);
+  }, [clearActiveItems]);
+
+  const lockWorkspace = useCallback(() => {
+    clearActiveItems();
+    setSessionAuthenticated(false);
+    setNeedsAuth(true);
+  }, [clearActiveItems]);
+
+  const retryBootstrap = useCallback(() => {
+    setBooting(true);
+    void bootstrapWorkspace().finally(() => setBooting(false));
+  }, [bootstrapWorkspace]);
+
+  return {
+    booting,
+    needsAuth,
+    sessionAuthenticated,
+    startupError,
+    setStartupError,
+    spaces,
+    activeSpaceId,
+    activeSpace,
+    spaceNotes,
+    spaceCanvases,
+    allNotes,
+    allCanvases,
+    spaceContents,
+    spaceActivity,
+    spaceError,
+    commitments,
+    todayWidgets,
+    bots,
+    modelLabel,
+    resolveModelLabel,
+    loadingSpace,
+    activeCanvasId,
+    activeCanvas,
+    setActiveCanvasId,
+    activeFilePath,
+    fileView,
+    fileLoading,
+    fileError,
+    upsertNote,
+    removeNote,
+    upsertCanvas,
+    removeCanvas,
+    clearActiveItems,
+    closeMountedFile,
+    refreshBots,
+    refreshModelSummary,
+    loadSpaceData,
+    bootstrapWorkspace,
+    openMountedFile,
+    createSpace,
+    selectSpace,
+    createNote,
+    createCanvas,
+    mountFolder,
+    forgetSpace,
+    createCommitment,
+    toggleCommitment,
+    handleSignedIn,
+    handleLogout,
+    lockWorkspace,
+    retryBootstrap,
+  };
+}

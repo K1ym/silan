@@ -1,4 +1,4 @@
-import type { NoteBlock, NoteDocument } from "@silan/contracts";
+import type { NoteBlock, NoteBlockConflictDiff, NoteDocument } from "@silan/contracts";
 import type { PaperBlockItem, PaperBlockKind } from "@silan/ui";
 
 export type HttpNoteEditOp =
@@ -9,6 +9,7 @@ export type HttpNoteEditOp =
       readonly kind: PaperBlockKind;
       readonly headingLevel?: number | null;
       readonly content: string;
+      readonly sourceRef?: string;
     }
   | {
       readonly op: "update";
@@ -16,10 +17,16 @@ export type HttpNoteEditOp =
       readonly content: string;
       readonly kind?: PaperBlockKind;
       readonly headingLevel?: number | null;
+      readonly sourceRef?: string;
     }
   | {
       readonly op: "delete";
       readonly blockId: string;
+    }
+  | {
+      readonly op: "move";
+      readonly blockId: string;
+      readonly afterBlockId: string | null;
     };
 
 export function daemonBlocksToPaper(blocks: readonly NoteBlock[]): PaperBlockItem[] {
@@ -71,7 +78,8 @@ export function buildLosslessNoteEditOps(
 
     const contentChanged = prev.content !== blk.content;
     const kindChanged = prev.kind !== blk.kind;
-    const levelChanged = (prev.headingLevel ?? null) !== (blk.kind === "heading" ? (blk.headingLevel ?? 2) : null);
+    const levelChanged =
+      (prev.headingLevel ?? null) !== (blk.kind === "heading" ? (blk.headingLevel ?? 2) : null);
 
     if (contentChanged || kindChanged || levelChanged) {
       ops.push({
@@ -88,6 +96,185 @@ export function buildLosslessNoteEditOps(
   }
 
   return ops;
+}
+
+function isSameBlockContent(
+  a: Pick<NoteBlock | PaperBlockItem, "kind" | "headingLevel" | "content">,
+  b: Pick<NoteBlock | PaperBlockItem, "kind" | "headingLevel" | "content">,
+): boolean {
+  const levelA = a.kind === "heading" ? (a.headingLevel ?? 2) : null;
+  const levelB = b.kind === "heading" ? (b.headingLevel ?? 2) : null;
+  return a.kind === b.kind && levelA === levelB && a.content === b.content;
+}
+
+export interface ThreeWayMergeResult {
+  readonly blocks: PaperBlockItem[];
+  readonly preservedServerBlockIds: string[];
+  readonly conflictedBlockIds: string[];
+}
+
+/**
+ * Block-level 3-way merge for 409 optimistic-locking conflicts.
+ * Strictly preserves concurrent server/AI-added blocks and untouched server updates in ALL modes
+ * (`keep_mine`, `merge_both`, `accept_agent`) so resolving a conflict NEVER deletes concurrent AI work.
+ */
+export function mergeNoteBlocksThreeWay(params: {
+  readonly baseBlocks: readonly NoteBlock[];
+  readonly localBlocks: readonly PaperBlockItem[];
+  readonly serverBlocks: readonly NoteBlock[];
+  readonly mode: "keep_mine" | "accept_agent" | "merge_both";
+}): ThreeWayMergeResult {
+  const { baseBlocks, localBlocks, serverBlocks, mode } = params;
+  const serverPaper = daemonBlocksToPaper(serverBlocks);
+
+  if (mode === "accept_agent") {
+    return {
+      blocks: serverPaper,
+      preservedServerBlockIds: serverPaper.map((b) => b.id),
+      conflictedBlockIds: [],
+    };
+  }
+
+  const baseById = new Map(baseBlocks.map((b) => [b.id, b]));
+  const localById = new Map(localBlocks.map((b) => [b.id, b]));
+  const serverById = new Map(serverPaper.map((b) => [b.id, b]));
+
+  const merged: PaperBlockItem[] = [];
+  const preservedServerBlockIds: string[] = [];
+  const conflictedBlockIds: string[] = [];
+
+  for (const srv of serverPaper) {
+    const base = baseById.get(srv.id);
+    const loc = localById.get(srv.id);
+
+    if (!base) {
+      // Concurrently added on server (e.g. by Silan): ALWAYS preserve.
+      if (loc && !isSameBlockContent(srv, loc)) {
+        conflictedBlockIds.push(srv.id);
+        merged.push(
+          mode === "merge_both"
+            ? { ...loc, content: `${loc.content}\n\n---\n${srv.content}` }
+            : loc,
+        );
+      } else {
+        merged.push(srv);
+        preservedServerBlockIds.push(srv.id);
+      }
+      continue;
+    }
+
+    if (!loc) {
+      // Human deleted this block locally.
+      const serverChanged = !isSameBlockContent(base, srv);
+      if (serverChanged) {
+        conflictedBlockIds.push(srv.id);
+        if (mode === "merge_both") {
+          merged.push(srv);
+          preservedServerBlockIds.push(srv.id);
+        }
+      }
+      continue;
+    }
+
+    const localChanged = !isSameBlockContent(base, loc);
+    const serverChanged = !isSameBlockContent(base, srv);
+
+    if (!localChanged && !serverChanged) {
+      merged.push(srv);
+    } else if (!localChanged && serverChanged) {
+      merged.push(srv);
+      preservedServerBlockIds.push(srv.id);
+    } else if (localChanged && !serverChanged) {
+      merged.push(loc);
+    } else if (isSameBlockContent(srv, loc)) {
+      merged.push(loc);
+    } else {
+      conflictedBlockIds.push(srv.id);
+      if (mode === "merge_both") {
+        merged.push({
+          ...loc,
+          content: `${loc.content}\n\n---\n${srv.content}`,
+        });
+      } else {
+        merged.push(loc);
+      }
+    }
+  }
+
+  // Re-attach blocks newly added locally, plus locally edited blocks deleted concurrently on server.
+  for (let i = 0; i < localBlocks.length; i += 1) {
+    const loc = localBlocks[i];
+    if (serverById.has(loc.id)) continue;
+
+    const base = baseById.get(loc.id);
+    if (base) {
+      if (isSameBlockContent(base, loc)) {
+        // Untouched locally and deleted on server -> honor server deletion.
+        continue;
+      }
+      conflictedBlockIds.push(loc.id);
+    }
+
+    let inserted = false;
+    for (let j = i - 1; j >= 0; j -= 1) {
+      const anchorId = localBlocks[j].id;
+      const anchorIdx = merged.findIndex((m) => m.id === anchorId);
+      if (anchorIdx !== -1) {
+        merged.splice(anchorIdx + 1, 0, loc);
+        inserted = true;
+        break;
+      }
+    }
+    if (!inserted) {
+      if (i === 0) merged.unshift(loc);
+      else merged.push(loc);
+    }
+  }
+
+  return {
+    blocks: merged,
+    preservedServerBlockIds,
+    conflictedBlockIds,
+  };
+}
+
+/** Extracts typed `NoteBlockConflictDiff[]` from a daemon 409 conflict response body. */
+export function parseRevisionConflicts(body: unknown): NoteBlockConflictDiff[] {
+  if (!body || typeof body !== "object") return [];
+  const rawList = (body as Record<string, unknown>).conflicts;
+  if (!Array.isArray(rawList)) return [];
+
+  const validKinds = new Set<NoteBlockConflictDiff["kind"]>([
+    "modified",
+    "deleted",
+    "added",
+    "human_protected",
+    "revision_stale",
+  ]);
+  const out: NoteBlockConflictDiff[] = [];
+  for (const entry of rawList) {
+    if (!entry || typeof entry !== "object") continue;
+    const rec = entry as Record<string, unknown>;
+    const blockId = typeof rec.blockId === "string" ? rec.blockId : "";
+    const kind = typeof rec.kind === "string" && validKinds.has(rec.kind as NoteBlockConflictDiff["kind"])
+      ? (rec.kind as NoteBlockConflictDiff["kind"])
+      : null;
+    const reason = typeof rec.reason === "string" ? rec.reason : "";
+    if (!blockId || !kind || !reason) continue;
+    const currentAuthor =
+      rec.currentAuthor === "user" || rec.currentAuthor === "silan" || rec.currentAuthor === "persona"
+        ? rec.currentAuthor
+        : undefined;
+    out.push({
+      blockId,
+      kind,
+      ...(currentAuthor ? { currentAuthor } : {}),
+      ...(typeof rec.currentContent === "string" ? { currentContent: rec.currentContent } : {}),
+      ...(typeof rec.attemptedContent === "string" ? { attemptedContent: rec.attemptedContent } : {}),
+      reason,
+    });
+  }
+  return out;
 }
 
 export function extractNoteSnippet(note: NoteDocument): string {

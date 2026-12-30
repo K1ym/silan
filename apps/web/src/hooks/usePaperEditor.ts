@@ -1,13 +1,15 @@
 import { useCallback, useRef, useState } from "react";
-import type { NoteDocument } from "@silan/contracts";
+import type { NoteBlockConflictDiff, NoteDocument } from "@silan/contracts";
 import type { PaperBlockItem, PaperBlockKind, PaperConflictItem } from "@silan/ui";
 import type { DocumentCoverId } from "../lib/covers.ts";
 import {
   buildLosslessNoteEditOps,
   createClientBlockId,
   daemonBlocksToPaper,
+  mergeNoteBlocksThreeWay,
+  parseRevisionConflicts,
 } from "../lib/note-ops.ts";
-import { DaemonApiError, silanApi } from "../transport/api.ts";
+import { SilanApiError, silanApi } from "../transport/api.ts";
 
 const COVER_STORAGE_KEY = "silan.note.covers.v1";
 
@@ -31,6 +33,11 @@ function saveCoverChoice(noteId: string, coverId: DocumentCoverId): void {
   }
 }
 
+function getFirstBlockId(note: NoteDocument): string | null {
+  const first = [...note.blocks].sort((a, b) => a.position - b.position)[0];
+  return first?.id ?? null;
+}
+
 export interface UsePaperEditorOptions {
   readonly onNoteSaved: (note: NoteDocument) => void;
   readonly onNoteDeleted: (noteId: string) => void;
@@ -42,18 +49,28 @@ export function usePaperEditor({ onNoteSaved, onNoteDeleted, onToast }: UsePaper
   const [title, setTitle] = useState("");
   const [blocks, setBlocks] = useState<PaperBlockItem[]>([]);
   const [saveState, setSaveState] = useState<"idle" | "saving" | "saved" | "error">("idle");
+  const [error, setError] = useState<string | null>(null);
   const [conflict, setConflict] = useState<PaperConflictItem | null>(null);
+  const [conflicts, setConflicts] = useState<readonly NoteBlockConflictDiff[]>([]);
   const [coverMap, setCoverMap] = useState<Record<string, DocumentCoverId>>(loadCoverMap);
 
   const saveTimerRef = useRef<number | null>(null);
   const noteRef = useRef<NoteDocument | null>(null);
   noteRef.current = note;
+  const titleRef = useRef(title);
+  titleRef.current = title;
+  const blocksRef = useRef(blocks);
+  blocksRef.current = blocks;
+  const conflictBaseRef = useRef<NoteDocument | null>(null);
 
   const hydrate = useCallback((fresh: NoteDocument) => {
     setNote(fresh);
     setTitle(fresh.title);
     setBlocks(daemonBlocksToPaper(fresh.blocks));
     setConflict(null);
+    setConflicts([]);
+    setError(null);
+    conflictBaseRef.current = null;
     setSaveState("idle");
   }, []);
 
@@ -63,69 +80,125 @@ export function usePaperEditor({ onNoteSaved, onNoteDeleted, onToast }: UsePaper
       try {
         const res = await silanApi.getNote(target.spaceId, target.id);
         hydrate(res.note);
-      } catch {
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : "读取笔记失败";
+        if (err instanceof SilanApiError && (err.isForgotten || err.status === 404)) {
+          setNote(null);
+          setError(msg);
+          setSaveState("error");
+          onToast(`无法打开笔记：${msg}`);
+          return;
+        }
         hydrate(target);
+        setError(msg);
+        setSaveState("error");
+        onToast(`未能刷新最新版本：${msg}`);
       }
     },
-    [hydrate],
+    [hydrate, onToast],
   );
 
   const closeNote = useCallback(() => {
     if (saveTimerRef.current) window.clearTimeout(saveTimerRef.current);
     setNote(null);
     setConflict(null);
+    setConflicts([]);
+    setError(null);
+    conflictBaseRef.current = null;
     setSaveState("idle");
   }, []);
 
-  const refreshActive = useCallback(async (modifiedNoteIds: readonly string[]) => {
-    const current = noteRef.current;
-    if (!current) return;
-    if (modifiedNoteIds.length > 0 && !modifiedNoteIds.includes(current.id)) return;
-    try {
-      const fresh = await silanApi.getNote(current.spaceId, current.id);
-      hydrate(fresh.note);
-    } catch {
-      // Ignore refresh failure
-    }
-  }, [hydrate]);
+  const refreshActive = useCallback(
+    async (modifiedNoteIds: readonly string[]) => {
+      const current = noteRef.current;
+      if (!current) return;
+      if (modifiedNoteIds.length > 0 && !modifiedNoteIds.includes(current.id)) return;
+      try {
+        const fresh = await silanApi.getNote(current.spaceId, current.id);
+        hydrate(fresh.note);
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : "刷新笔记失败";
+        setError(msg);
+        setSaveState("error");
+      }
+    },
+    [hydrate],
+  );
 
   const flushSave = useCallback(
     async (nextTitle: string, nextBlocks: readonly PaperBlockItem[]) => {
       const base = noteRef.current;
       if (!base) return;
       const operations = buildLosslessNoteEditOps(base.blocks, nextBlocks);
-      const titleChanged = nextTitle.trim().length > 0 && nextTitle.trim() !== base.title;
+      const trimmedTitle = nextTitle.trim();
+      const titleChanged = trimmedTitle.length > 0 && trimmedTitle !== base.title;
       if (operations.length === 0 && !titleChanged) return;
 
       setSaveState("saving");
+      setError(null);
       try {
         const res = await silanApi.editNote(base.spaceId, base.id, {
           baseRevision: base.revision,
-          ...(titleChanged ? { title: nextTitle.trim() } : {}),
+          ...(titleChanged ? { title: trimmedTitle } : {}),
           operations,
+          anchorBlockId: getFirstBlockId(base),
         });
         setNote(res.note);
         setConflict(null);
+        setConflicts([]);
+        conflictBaseRef.current = null;
+        setError(null);
         setSaveState("saved");
         onNoteSaved(res.note);
       } catch (err) {
-        if (err instanceof DaemonApiError && err.status === 409) {
+        if (err instanceof SilanApiError && err.isConflict) {
           setSaveState("error");
-          const fresh = await silanApi.getNote(base.spaceId, base.id).catch(() => null);
-          const changedBlock = nextBlocks.find((b) => {
-            const orig = base.blocks.find((ob) => ob.id === b.id);
-            return !orig || orig.content !== b.content;
-          });
-          const serverBlock = fresh?.note.blocks.find((sb) => sb.id === changedBlock?.id);
+          conflictBaseRef.current = base;
+          const serverConflicts = parseRevisionConflicts(err.body);
+          setConflicts(serverConflicts);
+
+          let freshNote: NoteDocument | null = null;
+          try {
+            const freshRes = await silanApi.getNote(base.spaceId, base.id);
+            freshNote = freshRes.note;
+          } catch (loadErr) {
+            setError(loadErr instanceof Error ? loadErr.message : err.message);
+          }
+
+          const primaryConflict =
+            serverConflicts.find(
+              (c) => c.kind === "modified" || c.kind === "human_protected" || c.kind === "deleted",
+            ) ?? serverConflicts[0];
+
+          const changedLocalBlock =
+            (primaryConflict
+              ? nextBlocks.find((b) => b.id === primaryConflict.blockId)
+              : undefined) ??
+            nextBlocks.find((b) => {
+              const orig = base.blocks.find((ob) => ob.id === b.id);
+              return !orig || orig.content !== b.content;
+            });
+
+          const conflictBlockId =
+            primaryConflict?.blockId ?? changedLocalBlock?.id ?? base.blocks[0]?.id ?? base.id;
+          const serverBlock = freshNote?.blocks.find((sb) => sb.id === conflictBlockId);
+
+          setError(err.message);
           setConflict({
-            blockId: changedBlock?.id ?? base.blocks[0]?.id ?? "unknown",
-            reason: "你修改的同时，文档已出现较新的版本，请确认保留哪一版。",
-            humanContent: changedBlock?.content ?? "",
-            agentContent: serverBlock?.content ?? fresh?.note.blocks[0]?.content ?? "远端版本已更新",
+            blockId: conflictBlockId,
+            reason:
+              primaryConflict?.reason ||
+              "你修改的同时，文档已出现较新的版本，请确认如何合并。",
+            humanContent:
+              primaryConflict?.attemptedContent ?? changedLocalBlock?.content ?? "",
+            agentContent:
+              primaryConflict?.currentContent ?? serverBlock?.content ?? "",
           });
         } else {
+          const msg = err instanceof Error ? err.message : "保存失败，请重试";
           setSaveState("error");
-          onToast(`保存失败：${err instanceof Error ? err.message : "请重试"}`);
+          setError(msg);
+          onToast(`保存失败：${msg}`);
         }
       }
     },
@@ -143,21 +216,31 @@ export function usePaperEditor({ onNoteSaved, onNoteDeleted, onToast }: UsePaper
     [flushSave],
   );
 
+  const saveNow = useCallback(async () => {
+    if (saveTimerRef.current) {
+      window.clearTimeout(saveTimerRef.current);
+      saveTimerRef.current = null;
+    }
+    await flushSave(titleRef.current, blocksRef.current);
+  }, [flushSave]);
+
   const updateTitle = useCallback(
     (nextTitle: string) => {
       setTitle(nextTitle);
-      scheduleSave(nextTitle, blocks);
+      titleRef.current = nextTitle;
+      scheduleSave(nextTitle, blocksRef.current);
     },
-    [blocks, scheduleSave],
+    [scheduleSave],
   );
 
   const updateBlock = useCallback(
     (blockId: string, content: string) => {
-      const next = blocks.map((b) => (b.id === blockId ? { ...b, content } : b));
+      const next = blocksRef.current.map((b) => (b.id === blockId ? { ...b, content } : b));
       setBlocks(next);
-      scheduleSave(title, next);
+      blocksRef.current = next;
+      scheduleSave(titleRef.current, next);
     },
-    [blocks, scheduleSave, title],
+    [scheduleSave],
   );
 
   const addBlock = useCallback(
@@ -171,7 +254,7 @@ export function usePaperEditor({ onNoteSaved, onNoteDeleted, onToast }: UsePaper
               ? "新小节"
               : "";
       const next: PaperBlockItem[] = [
-        ...blocks,
+        ...blocksRef.current,
         {
           id: createClientBlockId(),
           kind,
@@ -181,59 +264,88 @@ export function usePaperEditor({ onNoteSaved, onNoteDeleted, onToast }: UsePaper
         },
       ];
       setBlocks(next);
-      scheduleSave(title, next);
+      blocksRef.current = next;
+      scheduleSave(titleRef.current, next);
     },
-    [blocks, scheduleSave, title],
+    [scheduleSave],
   );
 
   const deleteBlock = useCallback(
     (blockId: string) => {
-      const next = blocks.filter((b) => b.id !== blockId);
+      const next = blocksRef.current.filter((b) => b.id !== blockId);
       setBlocks(next);
-      scheduleSave(title, next);
+      blocksRef.current = next;
+      scheduleSave(titleRef.current, next);
     },
-    [blocks, scheduleSave, title],
+    [scheduleSave],
   );
 
   const resolveConflict = useCallback(
     async (mode: "keep_mine" | "accept_agent" | "merge_both") => {
-      const base = noteRef.current;
-      if (!base) return;
+      const current = noteRef.current;
+      if (!current) return;
+      const mergeBase = conflictBaseRef.current ?? current;
+      setSaveState("saving");
+      setError(null);
       try {
-        const fresh = await silanApi.getNote(base.spaceId, base.id);
-        setNote(fresh.note);
+        const freshRes = await silanApi.getNote(current.spaceId, current.id);
+        const fresh = freshRes.note;
+
         if (mode === "accept_agent") {
-          hydrate(fresh.note);
+          hydrate(fresh);
           setSaveState("saved");
+          onNoteSaved(fresh);
           onToast("已采用最新保存的版本");
           return;
         }
-        const nextBlocks =
-          mode === "merge_both" && conflict
-            ? daemonBlocksToPaper(fresh.note.blocks).map((b) =>
-                b.id === conflict.blockId
-                  ? { ...b, content: `${conflict.humanContent}\n\n---\n${conflict.agentContent}` }
-                  : b,
-              )
-            : blocks;
-        setBlocks(nextBlocks);
-        const ops = buildLosslessNoteEditOps(fresh.note.blocks, nextBlocks);
-        if (ops.length > 0) {
-          const res = await silanApi.editNote(fresh.note.spaceId, fresh.note.id, {
-            baseRevision: fresh.note.revision,
+
+        // True block-level 3-way merge: strictly preserves concurrent AI-added & untouched server blocks!
+        const merged = mergeNoteBlocksThreeWay({
+          baseBlocks: mergeBase.blocks,
+          localBlocks: blocksRef.current,
+          serverBlocks: fresh.blocks,
+          mode,
+        });
+
+        const ops = buildLosslessNoteEditOps(fresh.blocks, merged.blocks);
+        const trimmedLocalTitle = titleRef.current.trim();
+        const titleChangedLocally =
+          trimmedLocalTitle.length > 0 &&
+          trimmedLocalTitle !== mergeBase.title &&
+          trimmedLocalTitle !== fresh.title;
+
+        if (ops.length > 0 || titleChangedLocally) {
+          const res = await silanApi.editNote(fresh.spaceId, fresh.id, {
+            baseRevision: fresh.revision,
+            ...(titleChangedLocally ? { title: trimmedLocalTitle } : {}),
             operations: ops,
+            anchorBlockId: getFirstBlockId(fresh),
           });
           setNote(res.note);
+          setTitle(res.note.title);
+          setBlocks(daemonBlocksToPaper(res.note.blocks));
           onNoteSaved(res.note);
+        } else {
+          setNote(fresh);
+          setTitle(fresh.title);
+          setBlocks(daemonBlocksToPaper(fresh.blocks));
+          onNoteSaved(fresh);
         }
+
         setConflict(null);
+        setConflicts([]);
+        conflictBaseRef.current = null;
+        setError(null);
         setSaveState("saved");
-        onToast(mode === "merge_both" ? "已合并双方版本并保存" : "已保留你的改稿并保存");
+        onToast(mode === "merge_both" ? "已合并双方版本并保存" : "已保留你的改稿并保留并发新增内容");
       } catch (err) {
-        onToast(`冲突处理失败：${err instanceof Error ? err.message : "请重试"}`);
+        const msg = err instanceof Error ? err.message : "请重试";
+        setSaveState("error");
+        setError(msg);
+        onToast(`冲突处理失败：${msg}`);
       }
     },
-    [blocks, conflict, hydrate, onNoteSaved, onToast],
+    [hydrate, onNoteSaved, onToast],
   );
 
   const deleteActiveNote = useCallback(async () => {
@@ -246,7 +358,9 @@ export function usePaperEditor({ onNoteSaved, onNoteDeleted, onToast }: UsePaper
       onNoteDeleted(deletedId);
       onToast("笔记已删除");
     } catch (err) {
-      onToast(`删除失败：${err instanceof Error ? err.message : "未知错误"}`);
+      const msg = err instanceof Error ? err.message : "未知错误";
+      setError(msg);
+      onToast(`删除失败：${msg}`);
     }
   }, [closeNote, onNoteDeleted, onToast]);
 
@@ -264,11 +378,14 @@ export function usePaperEditor({ onNoteSaved, onNoteDeleted, onToast }: UsePaper
     title,
     blocks,
     saveState,
+    error,
     conflict,
+    conflicts,
     coverId: activeCoverId,
     openNote,
     closeNote,
     refreshActive,
+    saveNow,
     updateTitle,
     updateBlock,
     addBlock,

@@ -1,5 +1,5 @@
 export { ApprovalSlip } from "./ApprovalSlip/ApprovalSlip.tsx";
-export type { ApprovalSlipProps } from "./ApprovalSlip/ApprovalSlip.tsx";
+export type { ApprovalSlipDiff, ApprovalSlipProps } from "./ApprovalSlip/ApprovalSlip.tsx";
 export {
   BotAvatar,
   SILAN_BOT_PRESETS,

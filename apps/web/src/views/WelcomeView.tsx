@@ -1,7 +1,8 @@
 import { useState, type FormEvent } from "react";
-import { Button, Icon, SilanLogo } from "@silan/ui";
+import { Button, ErrorBanner, Icon, Input } from "@silan/ui/components";
+import { SilanLogo } from "@silan/ui/brand";
 import { COVER_WELCOME_VELVET } from "../lib/covers.ts";
-import { DaemonApiError, silanApi } from "../transport/api.ts";
+import { SilanApiError, silanApi } from "../transport/api.ts";
 
 export interface WelcomeViewProps {
   readonly onSignedIn: () => Promise<void> | void;
@@ -9,7 +10,6 @@ export interface WelcomeViewProps {
 
 export function WelcomeView({ onSignedIn }: WelcomeViewProps) {
   const [token, setToken] = useState("");
-  const [revealToken, setRevealToken] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
@@ -31,7 +31,7 @@ export function WelcomeView({ onSignedIn }: WelcomeViewProps) {
         setErrorMessage("会话未能建立，请核对访问令牌后重试。");
       }
     } catch (err) {
-      if (err instanceof DaemonApiError) {
+      if (err instanceof SilanApiError) {
         if (err.status === 401) {
           setErrorMessage("访问令牌未通过验证，请检查令牌是否完整或已更新。");
         } else if (err.status === 429) {
@@ -100,35 +100,30 @@ export function WelcomeView({ onSignedIn }: WelcomeViewProps) {
               >
                 工作区访问令牌
               </label>
-              <div className="silan-welcome-field mt-1 flex items-center gap-2 h-12">
-                <input
+              <div className="mt-1 silan-welcome-input-scope">
+                <Input
                   id="silan-welcome-token"
                   aria-label="访问令牌"
-                  type={revealToken ? "text" : "password"}
+                  variant="underline"
+                  size="lg"
+                  type="password"
+                  revealable
                   value={token}
-                  onChange={(e) => {
-                    setToken(e.target.value);
+                  onValueChange={(next) => {
+                    setToken(next);
                     if (errorMessage) setErrorMessage(null);
                   }}
                   placeholder="粘贴或输入令牌"
                   autoComplete="current-password"
                   disabled={submitting}
-                  className="silan-welcome-input flex-1 min-w-0 h-full bg-transparent text-body md:text-ui outline-none"
+                  inputClassName="silan-welcome-input text-body md:text-ui"
                 />
-                <button
-                  type="button"
-                  aria-label={revealToken ? "隐藏访问令牌" : "显示访问令牌"}
-                  onClick={() => setRevealToken((v) => !v)}
-                  className="silan-welcome-toggle size-8 shrink-0 inline-flex items-center justify-center cursor-pointer"
-                >
-                  <Icon name={revealToken ? "eyeOff" : "eye"} size="md" />
-                </button>
               </div>
             </div>
 
             {errorMessage ? (
-              <div role="alert" className="silan-welcome-error px-4 py-3 text-caption">
-                {errorMessage}
+              <div className="silan-welcome-error-scope">
+                <ErrorBanner message={errorMessage} />
               </div>
             ) : null}
 
@@ -197,13 +192,13 @@ export function FirstSpaceOnboarding({ onCreateSpace }: FirstSpaceOnboardingProp
           }}
           className="space-y-3"
         >
-          <input
-            type="text"
+          <Input
+            aria-label="空间名称"
+            size="lg"
             value={name}
-            onChange={(e) => setName(e.target.value)}
+            onValueChange={setName}
             placeholder="例如：个人日常、秋季旅行、新书策划"
             autoFocus
-            className="w-full h-12 px-4 rounded-control bg-recessed text-ui text-ink placeholder:text-ink-muted outline-none focus:ring-1 focus:ring-accent focus:bg-surface"
           />
           <Button
             type="submit"

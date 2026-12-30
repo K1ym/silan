@@ -1,5 +1,16 @@
 import { useEffect, useState } from "react";
-import { BotAvatar, Button, Dialog, Icon, SelectField, type SilanBotRole } from "@silan/ui";
+import {
+  Badge,
+  Button,
+  Dialog,
+  EmptyState,
+  ErrorBanner,
+  Icon,
+  Input,
+  SelectField,
+  Textarea,
+} from "@silan/ui/components";
+import { BotAvatar, type SilanBotRole } from "@silan/ui/ai";
 import { silanApi, type BotItem } from "../transport/api.ts";
 
 export interface BotsViewProps {
@@ -66,9 +77,13 @@ export function BotsView({
   const [personaPrompt, setPersonaPrompt] = useState("");
   const [harness, setHarness] = useState("s2");
   const [saving, setSaving] = useState(false);
+  const [loadError, setLoadError] = useState<string | null>(null);
 
   useEffect(() => {
-    void onBotsRefresh();
+    setLoadError(null);
+    void onBotsRefresh().catch((err) => {
+      setLoadError(err instanceof Error ? err.message : "无法读取协作者列表");
+    });
   }, [onBotsRefresh]);
 
   const previewAvatar = resolveBotAvatarIdentity({
@@ -133,19 +148,30 @@ export function BotsView({
               </Button>
             </div>
 
+            {loadError ? (
+              <ErrorBanner
+                title="读取协作者列表失败"
+                message={loadError}
+                onRetry={() => {
+                  setLoadError(null);
+                  void onBotsRefresh().catch((err) => {
+                    setLoadError(err instanceof Error ? err.message : "无法读取协作者列表");
+                  });
+                }}
+              />
+            ) : null}
+
             {bots.length === 0 ? (
-              <div className="py-12 text-center space-y-3">
-                <div className="flex justify-center">
-                  <BotAvatar role="core" size={64} material="flocked" decorative />
-                </div>
-                <p className="text-ui font-medium text-ink">还没有自定义协作者</p>
-                <p className="text-caption text-ink-muted max-w-[384px] mx-auto">
-                  日常可以直接找 Silan；当某类工作需要长期固定视角（如文字校对、报价核查、代码评审）时，可以新建一位专属 Bot。
-                </p>
-                <Button variant="primary" size="sm" onClick={() => setCreateOpen(true)}>
-                  创建第一位 Bot
-                </Button>
-              </div>
+              <EmptyState
+                visual={<BotAvatar role="core" size={64} material="flocked" decorative />}
+                title="还没有自定义协作者"
+                description="日常可以直接找 Silan；当某类工作需要长期固定视角（如文字校对、报价核查、代码评审）时，可以新建一位专属 Bot。"
+                action={
+                  <Button variant="primary" size="sm" onClick={() => setCreateOpen(true)}>
+                    创建第一位 Bot
+                  </Button>
+                }
+              />
             ) : (
               <div className="divide-y divide-hairline sm:divide-y-0 grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 sm:gap-4">
                 {bots.map((bot) => {
@@ -178,12 +204,18 @@ export function BotsView({
                           </p>
                         ) : null}
 
-                        <div className="text-micro text-ink-muted flex flex-wrap items-center gap-x-2 gap-y-1 pt-1">
-                          <span>{bot.capPreset?.allowFileWrite ? "可按授权改稿" : "默认只读建议"}</span>
-                          <span>·</span>
-                          <span>{bot.capPreset?.allowExternalEgress ? "允许外发确认" : "禁止外发"}</span>
-                          <span>·</span>
-                          <span className="truncate">{bot.defaultModel ?? "跟随默认模型"}</span>
+                        <div className="flex flex-wrap items-center gap-1.5 pt-1">
+                          <Badge tone={bot.capPreset?.allowFileWrite ? "accent" : "neutral"} size="xs">
+                            {bot.capPreset?.allowFileWrite ? "可按授权改稿" : "默认只读建议"}
+                          </Badge>
+                          <Badge tone={bot.capPreset?.allowExternalEgress ? "confirm" : "neutral"} size="xs">
+                            {bot.capPreset?.allowExternalEgress ? "允许外发确认" : "禁止外发"}
+                          </Badge>
+                          {bot.defaultModel ? (
+                            <Badge tone="neutral" size="xs" className="max-w-[160px] truncate">
+                              {bot.defaultModel}
+                            </Badge>
+                          ) : null}
                         </div>
                       </div>
                     </div>
@@ -202,68 +234,55 @@ export function BotsView({
         subtitle="新 Bot 默认仅拥有只读建议权限与独立私有记忆舱。"
       >
         <form onSubmit={(e) => void handleCreate(e)} className="p-6 space-y-4">
-          <div className="flex items-center gap-4">
-            <BotAvatar
-              seed={previewAvatar.seed}
-              role={previewAvatar.role}
-              size={48}
-              decorative
-            />
+          <div className="flex items-start gap-4">
+            <div className="pt-5 shrink-0">
+              <BotAvatar
+                seed={previewAvatar.seed}
+                role={previewAvatar.role}
+                size={48}
+                decorative
+              />
+            </div>
             <div className="flex-1 min-w-0 grid sm:grid-cols-2 gap-3">
-              <label className="space-y-2 block">
-                <span className="text-caption font-medium text-ink-secondary">名称</span>
-                <input
-                  type="text"
-                  value={name}
-                  onChange={(e) => setName(e.target.value)}
-                  placeholder="例如：印务校对员"
-                  className="w-full h-10 px-3 rounded-sm bg-recessed text-ui text-ink placeholder:text-ink-muted outline-none focus:ring-1 focus:ring-accent"
-                />
-              </label>
-              <label className="space-y-2 block">
-                <span className="text-caption font-medium text-ink-secondary">@ 召唤代号（可选）</span>
-                <input
-                  type="text"
-                  value={handle}
-                  onChange={(e) => setHandle(e.target.value)}
-                  placeholder="例如：校对员"
-                  className="w-full h-10 px-3 rounded-sm bg-recessed text-ui text-ink placeholder:text-ink-muted outline-none focus:ring-1 focus:ring-accent"
-                />
-              </label>
+              <Input
+                label="名称"
+                value={name}
+                onValueChange={setName}
+                placeholder="例如：印务校对员"
+              />
+              <Input
+                label="@ 召唤代号（可选）"
+                value={handle}
+                onValueChange={setHandle}
+                placeholder="例如：校对员"
+              />
             </div>
           </div>
 
-          <label className="space-y-2 block">
-            <span className="text-caption font-medium text-ink-secondary">一句话简介</span>
-            <input
-              type="text"
-              value={description}
-              onChange={(e) => setDescription(e.target.value)}
-              placeholder="专门核对排期、纸张规格与对外邮件措辞"
-              className="w-full h-10 px-3 rounded-sm bg-recessed text-ui text-ink placeholder:text-ink-muted outline-none focus:ring-1 focus:ring-accent"
-            />
-          </label>
+          <Input
+            label="一句话简介"
+            value={description}
+            onValueChange={setDescription}
+            placeholder="专门核对排期、纸张规格与对外邮件措辞"
+          />
 
-          <label className="space-y-2 block">
-            <span className="text-caption font-medium text-ink-secondary">执行方式</span>
+          <div className="space-y-1.5">
+            <span className="block text-caption font-medium text-ink-secondary">执行方式</span>
             <SelectField
               value={harness}
               onValueChange={setHarness}
               ariaLabel="选择执行方式"
               options={CREATABLE_HARNESS_OPTIONS}
             />
-          </label>
+          </div>
 
-          <label className="space-y-2 block">
-            <span className="text-caption font-medium text-ink-secondary">协作风格与原则</span>
-            <textarea
-              value={personaPrompt}
-              onChange={(e) => setPersonaPrompt(e.target.value)}
-              rows={3}
-              placeholder="描述这位协作者的专注方向、语气以及不能越界的原则…"
-              className="w-full p-3 rounded-sm bg-recessed text-ui text-ink placeholder:text-ink-muted outline-none focus:ring-1 focus:ring-accent resize-y"
-            />
-          </label>
+          <Textarea
+            label="协作风格与原则"
+            value={personaPrompt}
+            onValueChange={setPersonaPrompt}
+            rows={3}
+            placeholder="描述这位协作者的专注方向、语气以及不能越界的原则…"
+          />
 
           <div className="flex items-center justify-end gap-2 pt-2">
             <Button variant="ghost" size="sm" onClick={() => setCreateOpen(false)}>

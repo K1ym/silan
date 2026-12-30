@@ -10,6 +10,8 @@ export interface RuntimeTurnRequest {
   readonly conversationId?: string;
   readonly prompt: string;
   readonly thinkingEffort?: "off" | "low" | "medium" | "high";
+  readonly detachOnDisconnect?: boolean;
+  readonly clientRequestId?: string;
   readonly signal?: AbortSignal;
   readonly headers: HeadersInit;
   readonly onStreamEvent?: (ev: TurnStreamEvent) => void;
@@ -41,28 +43,20 @@ function normalizeCitations(rawList: unknown): TurnCitationView[] {
   return out;
 }
 
-function normalizeToolCalls(
-  raw: Record<string, unknown>,
-  streamed?: readonly TurnToolCallView[],
-): TurnToolCallView[] {
-  const map = new Map<string, TurnToolCallView>();
-  for (const tc of streamed ?? []) map.set(tc.callId, tc);
-
-  const traceObj =
-    raw.executionTrace && typeof raw.executionTrace === "object"
-      ? (raw.executionTrace as Record<string, unknown>)
-      : null;
-  const rawList = Array.isArray(traceObj?.toolCalls)
-    ? traceObj.toolCalls
-    : Array.isArray(raw.toolCalls)
-      ? raw.toolCalls
-      : [];
-
+function mergeToolCallArray(
+  map: Map<string, TurnToolCallView>,
+  rawList: unknown,
+): void {
+  if (!Array.isArray(rawList)) return;
   rawList.forEach((item, idx) => {
     if (!item || typeof item !== "object") return;
     const rec = item as Record<string, unknown>;
     const callId =
-      typeof rec.callId === "string" ? rec.callId : typeof rec.id === "string" ? rec.id : `tc_${idx}`;
+      typeof rec.callId === "string"
+        ? rec.callId
+        : typeof rec.id === "string"
+          ? rec.id
+          : `tc_${idx}`;
     const prev = map.get(callId);
     const statusRaw = typeof rec.status === "string" ? rec.status : prev?.status ?? "ok";
     const status: TurnToolCallView["status"] =
@@ -97,8 +91,75 @@ function normalizeToolCalls(
       errorText: typeof rec.errorText === "string" ? rec.errorText : prev?.errorText,
     });
   });
+}
+
+function normalizeToolCalls(
+  raw: Record<string, unknown>,
+  modelResult: Record<string, unknown> | null,
+  s2Trace: Record<string, unknown> | null,
+  streamed?: readonly TurnToolCallView[],
+): TurnToolCallView[] {
+  const map = new Map<string, TurnToolCallView>();
+  for (const tc of streamed ?? []) map.set(tc.callId, tc);
+
+  // Merge non-streaming toolCalls from modelResult, s2Trace, and top-level payloads.
+  mergeToolCallArray(map, modelResult?.toolCalls);
+  mergeToolCallArray(map, raw.toolCalls);
+  mergeToolCallArray(map, s2Trace?.toolCalls);
 
   return [...map.values()];
+}
+
+function extractModifiedNoteIds(
+  raw: Record<string, unknown>,
+  s2Trace: Record<string, unknown> | null,
+): string[] {
+  const ids = new Set<string>();
+  if (Array.isArray(raw.modifiedNoteIds)) {
+    for (const id of raw.modifiedNoteIds) {
+      if (typeof id === "string" && id.trim()) ids.add(id.trim());
+    }
+  }
+  if (Array.isArray(raw.touchedNotes)) {
+    for (const item of raw.touchedNotes) {
+      if (item && typeof item === "object") {
+        const noteId = (item as Record<string, unknown>).noteId;
+        if (typeof noteId === "string" && noteId.trim()) ids.add(noteId.trim());
+      }
+    }
+  }
+  if (Array.isArray(s2Trace?.toolCalls)) {
+    for (const call of s2Trace.toolCalls) {
+      if (!call || typeof call !== "object") continue;
+      const rec = call as Record<string, unknown>;
+      if (rec.toolName === "note_patch_blocks" && rec.status === "ok" && typeof rec.noteId === "string" && rec.noteId.trim()) {
+        ids.add(rec.noteId.trim());
+      }
+    }
+  }
+  return [...ids];
+}
+
+function extractBatchIds(
+  raw: Record<string, unknown>,
+  s2Trace: Record<string, unknown> | null,
+): string[] {
+  const ids: string[] = [];
+  const seen = new Set<string>();
+  const push = (val: unknown) => {
+    if (typeof val === "string" && val.trim() && !seen.has(val.trim())) {
+      seen.add(val.trim());
+      ids.push(val.trim());
+    }
+  };
+  if (Array.isArray(raw.batchIds)) {
+    for (const id of raw.batchIds) push(id);
+  }
+  if (Array.isArray(s2Trace?.batchIds)) {
+    for (const id of s2Trace.batchIds) push(id);
+  }
+  push(raw.batchId);
+  return ids;
 }
 
 export function normalizeTurnPayload(
@@ -117,20 +178,29 @@ export function normalizeTurnPayload(
       ? (raw.modelResult as Record<string, unknown>)
       : null;
 
+  const s2Trace =
+    raw.s2Trace && typeof raw.s2Trace === "object"
+      ? (raw.s2Trace as Record<string, unknown>)
+      : null;
+
+  const speaker =
+    raw.speaker && typeof raw.speaker === "object"
+      ? (raw.speaker as Record<string, unknown>)
+      : null;
+
   const reply =
     (typeof raw.replyText === "string" && raw.replyText) ||
     (typeof modelResult?.text === "string" && modelResult.text) ||
     (typeof raw.reply === "string" && raw.reply) ||
     (typeof raw.assistantText === "string" && raw.assistantText) ||
     (typeof raw.text === "string" && raw.text) ||
-    (streamed?.reply && streamed.reply.trim() ? streamed.reply : "") ||
-    (typeof raw.message === "string" && raw.message) ||
-    "已收到请求。";
+    (streamed?.reply && streamed.reply.length > 0 ? streamed.reply : "") ||
+    "";
 
   const thinking =
+    (typeof modelResult?.thinking === "string" && modelResult.thinking) ||
     (typeof raw.thinkingText === "string" && raw.thinkingText) ||
     (typeof raw.thinking === "string" && raw.thinking) ||
-    (typeof modelResult?.thinking === "string" && modelResult.thinking) ||
     (streamed?.thinking && streamed.thinking.trim() ? streamed.thinking : undefined);
 
   const thinkingDurationMs =
@@ -142,37 +212,91 @@ export function normalizeTurnPayload(
     typeof raw.conversationId === "string"
       ? raw.conversationId
       : (fallbackConversationId ?? `conv_${Date.now()}`);
+
   const isLocalFallback =
     raw.mode === "local_context_only" ||
     raw.fallback === true ||
-    raw.mode === "local_fallback" ||
-    reply.includes("尚未配置可用的云端模型密钥");
+    raw.mode === "local_fallback";
 
-  const costObj = raw.cost && typeof raw.cost === "object" ? (raw.cost as Record<string, unknown>) : null;
-  const costLabel =
-    typeof costObj?.totalUsd === "number" && costObj.pricingKnown !== false
-      ? `$${costObj.totalUsd.toFixed(4)}`
-      : "费用未知";
-
-  const rawSuspended =
-    raw.suspendedFiber && typeof raw.suspendedFiber === "object"
-      ? (raw.suspendedFiber as Record<string, unknown>)
+  // Extract real cost strictly from `modelResult.spendRecord?.costUsd` (with `modelResult.usage?.costUsd` fallback).
+  const spendRecord =
+    modelResult?.spendRecord && typeof modelResult.spendRecord === "object"
+      ? (modelResult.spendRecord as Record<string, unknown>)
+      : null;
+  const usageObj =
+    modelResult?.usage && typeof modelResult.usage === "object"
+      ? (modelResult.usage as Record<string, unknown>)
       : null;
 
-  const modifiedNoteIds = Array.isArray(raw.modifiedNoteIds)
-    ? raw.modifiedNoteIds.filter((x): x is string => typeof x === "string")
-    : [];
+  const pricingUnknown =
+    spendRecord?.pricingStatus === "unknown" || spendRecord?.usageOrigin === "unavailable";
+
+  let costUsd: number | null = null;
+  let costKnown = false;
+  let costLabel: string;
+
+  if (isLocalFallback && !modelResult) {
+    costUsd = 0;
+    costKnown = true;
+    costLabel = "未计费";
+  } else if (
+    !pricingUnknown &&
+    typeof spendRecord?.costUsd === "number" &&
+    Number.isFinite(spendRecord.costUsd)
+  ) {
+    costUsd = spendRecord.costUsd;
+    costKnown = true;
+    costLabel = `$${costUsd.toFixed(4)}`;
+  } else if (
+    !pricingUnknown &&
+    typeof usageObj?.costUsd === "number" &&
+    Number.isFinite(usageObj.costUsd)
+  ) {
+    costUsd = usageObj.costUsd;
+    costKnown = true;
+    costLabel = `$${costUsd.toFixed(4)}`;
+  } else {
+    costUsd = null;
+    costKnown = false;
+    costLabel = "费用未知";
+  }
+
+  // Real daemon emits `suspendedFiberId: string | null` (top-level and inside `s2Trace`).
+  const rawSuspendedFiberId =
+    typeof raw.suspendedFiberId === "string" && raw.suspendedFiberId.trim().length > 0
+      ? raw.suspendedFiberId.trim()
+      : typeof s2Trace?.suspendedFiberId === "string" && s2Trace.suspendedFiberId.trim().length > 0
+        ? s2Trace.suspendedFiberId.trim()
+        : null;
+
+  const batchIds = extractBatchIds(raw, s2Trace);
+  const modifiedNoteIds = extractModifiedNoteIds(raw, s2Trace);
 
   const parsedCitations = [
     ...normalizeCitations(raw.citations),
     ...normalizeCitations(raw.memoryCitations),
   ];
   const citations = parsedCitations.length > 0 ? parsedCitations : [...(streamed?.citations ?? [])];
-  const toolCalls = normalizeToolCalls(raw, streamed?.toolCalls);
+  const toolCalls = normalizeToolCalls(raw, modelResult, s2Trace, streamed?.toolCalls);
 
-  const status: TurnExecutionResult["status"] = rawSuspended
+  const modelLabel =
+    (typeof modelResult?.modelId === "string" && modelResult.modelId) ||
+    (typeof raw.modelId === "string" && raw.modelId) ||
+    (typeof speaker?.model === "string" && speaker.model) ||
+    undefined;
+
+  const provider =
+    (typeof modelResult?.provider === "string" && modelResult.provider) ||
+    (typeof speaker?.provider === "string" && speaker.provider) ||
+    undefined;
+
+  const status: TurnExecutionResult["status"] = rawSuspendedFiberId
     ? "waiting"
-    : raw.status === "interrupted" || raw.status === "failed"
+    : raw.status === "interrupted" ||
+        raw.status === "failed" ||
+        raw.status === "aborted" ||
+        raw.status === "failed_clean" ||
+        raw.status === "failed_dirty"
       ? "interrupted"
       : raw.status === "unknown"
         ? "unknown"
@@ -186,21 +310,24 @@ export function normalizeTurnPayload(
     thinking,
     thinkingDurationMs,
     toolCalls,
-    modelLabel:
-      (typeof modelResult?.model === "string" && modelResult.model) ||
-      (typeof raw.modelId === "string" ? raw.modelId : undefined),
+    provider,
+    modelLabel,
     isLocalFallback,
+    costUsd,
+    costKnown,
     costLabel,
     citations,
-    suspendedFiber: rawSuspended
+    suspendedFiberId: rawSuspendedFiberId,
+    suspendedFiber: rawSuspendedFiberId
       ? {
-          fiberId: String(rawSuspended.fiberId ?? rawSuspended.id ?? ""),
-          summary: String(rawSuspended.summary ?? "此操作需要你确认后继续。"),
-          scopeText: String(rawSuspended.scope ?? "仅限本次明确授权的范围。"),
+          fiberId: rawSuspendedFiberId,
+          summary: "",
+          scopeText: "",
         }
       : null,
     modifiedNoteIds,
-    batchId: typeof raw.batchId === "string" ? raw.batchId : undefined,
+    batchIds,
+    batchId: batchIds[0],
     status,
   };
 }
@@ -208,7 +335,7 @@ export function normalizeTurnPayload(
 /**
  * Executes `POST /api/runtime/turn` using canonical `prompt` (NEVER `userMessage`) with `stream: true`.
  * Parses real daemon SSE frames (`meta`, `thinking_delta`, `text_delta`, `tool_start/call/update/end`,
- * `s2_status`, `done`, `error`) and falls back gracefully to JSON when `Content-Type` is not SSE.
+ * `s2_status`, `done`, `error`) and handles non-streaming JSON responses identically.
  */
 export async function executeRuntimeTurnStream(input: RuntimeTurnRequest): Promise<TurnExecutionResult> {
   const res = await fetch("/api/runtime/turn", {
@@ -220,6 +347,8 @@ export async function executeRuntimeTurnStream(input: RuntimeTurnRequest): Promi
       spaceId: input.spaceId,
       ...(input.conversationId ? { conversationId: input.conversationId } : {}),
       ...(input.thinkingEffort ? { thinkingEffort: input.thinkingEffort } : {}),
+      ...(input.detachOnDisconnect ? { detachOnDisconnect: true } : {}),
+      ...(input.clientRequestId ? { clientRequestId: input.clientRequestId } : {}),
       prompt: input.prompt,
       stream: true,
     }),
@@ -239,7 +368,11 @@ export async function executeRuntimeTurnStream(input: RuntimeTurnRequest): Promi
       (typeof parsed?.message === "string" && parsed.message) ||
       (typeof parsed?.error === "string" && parsed.error) ||
       `HTTP ${res.status}`;
-    throw input.createError(msg, res.status, typeof parsed?.error === "string" ? parsed.error : undefined, parsed);
+    const code =
+      (typeof parsed?.code === "string" && parsed.code) ||
+      (typeof parsed?.error === "string" && parsed.error) ||
+      undefined;
+    throw input.createError(msg, res.status, code, parsed);
   }
 
   if (!contentType.includes("text/event-stream") || !res.body) {
@@ -257,7 +390,7 @@ export async function executeRuntimeTurnStream(input: RuntimeTurnRequest): Promi
   let metaPayload: Record<string, unknown> = {};
   const streamState: {
     donePayload: Record<string, unknown> | null;
-    error: { message: string; status: number } | null;
+    error: { message: string; status: number; code?: string; body?: unknown } | null;
   } = { donePayload: null, error: null };
   const streamedTools = new Map<string, TurnToolCallView>();
   let streamedCitations: TurnCitationView[] = [];
@@ -341,6 +474,11 @@ export async function executeRuntimeTurnStream(input: RuntimeTurnRequest): Promi
           (typeof data.error === "string" && data.error) ||
           "流式响应中断",
         status: typeof data.status === "number" ? data.status : 500,
+        code:
+          (typeof data.code === "string" && data.code) ||
+          (typeof data.error === "string" && data.error) ||
+          undefined,
+        body: data,
       };
     }
   };
@@ -369,7 +507,12 @@ export async function executeRuntimeTurnStream(input: RuntimeTurnRequest): Promi
   }
 
   if (streamState.error) {
-    throw input.createError(streamState.error.message, streamState.error.status);
+    throw input.createError(
+      streamState.error.message,
+      streamState.error.status,
+      streamState.error.code,
+      streamState.error.body,
+    );
   }
 
   const mergedRaw = { ...metaPayload, ...(streamState.donePayload ?? {}) };

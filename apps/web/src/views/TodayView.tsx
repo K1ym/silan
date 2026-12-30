@@ -1,21 +1,32 @@
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import type { NoteDocument } from "@silan/contracts";
 import {
+  Badge,
   Button,
   Calendar,
+  EmptyState,
+  ErrorBanner,
   FloatingSidePanel,
   Icon,
+  Input,
   SegmentedControl,
   SelectField,
-} from "@silan/ui";
-import { silanApi, type CommitmentItem, type TodayWidgetItem } from "../transport/api.ts";
+  Textarea,
+} from "@silan/ui/components";
+import {
+  SilanApiError,
+  silanApi,
+  type CommitmentItem,
+  type TodayWidgetItem,
+} from "../transport/api.ts";
 import { RightRailPortal } from "./RightRailPortal.tsx";
 
-type TodayTab = "calendar" | "followups";
+export type TodayTab = "calendar" | "followups";
 
 export interface TodayViewProps {
   readonly activeSpaceId: string | null;
   readonly hideRightRail?: boolean;
+  readonly initialTab?: TodayTab;
   readonly commitments: readonly CommitmentItem[];
   readonly widgets: readonly TodayWidgetItem[];
   readonly onCreateCommitment: (input: { title: string; direction: "owed_by_me" | "owed_to_me" }) => Promise<void>;
@@ -38,6 +49,7 @@ function parseDateKey(key: string): Date {
 
 export function TodayView({
   hideRightRail = false,
+  initialTab,
   commitments,
   widgets,
   onCreateCommitment,
@@ -45,18 +57,23 @@ export function TodayView({
   onOpenNoteById,
   onToast,
 }: TodayViewProps) {
-  const [tab, setTab] = useState<TodayTab>("calendar");
+  const [tab, setTab] = useState<TodayTab>(initialTab ?? "calendar");
   const [selectedDate, setSelectedDate] = useState(() => toDateKey(new Date()));
   const [dailyNote, setDailyNote] = useState<NoteDocument | null>(null);
   const [dailyText, setDailyText] = useState("");
   const [savedDailyText, setSavedDailyText] = useState("");
   const [dailySaving, setDailySaving] = useState(false);
+  const [dailyError, setDailyError] = useState<string | null>(null);
   const [calendarPanelOpen, setCalendarPanelOpen] = useState(() =>
     typeof window !== "undefined" ? window.innerWidth >= 1280 : true,
   );
 
   const [newTaskTitle, setNewTaskTitle] = useState("");
   const [newDirection, setNewDirection] = useState<"owed_by_me" | "owed_to_me">("owed_by_me");
+
+  useEffect(() => {
+    if (initialTab) setTab(initialTab);
+  }, [initialTab]);
 
   const weekDates = useMemo(() => {
     const base = parseDateKey(selectedDate);
@@ -110,8 +127,27 @@ export function TodayView({
     };
   }, [selectedDate, weekDates]);
 
+  const loadDailyNote = useCallback(async (dateKey: string) => {
+    setDailyError(null);
+    try {
+      const res = await silanApi.getTodayNote(dateKey, false);
+      const text = res.note ? res.note.blocks.map((b) => b.content).join("\n\n") : "";
+      setDailyNote(res.note);
+      setDailyText(text);
+      setSavedDailyText(text);
+    } catch (err) {
+      setDailyNote(null);
+      setDailyText("");
+      setSavedDailyText("");
+      if (!(err instanceof SilanApiError && err.status === 404)) {
+        setDailyError(err instanceof Error ? err.message : "读取每日页失败");
+      }
+    }
+  }, []);
+
   useEffect(() => {
     let cancelled = false;
+    setDailyError(null);
     silanApi
       .getTodayNote(selectedDate, false)
       .then((res) => {
@@ -121,11 +157,13 @@ export function TodayView({
         setDailyText(text);
         setSavedDailyText(text);
       })
-      .catch(() => {
-        if (!cancelled) {
-          setDailyNote(null);
-          setDailyText("");
-          setSavedDailyText("");
+      .catch((err) => {
+        if (cancelled) return;
+        setDailyNote(null);
+        setDailyText("");
+        setSavedDailyText("");
+        if (!(err instanceof SilanApiError && err.status === 404)) {
+          setDailyError(err instanceof Error ? err.message : "读取每日页失败");
         }
       });
     return () => {
@@ -137,6 +175,7 @@ export function TodayView({
 
   const handleSaveDaily = async () => {
     setDailySaving(true);
+    setDailyError(null);
     try {
       const res = await silanApi.saveTodayNote(selectedDate, {
         ...(dailyNote ? { baseRevision: dailyNote.revision } : {}),
@@ -146,7 +185,9 @@ export function TodayView({
       setSavedDailyText(dailyText);
       onToast("每日页已保存于本机");
     } catch (err) {
-      onToast(`保存失败：${err instanceof Error ? err.message : "未知错误"}`);
+      const msg = err instanceof Error ? err.message : "未知错误";
+      setDailyError(msg);
+      onToast(`保存失败：${msg}`);
     } finally {
       setDailySaving(false);
     }
@@ -226,9 +267,8 @@ export function TodayView({
 
             {tab === "calendar" ? (
               <div className="space-y-6">
-                {/* Craft Calendar Horizontal 7-Day Date Strip */}
-                <div
-                  role="tablist"
+                {/* Craft Calendar Horizontal 7-Day Date Strip (Semantic Date Picker Buttons) */}
+                <nav
                   aria-label="本周日期切换"
                   className="grid grid-cols-7 gap-1 py-2 border-b border-hairline"
                 >
@@ -238,8 +278,8 @@ export function TodayView({
                       <button
                         key={d.key}
                         type="button"
-                        role="tab"
-                        aria-selected={selected}
+                        aria-pressed={selected}
+                        aria-current={d.isToday ? "date" : undefined}
                         onClick={() => setSelectedDate(d.key)}
                         className="py-2 rounded-control flex flex-col items-center justify-center gap-1 cursor-pointer transition-colors hover:bg-surface-hover"
                       >
@@ -258,15 +298,26 @@ export function TodayView({
                       </button>
                     );
                   })}
-                </div>
+                </nav>
 
-                {/* Borderless Pure-White Daily Writing Flow + Clear Norman Save Feedback */}
+                {dailyError ? (
+                  <ErrorBanner
+                    title="每日页同步提示"
+                    message={dailyError}
+                    onRetry={() => void loadDailyNote(selectedDate)}
+                    onDismiss={() => setDailyError(null)}
+                  />
+                ) : null}
+
+                {/* Borderless Pure-White Daily Writing Flow + Clear Save Feedback */}
                 <section aria-label="当日每日页" className="space-y-3">
                   <div className="flex items-center justify-between gap-2">
                     <div className="flex items-baseline gap-2 min-w-0">
                       <h2 className="text-title font-semibold text-ink tracking-tight">{activeDay.monthDay}</h2>
                       {activeDay.relLabel ? (
-                        <span className="text-micro font-medium text-accent-text">{activeDay.relLabel}</span>
+                        <Badge tone="accent" size="xs">
+                          {activeDay.relLabel}
+                        </Badge>
                       ) : null}
                       <span className="text-micro text-ink-muted">{activeDay.weekday}</span>
                     </div>
@@ -287,13 +338,16 @@ export function TodayView({
                     </div>
                   </div>
 
-                  <textarea
+                  <Textarea
                     id="silan-daily-editor"
-                    value={dailyText}
-                    onChange={(e) => setDailyText(e.target.value)}
+                    aria-label="当日每日页内容"
+                    variant="ghost"
+                    autoGrow
                     rows={5}
+                    value={dailyText}
+                    onValueChange={setDailyText}
                     placeholder="记下今天的重要事项、会面结论或临时想法…"
-                    className="w-full bg-transparent text-body text-ink placeholder:text-ink-muted outline-none resize-none field-sizing-content"
+                    textareaClassName="px-0 text-body"
                   />
 
                   <div className="text-micro text-ink-muted">
@@ -365,13 +419,14 @@ export function TodayView({
             ) : (
               <div className="space-y-6">
                 <form onSubmit={(e) => void handleAddCommitment(e)} className="flex flex-col sm:flex-row gap-2">
-                  <input
-                    type="text"
-                    value={newTaskTitle}
-                    onChange={(e) => setNewTaskTitle(e.target.value)}
-                    placeholder="新增一项跟进事项…"
-                    className="flex-1 min-w-0 h-10 px-3 rounded-control bg-recessed text-ui text-ink placeholder:text-ink-muted outline-none focus:ring-1 focus:ring-accent focus:bg-surface"
-                  />
+                  <div className="flex-1 min-w-0">
+                    <Input
+                      aria-label="新增跟进事项"
+                      value={newTaskTitle}
+                      onValueChange={setNewTaskTitle}
+                      placeholder="新增一项跟进事项…"
+                    />
+                  </div>
                   <div className="flex items-center gap-2 shrink-0">
                     <div className="flex-1 sm:w-[128px]">
                       <SelectField
@@ -394,7 +449,12 @@ export function TodayView({
                   <section className="space-y-2">
                     <h2 className="text-caption font-semibold text-ink-muted">我来跟进（{myFollowups.length}）</h2>
                     {myFollowups.length === 0 ? (
-                      <p className="text-caption text-ink-muted py-3">暂无我来跟进事项</p>
+                      <EmptyState
+                        compact
+                        icon="checkCircle"
+                        title="暂无我来跟进事项"
+                        description="在上方记下你承诺要推进的事情，完成后随时勾选。"
+                      />
                     ) : (
                       <div className="divide-y divide-hairline border-t border-hairline">
                         {myFollowups.map((item) => {
@@ -426,7 +486,12 @@ export function TodayView({
                   <section className="space-y-2">
                     <h2 className="text-caption font-semibold text-ink-muted">对方跟进（{awaitingOthers.length}）</h2>
                     {awaitingOthers.length === 0 ? (
-                      <p className="text-caption text-ink-muted py-3">暂无等待对方跟进事项</p>
+                      <EmptyState
+                        compact
+                        icon="clock"
+                        title="暂无等待对方跟进事项"
+                        description="切换归属为「对方跟进」，持续追踪他人待交付的节点。"
+                      />
                     ) : (
                       <div className="divide-y divide-hairline border-t border-hairline">
                         {awaitingOthers.map((item) => {
@@ -469,43 +534,56 @@ export function TodayView({
           title="月历与跟进"
           width="sm"
         >
-        <div className="h-full overflow-y-auto p-4 space-y-6">
-          <div className="flex items-center justify-between">
-            <span className="text-caption font-semibold text-ink">月历</span>
-            <Button
-              variant="ghost"
-              size="xs"
-              onClick={() => setSelectedDate(toDateKey(new Date()))}
-            >
-              回到今天
-            </Button>
-          </div>
-          <Calendar
-            selected={parseDateKey(selectedDate)}
-            onSelect={(d) => {
-              if (d) setSelectedDate(toDateKey(d));
-            }}
-          />
-          <div className="pt-4 border-t border-hairline space-y-2">
-            <div className="flex items-center justify-between text-caption">
-              <span className="font-semibold text-ink">待跟进</span>
-              <span className="text-micro text-ink-muted">{openCount} 项</span>
-            </div>
-            {commitments.filter((c) => c.status !== "fulfilled").slice(0, 4).map((c) => (
-              <button
-                key={c.id}
-                type="button"
-                onClick={() => void onToggleCommitment(c)}
-                className="w-full rounded-sm bg-recessed hover:bg-surface-hover p-3 text-left text-caption text-ink transition-colors cursor-pointer"
+          <div className="h-full overflow-y-auto p-4 space-y-6">
+            <div className="flex items-center justify-between">
+              <span className="text-caption font-semibold text-ink">月历</span>
+              <Button
+                variant="ghost"
+                size="xs"
+                onClick={() => setSelectedDate(toDateKey(new Date()))}
               >
-                <div className="line-clamp-2">{c.title}</div>
-                <div className="text-micro text-ink-muted mt-1">
-                  {c.direction === "owed_by_me" ? "我来跟进" : "对方跟进"}
-                </div>
-              </button>
-            ))}
+                回到今天
+              </Button>
+            </div>
+            <Calendar
+              selected={parseDateKey(selectedDate)}
+              onSelect={(d) => {
+                if (d) setSelectedDate(toDateKey(d));
+              }}
+            />
+            <div className="pt-4 border-t border-hairline space-y-2">
+              <div className="flex items-center justify-between text-caption">
+                <span className="font-semibold text-ink">待跟进</span>
+                <Badge tone="neutral" size="xs" className="tabular-nums">
+                  {openCount} 项
+                </Badge>
+              </div>
+              {commitments.filter((c) => c.status !== "fulfilled").length === 0 ? (
+                <EmptyState
+                  compact
+                  icon="checkCircle"
+                  title="今日跟进已清空"
+                />
+              ) : (
+                commitments
+                  .filter((c) => c.status !== "fulfilled")
+                  .slice(0, 4)
+                  .map((c) => (
+                    <button
+                      key={c.id}
+                      type="button"
+                      onClick={() => void onToggleCommitment(c)}
+                      className="w-full rounded-sm bg-recessed hover:bg-surface-hover p-3 text-left text-caption text-ink transition-colors cursor-pointer"
+                    >
+                      <div className="line-clamp-2">{c.title}</div>
+                      <div className="text-micro text-ink-muted mt-1">
+                        {c.direction === "owed_by_me" ? "我来跟进" : "对方跟进"}
+                      </div>
+                    </button>
+                  ))
+              )}
+            </div>
           </div>
-        </div>
         </FloatingSidePanel>
       </RightRailPortal>
     </div>

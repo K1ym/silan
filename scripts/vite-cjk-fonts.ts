@@ -1,4 +1,13 @@
-import type { Plugin } from "vite";
+/**
+ * Self-contained structural subset of Vite's `Plugin` contract so root `tsc`
+ * typechecking succeeds without requiring `vite` in the workspace root `node_modules`,
+ * while staying structurally assignable to Vite's `PluginOption` in `apps/web/vite.config.ts`.
+ */
+export interface VitePluginLike {
+  readonly name: string;
+  readonly enforce?: "pre" | "post";
+  transform(code: string, id: string): { readonly code: string; readonly map: null } | null;
+}
 
 export interface CjkFontTransformOptions {
   /** Local system CJK serif families prepended before `url(...)` so macOS / Noto-Linux download 0 KB. */
@@ -153,7 +162,7 @@ export function transformCjkFontCss(
   return normalized.length > 0 ? `${normalized}\n` : "";
 }
 
-export function silanCjkFontsPlugin(options: SilanCjkFontsPluginOptions = {}): Plugin {
+export function silanCjkFontsPlugin(options: SilanCjkFontsPluginOptions = {}): VitePluginLike {
   const matcher = options.targetMatcher ?? DEFAULT_CJK_TARGET_MATCHER;
   return {
     name: "silan-cjk-fonts",

@@ -2023,14 +2023,14 @@ export function cn(...inputs: ClassValue[]) { return twMerge(clsx(inputs)); }
 `,
   );
 
-  // components/ consuming @base-ui/react, cva, @/lib/utils, navigator.clipboard, ResizeObserver, IntersectionObserver, setTimeout
+  // components/ consuming primitives/ButtonBase, cva, @/lib/utils, navigator.clipboard, ResizeObserver, IntersectionObserver, setTimeout
   writeFixtureFile(
     tmpRoot,
     "packages/ui/src/components/Button.tsx",
     `import type { ReactNode } from "react";
-import { Button as BaseButton } from "@base-ui/react/button";
 import { cva } from "class-variance-authority";
 import { cn } from "@/lib/utils.ts";
+import { ButtonBase } from "../primitives/index.ts";
 import styles from "./Button.module.css";
 
 const btnVariants = cva("inline-flex items-center");
@@ -2055,11 +2055,11 @@ export function Button({ label, icon, children, onPress }: ButtonProps) {
     void IntersectionObserver;
   };
   return (
-    <BaseButton className={cn(styles.root, btnVariants())} onClick={copy}>
+    <ButtonBase className={cn(styles.root, btnVariants())} onClick={copy}>
       {icon}
       {label}
       {children}
-    </BaseButton>
+    </ButtonBase>
   );
 }
 `,
@@ -2356,5 +2356,280 @@ test("DESIGN-SYSTEM-V2 (Route A Control-Layer True Liquid Glass): Allows semanti
         `.root { --glass-filter-hack: blur(40px); }\n`,
       ),
     /forbids blur\(\.\.\.\) inside custom property '--glass-filter-hack:/,
+  );
+});
+
+test("DESIGN-SYSTEM-V2 (Anti-Hand-Rolling & Single-Port Vendor Isolation): Allows @silan/ui ports + react/zod/fontsource in apps/web and designated vendor ports in packages/ui; blocks raw form/tablist/toast JSX and out-of-port vendor imports", (t) => {
+  // Positive: apps/web consuming @silan/ui + react + zod + @fontsource-variable/* and rendering <Input /> / <InfiniteCanvas />,
+  // plus designated single-port adapters inside packages/ui (Icon -> lucide-react, InfiniteCanvas/engines/xyflow -> @xyflow/react).
+  {
+    const tmpRoot = createValid7LayerFixture(t);
+
+    writeFixtureFile(
+      tmpRoot,
+      "packages/ui/src/components/Icon/Icon.tsx",
+      `import { Check } from "lucide-react";
+
+export interface IconProps {
+  size?: number;
+}
+
+export function Icon({ size = 16 }: IconProps) {
+  return <Check size={size} />;
+}
+`,
+    );
+    writeFixtureFile(
+      tmpRoot,
+      "packages/ui/src/components/Icon/Icon.examples.tsx",
+      `import { Icon } from "./Icon.tsx";
+export function DefaultIcon() {
+  return <Icon />;
+}
+`,
+    );
+    writeFixtureFile(
+      tmpRoot,
+      "packages/ui/src/components/Input/Input.tsx",
+      `export interface InputProps {
+  value?: string;
+  placeholder?: string;
+}
+
+export function Input({ value, placeholder }: InputProps) {
+  return <input value={value} placeholder={placeholder} readOnly />;
+}
+`,
+    );
+    writeFixtureFile(
+      tmpRoot,
+      "packages/ui/src/components/Input/Input.examples.tsx",
+      `import { Input } from "./Input.tsx";
+export function DefaultInput() {
+  return <Input placeholder="Search" />;
+}
+`,
+    );
+    writeFixtureFile(
+      tmpRoot,
+      "packages/ui/src/components/index.ts",
+      `export { Button } from "./Button.tsx";
+export type { ButtonProps } from "./Button.tsx";
+export { Icon } from "./Icon/Icon.tsx";
+export type { IconProps } from "./Icon/Icon.tsx";
+export { Input } from "./Input/Input.tsx";
+export type { InputProps } from "./Input/Input.tsx";
+`,
+    );
+
+    writeFixtureFile(
+      tmpRoot,
+      "packages/ui/src/patterns/InfiniteCanvas/engines/xyflow/XyflowAdapter.tsx",
+      `import { ReactFlow } from "@xyflow/react";
+import "@xyflow/react/dist/style.css";
+
+export function XyflowAdapter() {
+  return <ReactFlow nodes={[]} edges={[]} />;
+}
+`,
+    );
+    writeFixtureFile(
+      tmpRoot,
+      "packages/ui/src/patterns/InfiniteCanvas/InfiniteCanvas.tsx",
+      `import { XyflowAdapter } from "./engines/xyflow/XyflowAdapter.tsx";
+
+export interface InfiniteCanvasProps {
+  title?: string;
+}
+
+export function InfiniteCanvas({ title }: InfiniteCanvasProps) {
+  return (
+    <section aria-label={title ?? "Canvas"}>
+      <XyflowAdapter />
+    </section>
+  );
+}
+`,
+    );
+    writeFixtureFile(
+      tmpRoot,
+      "packages/ui/src/patterns/InfiniteCanvas/InfiniteCanvas.examples.tsx",
+      `import { InfiniteCanvas } from "./InfiniteCanvas.tsx";
+export function DefaultCanvas() {
+  return <InfiniteCanvas title="Board" />;
+}
+`,
+    );
+    writeFixtureFile(
+      tmpRoot,
+      "packages/ui/src/patterns/index.ts",
+      `export { InfiniteCanvas } from "./InfiniteCanvas/InfiniteCanvas.tsx";
+export type { InfiniteCanvasProps } from "./InfiniteCanvas/InfiniteCanvas.tsx";
+`,
+    );
+    writeFixtureFile(
+      tmpRoot,
+      "packages/ui/src/index.ts",
+      `export * from "./components/index.ts";
+export * from "./ai/index.ts";
+export * from "./patterns/index.ts";
+`,
+    );
+
+    writeFixtureFile(
+      tmpRoot,
+      "apps/web/src/App.tsx",
+      `import { useState } from "react";
+import { z } from "zod";
+import "@fontsource-variable/noto-serif-sc/wght.css";
+import "@silan/ui/foundation/tokens.css";
+import { InfiniteCanvas, Input } from "@silan/ui";
+import styles from "./App.module.css";
+
+const querySchema = z.string();
+
+export function App() {
+  const [query] = useState(() => querySchema.parse(""));
+  return (
+    <div className={styles.viewport}>
+      <Input value={query} placeholder="Filter" />
+      <InfiniteCanvas title="Workspace" />
+      <span role="status" className="text-micro">Saved</span>
+    </div>
+  );
+}
+`,
+    );
+
+    regenerateManifestInFixture(tmpRoot);
+    const posRes = validateDesignSystem(tmpRoot);
+    assert.deepStrictEqual(
+      posRes.errors,
+      [],
+      `Anti-Hand-Rolling & Single-Port Vendor Isolation positive fixture failed:\n${posRes.errors.join("\n")}`,
+    );
+  }
+
+  // Negative 1: apps/web importing third-party UI/icon/canvas/editor/diff vendors directly
+  assert7LayerFails(
+    t,
+    "apps/web importing @xyflow/react directly",
+    (d) =>
+      writeFixtureFile(
+        d,
+        "apps/web/src/views/Bad.tsx",
+        `import { ReactFlow } from "@xyflow/react";\nexport function Bad() { return <ReactFlow />; }\n`,
+      ),
+    /application vendor isolation.*cannot import third-party package '@xyflow\/react' directly/,
+  );
+  assert7LayerFails(
+    t,
+    "apps/web importing lucide-react directly",
+    (d) =>
+      writeFixtureFile(
+        d,
+        "apps/web/src/views/Bad.tsx",
+        `import { Check } from "lucide-react";\nexport function Bad() { return <Check />; }\n`,
+      ),
+    /directly imported primitives adapter package 'lucide-react'/,
+  );
+  assert7LayerFails(
+    t,
+    "apps/web importing @base-ui/react directly",
+    (d) =>
+      writeFixtureFile(
+        d,
+        "apps/web/src/views/Bad.tsx",
+        `import { Dialog } from "@base-ui/react/dialog";\nexport function Bad() { return <Dialog.Root />; }\n`,
+      ),
+    /directly imported primitives adapter package '@base-ui\/react\/dialog'/,
+  );
+  assert7LayerFails(
+    t,
+    "apps/web importing diff directly",
+    (d) =>
+      writeFixtureFile(
+        d,
+        "apps/web/src/views/Bad.tsx",
+        `import { diffLines } from "diff";\nexport const run = () => diffLines("a", "b");\n`,
+      ),
+    /application vendor isolation.*cannot import third-party package 'diff' directly/,
+  );
+
+  // Negative 2: apps/web hand-rolling raw form/dialog elements, role="tablist", or fixed role="status" toast chrome
+  const rawJsxCases: ReadonlyArray<readonly [string, string, RegExp]> = [
+    ["raw <input />", `export function Bad() { return <input type="text" />; }\n`, /forbids raw HTML form\/dialog element '<input>'/],
+    ["raw <textarea />", `export function Bad() { return <textarea rows={3} />; }\n`, /forbids raw HTML form\/dialog element '<textarea>'/],
+    ["raw <select />", `export function Bad() { return <select><option value="a">A</option></select>; }\n`, /forbids raw HTML form\/dialog element '<select>'/],
+    ["raw <dialog />", `export function Bad() { return <dialog open>Hi</dialog>; }\n`, /forbids raw HTML form\/dialog element '<dialog>'/],
+    ["raw <datalist />", `export function Bad() { return <datalist id="m"><option value="a" /></datalist>; }\n`, /forbids raw HTML form\/dialog element '<datalist>'/],
+    ["hand-rolled role=\"tablist\"", `export function Bad() { return <div role="tablist" />; }\n`, /forbids hand-rolled '<div role="tablist">'/],
+    ["hand-rolled expression role={\"tablist\"}", `export function Bad() { return <nav role={"tablist"} />; }\n`, /forbids hand-rolled '<nav role="tablist">'/],
+    ["hand-rolled fixed role=\"status\" toast", `export function Bad() { return <div role="status" className="fixed top-4 right-4 z-50">Saved</div>; }\n`, /forbids hand-rolled fixed '<div role="status">' toast overlay/],
+  ];
+  for (const [label, src, expected] of rawJsxCases) {
+    assert7LayerFails(
+      t,
+      `apps/web ${label}`,
+      (d) => writeFixtureFile(d, "apps/web/src/views/Bad.tsx", src),
+      expected,
+    );
+  }
+
+  // Negative 3: packages/ui importing vendor packages outside their designated single-port adapter folders
+  assert7LayerFails(
+    t,
+    "packages/ui Button importing lucide-react outside Icon/primitives",
+    (d) =>
+      writeFixtureFile(
+        d,
+        "packages/ui/src/components/Button/Button.tsx",
+        `import { Check } from "lucide-react";\nexport function Button() { return <button><Check /></button>; }\n`,
+      ),
+    /single-port vendor isolation.*cannot import 'lucide-react' outside designated 'lucide-react' adapter scope/,
+  );
+  assert7LayerFails(
+    t,
+    "packages/ui Button importing @xyflow/react outside InfiniteCanvas/engines/xyflow",
+    (d) =>
+      writeFixtureFile(
+        d,
+        "packages/ui/src/components/Button/Button.tsx",
+        `import { ReactFlow } from "@xyflow/react";\nexport function Button() { return <ReactFlow />; }\n`,
+      ),
+    /single-port vendor isolation.*cannot import '@xyflow\/react' outside designated '@xyflow\/react' adapter scope/,
+  );
+  assert7LayerFails(
+    t,
+    "packages/ui Button importing @base-ui/react outside primitives/",
+    (d) =>
+      writeFixtureFile(
+        d,
+        "packages/ui/src/components/Button/Button.tsx",
+        `import { Button as BaseButton } from "@base-ui/react/button";\nexport function Button() { return <BaseButton>Hi</BaseButton>; }\n`,
+      ),
+    /single-port vendor isolation.*cannot import '@base-ui\/react\/button' outside designated '@base-ui\/react' adapter scope/,
+  );
+  assert7LayerFails(
+    t,
+    "packages/ui InfiniteCanvas facade importing @xyflow/react outside engines/xyflow/",
+    (d) =>
+      writeFixtureFile(
+        d,
+        "packages/ui/src/patterns/InfiniteCanvas/InfiniteCanvas.tsx",
+        `import { ReactFlow } from "@xyflow/react";\nexport function InfiniteCanvas() { return <ReactFlow />; }\n`,
+      ),
+    /single-port vendor isolation.*cannot import '@xyflow\/react' outside designated '@xyflow\/react' adapter scope/,
+  );
+  assert7LayerFails(
+    t,
+    "packages/ui Button importing diff outside DiffView/",
+    (d) =>
+      writeFixtureFile(
+        d,
+        "packages/ui/src/components/Button/Button.tsx",
+        `import { diffLines } from "diff";\nexport function Button() { return <button>{diffLines("a", "b").length}</button>; }\n`,
+      ),
+    /single-port vendor isolation.*cannot import 'diff' outside designated 'diff' adapter scope/,
   );
 });

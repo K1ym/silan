@@ -5,6 +5,8 @@ All external UI libraries bundled or adapted inside `packages/ui` use permissive
 - **BoopFace** (`boopface@0.10.3`) — MIT License (code only; Silan defines its own antenna-free Velvet Forget-Me-Not companion silhouettes & palette)
 - **Konsta UI** (`konsta@5.6.0`) — MIT License (iOS 26 Liquid Glass mobile components for React & Tailwind CSS v4)
 - **Base UI** (`@base-ui/react`) — MIT License
+- **React Flow** (`@xyflow/react`) — MIT License (encapsulated behind Silan's swappable `InfiniteCanvas` port)
+- **jsdiff** (`diff`) — BSD-3-Clause License (line & word diffing inside `DiffView`)
 - **Tiptap v3** (`@tiptap/*`) — MIT License
 - **TanStack Table** (`@tanstack/react-table`) — MIT License
 - **React Day Picker** (`react-day-picker`) — MIT License

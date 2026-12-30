@@ -1,5 +1,5 @@
-import type { CanvasDocument, NoteDocument, Space } from "@silan/contracts";
-import type { CommandPaletteItem } from "@silan/ui";
+import type { CanvasDocument, GlobalSearchEntityKind, NoteDocument, Space } from "@silan/contracts";
+import type { CommandPaletteItem, IconName } from "@silan/ui";
 import type { GlobalSearchHit } from "../transport/api.ts";
 
 export interface BuildCommandPaletteInput {
@@ -16,7 +16,25 @@ export interface BuildCommandPaletteInput {
   readonly onOpenNoteById: (noteId: string) => void;
   readonly onOpenCanvas: (canvas: CanvasDocument) => void;
   readonly onOpenToday: () => void;
+  readonly onOpenMemory?: (hit: GlobalSearchHit) => void;
+  readonly onOpenDeliberation?: (hit: GlobalSearchHit) => void;
+  readonly onOpenCommitment?: (hit: GlobalSearchHit) => void;
+  readonly onOpenKnowledge?: () => void;
 }
+
+const SEARCH_KIND_LABEL: Readonly<Record<GlobalSearchEntityKind, string>> = {
+  note: "动态笔记",
+  memory: "记忆",
+  commitment: "跟进",
+  deliberation: "决策推演",
+};
+
+const SEARCH_KIND_ICON: Readonly<Record<GlobalSearchEntityKind, IconName>> = {
+  note: "fileText",
+  memory: "brain",
+  commitment: "checkCircle",
+  deliberation: "gitCompare",
+};
 
 export function buildCommandPaletteItems({
   activeSpace,
@@ -32,7 +50,13 @@ export function buildCommandPaletteItems({
   onOpenNoteById,
   onOpenCanvas,
   onOpenToday,
+  onOpenMemory,
+  onOpenDeliberation,
+  onOpenCommitment,
+  onOpenKnowledge,
 }: BuildCommandPaletteInput): CommandPaletteItem[] {
+  const spaceNameMap = new Map(spaces.map((s) => [s.id, s.name]));
+
   const items: CommandPaletteItem[] = [
     {
       id: "cmd:new-note",
@@ -68,16 +92,35 @@ export function buildCommandPaletteItems({
     },
   ];
 
-  for (const hit of searchHits.slice(0, 8)) {
+  for (const hit of searchHits.slice(0, 12)) {
+    const entityKind = hit.entityKind ?? hit.kind;
+    const entityId = hit.entityId ?? hit.id;
+    const kindLabel = SEARCH_KIND_LABEL[entityKind] ?? "搜索结果";
+    const spaceLabel = hit.spaceId ? spaceNameMap.get(hit.spaceId) : undefined;
+    const cleanSnippet = hit.snippet?.trim();
+    const subtitleParts = [kindLabel, spaceLabel, cleanSnippet].filter(
+      (part): part is string => Boolean(part && part.length > 0),
+    );
+
     items.push({
-      id: `hit:${hit.kind}:${hit.id}`,
+      id: `hit:${entityKind}:${entityId}`,
       label: hit.title,
-      subtitle: hit.snippet ?? (hit.kind === "note" ? "动态笔记" : hit.kind === "memory" ? "记忆" : "跟进"),
+      subtitle: subtitleParts.join(" · "),
       group: "搜索结果",
-      icon: hit.kind === "note" ? "fileText" : "search",
+      icon: SEARCH_KIND_ICON[entityKind] ?? "search",
       onSelect: () => {
-        if (hit.kind === "note") onOpenNoteById(hit.id);
-        else if (hit.kind === "commitment") onOpenToday();
+        if (entityKind === "note") {
+          onOpenNoteById(entityId);
+        } else if (entityKind === "commitment") {
+          if (onOpenCommitment) onOpenCommitment(hit);
+          else onOpenToday();
+        } else if (entityKind === "memory") {
+          if (onOpenMemory) onOpenMemory(hit);
+          else onOpenKnowledge?.();
+        } else if (entityKind === "deliberation") {
+          if (onOpenDeliberation) onOpenDeliberation(hit);
+          else onOpenKnowledge?.();
+        }
       },
     });
   }
@@ -86,7 +129,7 @@ export function buildCommandPaletteItems({
     items.push({
       id: `note:${n.id}`,
       label: n.title,
-      subtitle: spaces.find((s) => s.id === n.spaceId)?.name,
+      subtitle: spaceNameMap.get(n.spaceId),
       group: "动态笔记",
       icon: "fileText",
       onSelect: () => onOpenNote(n),
@@ -97,7 +140,7 @@ export function buildCommandPaletteItems({
     items.push({
       id: `canvas:${c.id}`,
       label: c.title,
-      subtitle: spaces.find((s) => s.id === c.spaceId)?.name,
+      subtitle: spaceNameMap.get(c.spaceId),
       group: "无边画布",
       icon: "layers",
       onSelect: () => onOpenCanvas(c),

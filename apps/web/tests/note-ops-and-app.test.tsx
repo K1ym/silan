@@ -73,7 +73,7 @@ describe("buildLosslessNoteEditOps", () => {
 
 describe("App shell", () => {
   it("opens directly into the unified workspace without any lock or unlock gate", async () => {
-    vi.spyOn(globalThis, "fetch").mockResolvedValue(
+    vi.spyOn(globalThis, "fetch").mockImplementation(async () =>
       new Response(JSON.stringify({ spaces: [], bots: [] }), {
         status: 200,
         headers: { "Content-Type": "application/json" },
@@ -97,6 +97,35 @@ describe("App shell", () => {
     expect(mobileNav.getByRole("button", { name: "Bot" })).toBeTruthy();
     expect(mobileNav.getByRole("button", { name: "Silan 对话" })).toBeTruthy();
     expect(screen.queryByText("解锁工作区")).toBeNull();
+  });
+
+  it("shows honest ErrorBanner instead of fake first-space onboarding when workspace bootstrap fails with non-401 error", async () => {
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+      if (url.endsWith("/api/auth/session")) {
+        return new Response(JSON.stringify({ authenticated: true }), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        });
+      }
+      if (url.includes("/api/workspace/bootstrap")) {
+        return new Response(JSON.stringify({ message: "守护进程暂时不可用" }), {
+          status: 503,
+          headers: { "Content-Type": "application/json" },
+        });
+      }
+      return new Response(JSON.stringify({}), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      });
+    });
+
+    render(<App />);
+    await waitFor(() => {
+      expect(screen.getByText("无法连接工作区")).toBeTruthy();
+    });
+    expect(screen.getByText("守护进程暂时不可用")).toBeTruthy();
+    expect(screen.queryByText("创建你的第一个空间")).toBeNull();
   });
 
   it("shows editorial WelcomeView when web session is unauthenticated and enters workspace after token sign-in", async () => {

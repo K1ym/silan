@@ -10,6 +10,7 @@ import {
   findExampleFilesForComponent,
   getParsedCached,
   scanForbiddenJsxClassNames,
+  scanForbiddenRawJsxElements,
   scanForbiddenRuntimeIo,
   validateUiRootBarrel,
 } from "./design-system/ast-guard.ts";
@@ -442,6 +443,9 @@ export function validateDesignSystem(rootDir: string): DesignSystemValidationRes
     if (rel.endsWith(".tsx")) {
       validateJsxInlineStyles(entry, rel, cssPolicy, errors);
       scanForbiddenJsxClassNames(entry, rel, errors);
+      if (scope.kind === "application" && !scope.isTest) {
+        scanForbiddenRawJsxElements(entry, rel, errors);
+      }
     }
   }
 
