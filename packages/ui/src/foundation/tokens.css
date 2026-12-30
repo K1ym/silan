@@ -1,0 +1,1158 @@
+@layer reset, theme, tokens, base, components, utilities;
+
+/* ============================================================================
+ * Offline Aligned Latin Fonts (Gate v2 verified WOFF2 under foundation/fonts)
+ * Strict Latin unicode-range isolation preserves native CJK & color emoji.
+ * ============================================================================ */
+@font-face {
+  font-family: "Syne";
+  src: url("./fonts/syne-latin-500.woff2") format("woff2");
+  font-weight: 500;
+  font-style: normal;
+  font-display: swap;
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+
+@font-face {
+  font-family: "Syne";
+  src: url("./fonts/syne-latin-600.woff2") format("woff2");
+  font-weight: 600;
+  font-style: normal;
+  font-display: swap;
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+
+@font-face {
+  font-family: "Cormorant Garamond";
+  src: url("./fonts/cormorant-garamond-latin-wght.woff2") format("woff2");
+  font-weight: 400 700;
+  font-style: normal;
+  font-display: swap;
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+
+@font-face {
+  font-family: "Silan Sans Variable";
+  src: url("./fonts/inter-latin-wght-normal.woff2") format("woff2");
+  font-weight: 400 700;
+  font-style: normal;
+  font-display: swap;
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+
+@font-face {
+  font-family: "JetBrains Mono Variable";
+  src: url("./fonts/jetbrains-mono-latin-wght-normal.woff2") format("woff2");
+  font-weight: 400 700;
+  font-style: normal;
+  font-display: swap;
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+
+/* ============================================================================
+ * Silan Design System Tokens — Craft Luminous Neutral + Velvet Cobalt Accent
+ * Sole raw color / radius / shadow / glass truth (Gate v2).
+ * ============================================================================ */
+
+@layer tokens {
+  :root {
+    color-scheme: light;
+
+    /* ── Neutral Luminous Surfaces (Craft-aligned) ── */
+    --color-bg-app: #FFFFFF;
+    --color-bg-studio: #F4F4F5;
+    --color-bg-surface: #FFFFFF;
+    --color-bg-surface-elevated: #FFFFFF;
+    --color-bg-surface-hover: #F2F2F4;
+    --color-bg-surface-active: #EAEAEF;
+    --color-bg-recessed: #F5F5F6;
+    --color-bg-search: #F7F7F8;
+    --color-bg-sidebar: #F4F4F5;
+    --color-bg-glass: rgba(255, 255, 255, 0.80);
+    --color-bg-glass-strong: rgba(255, 255, 255, 0.88);
+    --color-bg-overlay: rgba(20, 21, 24, 0.26);
+
+    /* ── Silan Route-A Light-Mode True Liquid Glass Dynamic Island ↔ PromptBar (NEVER Black in Light Mode!) ── */
+    --color-island-bg: linear-gradient(180deg, rgba(255, 255, 255, 0.78) 0%, rgba(242, 245, 251, 0.66) 100%);
+    --color-island-scrim: transparent;
+    --color-island-surface: rgba(15, 23, 42, 0.055);
+    --color-island-surface-hover: rgba(15, 23, 42, 0.095);
+    --color-island-border: rgba(255, 255, 255, 0.76);
+    --color-island-specular: rgba(255, 255, 255, 0.98);
+    --color-island-specular-edge: linear-gradient(135deg, rgba(255, 255, 255, 0.98) 0%, rgba(255, 255, 255, 0.36) 46%, rgba(148, 163, 184, 0.22) 100%);
+    --color-island-ink: #1A1A1D;
+    --color-island-muted: #5C5E68;
+    --color-island-accent: #164CE0;
+    --color-island-confirm: #D97706;
+    --color-island-danger: #C82820;
+
+    --color-promptbar-bg: linear-gradient(180deg, rgba(255, 255, 255, 0.84) 0%, rgba(246, 248, 252, 0.74) 100%);
+    --color-promptbar-surface: rgba(15, 23, 42, 0.05);
+    --color-promptbar-surface-hover: rgba(15, 23, 42, 0.09);
+    --color-promptbar-specular-edge: linear-gradient(135deg, rgba(255, 255, 255, 0.98) 0%, rgba(255, 255, 255, 0.34) 48%, rgba(148, 163, 184, 0.20) 100%);
+    --color-promptbar-ink: #1A1A1D;
+    --color-promptbar-muted: #6C6C75;
+
+    /* ── Ink Hierarchy (WCAG 2.1 AA verified) ── */
+    --color-text-primary: #1A1A1D;
+    --color-text-secondary: #52525A;
+    --color-text-muted: #6C6C75;
+    --color-text-on-dark: #F5F6F8;
+
+    /* ── Ultra-Delicate Hairlines ── */
+    --color-border-hairline: rgba(0, 0, 0, 0.065);
+    --color-border-subtle: rgba(0, 0, 0, 0.105);
+    --color-border-strong: rgba(0, 0, 0, 0.20);
+    --color-border-dotted: rgba(0, 0, 0, 0.16);
+    --color-border-glass: rgba(255, 255, 255, 0.88);
+    --color-canvas-dot: rgba(0, 0, 0, 0.12);
+
+    /* ── Brand Accent: Velvet Cobalt (Website-Aligned, WCAG 6.68:1 / 8.42:1) ── */
+    --color-ink-solid: #1A1A1D;
+    --color-ink-solid-hover: #303036;
+    --color-ink-on-solid: #FFFFFF;
+
+    --color-accent-solid: #164CE0;
+    --color-accent-hover: #123EC2;
+    --color-accent-active: #0E319E;
+    --color-accent-soft: #EBF1FF;
+    --color-accent-soft-hover: #DCE7FF;
+    --color-accent-text: #123EC2;
+    --color-accent-border: rgba(22, 76, 224, 0.28);
+    --color-accent-on-solid: #FFFFFF;
+
+    /* ── Konsta UI iOS 26 Theme Alignment (Velvet Cobalt) ── */
+    --k-color-primary: #164CE0;
+    --k-color-ios-primary: #164CE0;
+    --k-color-ios-primary-tint: #2D62F0;
+    --k-color-ios-primary-shade: #123EC2;
+
+    /* ── Semantic States ── */
+    --color-confirm-text: #A05200;
+    --color-confirm-bg: #FFF8EB;
+    --color-confirm-dot: #D97706;
+    --color-confirm-border: rgba(180, 100, 0, 0.24);
+
+    --color-danger-text: #C82820;
+    --color-danger-bg: #FEF2F2;
+    --color-danger-border: rgba(200, 40, 32, 0.24);
+
+    --color-success-text: #157347;
+    --color-success-bg: #EFFAF3;
+    --color-success-dot: #16A34A;
+    --color-success-border: rgba(21, 115, 71, 0.24);
+
+    /* ── Craft Card Rims, Studio Backdrops & In-Paper Tints ── */
+    --color-rim-neutral: #EAEAEF;
+    --color-rim-sky: linear-gradient(155deg, #B8D5EC 0%, #DFECF7 100%);
+    --color-rim-sand: linear-gradient(155deg, #DFD8CB 0%, #F1EDE5 100%);
+    --color-rim-sage: linear-gradient(155deg, #C7DACB 0%, #E7F0E9 100%);
+    --color-rim-dusk: linear-gradient(155deg, #E3D1D8 0%, #F4EAEF 100%);
+
+    --color-backdrop-pure: linear-gradient(180deg, #E8E8EC 0%, #F1F1F4 100%);
+    --color-backdrop-sky: linear-gradient(160deg, #A3C6E2 0%, #C8DDF0 52%, #E2EEF8 100%);
+    --color-backdrop-warm: linear-gradient(160deg, #D5CEC2 0%, #E7E2D8 55%, #F2EFE9 100%);
+    --color-backdrop-sage: linear-gradient(160deg, #B9CDBE 0%, #D5E2D8 55%, #EAF1EC 100%);
+
+    --color-callout-bg: #F5F5F6;
+    --color-quote-bar: #2B2B30;
+    --color-code-bg: #F5F5F7;
+    --color-human-mark-bg: #EBF1FF;
+    --color-human-mark-text: #123EC2;
+    --color-selection-bg: rgba(22, 76, 224, 0.16);
+
+    /* ── Layered Airy Shadows ── */
+    --shadow-card: 0 1px 2px rgba(0, 0, 0, 0.045), 0 4px 12px rgba(0, 0, 0, 0.045);
+    --shadow-card-hover: 0 2px 6px rgba(0, 0, 0, 0.07), 0 12px 26px -6px rgba(0, 0, 0, 0.10);
+    --shadow-backdrop-frame: 0 2px 8px rgba(0, 0, 0, 0.055), 0 14px 34px -10px rgba(0, 0, 0, 0.095);
+    --shadow-paper: 0 1px 3px rgba(0, 0, 0, 0.045), 0 8px 24px -8px rgba(0, 0, 0, 0.075);
+    --shadow-pill: 0 1px 3px rgba(0, 0, 0, 0.06), 0 8px 22px -4px rgba(0, 0, 0, 0.11);
+    --shadow-popover: 0 4px 14px rgba(0, 0, 0, 0.07), 0 18px 44px -8px rgba(0, 0, 0, 0.16);
+    --shadow-island-dock: inset 0 1.5px 0 rgba(255, 255, 255, 0.98), inset 0 -1px 2px rgba(27, 90, 224, 0.055), 0 0 0 1px rgba(15, 23, 42, 0.085), 0 10px 28px -6px rgba(15, 23, 42, 0.13), 0 3px 8px -2px rgba(15, 23, 42, 0.06);
+    --shadow-island-sheet: inset 0 1.5px 0 rgba(255, 255, 255, 0.98), inset 0 -1px 2px rgba(15, 23, 42, 0.04), 0 0 0 1px rgba(15, 23, 42, 0.09), 0 16px 42px -10px rgba(15, 23, 42, 0.15), 0 4px 12px -2px rgba(15, 23, 42, 0.065);
+
+    /* ── Canonical 4-Tier Radii (8 / 12 / 16 / 9999) ── */
+    --radius-xs: 8px;
+    --radius-sm: 8px;
+    --radius-md: 12px;
+    --radius-control: 12px;
+    --radius-card: 16px;
+    --radius-sheet: 16px;
+    --radius-frame: 16px;
+    --radius-island: 16px;
+    --radius-pill: 9999px;
+
+    /* ── Strict 4/8pt Spatial Scale (4 / 8 / 12 / 16 / 24 / 32 / 48) ── */
+    --space-1: 4px;
+    --space-2: 8px;
+    --space-3: 12px;
+    --space-4: 16px;
+    --space-6: 24px;
+    --space-8: 32px;
+    --space-12: 48px;
+
+    /* ── Typography & Canonical 7-Step Scale (12px Strict Floor, 4-Role Aligned DNA) ── */
+    --font-ui: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Silan Sans Variable", "PingFang SC", "Hiragino Sans GB", "Noto Sans CJK SC", "Noto Sans SC", "Segoe UI", "Microsoft YaHei", system-ui, sans-serif;
+    --font-display: -apple-system, BlinkMacSystemFont, "SF Pro Display", "Silan Sans Variable", "PingFang SC", "Hiragino Sans GB", "Noto Sans CJK SC", "Noto Sans SC", "Segoe UI", "Microsoft YaHei", system-ui, sans-serif;
+    --font-editorial: "Cormorant Garamond", "Noto Serif SC", "Songti SC", "Source Han Serif SC", Georgia, serif;
+    --font-wordmark: "Syne", -apple-system, BlinkMacSystemFont, system-ui, sans-serif;
+    --font-mono: "JetBrains Mono Variable", "SF Mono", ui-monospace, "Cascadia Mono", Menlo, Consolas, monospace;
+
+    --text-display: 24px;
+    --leading-display: 32px;
+    --text-title: 18px;
+    --leading-title: 24px;
+    --text-heading: 15px;
+    --leading-heading: 22px;
+    --text-body: 15px;
+    --leading-body: 24px;
+    --text-ui: 14px;
+    --leading-ui: 20px;
+    --text-caption: 13px;
+    --leading-caption: 18px;
+    --text-micro: 12px;
+    --leading-micro: 16px;
+
+    --weight-regular: 400;
+    --weight-medium: 500;
+    --weight-semibold: 600;
+    --weight-bold: 700;
+
+    /* ── Semantic Glass Filters (Route A Control-Layer True Liquid Glass) ── */
+    --blur-glass-control: 24px;
+    --blur-glass-overlay: 28px;
+    --glass-filter-control: blur(24px) saturate(1.9) brightness(1.03);
+    --glass-filter-overlay: blur(28px) saturate(1.95) brightness(1.04);
+
+    /* ── Motion (Website-Aligned Restrained Deceleration) ── */
+    --ease-silan: cubic-bezier(0.16, 1, 0.3, 1);
+    --duration-fast: 160ms;
+    --duration-base: 280ms;
+
+    /* ── Velvet Forget-Me-Not Product Welcome Stage (Extracted Hero Atmosphere, Zero Glass Box) ── */
+    --color-welcome-bg: #0E319E;
+    --color-welcome-veil-desktop: linear-gradient(90deg, rgba(7, 22, 76, 0.88) 0%, rgba(10, 34, 118, 0.74) 38%, rgba(16, 54, 174, 0.28) 62%, rgba(22, 76, 224, 0.04) 84%), linear-gradient(180deg, rgba(7, 22, 76, 0.56) 0%, rgba(7, 22, 76, 0.16) 14%, rgba(7, 22, 76, 0) 26%, rgba(7, 22, 76, 0) 80%, rgba(7, 22, 76, 0.42) 100%);
+    --color-welcome-veil-mobile: linear-gradient(0deg, #071958 0%, rgba(10, 32, 112, 0.92) 38%, rgba(14, 48, 158, 0.56) 58%, rgba(22, 76, 224, 0.08) 78%, rgba(7, 22, 76, 0.34) 100%);
+    --color-welcome-ink: #FFFFFF;
+    --color-welcome-ink-soft: rgba(242, 247, 255, 0.88);
+    --color-welcome-ink-muted: rgba(228, 238, 255, 0.72);
+    --color-welcome-ink-faint: rgba(224, 236, 255, 0.54);
+    --color-welcome-line: rgba(255, 255, 255, 0.34);
+    --color-welcome-line-strong: rgba(255, 255, 255, 0.92);
+    --color-welcome-cta-bg: #FFFFFF;
+    --color-welcome-cta-bg-hover: #EEF3FF;
+    --color-welcome-cta-fg: #0A1F68;
+    --color-welcome-cta-idle-bg: rgba(255, 255, 255, 0.12);
+    --color-welcome-cta-idle-border: rgba(255, 255, 255, 0.32);
+    --color-welcome-cta-idle-fg: rgba(242, 247, 255, 0.76);
+    --color-welcome-error-bg: rgba(153, 27, 27, 0.82);
+    --color-welcome-error-border: rgba(255, 255, 255, 0.28);
+    --shadow-welcome-heading: 0 6px 28px rgba(6, 18, 66, 0.36);
+  }
+
+  [data-theme="dark"] {
+    color-scheme: dark;
+
+    /* Restrained Deep-Sapphire Graphite Surfaces (Velvet Cobalt Kinship, Calm For Long Sessions) */
+    --color-bg-app: #12151F;
+    --color-bg-studio: #171B26;
+    --color-bg-surface: #1C202E;
+    --color-bg-surface-elevated: #232838;
+    --color-bg-surface-hover: #252B3C;
+    --color-bg-surface-active: #2D3448;
+    --color-bg-recessed: #222736;
+    --color-bg-search: #202534;
+    --color-bg-sidebar: #171B26;
+    --color-bg-glass: rgba(28, 32, 46, 0.84);
+    --color-bg-glass-strong: rgba(28, 32, 46, 0.92);
+    --color-bg-overlay: rgba(5, 9, 22, 0.62);
+
+    --color-island-bg: linear-gradient(180deg, rgba(16, 20, 32, 0.96) 0%, rgba(10, 14, 24, 0.98) 100%);
+    --color-island-scrim: transparent;
+    --color-island-surface: rgba(255, 255, 255, 0.09);
+    --color-island-surface-hover: rgba(255, 255, 255, 0.16);
+    --color-island-border: rgba(255, 255, 255, 0.14);
+    --color-island-specular: rgba(255, 255, 255, 0.24);
+    --color-island-specular-edge: linear-gradient(180deg, rgba(255, 255, 255, 0.24) 0%, rgba(255, 255, 255, 0.03) 55%, rgba(0, 0, 0, 0.24) 100%);
+    --color-island-ink: #F4F6FB;
+    --color-island-muted: rgba(226, 234, 250, 0.66);
+    --color-island-accent: #82ADFF;
+    --color-island-confirm: #FBBF24;
+    --color-island-danger: #F87171;
+
+    --color-promptbar-bg: linear-gradient(180deg, rgba(34, 40, 56, 0.95) 0%, rgba(24, 29, 42, 0.93) 100%);
+    --color-promptbar-surface: rgba(255, 255, 255, 0.08);
+    --color-promptbar-surface-hover: rgba(255, 255, 255, 0.14);
+    --color-promptbar-specular-edge: linear-gradient(180deg, rgba(255, 255, 255, 0.22) 0%, rgba(255, 255, 255, 0.04) 55%, rgba(0, 0, 0, 0.22) 100%);
+    --color-promptbar-ink: #F2F4F9;
+    --color-promptbar-muted: #939BB0;
+
+    --color-text-primary: #F2F4F9;
+    --color-text-secondary: #B7C0D4;
+    --color-text-muted: #8E97AD;
+
+    --color-border-hairline: rgba(210, 224, 255, 0.09);
+    --color-border-subtle: rgba(210, 224, 255, 0.15);
+    --color-border-strong: rgba(210, 224, 255, 0.26);
+    --color-border-glass: rgba(210, 224, 255, 0.13);
+    --color-canvas-dot: rgba(210, 224, 255, 0.14);
+
+    --color-ink-solid: #F2F4F9;
+    --color-ink-solid-hover: #FFFFFF;
+    --color-ink-on-solid: #12151F;
+
+    --color-accent-solid: #2F6BFF;
+    --color-accent-hover: #477EFF;
+    --color-accent-active: #1D56E6;
+    --color-accent-soft: rgba(47, 107, 255, 0.20);
+    --color-accent-soft-hover: rgba(47, 107, 255, 0.28);
+    --color-accent-text: #9BB8FF;
+    --color-accent-border: rgba(71, 126, 255, 0.36);
+
+    --k-color-primary: #2F6BFF;
+    --k-color-ios-primary: #2F6BFF;
+    --k-color-ios-primary-tint: #477EFF;
+    --k-color-ios-primary-shade: #1D56E6;
+
+    --color-confirm-text: #FBBF24;
+    --color-confirm-bg: rgba(217, 119, 6, 0.18);
+    --color-confirm-dot: #FBBF24;
+    --color-confirm-border: rgba(251, 191, 36, 0.28);
+
+    --color-danger-text: #F87171;
+    --color-danger-bg: rgba(220, 38, 38, 0.18);
+    --color-danger-border: rgba(248, 113, 113, 0.28);
+
+    --color-success-text: #4ADE80;
+    --color-success-bg: rgba(22, 163, 74, 0.18);
+    --color-success-dot: #4ADE80;
+    --color-success-border: rgba(74, 222, 128, 0.26);
+
+    --color-rim-neutral: #303239;
+    --color-rim-sky: linear-gradient(155deg, #273749 0%, #222B37 100%);
+    --color-rim-sand: linear-gradient(155deg, #35312B 0%, #2B2824 100%);
+    --color-rim-sage: linear-gradient(155deg, #25342C 0%, #212B26 100%);
+    --color-rim-dusk: linear-gradient(155deg, #37282E 0%, #2C2226 100%);
+
+    --color-backdrop-pure: linear-gradient(180deg, #2B2D33 0%, #232429 100%);
+    --color-backdrop-sky: linear-gradient(160deg, #2D435C 0%, #253549 55%, #202C3C 100%);
+    --color-backdrop-warm: linear-gradient(160deg, #3E3A33 0%, #312E28 55%, #282622 100%);
+    --color-backdrop-sage: linear-gradient(160deg, #2A3D31 0%, #24332A 55%, #1E2A23 100%);
+
+    --color-callout-bg: #222736;
+    --color-quote-bar: #939BB0;
+    --color-border-dotted: rgba(210, 224, 255, 0.16);
+    --color-code-bg: #202534;
+    --color-human-mark-bg: rgba(47, 107, 255, 0.20);
+    --color-human-mark-text: #9BB8FF;
+    --color-selection-bg: rgba(47, 107, 255, 0.32);
+
+    --shadow-card: 0 1px 2px rgba(0, 0, 0, 0.30), 0 6px 18px -4px rgba(0, 0, 0, 0.42);
+    --shadow-card-hover: 0 4px 12px rgba(0, 0, 0, 0.40), 0 14px 30px -6px rgba(0, 0, 0, 0.56);
+    --shadow-paper: 0 2px 6px rgba(0, 0, 0, 0.26), 0 12px 28px -8px rgba(0, 0, 0, 0.44);
+    --shadow-pill: 0 2px 8px rgba(0, 0, 0, 0.36), 0 10px 26px -4px rgba(0, 0, 0, 0.52);
+    --shadow-popover: 0 10px 38px -4px rgba(0, 0, 0, 0.64), 0 2px 10px rgba(0, 0, 0, 0.36);
+    --shadow-island-dock: inset 0 1px 0 rgba(255, 255, 255, 0.22), 0 0 0 1px rgba(255, 255, 255, 0.11), 0 12px 34px -8px rgba(0, 0, 0, 0.55);
+    --shadow-island-sheet: inset 0 1px 0 rgba(255, 255, 255, 0.24), 0 0 0 1px rgba(255, 255, 255, 0.13), 0 18px 48px -10px rgba(0, 0, 0, 0.64);
+  }
+
+  @media (prefers-reduced-transparency: reduce) {
+    :root {
+      --color-bg-glass: #FFFFFF;
+      --color-bg-glass-strong: #FFFFFF;
+      --glass-filter-control: none;
+      --glass-filter-overlay: none;
+    }
+    [data-theme="dark"] {
+      --color-bg-glass: #25262B;
+      --color-bg-glass-strong: #25262B;
+    }
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    :root {
+      --duration-fast: 0ms;
+      --duration-base: 0ms;
+    }
+  }
+}
+
+@layer base {
+  html,
+  body,
+  #root {
+    height: 100%;
+    margin: 0;
+    padding: 0;
+    background-color: var(--color-bg-app);
+    color: var(--color-text-primary);
+    font-family: var(--font-ui);
+    font-size: 14px;
+    line-height: 1.55;
+    font-variant-numeric: tabular-nums;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+    overflow: hidden;
+  }
+
+  ::selection {
+    background-color: var(--color-selection-bg);
+  }
+
+  strong,
+  b {
+    font-weight: var(--weight-semibold);
+  }
+
+  * {
+    scrollbar-width: thin;
+    scrollbar-color: var(--color-border-subtle) transparent;
+  }
+}
+
+@layer components {
+  .silan-dock-scrim {
+    background: var(--color-island-scrim);
+  }
+
+  .silan-glass-dock {
+    position: relative;
+    background: var(--color-island-bg);
+    color: var(--color-island-ink);
+    backdrop-filter: var(--glass-filter-control);
+    -webkit-backdrop-filter: var(--glass-filter-control);
+    box-shadow: var(--shadow-island-dock);
+  }
+
+  .silan-glass-dock::before {
+    content: "";
+    position: absolute;
+    inset: 0;
+    border-radius: inherit;
+    padding: 1px;
+    background: var(--color-island-specular-edge);
+    -webkit-mask: linear-gradient(var(--color-ink) 0 0) content-box, linear-gradient(var(--color-ink) 0 0);
+    -webkit-mask-composite: xor;
+    mask-composite: exclude;
+    pointer-events: none;
+  }
+
+  .silan-glass-overlay {
+    position: relative;
+    background: var(--color-promptbar-bg);
+    color: var(--color-promptbar-ink);
+    backdrop-filter: var(--glass-filter-overlay);
+    -webkit-backdrop-filter: var(--glass-filter-overlay);
+    box-shadow: var(--shadow-island-sheet);
+  }
+
+  .silan-glass-overlay::before {
+    content: "";
+    position: absolute;
+    inset: 0;
+    border-radius: inherit;
+    padding: 1px;
+    background: var(--color-promptbar-specular-edge);
+    -webkit-mask: linear-gradient(var(--color-ink) 0 0) content-box, linear-gradient(var(--color-ink) 0 0);
+    -webkit-mask-composite: xor;
+    mask-composite: exclude;
+    pointer-events: none;
+  }
+
+  /* Muse-style Floating Corner Liquid Glass Control Button (Mobile Full-Bleed Cover & Canvas) */
+  .silan-glass-button {
+    position: relative;
+    background: var(--color-island-bg);
+    color: var(--color-island-ink);
+    backdrop-filter: var(--glass-filter-control);
+    -webkit-backdrop-filter: var(--glass-filter-control);
+    box-shadow: var(--shadow-island-dock);
+  }
+
+  .silan-glass-button::before {
+    content: "";
+    position: absolute;
+    inset: 0;
+    border-radius: inherit;
+    padding: 1px;
+    background: var(--color-island-specular-edge);
+    -webkit-mask: linear-gradient(var(--color-ink) 0 0) content-box, linear-gradient(var(--color-ink) 0 0);
+    -webkit-mask-composite: xor;
+    mask-composite: exclude;
+    pointer-events: none;
+  }
+
+  /* Muse × Craft Mobile Floating Dock Soft Fade Mask */
+  .silan-mobile-dock-fade {
+    background: linear-gradient(
+      180deg,
+      transparent 0%,
+      color-mix(in srgb, var(--color-bg-surface) 84%, transparent) 38%,
+      var(--color-bg-surface) 100%
+    );
+  }
+
+  .silan-canvas-grid {
+    background-color: var(--color-bg-app);
+    background-image: radial-gradient(circle, var(--color-canvas-dot) 1px, transparent 1px);
+    background-size: 20px 20px;
+  }
+
+  @keyframes silan-wave {
+    0%, 15% {
+      height: 4px;
+    }
+    65% {
+      height: 14px;
+    }
+    100% {
+      height: 7px;
+    }
+  }
+
+  .silan-wave-bar {
+    display: block;
+    width: 2px;
+    height: 6px;
+    border-radius: var(--radius-pill);
+    background-color: var(--color-island-accent);
+    animation: silan-wave 0.9s infinite alternate ease-in-out;
+  }
+
+  .silan-wave-bar:nth-child(2) {
+    animation-delay: -0.5s;
+  }
+
+  .silan-wave-bar:nth-child(3) {
+    animation-delay: -0.2s;
+  }
+
+  .silan-wave-bar:nth-child(4) {
+    animation-delay: -0.68s;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .silan-wave-bar {
+      animation: none;
+      height: 10px;
+    }
+    .silan-shimmer {
+      animation: none;
+      color: var(--color-text-secondary);
+      background: none;
+      -webkit-text-fill-color: currentColor;
+    }
+  }
+
+  /* prompt-kit / Motion Primitives TextShimmer (Pure Semantic Tokens) */
+  @keyframes silan-shimmer {
+    0% {
+      background-position: 100% center;
+    }
+    100% {
+      background-position: -100% center;
+    }
+  }
+
+  .silan-shimmer {
+    background-image: linear-gradient(
+      90deg,
+      var(--color-text-muted) 25%,
+      var(--color-text-primary) 50%,
+      var(--color-text-muted) 75%
+    );
+    background-size: 200% auto;
+    background-clip: text;
+    -webkit-background-clip: text;
+    color: transparent;
+    -webkit-text-fill-color: transparent;
+    animation: silan-shimmer 2.6s infinite linear;
+  }
+
+  /* Velvet Forget-Me-Not Product Welcome Stage (Extracted Hero Style · Asymmetric Editorial Atelier) */
+  .silan-welcome-stage {
+    position: relative;
+    background: var(--color-welcome-bg);
+    color: var(--color-welcome-ink);
+  }
+
+  .silan-welcome-art {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    object-position: 62% 38%;
+    display: block;
+    user-select: none;
+  }
+
+  .silan-welcome-veil {
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+    background: var(--color-welcome-veil-desktop);
+  }
+
+  .silan-welcome-logo {
+    filter: brightness(0) invert(1);
+  }
+
+  .silan-welcome-link {
+    color: var(--color-welcome-ink);
+    border-bottom: 1px solid var(--color-welcome-line);
+    text-shadow: var(--shadow-welcome-heading);
+    transition: opacity var(--duration-fast) var(--ease-silan);
+  }
+
+  .silan-welcome-link:hover {
+    opacity: 0.78;
+  }
+
+  .silan-welcome-kicker {
+    font-family: var(--font-wordmark);
+    font-size: var(--text-micro);
+    line-height: var(--leading-micro);
+    font-weight: var(--weight-medium);
+    letter-spacing: 0.34em;
+    color: var(--color-welcome-ink-muted);
+  }
+
+  .silan-welcome-heading {
+    font-family: var(--font-editorial);
+    font-size: clamp(28px, 2.8vw, 40px);
+    line-height: 1.28;
+    font-weight: var(--weight-regular);
+    letter-spacing: 0.04em;
+    color: var(--color-welcome-ink);
+    text-shadow: var(--shadow-welcome-heading);
+  }
+
+  .silan-welcome-sub {
+    color: var(--color-welcome-ink-soft);
+  }
+
+  .silan-welcome-label {
+    font-family: var(--font-mono);
+    color: var(--color-welcome-ink-muted);
+  }
+
+  .silan-welcome-field {
+    border-bottom: 1px solid var(--color-welcome-line);
+    transition: border-color var(--duration-fast) var(--ease-silan);
+  }
+
+  .silan-welcome-field:focus-within {
+    border-bottom-color: var(--color-welcome-line-strong);
+  }
+
+  .silan-welcome-input {
+    color: var(--color-welcome-ink);
+    caret-color: var(--color-welcome-ink);
+  }
+
+  .silan-welcome-input::placeholder {
+    color: var(--color-welcome-ink-faint);
+  }
+
+  .silan-welcome-toggle {
+    color: var(--color-welcome-ink-muted);
+    border-radius: var(--radius-sm);
+    transition: color var(--duration-fast) var(--ease-silan);
+  }
+
+  .silan-welcome-toggle:hover {
+    color: var(--color-welcome-ink);
+  }
+
+  .silan-welcome-cta {
+    border-radius: var(--radius-control);
+    border: 1px solid transparent;
+    background: var(--color-welcome-cta-bg);
+    color: var(--color-welcome-cta-fg);
+    transition:
+      background-color var(--duration-fast) var(--ease-silan),
+      border-color var(--duration-fast) var(--ease-silan),
+      color var(--duration-fast) var(--ease-silan);
+  }
+
+  .silan-welcome-cta:hover {
+    background: var(--color-welcome-cta-bg-hover);
+  }
+
+  .silan-welcome-cta[data-idle="true"] {
+    background: var(--color-welcome-cta-idle-bg);
+    border-color: var(--color-welcome-cta-idle-border);
+    color: var(--color-welcome-cta-idle-fg);
+  }
+
+  .silan-welcome-cta[data-idle="true"]:hover {
+    background: var(--color-welcome-cta-idle-bg);
+  }
+
+  .silan-welcome-error {
+    background: var(--color-welcome-error-bg);
+    border: 1px solid var(--color-welcome-error-border);
+    border-radius: var(--radius-sm);
+    color: var(--color-welcome-ink);
+  }
+
+  .silan-welcome-meta {
+    font-family: var(--font-mono);
+    color: var(--color-welcome-ink-muted);
+  }
+
+  .silan-welcome-credit {
+    font-family: var(--font-mono);
+    color: var(--color-welcome-ink-faint);
+  }
+
+  @media (max-width: 767px) {
+    .silan-welcome-art {
+      object-position: 68% 18%;
+    }
+
+    .silan-welcome-veil {
+      background: var(--color-welcome-veil-mobile);
+    }
+
+    .silan-welcome-heading {
+      font-size: var(--text-display);
+      line-height: var(--leading-display);
+      letter-spacing: 0.03em;
+    }
+  }
+
+  /* Zero-Blur Physical Forget Dissolution (Gate v2 Compliant, Honors prefers-reduced-motion) */
+  .silan-forget-row {
+    overflow: hidden;
+    max-height: 240px;
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+    transition:
+      opacity var(--duration-base) var(--ease-silan),
+      transform var(--duration-base) var(--ease-silan),
+      max-height var(--duration-base) var(--ease-silan),
+      padding var(--duration-base) var(--ease-silan);
+  }
+
+  .silan-forget-row[data-forgetting="true"] {
+    opacity: 0;
+    transform: translate3d(0, -6px, 0) scale(0.985);
+    max-height: 0;
+    padding-top: 0;
+    padding-bottom: 0;
+    border-color: transparent;
+    pointer-events: none;
+  }
+
+  /* Tiptap v3 ProseMirror Editor Clean Surface Typography */
+  .silan-tiptap .ProseMirror {
+    outline: none;
+    color: var(--color-ink);
+    word-break: break-word;
+  }
+
+  .silan-tiptap .ProseMirror p {
+    margin: 0;
+  }
+
+  .silan-tiptap .ProseMirror p + p {
+    margin-top: 0.45em;
+  }
+
+  .silan-tiptap .ProseMirror ul,
+  .silan-tiptap .ProseMirror ol {
+    margin: 0;
+    padding-left: 1.25rem;
+  }
+
+  .silan-tiptap .ProseMirror ul {
+    list-style-type: disc;
+  }
+
+  .silan-tiptap .ProseMirror ol {
+    list-style-type: decimal;
+  }
+
+  .silan-tiptap .ProseMirror li + li {
+    margin-top: 0.25em;
+  }
+
+  .silan-tiptap .ProseMirror code {
+    font-family: var(--font-mono);
+    font-size: 0.86em;
+    background: var(--color-bg-code);
+    padding: 0.1em 0.35em;
+    border-radius: var(--radius-xs);
+  }
+
+  .silan-tiptap .ProseMirror p.is-editor-empty:first-child::before {
+    content: attr(data-placeholder);
+    float: left;
+    color: var(--color-ink-muted);
+    pointer-events: none;
+    height: 0;
+  }
+
+  /* React Day Picker v10 — Silan Clean Calendar Tokens */
+  .silan-calendar {
+    --rdp-accent-color: var(--color-accent-solid);
+    --rdp-accent-background-color: var(--color-accent-soft);
+    --rdp-day-height: 32px;
+    --rdp-day-width: 32px;
+    --rdp-day_button-height: 30px;
+    --rdp-day_button-width: 30px;
+    --rdp-day_button-border-radius: var(--radius-pill);
+    --rdp-today-color: var(--color-accent-text);
+    --rdp-selected-border: 0;
+    font-size: 12.5px;
+    color: var(--color-ink);
+  }
+
+  .silan-calendar .rdp-months {
+    position: relative;
+  }
+
+  .silan-calendar .rdp-month_caption {
+    display: flex;
+    align-items: center;
+    height: 26px;
+    padding-right: 60px;
+    font-weight: 600;
+    font-size: 13px;
+    margin-bottom: 10px;
+    color: var(--color-ink);
+  }
+
+  .silan-calendar .rdp-nav {
+    position: absolute;
+    right: 0;
+    top: 0;
+    height: 26px;
+    display: flex;
+    align-items: center;
+    gap: 2px;
+    z-index: 1;
+  }
+
+  .silan-calendar .rdp-button_previous,
+  .silan-calendar .rdp-button_next {
+    width: 26px;
+    height: 26px;
+    border-radius: var(--radius-sm);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    color: var(--color-ink-secondary);
+    cursor: pointer;
+  }
+
+  .silan-calendar .rdp-button_previous:hover,
+  .silan-calendar .rdp-button_next:hover {
+    background: var(--color-surface-hover);
+    color: var(--color-ink);
+  }
+
+  .silan-calendar .rdp-weekdays {
+    display: grid;
+    grid-template-columns: repeat(7, 1fr);
+    margin-bottom: 4px;
+  }
+
+  .silan-calendar .rdp-weekday {
+    text-align: center;
+    font-size: 11px;
+    font-weight: 500;
+    color: var(--color-ink-muted);
+    padding: 2px 0;
+  }
+
+  .silan-calendar .rdp-week {
+    display: grid;
+    grid-template-columns: repeat(7, 1fr);
+    gap: 2px;
+  }
+
+  .silan-calendar .rdp-day {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+  }
+
+  .silan-calendar .rdp-day_button {
+    width: 30px;
+    height: 30px;
+    border-radius: var(--radius-pill);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    color: var(--color-ink);
+    cursor: pointer;
+    transition: background-color 140ms ease, color 140ms ease;
+  }
+
+  .silan-calendar .rdp-day_button:hover {
+    background: var(--color-surface-hover);
+  }
+
+  .silan-calendar .rdp-outside .rdp-day_button {
+    color: var(--color-ink-muted);
+    opacity: 0.55;
+  }
+
+  .silan-calendar .rdp-today .rdp-day_button {
+    color: var(--color-accent-text);
+    font-weight: 600;
+    background: var(--color-accent-soft);
+  }
+
+  .silan-calendar .rdp-selected .rdp-day_button {
+    background: var(--color-accent-solid);
+    color: var(--color-accent-on-solid);
+    font-weight: 600;
+  }
+
+  /* Streamdown AI Prose — Unified 14px/15px Editorial Typography */
+  .silan-prose {
+    font-size: var(--text-ui);
+    line-height: 1.65;
+    color: var(--color-ink);
+    word-break: break-word;
+    text-wrap: pretty;
+  }
+
+  .silan-prose-page {
+    font-size: var(--text-body);
+    line-height: 1.68;
+    color: var(--color-ink);
+    word-break: break-word;
+    text-wrap: pretty;
+  }
+
+  .silan-prose p,
+  .silan-prose-page p {
+    margin: 0;
+  }
+
+  .silan-prose p + p,
+  .silan-prose ul,
+  .silan-prose ol,
+  .silan-prose pre,
+  .silan-prose blockquote,
+  .silan-prose-page p + p,
+  .silan-prose-page ul,
+  .silan-prose-page ol,
+  .silan-prose-page pre,
+  .silan-prose-page blockquote {
+    margin-top: 0.72em;
+  }
+
+  .silan-prose ul,
+  .silan-prose-page ul {
+    list-style-type: disc;
+    padding-left: 1.25rem;
+  }
+
+  .silan-prose ol,
+  .silan-prose-page ol {
+    list-style-type: decimal;
+    padding-left: 1.25rem;
+  }
+
+  .silan-prose li + li,
+  .silan-prose-page li + li {
+    margin-top: 0.35em;
+  }
+
+  .silan-prose blockquote,
+  .silan-prose-page blockquote {
+    margin-left: 0;
+    padding-left: 0.9rem;
+    border-left: 2px solid var(--color-border-subtle);
+    color: var(--color-text-secondary);
+  }
+
+  .silan-prose code,
+  .silan-prose-page code {
+    font-family: var(--font-mono);
+    font-size: 0.85em;
+    background: var(--color-code-bg);
+    padding: 0.14em 0.42em;
+    border-radius: var(--radius-xs);
+  }
+
+  .silan-prose pre,
+  .silan-prose-page pre {
+    background: var(--color-code-bg);
+    padding: 0.85rem 1rem;
+    border-radius: var(--radius-control);
+    overflow-x: auto;
+  }
+
+  .silan-prose pre code,
+  .silan-prose-page pre code {
+    background: transparent;
+    padding: 0;
+  }
+
+  /* Streamdown + Shiki Luminous Code Cards (Pure Semantic Tokens, Zero Double Borders) */
+  .silan-prose [data-streamdown="code-block"],
+  .silan-prose-page [data-streamdown="code-block"] {
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    gap: 0 !important;
+    margin: 0.85em 0;
+    padding: 0 !important;
+    border-radius: var(--radius-control) !important;
+    border: 1px solid var(--color-border-hairline) !important;
+    background: var(--color-code-bg) !important;
+    overflow: hidden;
+  }
+
+  .silan-prose [data-streamdown="code-block-header"],
+  .silan-prose-page [data-streamdown="code-block-header"] {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    height: 32px;
+    padding: 0 72px 0 12px;
+    border-bottom: 1px solid var(--color-border-hairline);
+    font-family: var(--font-mono);
+    font-size: var(--text-micro);
+    letter-spacing: 0.02em;
+    color: var(--color-text-muted);
+    user-select: none;
+  }
+
+  .silan-prose [data-streamdown="code-block"] > div:has(> [data-streamdown="code-block-actions"]),
+  .silan-prose-page [data-streamdown="code-block"] > div:has(> [data-streamdown="code-block-actions"]) {
+    position: absolute;
+    top: 4px;
+    right: 8px;
+    left: auto;
+    z-index: 2;
+    display: flex;
+    align-items: center;
+  }
+
+  .silan-prose [data-streamdown="code-block-actions"],
+  .silan-prose-page [data-streamdown="code-block-actions"] {
+    position: static;
+    display: inline-flex;
+    align-items: center;
+    gap: 2px;
+    padding: 0 !important;
+    border: 0 !important;
+    background: transparent !important;
+    backdrop-filter: none !important;
+  }
+
+  .silan-prose [data-streamdown="code-block-actions"] button,
+  .silan-prose-page [data-streamdown="code-block-actions"] button {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 24px;
+    height: 24px;
+    border: 0;
+    border-radius: var(--radius-xs);
+    background: transparent;
+    color: var(--color-text-muted);
+    cursor: pointer;
+    transition: background-color 140ms ease, color 140ms ease;
+  }
+
+  .silan-prose [data-streamdown="code-block-actions"] button:hover,
+  .silan-prose-page [data-streamdown="code-block-actions"] button:hover {
+    background: var(--color-bg-surface-hover);
+    color: var(--color-text-primary);
+  }
+
+  .silan-prose [data-streamdown="code-block-body"],
+  .silan-prose-page [data-streamdown="code-block-body"] {
+    border: 0 !important;
+    border-radius: 0 !important;
+    background: var(--color-bg-surface) !important;
+    padding: 12px 16px !important;
+    overflow-x: auto;
+    font-family: var(--font-mono);
+    font-size: var(--text-caption);
+    line-height: 1.6;
+  }
+
+  .silan-prose [data-streamdown="code-block-body"] pre,
+  .silan-prose-page [data-streamdown="code-block-body"] pre {
+    margin: 0;
+    padding: 0;
+    border-radius: 0;
+    background: transparent;
+  }
+
+  .silan-prose [data-streamdown="code-block-body"] code,
+  .silan-prose-page [data-streamdown="code-block-body"] code {
+    font-family: var(--font-mono);
+    font-size: var(--text-caption);
+    background: transparent;
+    padding: 0;
+  }
+
+  [data-theme="dark"] [data-streamdown="code-block-body"] span[style*="--shiki-dark"] {
+    color: var(--shiki-dark) !important;
+  }
+
+  /* React Flow Scoped Controls — Touch-Comfortable 40px on Mobile */
+  .silan-flow .react-flow__controls {
+    border-radius: var(--radius-control);
+    overflow: hidden;
+    border: 1px solid var(--color-border-hairline);
+    box-shadow: var(--shadow-card);
+  }
+
+  .silan-flow .react-flow__controls-button {
+    width: 34px;
+    height: 34px;
+    background: var(--color-bg-surface);
+    color: var(--color-text-secondary);
+    border-bottom: 1px solid var(--color-border-hairline);
+  }
+
+  .silan-flow .react-flow__controls-button:hover {
+    background: var(--color-bg-surface-hover);
+    color: var(--color-text-primary);
+  }
+
+  @media (max-width: 767px) {
+    .silan-prose-page {
+      font-size: var(--text-body);
+      line-height: 1.64;
+    }
+
+    .silan-flow .react-flow__controls {
+      display: none;
+    }
+
+    .silan-flow .react-flow__controls-button {
+      width: 40px;
+      height: 40px;
+    }
+
+    .silan-calendar .rdp-day_button {
+      width: 36px;
+      height: 36px;
+      font-size: var(--text-ui);
+    }
+
+    .silan-prose [data-streamdown="code-block-body"],
+    .silan-prose-page [data-streamdown="code-block-body"] {
+      padding: 12px !important;
+      font-size: var(--text-micro);
+    }
+
+    .silan-prose [data-streamdown="code-block-body"] code,
+    .silan-prose-page [data-streamdown="code-block-body"] code {
+      font-size: var(--text-micro);
+    }
+  }
+}

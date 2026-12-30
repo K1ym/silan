@@ -90,6 +90,1443 @@
     "apps/web/public/favicon.ico",
     "apps/web/public/apple-touch-icon.png"
   ],
-  "tokens": [],
-  "components": []
+  "tokens": [
+    "--blur-glass-control",
+    "--blur-glass-overlay",
+    "--color-accent-active",
+    "--color-accent-border",
+    "--color-accent-hover",
+    "--color-accent-on-solid",
+    "--color-accent-soft",
+    "--color-accent-soft-hover",
+    "--color-accent-solid",
+    "--color-accent-text",
+    "--color-backdrop-pure",
+    "--color-backdrop-sage",
+    "--color-backdrop-sky",
+    "--color-backdrop-warm",
+    "--color-bg-app",
+    "--color-bg-glass",
+    "--color-bg-glass-strong",
+    "--color-bg-overlay",
+    "--color-bg-recessed",
+    "--color-bg-search",
+    "--color-bg-sidebar",
+    "--color-bg-studio",
+    "--color-bg-surface",
+    "--color-bg-surface-active",
+    "--color-bg-surface-elevated",
+    "--color-bg-surface-hover",
+    "--color-border-dotted",
+    "--color-border-glass",
+    "--color-border-hairline",
+    "--color-border-strong",
+    "--color-border-subtle",
+    "--color-callout-bg",
+    "--color-canvas-dot",
+    "--color-code-bg",
+    "--color-confirm-bg",
+    "--color-confirm-border",
+    "--color-confirm-dot",
+    "--color-confirm-text",
+    "--color-danger-bg",
+    "--color-danger-border",
+    "--color-danger-text",
+    "--color-human-mark-bg",
+    "--color-human-mark-text",
+    "--color-ink-on-solid",
+    "--color-ink-solid",
+    "--color-ink-solid-hover",
+    "--color-island-accent",
+    "--color-island-bg",
+    "--color-island-border",
+    "--color-island-confirm",
+    "--color-island-danger",
+    "--color-island-ink",
+    "--color-island-muted",
+    "--color-island-scrim",
+    "--color-island-specular",
+    "--color-island-specular-edge",
+    "--color-island-surface",
+    "--color-island-surface-hover",
+    "--color-promptbar-bg",
+    "--color-promptbar-ink",
+    "--color-promptbar-muted",
+    "--color-promptbar-specular-edge",
+    "--color-promptbar-surface",
+    "--color-promptbar-surface-hover",
+    "--color-quote-bar",
+    "--color-rim-dusk",
+    "--color-rim-neutral",
+    "--color-rim-sage",
+    "--color-rim-sand",
+    "--color-rim-sky",
+    "--color-selection-bg",
+    "--color-success-bg",
+    "--color-success-border",
+    "--color-success-dot",
+    "--color-success-text",
+    "--color-text-muted",
+    "--color-text-on-dark",
+    "--color-text-primary",
+    "--color-text-secondary",
+    "--color-welcome-bg",
+    "--color-welcome-cta-bg",
+    "--color-welcome-cta-bg-hover",
+    "--color-welcome-cta-fg",
+    "--color-welcome-cta-idle-bg",
+    "--color-welcome-cta-idle-border",
+    "--color-welcome-cta-idle-fg",
+    "--color-welcome-error-bg",
+    "--color-welcome-error-border",
+    "--color-welcome-ink",
+    "--color-welcome-ink-faint",
+    "--color-welcome-ink-muted",
+    "--color-welcome-ink-soft",
+    "--color-welcome-line",
+    "--color-welcome-line-strong",
+    "--color-welcome-veil-desktop",
+    "--color-welcome-veil-mobile",
+    "--duration-base",
+    "--duration-fast",
+    "--ease-silan",
+    "--font-display",
+    "--font-editorial",
+    "--font-mono",
+    "--font-ui",
+    "--font-wordmark",
+    "--glass-filter-control",
+    "--glass-filter-overlay",
+    "--k-color-ios-primary",
+    "--k-color-ios-primary-shade",
+    "--k-color-ios-primary-tint",
+    "--k-color-primary",
+    "--leading-body",
+    "--leading-caption",
+    "--leading-display",
+    "--leading-heading",
+    "--leading-micro",
+    "--leading-title",
+    "--leading-ui",
+    "--radius-card",
+    "--radius-control",
+    "--radius-frame",
+    "--radius-island",
+    "--radius-md",
+    "--radius-pill",
+    "--radius-sheet",
+    "--radius-sm",
+    "--radius-xs",
+    "--rdp-accent-background-color",
+    "--rdp-accent-color",
+    "--rdp-day-height",
+    "--rdp-day-width",
+    "--rdp-day_button-border-radius",
+    "--rdp-day_button-height",
+    "--rdp-day_button-width",
+    "--rdp-selected-border",
+    "--rdp-today-color",
+    "--shadow-backdrop-frame",
+    "--shadow-card",
+    "--shadow-card-hover",
+    "--shadow-island-dock",
+    "--shadow-island-sheet",
+    "--shadow-paper",
+    "--shadow-pill",
+    "--shadow-popover",
+    "--shadow-welcome-heading",
+    "--space-1",
+    "--space-12",
+    "--space-2",
+    "--space-3",
+    "--space-4",
+    "--space-6",
+    "--space-8",
+    "--text-body",
+    "--text-caption",
+    "--text-display",
+    "--text-heading",
+    "--text-micro",
+    "--text-title",
+    "--text-ui",
+    "--weight-bold",
+    "--weight-medium",
+    "--weight-regular",
+    "--weight-semibold"
+  ],
+  "components": [
+    {
+      "id": "ai/ApprovalSlip",
+      "name": "ApprovalSlip",
+      "layer": "ai",
+      "entry": "packages/ui/src/ai/ApprovalSlip/ApprovalSlip.tsx",
+      "barrel": "packages/ui/src/ai/index.ts",
+      "exportName": "ApprovalSlip",
+      "props": [
+        {
+          "name": "actorLabel",
+          "type": "string",
+          "required": false
+        },
+        {
+          "name": "busy",
+          "type": "boolean",
+          "required": false
+        },
+        {
+          "name": "id",
+          "type": "string",
+          "required": true
+        },
+        {
+          "name": "onApprove",
+          "type": "(note?: string) => void",
+          "required": true
+        },
+        {
+          "name": "onReject",
+          "type": "(note?: string) => void",
+          "required": true
+        },
+        {
+          "name": "scopeText",
+          "type": "string",
+          "required": true
+        },
+        {
+          "name": "status",
+          "type": "\"pending\" | \"approved\" | \"rejected\" | \"unknown\"",
+          "required": true
+        },
+        {
+          "name": "summary",
+          "type": "string",
+          "required": true
+        },
+        {
+          "name": "title",
+          "type": "string",
+          "required": true
+        }
+      ],
+      "slots": [],
+      "examples": [
+        {
+          "name": "ApprovalSlipExample",
+          "file": "packages/ui/src/ai/ApprovalSlip/ApprovalSlip.examples.tsx",
+          "exportName": "ApprovalSlipExample"
+        }
+      ]
+    },
+    {
+      "id": "ai/HonestReceipt",
+      "name": "HonestReceipt",
+      "layer": "ai",
+      "entry": "packages/ui/src/ai/HonestReceipt/HonestReceipt.tsx",
+      "barrel": "packages/ui/src/ai/index.ts",
+      "exportName": "HonestReceipt",
+      "props": [
+        {
+          "name": "artifactLabel",
+          "type": "string",
+          "required": false
+        },
+        {
+          "name": "detail",
+          "type": "string",
+          "required": true
+        },
+        {
+          "name": "headline",
+          "type": "string",
+          "required": true
+        },
+        {
+          "name": "onOpenArtifact",
+          "type": "() => void",
+          "required": false
+        },
+        {
+          "name": "onUndo",
+          "type": "() => void",
+          "required": false
+        },
+        {
+          "name": "status",
+          "type": "\"done\" | \"interrupted\" | \"unknown\"",
+          "required": true
+        }
+      ],
+      "slots": [],
+      "examples": [
+        {
+          "name": "HonestReceiptExample",
+          "file": "packages/ui/src/ai/HonestReceipt/HonestReceipt.examples.tsx",
+          "exportName": "HonestReceiptExample"
+        }
+      ]
+    },
+    {
+      "id": "ai/ReasoningTrace",
+      "name": "ReasoningTrace",
+      "layer": "ai",
+      "entry": "packages/ui/src/ai/ReasoningTrace/ReasoningTrace.tsx",
+      "barrel": "packages/ui/src/ai/index.ts",
+      "exportName": "ReasoningTrace",
+      "props": [
+        {
+          "name": "className",
+          "type": "string",
+          "required": false
+        },
+        {
+          "name": "content",
+          "type": "string",
+          "required": true
+        },
+        {
+          "name": "defaultOpen",
+          "type": "boolean",
+          "required": false
+        },
+        {
+          "name": "durationMs",
+          "type": "number",
+          "required": false
+        },
+        {
+          "name": "isStreaming",
+          "type": "boolean",
+          "required": false
+        }
+      ],
+      "slots": [],
+      "examples": [
+        {
+          "name": "ReasoningTraceExample",
+          "file": "packages/ui/src/ai/ReasoningTrace/ReasoningTrace.examples.tsx",
+          "exportName": "ReasoningTraceExample"
+        }
+      ]
+    },
+    {
+      "id": "ai/SilanDock",
+      "name": "SilanDock",
+      "layer": "ai",
+      "entry": "packages/ui/src/ai/SilanDock/SilanDock.tsx",
+      "barrel": "packages/ui/src/ai/index.ts",
+      "exportName": "SilanDock",
+      "props": [
+        {
+          "name": "activeApproval",
+          "type": "SilanDockApproval | null",
+          "required": false
+        },
+        {
+          "name": "busyAction",
+          "type": "boolean",
+          "required": false
+        },
+        {
+          "name": "contextAttached",
+          "type": "boolean",
+          "required": true
+        },
+        {
+          "name": "contextLabel",
+          "type": "string",
+          "required": false
+        },
+        {
+          "name": "draft",
+          "type": "string",
+          "required": true
+        },
+        {
+          "name": "hideMobileBar",
+          "type": "boolean",
+          "required": false
+        },
+        {
+          "name": "latestReceipt",
+          "type": "SilanDockReceipt | null",
+          "required": false
+        },
+        {
+          "name": "mode",
+          "type": "SilanDockMode",
+          "required": true
+        },
+        {
+          "name": "modelLabel",
+          "type": "string",
+          "required": false
+        },
+        {
+          "name": "onClearConversation",
+          "type": "() => void",
+          "required": false
+        },
+        {
+          "name": "onCopyMessage",
+          "type": "(content: string) => void",
+          "required": false
+        },
+        {
+          "name": "onDecideApproval",
+          "type": "(id: string, approve: boolean, note?: string) => void",
+          "required": false
+        },
+        {
+          "name": "onDraftChange",
+          "type": "(value: string) => void",
+          "required": true
+        },
+        {
+          "name": "onMobileBack",
+          "type": "() => void",
+          "required": false
+        },
+        {
+          "name": "onModeChange",
+          "type": "(mode: SilanDockMode) => void",
+          "required": true
+        },
+        {
+          "name": "onOpenArtifact",
+          "type": "(artifactId: string) => void",
+          "required": false
+        },
+        {
+          "name": "onStop",
+          "type": "() => void",
+          "required": false
+        },
+        {
+          "name": "onSubmit",
+          "type": "(prompt: string) => void",
+          "required": true
+        },
+        {
+          "name": "onThinkingEffortChange",
+          "type": "(next: SilanThinkingEffort) => void",
+          "required": false
+        },
+        {
+          "name": "onToggleContext",
+          "type": "() => void",
+          "required": true
+        },
+        {
+          "name": "onUndoReceipt",
+          "type": "(receiptId: string) => void",
+          "required": false
+        },
+        {
+          "name": "placeholder",
+          "type": "string",
+          "required": false
+        },
+        {
+          "name": "status",
+          "type": "SilanDockStatus",
+          "required": true
+        },
+        {
+          "name": "statusSummary",
+          "type": "string",
+          "required": false
+        },
+        {
+          "name": "tasks",
+          "type": "readonly SilanDockTask[]",
+          "required": true
+        },
+        {
+          "name": "thinkingEffort",
+          "type": "SilanThinkingEffort",
+          "required": false
+        },
+        {
+          "name": "turns",
+          "type": "readonly SilanDockTurn[]",
+          "required": true
+        }
+      ],
+      "slots": [],
+      "examples": [
+        {
+          "name": "SilanDockExample",
+          "file": "packages/ui/src/ai/SilanDock/SilanDock.examples.tsx",
+          "exportName": "SilanDockExample"
+        }
+      ]
+    },
+    {
+      "id": "ai/SourceCitations",
+      "name": "SourceCitations",
+      "layer": "ai",
+      "entry": "packages/ui/src/ai/SourceCitations/SourceCitations.tsx",
+      "barrel": "packages/ui/src/ai/index.ts",
+      "exportName": "SourceCitations",
+      "props": [
+        {
+          "name": "className",
+          "type": "string",
+          "required": false
+        },
+        {
+          "name": "items",
+          "type": "readonly SourceCitationItem[]",
+          "required": true
+        }
+      ],
+      "slots": [],
+      "examples": [
+        {
+          "name": "SourceCitationsExample",
+          "file": "packages/ui/src/ai/SourceCitations/SourceCitations.examples.tsx",
+          "exportName": "SourceCitationsExample"
+        }
+      ]
+    },
+    {
+      "id": "ai/ToolTrace",
+      "name": "ToolTrace",
+      "layer": "ai",
+      "entry": "packages/ui/src/ai/ToolTrace/ToolTrace.tsx",
+      "barrel": "packages/ui/src/ai/index.ts",
+      "exportName": "ToolTrace",
+      "props": [
+        {
+          "name": "className",
+          "type": "string",
+          "required": false
+        },
+        {
+          "name": "steps",
+          "type": "readonly ToolCallStepItem[]",
+          "required": true
+        }
+      ],
+      "slots": [],
+      "examples": [
+        {
+          "name": "ToolTraceExample",
+          "file": "packages/ui/src/ai/ToolTrace/ToolTrace.examples.tsx",
+          "exportName": "ToolTraceExample"
+        }
+      ]
+    },
+    {
+      "id": "brand/SilanLogo",
+      "name": "SilanLogo",
+      "layer": "brand",
+      "entry": "packages/ui/src/brand/SilanLogo.tsx",
+      "barrel": "packages/ui/src/brand/index.ts",
+      "exportName": "SilanLogo",
+      "props": [
+        {
+          "name": "className",
+          "type": "string",
+          "required": false
+        },
+        {
+          "name": "decorative",
+          "type": "boolean",
+          "required": false
+        },
+        {
+          "name": "size",
+          "type": "number",
+          "required": false
+        },
+        {
+          "name": "variant",
+          "type": "SilanLogoVariant",
+          "required": false
+        }
+      ],
+      "slots": [],
+      "examples": [
+        {
+          "name": "SilanLogoVariantsExample",
+          "file": "packages/ui/src/brand/SilanLogo.examples.tsx",
+          "exportName": "SilanLogoVariantsExample"
+        }
+      ]
+    },
+    {
+      "id": "components/ArtifactCard",
+      "name": "ArtifactCard",
+      "layer": "components",
+      "entry": "packages/ui/src/components/ArtifactCard/ArtifactCard.tsx",
+      "barrel": "packages/ui/src/components/index.ts",
+      "exportName": "ArtifactCard",
+      "props": [
+        {
+          "name": "coverSrc",
+          "type": "string | null",
+          "required": false
+        },
+        {
+          "name": "icon",
+          "type": "IconName",
+          "required": false
+        },
+        {
+          "name": "kindLabel",
+          "type": "string",
+          "required": true
+        },
+        {
+          "name": "mountedBadge",
+          "type": "boolean",
+          "required": false
+        },
+        {
+          "name": "onClick",
+          "type": "() => void",
+          "required": true
+        },
+        {
+          "name": "rimTone",
+          "type": "ArtifactRimTone",
+          "required": false
+        },
+        {
+          "name": "snippet",
+          "type": "string",
+          "required": false
+        },
+        {
+          "name": "spaceName",
+          "type": "string",
+          "required": false
+        },
+        {
+          "name": "statusLabel",
+          "type": "string",
+          "required": false
+        },
+        {
+          "name": "statusTone",
+          "type": "\"neutral\" | \"confirm\" | \"accent\"",
+          "required": false
+        },
+        {
+          "name": "title",
+          "type": "string",
+          "required": true
+        },
+        {
+          "name": "updatedLabel",
+          "type": "string",
+          "required": false
+        }
+      ],
+      "slots": [],
+      "examples": [
+        {
+          "name": "ArtifactCardExample",
+          "file": "packages/ui/src/components/ArtifactCard/ArtifactCard.examples.tsx",
+          "exportName": "ArtifactCardExample"
+        }
+      ]
+    },
+    {
+      "id": "components/Button",
+      "name": "Button",
+      "layer": "components",
+      "entry": "packages/ui/src/components/Button/Button.tsx",
+      "barrel": "packages/ui/src/components/index.ts",
+      "exportName": "Button",
+      "props": [
+        {
+          "name": "active",
+          "type": "boolean",
+          "required": false
+        },
+        {
+          "name": "children",
+          "type": "ReactNode",
+          "required": false
+        },
+        {
+          "name": "size",
+          "type": "ButtonSize",
+          "required": false
+        },
+        {
+          "name": "variant",
+          "type": "ButtonVariant",
+          "required": false
+        }
+      ],
+      "slots": [
+        "children"
+      ],
+      "examples": [
+        {
+          "name": "ButtonVariantsExample",
+          "file": "packages/ui/src/components/Button/Button.examples.tsx",
+          "exportName": "ButtonVariantsExample"
+        }
+      ]
+    },
+    {
+      "id": "components/Calendar",
+      "name": "Calendar",
+      "layer": "components",
+      "entry": "packages/ui/src/components/Calendar/Calendar.tsx",
+      "barrel": "packages/ui/src/components/index.ts",
+      "exportName": "Calendar",
+      "props": [
+        {
+          "name": "className",
+          "type": "string",
+          "required": false
+        },
+        {
+          "name": "month",
+          "type": "Date",
+          "required": false
+        },
+        {
+          "name": "onMonthChange",
+          "type": "(month: Date) => void",
+          "required": false
+        },
+        {
+          "name": "onSelect",
+          "type": "(date: Date | undefined) => void",
+          "required": false
+        },
+        {
+          "name": "selected",
+          "type": "Date",
+          "required": false
+        }
+      ],
+      "slots": [],
+      "examples": [
+        {
+          "name": "CalendarExample",
+          "file": "packages/ui/src/components/Calendar/Calendar.examples.tsx",
+          "exportName": "CalendarExample"
+        }
+      ]
+    },
+    {
+      "id": "components/CollapsibleSection",
+      "name": "CollapsibleSection",
+      "layer": "components",
+      "entry": "packages/ui/src/components/CollapsibleSection/CollapsibleSection.tsx",
+      "barrel": "packages/ui/src/components/index.ts",
+      "exportName": "CollapsibleSection",
+      "props": [
+        {
+          "name": "children",
+          "type": "ReactNode",
+          "required": true
+        },
+        {
+          "name": "className",
+          "type": "string",
+          "required": false
+        },
+        {
+          "name": "defaultOpen",
+          "type": "boolean",
+          "required": false
+        },
+        {
+          "name": "onOpenChange",
+          "type": "(open: boolean) => void",
+          "required": false
+        },
+        {
+          "name": "open",
+          "type": "boolean",
+          "required": false
+        },
+        {
+          "name": "panelClassName",
+          "type": "string",
+          "required": false
+        },
+        {
+          "name": "trigger",
+          "type": "ReactNode",
+          "required": true
+        },
+        {
+          "name": "triggerClassName",
+          "type": "string",
+          "required": false
+        }
+      ],
+      "slots": [
+        "children",
+        "trigger"
+      ],
+      "examples": [
+        {
+          "name": "CollapsibleSectionExample",
+          "file": "packages/ui/src/components/CollapsibleSection/CollapsibleSection.examples.tsx",
+          "exportName": "CollapsibleSectionExample"
+        }
+      ]
+    },
+    {
+      "id": "components/CommandPalette",
+      "name": "CommandPalette",
+      "layer": "components",
+      "entry": "packages/ui/src/components/CommandPalette/CommandPalette.tsx",
+      "barrel": "packages/ui/src/components/index.ts",
+      "exportName": "CommandPalette",
+      "props": [
+        {
+          "name": "items",
+          "type": "readonly CommandPaletteItem[]",
+          "required": true
+        },
+        {
+          "name": "onOpenChange",
+          "type": "(open: boolean) => void",
+          "required": true
+        },
+        {
+          "name": "onQueryChange",
+          "type": "(query: string) => void",
+          "required": false
+        },
+        {
+          "name": "open",
+          "type": "boolean",
+          "required": true
+        },
+        {
+          "name": "placeholder",
+          "type": "string",
+          "required": false
+        }
+      ],
+      "slots": [],
+      "examples": [
+        {
+          "name": "CommandPaletteExample",
+          "file": "packages/ui/src/components/CommandPalette/CommandPalette.examples.tsx",
+          "exportName": "CommandPaletteExample"
+        }
+      ]
+    },
+    {
+      "id": "components/Dialog",
+      "name": "Dialog",
+      "layer": "components",
+      "entry": "packages/ui/src/components/Dialog/Dialog.tsx",
+      "barrel": "packages/ui/src/components/index.ts",
+      "exportName": "Dialog",
+      "props": [
+        {
+          "name": "children",
+          "type": "ReactNode",
+          "required": true
+        },
+        {
+          "name": "onOpenChange",
+          "type": "(open: boolean) => void",
+          "required": true
+        },
+        {
+          "name": "open",
+          "type": "boolean",
+          "required": true
+        },
+        {
+          "name": "subtitle",
+          "type": "string",
+          "required": false
+        },
+        {
+          "name": "title",
+          "type": "string",
+          "required": true
+        },
+        {
+          "name": "width",
+          "type": "\"md\" | \"lg\"",
+          "required": false
+        }
+      ],
+      "slots": [
+        "children"
+      ],
+      "examples": [
+        {
+          "name": "DialogPreviewExample",
+          "file": "packages/ui/src/components/Dialog/Dialog.examples.tsx",
+          "exportName": "DialogPreviewExample"
+        }
+      ]
+    },
+    {
+      "id": "components/Drawer",
+      "name": "Drawer",
+      "layer": "components",
+      "entry": "packages/ui/src/components/Drawer/Drawer.tsx",
+      "barrel": "packages/ui/src/components/index.ts",
+      "exportName": "Drawer",
+      "props": [
+        {
+          "name": "children",
+          "type": "ReactNode",
+          "required": true
+        },
+        {
+          "name": "description",
+          "type": "string",
+          "required": false
+        },
+        {
+          "name": "onOpenChange",
+          "type": "(open: boolean) => void",
+          "required": true
+        },
+        {
+          "name": "open",
+          "type": "boolean",
+          "required": true
+        },
+        {
+          "name": "popupClassName",
+          "type": "string",
+          "required": false
+        },
+        {
+          "name": "side",
+          "type": "DrawerSide",
+          "required": false
+        },
+        {
+          "name": "title",
+          "type": "string",
+          "required": true
+        }
+      ],
+      "slots": [
+        "children"
+      ],
+      "examples": [
+        {
+          "name": "DrawerExample",
+          "file": "packages/ui/src/components/Drawer/Drawer.examples.tsx",
+          "exportName": "DrawerExample"
+        }
+      ]
+    },
+    {
+      "id": "components/DropdownMenu",
+      "name": "DropdownMenu",
+      "layer": "components",
+      "entry": "packages/ui/src/components/DropdownMenu/DropdownMenu.tsx",
+      "barrel": "packages/ui/src/components/index.ts",
+      "exportName": "DropdownMenu",
+      "props": [
+        {
+          "name": "align",
+          "type": "\"start\" | \"center\" | \"end\"",
+          "required": false
+        },
+        {
+          "name": "items",
+          "type": "readonly DropdownMenuItem[]",
+          "required": true
+        },
+        {
+          "name": "popupClassName",
+          "type": "string",
+          "required": false
+        },
+        {
+          "name": "side",
+          "type": "\"top\" | \"bottom\" | \"left\" | \"right\"",
+          "required": false
+        },
+        {
+          "name": "sideOffset",
+          "type": "number",
+          "required": false
+        },
+        {
+          "name": "trigger",
+          "type": "ReactElement",
+          "required": true
+        }
+      ],
+      "slots": [
+        "trigger"
+      ],
+      "examples": [
+        {
+          "name": "DropdownMenuExample",
+          "file": "packages/ui/src/components/DropdownMenu/DropdownMenu.examples.tsx",
+          "exportName": "DropdownMenuExample"
+        }
+      ]
+    },
+    {
+      "id": "components/FloatingSidePanel",
+      "name": "FloatingSidePanel",
+      "layer": "components",
+      "entry": "packages/ui/src/components/FloatingSidePanel/FloatingSidePanel.tsx",
+      "barrel": "packages/ui/src/components/index.ts",
+      "exportName": "FloatingSidePanel",
+      "props": [
+        {
+          "name": "children",
+          "type": "ReactNode",
+          "required": true
+        },
+        {
+          "name": "className",
+          "type": "string",
+          "required": false
+        },
+        {
+          "name": "onOpenChange",
+          "type": "(open: boolean) => void",
+          "required": true
+        },
+        {
+          "name": "open",
+          "type": "boolean",
+          "required": true
+        },
+        {
+          "name": "title",
+          "type": "string",
+          "required": true
+        },
+        {
+          "name": "width",
+          "type": "\"sm\" | \"md\" | \"lg\"",
+          "required": false
+        }
+      ],
+      "slots": [
+        "children"
+      ],
+      "examples": [
+        {
+          "name": "FloatingSidePanelExample",
+          "file": "packages/ui/src/components/FloatingSidePanel/FloatingSidePanel.examples.tsx",
+          "exportName": "FloatingSidePanelExample"
+        }
+      ]
+    },
+    {
+      "id": "components/Icon",
+      "name": "Icon",
+      "layer": "components",
+      "entry": "packages/ui/src/components/Icon/Icon.tsx",
+      "barrel": "packages/ui/src/components/index.ts",
+      "exportName": "Icon",
+      "props": [
+        {
+          "name": "className",
+          "type": "string",
+          "required": false
+        },
+        {
+          "name": "name",
+          "type": "IconName",
+          "required": true
+        },
+        {
+          "name": "size",
+          "type": "IconSizeToken | number",
+          "required": false
+        },
+        {
+          "name": "strokeWidth",
+          "type": "number",
+          "required": false
+        }
+      ],
+      "slots": [],
+      "examples": [
+        {
+          "name": "IconSetExample",
+          "file": "packages/ui/src/components/Icon/Icon.examples.tsx",
+          "exportName": "IconSetExample"
+        }
+      ]
+    },
+    {
+      "id": "components/MobileGlassButton",
+      "name": "MobileGlassButton",
+      "layer": "components",
+      "entry": "packages/ui/src/components/MobileGlassButton/MobileGlassButton.tsx",
+      "barrel": "packages/ui/src/components/index.ts",
+      "exportName": "MobileGlassButton",
+      "props": [
+        {
+          "name": "ariaLabel",
+          "type": "string",
+          "required": true
+        },
+        {
+          "name": "children",
+          "type": "ReactNode",
+          "required": true
+        },
+        {
+          "name": "className",
+          "type": "string",
+          "required": false
+        },
+        {
+          "name": "onClick",
+          "type": "() => void",
+          "required": true
+        }
+      ],
+      "slots": [
+        "children"
+      ],
+      "examples": [
+        {
+          "name": "MobileGlassButtonExample",
+          "file": "packages/ui/src/components/MobileGlassButton/MobileGlassButton.examples.tsx",
+          "exportName": "MobileGlassButtonExample"
+        }
+      ]
+    },
+    {
+      "id": "components/MobileGlassDock",
+      "name": "MobileGlassDock",
+      "layer": "components",
+      "entry": "packages/ui/src/components/MobileGlassDock/MobileGlassDock.tsx",
+      "barrel": "packages/ui/src/components/index.ts",
+      "exportName": "MobileGlassDock",
+      "props": [
+        {
+          "name": "actionAriaLabel",
+          "type": "string",
+          "required": true
+        },
+        {
+          "name": "actionContent",
+          "type": "ReactNode",
+          "required": true
+        },
+        {
+          "name": "actionStatus",
+          "type": "\"idle\" | \"running\" | \"waiting\"",
+          "required": false
+        },
+        {
+          "name": "activeTabId",
+          "type": "string",
+          "required": true
+        },
+        {
+          "name": "className",
+          "type": "string",
+          "required": false
+        },
+        {
+          "name": "onActionClick",
+          "type": "() => void",
+          "required": true
+        },
+        {
+          "name": "onSelectTab",
+          "type": "(id: string) => void",
+          "required": true
+        },
+        {
+          "name": "tabs",
+          "type": "readonly MobileGlassDockTab[]",
+          "required": true
+        }
+      ],
+      "slots": [
+        "actionContent"
+      ],
+      "examples": [
+        {
+          "name": "MobileGlassDockExample",
+          "file": "packages/ui/src/components/MobileGlassDock/MobileGlassDock.examples.tsx",
+          "exportName": "MobileGlassDockExample"
+        }
+      ]
+    },
+    {
+      "id": "components/MobileInsetList",
+      "name": "MobileInsetList",
+      "layer": "components",
+      "entry": "packages/ui/src/components/MobileInsetList/MobileInsetList.tsx",
+      "barrel": "packages/ui/src/components/index.ts",
+      "exportName": "MobileInsetList",
+      "props": [
+        {
+          "name": "className",
+          "type": "string",
+          "required": false
+        },
+        {
+          "name": "items",
+          "type": "readonly MobileInsetListItem[]",
+          "required": true
+        },
+        {
+          "name": "onSectionClick",
+          "type": "() => void",
+          "required": false
+        },
+        {
+          "name": "sectionAction",
+          "type": "ReactNode",
+          "required": false
+        },
+        {
+          "name": "sectionChevron",
+          "type": "boolean",
+          "required": false
+        },
+        {
+          "name": "sectionTitle",
+          "type": "string",
+          "required": false
+        }
+      ],
+      "slots": [
+        "sectionAction"
+      ],
+      "examples": [
+        {
+          "name": "MobileInsetListExample",
+          "file": "packages/ui/src/components/MobileInsetList/MobileInsetList.examples.tsx",
+          "exportName": "MobileInsetListExample"
+        }
+      ]
+    },
+    {
+      "id": "components/SegmentedControl",
+      "name": "SegmentedControl",
+      "layer": "components",
+      "entry": "packages/ui/src/components/SegmentedControl/SegmentedControl.tsx",
+      "barrel": "packages/ui/src/components/index.ts",
+      "exportName": "SegmentedControl",
+      "props": [
+        {
+          "name": "ariaLabel",
+          "type": "string",
+          "required": true
+        },
+        {
+          "name": "className",
+          "type": "string",
+          "required": false
+        },
+        {
+          "name": "fullWidth",
+          "type": "boolean",
+          "required": false
+        },
+        {
+          "name": "onValueChange",
+          "type": "(value: T) => void",
+          "required": true
+        },
+        {
+          "name": "options",
+          "type": "readonly SegmentedOption<T>[]",
+          "required": true
+        },
+        {
+          "name": "value",
+          "type": "T",
+          "required": true
+        }
+      ],
+      "slots": [],
+      "examples": [
+        {
+          "name": "SegmentedControlExample",
+          "file": "packages/ui/src/components/SegmentedControl/SegmentedControl.examples.tsx",
+          "exportName": "SegmentedControlExample"
+        }
+      ]
+    },
+    {
+      "id": "components/SelectField",
+      "name": "SelectField",
+      "layer": "components",
+      "entry": "packages/ui/src/components/SelectField/SelectField.tsx",
+      "barrel": "packages/ui/src/components/index.ts",
+      "exportName": "SelectField",
+      "props": [
+        {
+          "name": "ariaLabel",
+          "type": "string",
+          "required": false
+        },
+        {
+          "name": "disabled",
+          "type": "boolean",
+          "required": false
+        },
+        {
+          "name": "leading",
+          "type": "ReactNode",
+          "required": false
+        },
+        {
+          "name": "onValueChange",
+          "type": "(value: string) => void",
+          "required": true
+        },
+        {
+          "name": "options",
+          "type": "readonly SelectFieldOption[]",
+          "required": true
+        },
+        {
+          "name": "placeholder",
+          "type": "string",
+          "required": false
+        },
+        {
+          "name": "triggerClassName",
+          "type": "string",
+          "required": false
+        },
+        {
+          "name": "value",
+          "type": "string",
+          "required": true
+        }
+      ],
+      "slots": [
+        "leading"
+      ],
+      "examples": [
+        {
+          "name": "SelectFieldExample",
+          "file": "packages/ui/src/components/SelectField/SelectField.examples.tsx",
+          "exportName": "SelectFieldExample"
+        }
+      ]
+    },
+    {
+      "id": "components/Switch",
+      "name": "Switch",
+      "layer": "components",
+      "entry": "packages/ui/src/components/Switch/Switch.tsx",
+      "barrel": "packages/ui/src/components/index.ts",
+      "exportName": "Switch",
+      "props": [
+        {
+          "name": "ariaLabel",
+          "type": "string",
+          "required": true
+        },
+        {
+          "name": "checked",
+          "type": "boolean",
+          "required": true
+        },
+        {
+          "name": "disabled",
+          "type": "boolean",
+          "required": false
+        },
+        {
+          "name": "onCheckedChange",
+          "type": "(checked: boolean) => void",
+          "required": true
+        }
+      ],
+      "slots": [],
+      "examples": [
+        {
+          "name": "SwitchExample",
+          "file": "packages/ui/src/components/Switch/Switch.examples.tsx",
+          "exportName": "SwitchExample"
+        }
+      ]
+    },
+    {
+      "id": "patterns/PaperBlockEditor",
+      "name": "PaperBlockEditor",
+      "layer": "patterns",
+      "entry": "packages/ui/src/patterns/PaperBlockEditor/PaperBlockEditor.tsx",
+      "barrel": "packages/ui/src/patterns/index.ts",
+      "exportName": "PaperBlockEditor",
+      "props": [
+        {
+          "name": "blocks",
+          "type": "readonly PaperBlockItem[]",
+          "required": true
+        },
+        {
+          "name": "conflict",
+          "type": "PaperConflictItem | null",
+          "required": false
+        },
+        {
+          "name": "onAddBlock",
+          "type": "(kind: PaperBlockKind, afterBlockId?: string) => void",
+          "required": true
+        },
+        {
+          "name": "onAskSilanAboutBlock",
+          "type": "(block: PaperBlockItem) => void",
+          "required": false
+        },
+        {
+          "name": "onChangeBlock",
+          "type": "(blockId: string, content: string) => void",
+          "required": true
+        },
+        {
+          "name": "onDeleteBlock",
+          "type": "(blockId: string) => void",
+          "required": true
+        },
+        {
+          "name": "onResolveConflict",
+          "type": "(mode: \"keep_mine\" | \"accept_agent\" | \"merge_both\") => void",
+          "required": false
+        },
+        {
+          "name": "onTitleChange",
+          "type": "(title: string) => void",
+          "required": true
+        },
+        {
+          "name": "readOnly",
+          "type": "boolean",
+          "required": false
+        },
+        {
+          "name": "title",
+          "type": "string",
+          "required": true
+        }
+      ],
+      "slots": [],
+      "examples": [
+        {
+          "name": "PaperBlockEditorExample",
+          "file": "packages/ui/src/patterns/PaperBlockEditor/PaperBlockEditor.examples.tsx",
+          "exportName": "PaperBlockEditorExample"
+        }
+      ]
+    }
+  ]
 }
