@@ -38,9 +38,11 @@ import {
   drainDetachedDaemonRuns,
   flushDueOutboxBatchesAndBroadcast,
   reconcileOrphanedS2AttemptsOnStartup,
-  startDetachedOutboxFlushScheduler,
-  type OutboxFlushSchedulerHandle,
 } from "./runtime/detached-runs.ts";
+import {
+  ExecutionPolicyController,
+  resolveStartupExecutionPolicy,
+} from "./services/execution-policy.ts";
 import { createS2AssetRegistry, type S2AssetRegistry } from "./s2/asset-loader.ts";
 import { abortAllActiveDaemonRuns, createS2AssetAuditLogger } from "./s2/space-instructions.ts";
 import { abortS2RunsForTarget, createDaemonS2Factories, recoverIncompleteS2BatchesOnStartup } from "./s2/tool-backend.ts";
@@ -138,7 +140,7 @@ export async function createDaemon(config: DaemonConfig): Promise<DaemonHandle> 
   let waveC2: WaveC2Runtime | null = null;
   let nodeHub: PrimaryNodeHub | null = null;
   let sharedSpaceHubClose: (() => void) | null = null;
-  let outboxFlushScheduler: OutboxFlushSchedulerHandle | null = null;
+  let executionPolicyController: ExecutionPolicyController | null = null;
   let idleCognitionScheduler: IdleCognitionScheduler | null = null;
   let proactiveTriggerService: ProactiveTriggerService | null = null;
   let federationService: FederationService | null = null;
@@ -174,8 +176,7 @@ export async function createDaemon(config: DaemonConfig): Promise<DaemonHandle> 
     proactiveTriggerService?.stop();
     unsubscribeSessionLockSignal?.();
     unsubscribeSessionLockSignal = null;
-    outboxFlushScheduler?.stop();
-    outboxFlushScheduler = null;
+    executionPolicyController?.stop();
   };
 
   const closeAllStores = () => {
@@ -278,14 +279,23 @@ export async function createDaemon(config: DaemonConfig): Promise<DaemonHandle> 
       auditPortId: DAEMON_PORT_ID,
     });
 
-    // Initialize DaemonStore, Ring-1.5 Projection Stores, CognitiveRuntime, ModelPort, Vault & Auth
-    const enableDetachedRuns = config.enableDetachedRuns === true;
+    // Initialize DaemonStore, resolve execution policy (CLI/env > persisted > default), Ring-1.5 stores & Auth
     store = new DaemonStore({
       dataDir,
       nowMs,
       initialBudget: config.spendBudget,
-      enableDetachedRuns,
+      enableDetachedRuns: false,
     });
+    const resolvedStartupPolicy = resolveStartupExecutionPolicy({
+      configAuthorizationMode: config.authorizationMode,
+      configEnableDetachedRuns: config.enableDetachedRuns,
+      persisted: store.readExecutionPolicySettings(),
+    });
+    const enableDetachedRuns = resolvedStartupPolicy.policy.enableDetachedRuns;
+    const authorizationMode = S2AuthorizationModeSchema.parse(resolvedStartupPolicy.policy.authorizationMode);
+    if (enableDetachedRuns) {
+      store.setEnableDetachedRuns(true);
+    }
     continuityStores = initializeContinuityAndOutboxStores({
       store,
       nowMs,
@@ -297,7 +307,6 @@ export async function createDaemon(config: DaemonConfig): Promise<DaemonHandle> 
     const { paymentApprovalStore } = paymentApprovalInit;
     rehydrateExecutionNodePorts(kernel, store);
 
-    const authorizationMode = S2AuthorizationModeSchema.parse(config.authorizationMode ?? "legacy_trust_cell");
     let sharedSpacesRef: SharedSpaceStore | undefined;
     const purgeCountersRef = createInitialPurgeCounters();
     cogStores = initializeCognitionStores({
@@ -785,6 +794,9 @@ export async function createDaemon(config: DaemonConfig): Promise<DaemonHandle> 
       s2AssetRegistry: activeS2Assets,
       authorizationMode,
       enableDetachedRuns,
+      getExecutionPolicyHealth: () => executionPolicyController!.getHealthSummary(),
+      getExecutionPolicyState: () => executionPolicyController!.getState(),
+      updateExecutionPolicy: (input) => executionPolicyController!.updatePolicy(input),
       ...(config.subtaskHostMetricsProbe ? { subtaskHostMetricsProbe: config.subtaskHostMetricsProbe } : {}),
       outboxDeliveryStore,
       brainExecutorSessions,
@@ -793,6 +805,10 @@ export async function createDaemon(config: DaemonConfig): Promise<DaemonHandle> 
       nowMs,
     };
     routerDepsRef = routerDeps;
+    executionPolicyController = new ExecutionPolicyController({
+      getDeps: () => routerDeps,
+      resolvedStartup: resolvedStartupPolicy,
+    });
     const recoveredS2Batches = await recoverIncompleteS2BatchesOnStartup(routerDeps);
     if (recoveredS2Batches.length > 0) startupReport.recoveredS2Batches = recoveredS2Batches;
     const reconciledDetached = reconcileOrphanedS2AttemptsOnStartup(routerDeps);
@@ -835,12 +851,7 @@ export async function createDaemon(config: DaemonConfig): Promise<DaemonHandle> 
           }
           activeNodeHub.rehydrateRelaySubscriptions();
           waveE3.rehydrateRelays();
-          if (enableDetachedRuns && outboxDeliveryStore.isEnabled()) {
-            outboxFlushScheduler = startDetachedOutboxFlushScheduler({
-              deps: routerDeps,
-              outbox: outboxDeliveryStore,
-            });
-          }
+          executionPolicyController?.startInitialOutboxSchedulerIfEnabled();
           initializeAndRecoverAsyncSubtaskQueue(routerDeps);
           activeIdleScheduler.start();
           activeProactiveTriggerService.start();
@@ -933,6 +944,9 @@ export async function createDaemon(config: DaemonConfig): Promise<DaemonHandle> 
           outbox: outboxDeliveryStore,
           flushOptions: opts,
         });
+      },
+      getExecutionPolicyState() {
+        return executionPolicyController!.getState();
       },
       createModelSpendStore() {
         return activeStoreRef.createSpendStore(() => activeKernelRef.getAuthorityEpoch());

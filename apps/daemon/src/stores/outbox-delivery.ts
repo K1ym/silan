@@ -165,7 +165,7 @@ function normalizeCoalesceWindowMs(value: number | undefined, fallback: number):
  * read/flush/purge methods degrade safely without querying absent tables.
  */
 export class OutboxDeliveryStore {
-  readonly enableDetachedRuns: boolean;
+  private detachedEnabled: boolean;
   readonly defaultCoalesceWindowMs: number;
   private readonly db: DatabaseSync;
   private readonly nowMs: () => number;
@@ -173,13 +173,22 @@ export class OutboxDeliveryStore {
   constructor(db: DatabaseSync, nowMs: () => number = () => Date.now(), opts?: OutboxDeliveryStoreOptions) {
     this.db = db;
     this.nowMs = nowMs;
-    this.enableDetachedRuns = opts?.enableDetachedRuns === true;
+    this.detachedEnabled = opts?.enableDetachedRuns === true;
     this.defaultCoalesceWindowMs = normalizeCoalesceWindowMs(opts?.defaultCoalesceWindowMs, OUTBOX_DEFAULT_COALESCE_WINDOW_MS);
-    if (this.enableDetachedRuns) this.ensureSchema();
+    if (this.detachedEnabled) this.ensureSchema();
+  }
+
+  get enableDetachedRuns(): boolean {
+    return this.detachedEnabled;
   }
 
   isEnabled(): boolean {
-    return this.enableDetachedRuns;
+    return this.detachedEnabled;
+  }
+
+  setEnabled(enabled: boolean): void {
+    if (enabled) this.ensureSchema();
+    this.detachedEnabled = enabled;
   }
 
   hasSchema(): boolean {
@@ -187,7 +196,7 @@ export class OutboxDeliveryStore {
   }
 
   private assertEnabled(): void {
-    if (!this.enableDetachedRuns) {
+    if (!this.detachedEnabled) {
       throw new Error("DetachedExecutionDisabled: enableDetachedRuns must be true to access outbox delivery storage");
     }
   }

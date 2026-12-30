@@ -298,17 +298,28 @@ export interface VerifyWorkspaceGrantVersionInput {
 export class WorkspaceGrantStore {
   private readonly db: DatabaseSync;
   private readonly nowMs: () => number;
+  private schemaReadyCache = false;
 
   constructor(opts: WorkspaceGrantStoreOptions) {
     this.db = opts.db;
     this.nowMs = opts.nowMs ?? (() => Date.now());
     if (opts.enableSchemaInit === true) {
       initWorkspaceGrantsSchema(this.db);
+      this.schemaReadyCache = true;
     }
   }
 
   hasSchema(): boolean {
-    return hasWorkspaceGrantsTable(this.db);
+    if (this.schemaReadyCache) return true;
+    const exists = hasWorkspaceGrantsTable(this.db);
+    if (exists) this.schemaReadyCache = true;
+    return exists;
+  }
+
+  /** Idempotently initializes `workspace_grants` schema for runtime hot-enable of `explicit_default_b`. */
+  ensureSchema(): void {
+    initWorkspaceGrantsSchema(this.db);
+    this.schemaReadyCache = true;
   }
 
   private assertSchemaReady(): void {

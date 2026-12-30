@@ -778,7 +778,8 @@ async function tryDispatchQueuedEntry(
 }
 
 async function runDrainPass(deps: RouteSafeDaemonDeps, state: DaemonSubtaskQueueState): Promise<void> {
-  if (state.closed || state.draining) {
+  if (state.closed || deps.enableDetachedRuns !== true) return;
+  if (state.draining) {
     state.drainRequested = true;
     return;
   }
@@ -786,11 +787,16 @@ async function runDrainPass(deps: RouteSafeDaemonDeps, state: DaemonSubtaskQueue
   try {
     do {
       state.drainRequested = false;
-      if (state.closed || state.entries.size === 0) break;
+      if (state.closed || deps.enableDetachedRuns !== true || state.entries.size === 0) break;
       const { policy } = resolveSubtaskAdmissionPolicy(deps.dataDir);
       let dispatchedCount = 0;
 
-      while (dispatchedCount < policy.queue.maxDrainPerTick && !state.closed && state.entries.size > 0) {
+      while (
+        dispatchedCount < policy.queue.maxDrainPerTick &&
+        !state.closed &&
+        deps.enableDetachedRuns === true &&
+        state.entries.size > 0
+      ) {
         const bySpace = new Map<string, PendingQueueEntry[]>();
         for (const entry of state.entries.values()) {
           const list = bySpace.get(entry.record.spaceId);
@@ -802,9 +808,14 @@ async function runDrainPass(deps: RouteSafeDaemonDeps, state: DaemonSubtaskQueue
         const startIdx = state.spaceRoundRobinCursor % spaceIds.length;
         let madeProgressInRound = false;
 
-        for (let offset = 0; offset < spaceIds.length && dispatchedCount < policy.queue.maxDrainPerTick; offset += 1) {
+        for (
+          let offset = 0;
+          offset < spaceIds.length && dispatchedCount < policy.queue.maxDrainPerTick && deps.enableDetachedRuns === true;
+          offset += 1
+        ) {
           const spId = spaceIds[(startIdx + offset) % spaceIds.length]!;
           for (const candidate of bySpace.get(spId) ?? []) {
+            if (deps.enableDetachedRuns !== true) break;
             const outcome = await tryDispatchQueuedEntry(deps, state, candidate, policy);
             if (outcome === "dispatched") {
               dispatchedCount += 1;
@@ -820,16 +831,18 @@ async function runDrainPass(deps: RouteSafeDaemonDeps, state: DaemonSubtaskQueue
         }
         if (!madeProgressInRound) break;
       }
-    } while (state.drainRequested && !state.closed && state.entries.size > 0);
+    } while (state.drainRequested && !state.closed && deps.enableDetachedRuns === true && state.entries.size > 0);
   } finally {
     state.draining = false;
-    if (!state.closed && state.entries.size > 0) scheduleSubtaskQueueDrain(deps);
+    if (!state.closed && deps.enableDetachedRuns === true && state.entries.size > 0) {
+      scheduleSubtaskQueueDrain(deps);
+    }
   }
 }
 
 export function scheduleSubtaskQueueDrain(deps: RouteSafeDaemonDeps, explicitDelayMs?: number): void {
   const state = daemonQueueStates.get(deps.activeCollaborationAborts);
-  if (!state || state.closed || state.entries.size === 0) return;
+  if (!state || state.closed || deps.enableDetachedRuns !== true || state.entries.size === 0) return;
   const { policy } = resolveSubtaskAdmissionPolicy(deps.dataDir);
   const now = deps.nowMs();
   let delayMs = explicitDelayMs;
@@ -956,6 +969,17 @@ export function initializeAndRecoverAsyncSubtaskQueue(deps: RouteSafeDaemonDeps)
   }
   if (report.recoveredRunIds.length > 0) scheduleSubtaskQueueDrain(deps, 10);
   return report;
+}
+
+/** Pauses pending drain timer when `enableDetachedRuns` is hot-disabled (without permanently closing queue state). */
+export function pauseAsyncSubtaskQueueDrain(deps: Pick<RouteSafeDaemonDeps, "activeCollaborationAborts">): void {
+  const state = daemonQueueStates.get(deps.activeCollaborationAborts);
+  if (!state) return;
+  state.drainRequested = false;
+  if (state.drainTimer) {
+    clearTimeout(state.drainTimer);
+    state.drainTimer = null;
+  }
 }
 
 /** Stops timers & clears RAM entries on shutdown while preserving persisted `planned` queue records for restart recovery. */

@@ -17,6 +17,7 @@ import {
   type CanvasRow,
 } from "./canvas-schema.ts";
 import { normalizeNoteTags } from "./edits.ts";
+import { validateCanvasBlockRefsInDb } from "./transclusion.ts";
 import {
   HumanBlockProtectedError,
   NoteNotFoundError,
@@ -30,6 +31,8 @@ export interface ApplyCanvasPatchInput {
   author: NoteBlockAuthor;
   actorId: string;
   spaceId?: string;
+  strictCompartmentId?: string | null;
+  excludedCompartmentIds?: readonly string[];
   nowMs?: number;
 }
 
@@ -319,6 +322,18 @@ export function applyCanvasPatchCore(
           conflicts,
         });
       }
+    }
+
+    const upsertNodes = ops
+      .filter((op): op is Extract<CanvasPatchOp, { op: "upsert_node" }> => op.op === "upsert_node")
+      .map((op) => op.node);
+    if (upsertNodes.length > 0) {
+      validateCanvasBlockRefsInDb(db, {
+        spaceId: currentRow.space_id,
+        strictCompartmentId: input.strictCompartmentId,
+        excludedCompartmentIds: input.excludedCompartmentIds,
+        nodes: upsertNodes,
+      });
     }
 
     const nextRevision = currentRow.revision + 1;

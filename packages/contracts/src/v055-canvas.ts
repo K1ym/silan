@@ -92,22 +92,43 @@ export const CanvasLinkUrlSchema = z
 
 // --- Silan Extension Metadata (Stored vs Client Input) ---
 
+const CanvasNodeSilanMetaInputBaseFields = {
+  refNoteId: IdSchema.optional(),
+  refBlockId: IdSchema.optional(),
+  refSurfaceId: IdSchema.optional(),
+  refSpaceId: SpaceIdSchema.optional(),
+  sourceRef: z.string().trim().min(1).max(512).optional(),
+  surfaceSpec: SurfaceSpecV1Schema.optional(),
+};
+
+function validateCanvasNodeSilanRefBlock(
+  val: { refNoteId?: string; refBlockId?: string },
+  ctx: z.RefinementCtx,
+): void {
+  if (val.refBlockId !== undefined && val.refNoteId === undefined) {
+    ctx.addIssue({
+      code: "custom",
+      path: ["refBlockId"],
+      message: "refBlockId requires refNoteId",
+    });
+  }
+}
+
 export const CanvasNodeSilanMetaInputSchema = z
-  .object({
-    refNoteId: IdSchema.optional(),
-    refSurfaceId: IdSchema.optional(),
-    refSpaceId: SpaceIdSchema.optional(),
-    sourceRef: z.string().trim().min(1).max(512).optional(),
-    surfaceSpec: SurfaceSpecV1Schema.optional(),
-  })
-  .strict();
+  .object(CanvasNodeSilanMetaInputBaseFields)
+  .strict()
+  .superRefine(validateCanvasNodeSilanRefBlock);
 export type CanvasNodeSilanMetaInput = z.infer<typeof CanvasNodeSilanMetaInputSchema>;
 
-export const CanvasNodeSilanMetaSchema = CanvasNodeSilanMetaInputSchema.extend({
-  author: NoteBlockAuthorSchema.optional(),
-  actorId: IdSchema.optional(),
-  nodeRevision: z.number().int().min(1).optional(),
-}).strict();
+export const CanvasNodeSilanMetaSchema = z
+  .object({
+    ...CanvasNodeSilanMetaInputBaseFields,
+    author: NoteBlockAuthorSchema.optional(),
+    actorId: IdSchema.optional(),
+    nodeRevision: z.number().int().min(1).optional(),
+  })
+  .strict()
+  .superRefine(validateCanvasNodeSilanRefBlock);
 export type CanvasNodeSilanMeta = z.infer<typeof CanvasNodeSilanMetaSchema>;
 
 export const CanvasEdgeSilanMetaInputSchema = z

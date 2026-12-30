@@ -15,6 +15,7 @@ import {
 } from "../../../../packages/contracts/src/index.ts";
 import {
   HumanBlockProtectedError,
+  NoteBlockNotFoundError,
   NoteBoundaryError,
   NoteNotFoundError,
   NoteValidationError,
@@ -31,6 +32,7 @@ import {
   enforceSharedSpacePolicy,
   getSharedSpaceStrictCompartment,
   markSharedSpaceResponse,
+  redactNoteSpacePayload,
 } from "../security/shared-space-policy.ts";
 import { ensureMountedFsBaselineSnapshot } from "../services/space-activity-fs-sync.ts";
 import { resolveCognitionQueries } from "../stores/cognition-queries.ts";
@@ -41,6 +43,7 @@ import type {
   RouteMemoryWikiDeps,
   RouteNotesDeps,
   RouteStorageCoreDeps,
+  SpaceConversationDeps,
 } from "../types.ts";
 import {
   isIsolatedCompartmentId,
@@ -51,8 +54,9 @@ import { deriveVerifiedRouteActor, toPersistedActorPayload } from "./notes.ts";
 
 type CanvasRouteDeps = Pick<RouteStorageCoreDeps, "kernel" | "store"> &
   Partial<Pick<RouteStorageCoreDeps, "dataDir" | "envelopeStore" | "nowMs">> &
-  Pick<AuthSecurityDeps, "scanner" | "getScannerForSpace"> &
+  Pick<AuthSecurityDeps, "scanner" | "getScannerForSpace" | "redactor" | "getRedactorForSpace"> &
   Partial<Pick<AuthSecurityDeps, "kekManager" | "leakFirewall" | "getLeakFirewallForAuth" | "getLeakFirewallForSpace">> &
+  Partial<Pick<SpaceConversationDeps, "sharedSpaces">> &
   Pick<RouteMemoryWikiDeps, "memoryStore" | "cognitionQueries" | "idleCognitionScheduler"> &
   Pick<RouteNotesDeps, "noteStore">;
 
@@ -179,6 +183,9 @@ function mapCanvasError(c: Context<{ Variables: DaemonVariables }>, err: unknown
       403,
     );
   }
+  if (err instanceof NoteBlockNotFoundError) {
+    return c.json({ error: err.message, code: "note_block_not_found" }, 404);
+  }
   if (err instanceof NoteNotFoundError) {
     return c.json({ error: err.message, code: "canvas_not_found" }, 404);
   }
@@ -269,6 +276,19 @@ export function registerCanvasRoutes(
         res: c.json({ error: `CompartmentShredded: compartment '${space.compartmentId}' was crypto-shredded` }, 410),
       };
     }
+    if (space.spaceKind === "shared" && deps.sharedSpaces?.getSharedSpace(space.id)?.status === "tombstoned") {
+      return {
+        ok: false,
+        res: c.json(
+          {
+            error: `ShareWithdrawn: incremental sync and shared access are blocked for '${space.id}' after share withdrawal`,
+            code: "share_withdrawn",
+            shareWithdrawn: true,
+          },
+          409,
+        ),
+      };
+    }
     if (space.lifecycleState === "archived" || space.status === "dropped") {
       return {
         ok: false,
@@ -356,7 +376,7 @@ export function registerCanvasRoutes(
     const auth = c.get("auth");
     const resolved = resolveActiveSpace(c, c.req.param("spaceId"));
     if (!resolved.ok) return resolved.res;
-    const { space } = resolved;
+    const { space, strictCompartmentId } = resolved;
 
     const rawRead = await readRawJsonBody(c.req.raw);
     if (!rawRead.ok) return c.json({ error: rawRead.error }, 400);
@@ -395,6 +415,8 @@ export function registerCanvasRoutes(
         edges: parsed.data.edges,
         author,
         actorId,
+        strictCompartmentId,
+        excludedCompartmentIds: collectLiveMemoryExclusions(deps).excludedCompartmentIds,
       });
       deps.store.emitEvent({
         type: "canvas.created",
@@ -424,7 +446,7 @@ export function registerCanvasRoutes(
     const auth = c.get("auth");
     const resolved = resolveActiveSpace(c, c.req.param("spaceId"));
     if (!resolved.ok) return resolved.res;
-    const { space } = resolved;
+    const { space, strictCompartmentId } = resolved;
 
     const rawRead = await readRawJsonBody(c.req.raw);
     if (!rawRead.ok) return c.json({ error: rawRead.error }, 400);
@@ -483,6 +505,8 @@ export function registerCanvasRoutes(
         canvas: importPayload.canvas,
         author,
         actorId,
+        strictCompartmentId,
+        excludedCompartmentIds: collectLiveMemoryExclusions(deps).excludedCompartmentIds,
       });
       deps.store.emitEvent({
         type: "canvas.created",
@@ -534,11 +558,26 @@ export function registerCanvasRoutes(
     if (!resolved.ok) return resolved.res;
     const { space, strictCompartmentId } = resolved;
     const canvasId = c.req.param("canvasId");
+    const includeTransclusions = c.req.query("includeTransclusions") !== "false";
     try {
       const canvas = deps.noteStore.getCanvas(canvasId, { spaceId: space.id });
       if (!canvas) return c.json({ error: "CanvasNotFound", code: "canvas_not_found" }, 404);
       const refNotes = resolveSameSpaceRefNotes(deps, space, canvas, strictCompartmentId);
-      return c.json({ canvas, refNotes });
+      if (!includeTransclusions) {
+        return c.json({ canvas, refNotes });
+      }
+      const rawTransclusions = deps.noteStore.resolveCanvasBlockTransclusions({
+        spaceId: space.id,
+        strictCompartmentId,
+        excludedCompartmentIds: collectLiveMemoryExclusions(deps).excludedCompartmentIds,
+        canvas,
+      });
+      const transclusions = redactNoteSpacePayload(
+        deps,
+        { spaceId: space.id, isSharedSpace: strictCompartmentId !== null },
+        rawTransclusions,
+      );
+      return c.json({ canvas, refNotes, transclusions });
     } catch (err) {
       return mapCanvasError(c, err);
     }
@@ -548,7 +587,7 @@ export function registerCanvasRoutes(
     const auth = c.get("auth");
     const resolved = resolveActiveSpace(c, c.req.param("spaceId"));
     if (!resolved.ok) return resolved.res;
-    const { space } = resolved;
+    const { space, strictCompartmentId } = resolved;
     const canvasId = c.req.param("canvasId");
 
     const rawRead = await readRawJsonBody(c.req.raw);
@@ -583,6 +622,8 @@ export function registerCanvasRoutes(
         author,
         actorId,
         spaceId: space.id,
+        strictCompartmentId,
+        excludedCompartmentIds: collectLiveMemoryExclusions(deps).excludedCompartmentIds,
       });
       deps.store.emitEvent({
         type: "canvas.updated",

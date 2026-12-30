@@ -41,6 +41,7 @@ import { registerMemoryConsolidationRoutes } from "./memory-consolidation.ts";
 import { registerMemoryRoutes } from "./memory.ts";
 import { registerModelCatalogRoutes } from "./model-catalog.ts";
 import { registerNodeRoutes } from "./nodes.ts";
+import { registerNoteRevisionRoutes } from "./note-revisions.ts";
 import { registerNoteRoutes } from "./notes.ts";
 import { registerPlanRoutes } from "./plans.ts";
 import { registerPlaybookV2Routes } from "./playbooks.ts";
@@ -191,6 +192,7 @@ export function createDaemonRouter(deps: DaemonDeps): Hono<{ Variables: DaemonVa
   registerIsolatedRunRoutes(app, deps);
   registerMemoryRoutes(app, deps);
   registerNoteRoutes(app, deps);
+  registerNoteRevisionRoutes(app, deps);
   registerCanvasRoutes(app, deps);
   registerTodayAndMountRoutes(app, deps, {
     todayPort: createDaemonTodayNotePort(deps),

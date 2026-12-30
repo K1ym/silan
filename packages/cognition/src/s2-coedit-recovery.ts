@@ -617,9 +617,13 @@ export async function undoBatchCoEdit(params: {
     }
 
     if (manifest.priorNoteSnapshots.length > 0 && !manifest.notesRestored) {
+      const undoAuthor = backend.actorId.startsWith("human:") ? "user" : manifest.noteAuthor;
       const res = backend.restoreNoteBatch(
         manifest.priorNoteSnapshots.map((s) => ({
           noteId: s.noteId,
+          batchId: manifest.batchId,
+          author: undoAuthor,
+          actorId: backend.actorId,
           expectedCurrentRevision: s.newRevision,
           title: s.title,
           tags: s.tags,
@@ -732,6 +736,9 @@ export async function recoverIncompleteBatchCoEdits(params: {
       const res = backend.restoreNoteBatch(
         manifest.priorNoteSnapshots.map((s) => ({
           noteId: s.noteId,
+          batchId: manifest.batchId,
+          author: manifest.noteAuthor,
+          actorId: "daemon:s2_rollback",
           expectedCurrentRevision: s.newRevision,
           title: s.title,
           tags: s.tags,

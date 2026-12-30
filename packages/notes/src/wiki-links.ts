@@ -9,6 +9,7 @@ import {
   type WikiNoteStoragePort,
 } from "../../contracts/src/v055-memory-wiki.ts";
 import { extractBlockIndexText } from "./markdown.ts";
+import { recordRevisionSourceCompartmentsInTx } from "./revisions.ts";
 import { mapNoteWikiLinkRow, type NoteWikiLinkRow } from "./schema.ts";
 import type { NoteStore } from "./store.ts";
 import type { NoteBlock } from "./types.ts";
@@ -368,6 +369,7 @@ export function recordBlockSourceCompartmentsInTx(db: DatabaseSync, noteId: stri
   if (sourceCompartmentIds.length === 0) return;
   const stmt = db.prepare(`INSERT OR IGNORE INTO note_block_source_compartments(note_id, block_id, source_compartment_id) VALUES (?, ?, ?)`);
   for (const rawCmp of sourceCompartmentIds) stmt.run(validNoteId, validBlockId, CompartmentIdSchema.parse(rawCmp));
+  recordRevisionSourceCompartmentsInTx(db, validNoteId, validBlockId, sourceCompartmentIds);
 }
 
 export function listBlockSourceCompartments(db: DatabaseSync, noteId: string): Array<{ blockId: string; sourceCompartmentId: string }> {

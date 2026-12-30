@@ -190,7 +190,7 @@ export function initializeCognitionStores(params: {
       const owningBot = store.bots.getBotByCompartment(cmpId);
       purgeCountersRef.synthesisRows = synthesisStore?.purgeCompartment(cmpId, { inExistingTx: true }) ?? 0;
       purgeCountersRef.tensionCards = tensionStore?.purgeCompartment(cmpId, { inExistingTx: true }) ?? 0;
-      const nRes = noteStore?.purgeCompartmentNotes(cmpId, { inExistingTx: true });
+      const nRes = noteStore?.purgeCompartmentNotes(cmpId, { botId: owningBot?.id, inExistingTx: true });
       purgeCountersRef.notes = nRes?.deletedNotes ?? 0;
       purgeCountersRef.noteBlocks = nRes?.deletedBlocks ?? 0;
       if (nRes?.strippedNoteIds && nRes.strippedNoteIds.length > 0) {

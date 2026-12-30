@@ -193,6 +193,8 @@ async function dispatchStagedSharedExcerpt(
         baseRevision: params.baseRevision,
         author: "user",
         actorId: `shared:${deps.sharedSpaceHub.selfIdentity.pubId}`,
+        sourceKind: "sync",
+        changeSummary: "Published shared excerpt",
         operations: [{ op: "insert", kind: "paragraph", content: draft.excerptText }],
       });
     }
@@ -471,6 +473,8 @@ export function registerSharedSpaceModeBRoutes(
       await deps.kernel.dispatchExternalEffect(effectId, async () => {
         updated = deps.noteStore.applyEdits(noteId, {
           spaceId, baseRevision: parsed.data.baseRevision, author: "user", actorId: deriveActorId(auth),
+          sourceKind: "sync",
+          changeSummary: "Shared space note sync patch",
           operations: parsed.data.blockId
             ? [{ op: "update", blockId: parsed.data.blockId, content: parsed.data.content }]
             : [{ op: "insert", kind: "paragraph", content: parsed.data.content }],

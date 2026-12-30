@@ -182,6 +182,30 @@ import {
   type ReadNoteSectionResult,
   type SearchNotesParams,
 } from "./types.ts";
+import {
+  deleteNoteRevisionsInTx,
+  deriveNoteRevisionActorKind,
+  getNoteRevisionFromDb,
+  listNoteRevisionsFromDb,
+  restoreNoteRevisionInDb,
+  type GetNoteRevisionOptions,
+  type GetNoteRevisionResult,
+  type ListNoteRevisionsOptions,
+  type ListNoteRevisionsResult,
+  type RestoreNoteRevisionInput,
+  type RestoreNoteRevisionResult,
+} from "./revisions.ts";
+import {
+  filterAccessibleBlockIdsForSpaceInDb,
+  listAffectedCanvasIdsBySpaceInDb,
+  listBlockCanvasReferencesInDb,
+  patchNoteBlockInDb,
+  resolveCanvasBlockTransclusionsInDb,
+  type ListBlockCanvasReferencesOptions,
+  type NoteBlockAccessOptions,
+  type PatchNoteBlockInput,
+  type PatchNoteBlockResult,
+} from "./transclusion.ts";
 import { listNoteBacklinks, recordBlockSourceCompartmentsInTx } from "./wiki-links.ts";
 
 /**
@@ -195,6 +219,7 @@ export class NoteStore {
   private readonly db: DatabaseSync;
   private readonly ownsDb: boolean;
   private readonly nowMs: () => number;
+  private readonly maxRevisionsPerNote?: number;
   private closed = false;
 
   constructor(opts: NoteStoreOptions = {}) {
@@ -205,6 +230,7 @@ export class NoteStore {
     this.dbPath = opts.db ? null : (opts.dbPath ?? ":memory:");
     this.db = opts.db ?? new DatabaseSync(this.dbPath!);
     this.nowMs = opts.nowMs ?? (() => Date.now());
+    this.maxRevisionsPerNote = opts.maxRevisionsPerNote;
     initNotesSchema(this.db);
     initPersonalSoftwareSchema(this.db);
   }
@@ -333,6 +359,14 @@ export class NoteStore {
         canonicalSlug,
         aliases,
         wikiStatus,
+        revisionMeta: {
+          author: defaultAuthor,
+          actorId: defaultActorId,
+          actorKind: deriveNoteRevisionActorKind(defaultAuthor, defaultActorId),
+          sourceKind: "create",
+          changeSummary: input.changeSummary ?? "Created note",
+          maxRevisionsPerNote: this.maxRevisionsPerNote,
+        },
       });
     });
   }
@@ -406,6 +440,15 @@ export class NoteStore {
         ...(input.canonicalSlug !== undefined
           ? { canonicalSlug: input.canonicalSlug ? input.canonicalSlug.trim().slice(0, 160) : null }
           : {}),
+        revisionMeta: {
+          author: callerAuthor,
+          actorId: callerActorId,
+          actorKind: input.actorKind ?? deriveNoteRevisionActorKind(callerAuthor, callerActorId),
+          sourceKind: input.sourceKind ?? "edit",
+          changeSummary: input.changeSummary ?? `Applied ${input.operations.length} edit(s)`,
+          batchId: input.batchId ?? null,
+          maxRevisionsPerNote: this.maxRevisionsPerNote,
+        },
       });
     });
   }
@@ -415,6 +458,7 @@ export class NoteStore {
       applyBatchNoteEditsInTx(items, {
         loadNoteInTx: (id, sp) => this.loadNoteInTx(id, sp),
         persistNoteStateInTx: (p) => this.persistNoteStateInTx(p),
+        maxRevisionsPerNote: this.maxRevisionsPerNote,
         nowMs: this.nowMs,
       }),
     );
@@ -425,6 +469,7 @@ export class NoteStore {
       restoreBatchNoteSnapshotsInTx(items, {
         loadNoteInTx: (id, sp) => this.loadNoteInTx(id, sp),
         persistNoteStateInTx: (p) => this.persistNoteStateInTx(p),
+        maxRevisionsPerNote: this.maxRevisionsPerNote,
         nowMs: this.nowMs,
       }),
     );
@@ -487,8 +532,75 @@ export class NoteStore {
         createdAtMs: current.createdAtMs,
         updatedAtMs: now,
         isNew: false,
+        revisionMeta: {
+          author: callerAuthor,
+          actorId: callerActorId,
+          actorKind: deriveNoteRevisionActorKind(callerAuthor, callerActorId),
+          sourceKind: "import_markdown",
+          changeSummary: input.changeSummary ?? "Imported Markdown",
+          maxRevisionsPerNote: this.maxRevisionsPerNote,
+        },
       });
     });
+  }
+
+  listNoteRevisions(noteId: string, opts?: ListNoteRevisionsOptions): ListNoteRevisionsResult {
+    return listNoteRevisionsFromDb(this.db, noteId, opts);
+  }
+
+  getNoteRevision(noteId: string, revision: number, opts?: GetNoteRevisionOptions): GetNoteRevisionResult {
+    return getNoteRevisionFromDb(this.db, noteId, revision, opts);
+  }
+
+  restoreNoteRevision(noteId: string, targetRevision: number, input: RestoreNoteRevisionInput): RestoreNoteRevisionResult {
+    return restoreNoteRevisionInDb(
+      this.db,
+      noteId,
+      targetRevision,
+      { ...input, maxRevisionsPerNote: input.maxRevisionsPerNote ?? this.maxRevisionsPerNote },
+      this.nowMs,
+    );
+  }
+
+  patchNoteBlock(noteId: string, blockId: string, input: PatchNoteBlockInput): PatchNoteBlockResult {
+    return patchNoteBlockInDb(
+      this.db,
+      noteId,
+      blockId,
+      { ...input, maxRevisionsPerNote: input.maxRevisionsPerNote ?? this.maxRevisionsPerNote },
+      this.nowMs,
+    );
+  }
+
+  resolveCanvasBlockTransclusions(params: {
+    spaceId: string;
+    strictCompartmentId?: string | null;
+    excludedCompartmentIds?: readonly string[];
+    canvas: CanvasDocument;
+  }) {
+    return resolveCanvasBlockTransclusionsInDb(this.db, params);
+  }
+
+  listBlockCanvasReferences(noteId: string, blockId: string, opts: ListBlockCanvasReferencesOptions) {
+    return listBlockCanvasReferencesInDb(this.db, noteId, blockId, opts);
+  }
+
+  listAffectedCanvasIdsBySpace(params: {
+    noteId: string;
+    blockIds?: readonly string[];
+    excludedCompartmentIds?: readonly string[];
+    allowedSpaceIds?: readonly string[];
+  }): Map<string, string[]> {
+    return listAffectedCanvasIdsBySpaceInDb(this.db, params);
+  }
+
+  filterAccessibleBlockIdsForSpace(
+    noteId: string,
+    spaceId: string,
+    blockIds: readonly string[],
+    opts?: NoteBlockAccessOptions,
+  ): string[] {
+    return filterAccessibleBlockIdsForSpaceInDb(this.db, noteId, spaceId, blockIds, opts);
   }
 
   /** Lightweight section catalog for L1 memory assembly (eliminates silent truncation). */
@@ -586,8 +698,11 @@ export class NoteStore {
           `UPDATE note_wiki_links SET dst_note_id = NULL, dst_compartment_id = NULL, resolved = 0 WHERE dst_note_id = ?`,
         )
         .run(validNoteId);
-      this.db.prepare(`UPDATE canvas_nodes SET ref_note_id = NULL WHERE ref_note_id = ?`).run(validNoteId);
+      this.db
+        .prepare(`UPDATE canvas_nodes SET ref_note_id = NULL WHERE ref_note_id = ? AND ref_block_id IS NULL`)
+        .run(validNoteId);
       deleteNoteTodayWidgetsInTx(this.db, validNoteId);
+      deleteNoteRevisionsInTx(this.db, validNoteId);
       this.db.prepare(`DELETE FROM note_fts WHERE note_id = ?`).run(validNoteId);
       this.db.exec(`INSERT INTO note_fts(note_fts) VALUES('optimize')`);
       const blkDel = this.db.prepare(`DELETE FROM note_blocks WHERE note_id = ?`).run(validNoteId);
@@ -810,7 +925,7 @@ export class NoteStore {
 
   purgeCompartmentNotes(
     compartmentId: string,
-    opts?: { inExistingTx?: boolean; skipVacuum?: boolean },
+    opts?: { botId?: string; inExistingTx?: boolean; skipVacuum?: boolean },
   ): PurgeCompartmentNotesResult {
     const validCmp = CompartmentIdSchema.parse(compartmentId);
     if (opts?.inExistingTx) {
@@ -828,7 +943,7 @@ export class NoteStore {
 
   purgeCompartment(
     compartmentId: string,
-    opts?: { inExistingTx?: boolean; skipVacuum?: boolean },
+    opts?: { botId?: string; inExistingTx?: boolean; skipVacuum?: boolean },
   ): PurgeCompartmentNotesResult {
     return this.purgeCompartmentNotes(compartmentId, opts);
   }

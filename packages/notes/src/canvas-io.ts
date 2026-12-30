@@ -22,6 +22,8 @@ export interface ImportJsonCanvasInput {
   canvas: unknown;
   author: NoteBlockAuthor;
   actorId: string;
+  strictCompartmentId?: string | null;
+  excludedCompartmentIds?: readonly string[];
   nowMs?: number;
 }
 
@@ -36,6 +38,8 @@ export interface NormalizedCanvasImportDraft {
   edges: CanvasEdgeInput[];
   author: NoteBlockAuthor;
   actorId: string;
+  strictCompartmentId?: string | null;
+  excludedCompartmentIds?: readonly string[];
   nowMs?: number;
 }
 
@@ -73,6 +77,9 @@ function stripNodeServerFields(node: CanvasNode, targetSpaceId: string): CanvasN
   const cleanSilan = node.silan
     ? {
         ...(node.silan.refNoteId !== undefined ? { refNoteId: node.silan.refNoteId } : {}),
+        ...(node.silan.refNoteId !== undefined && node.silan.refBlockId !== undefined
+          ? { refBlockId: node.silan.refBlockId }
+          : {}),
         ...(node.silan.refSurfaceId !== undefined ? { refSurfaceId: node.silan.refSurfaceId } : {}),
         ...(safeRefSpaceId !== undefined ? { refSpaceId: safeRefSpaceId } : {}),
         ...(node.silan.sourceRef !== undefined ? { sourceRef: node.silan.sourceRef } : {}),
@@ -186,6 +193,8 @@ export function parseJsonCanvas10ForImport(input: ImportJsonCanvasInput): Normal
     edges: file.edges.map(stripEdgeServerFields),
     author: input.author,
     actorId: input.actorId,
+    ...(input.strictCompartmentId !== undefined ? { strictCompartmentId: input.strictCompartmentId } : {}),
+    ...(input.excludedCompartmentIds !== undefined ? { excludedCompartmentIds: input.excludedCompartmentIds } : {}),
     nowMs: input.nowMs,
   };
 }
