@@ -14,6 +14,7 @@ import {
   type SystemMessage,
 } from "@earendil-works/pi-ai";
 import { createDaemon, type DaemonHandle } from "../apps/daemon/src/index.ts";
+import type { PostTurnMemoryJudge } from "../packages/cognition/src/index.ts";
 
 // These tests verify real daemon memory distillation, pre-model dynamic context injection,
 // static SystemMessage prefix isolation, tail active-constraints placement, cross-model /
@@ -197,10 +198,42 @@ test("Winter issue (standard wording): pre-model dynamic context, static prefix 
     },
   ]);
 
+  const winterJudge: PostTurnMemoryJudge = async (input) => {
+    if (input.userPrompt === choice) {
+      return {
+        facts: [
+          {
+            sourceRole: "user_prompt",
+            evidenceQuote: "冬季刊封面通常用哑光纸，因为上一期在灯下反光。",
+            temporalScope: "long_term_preference",
+          },
+          {
+            sourceRole: "user_prompt",
+            evidenceQuote: "这期例外改用亮光纸，下期恢复哑光纸。",
+            temporalScope: "current_period_exception",
+            until: "default",
+          },
+          ...(input.assistantReply
+            ? [
+                {
+                  sourceRole: "assistant_reply",
+                  evidenceQuote: "冬季刊给印厂的回信仍是草稿，尚未发送。",
+                  temporalScope: "draft_status",
+                  until: "default",
+                },
+              ]
+            : []),
+        ],
+      };
+    }
+    return { facts: [] };
+  };
+
   const startup = createDaemon({
     dataDir,
     port: 0,
     models,
+    postTurnMemoryJudge: winterJudge,
     disableExternalHarnesses: true,
     watchS2Assets: false,
     defaultModel: { provider: faux.provider.id, modelId: faux.models[0]!.id },
@@ -400,10 +433,63 @@ test("Winter issue B2 (cross-wording '一般用', cross-model, fresh conversatio
     },
   ]);
 
+  const winterB2Judge: PostTurnMemoryJudge = async (input) => {
+    if (input.userPrompt === rephrasedMultiSentenceChoice) {
+      return {
+        facts: [
+          {
+            sourceRole: "user_prompt",
+            evidenceQuote: "冬季刊封面一般用哑光纸。之所以这么选，是因为上一期在灯下反光很明显。",
+            temporalScope: "long_term_preference",
+          },
+          {
+            sourceRole: "user_prompt",
+            evidenceQuote: "不过这期例外，先改用亮光纸做特别版，下期恢复哑光纸。",
+            temporalScope: "current_period_exception",
+            until: "default",
+          },
+          ...(input.assistantReply
+            ? [
+                {
+                  sourceRole: "assistant_reply",
+                  evidenceQuote: "冬季刊给印厂的回信已存为草稿，尚未发送。",
+                  temporalScope: "draft_status",
+                  until: "default",
+                },
+              ]
+            : []),
+        ],
+      };
+    }
+    if (input.userPrompt.includes(foreignSentinel)) {
+      return {
+        facts: [
+          {
+            sourceRole: "user_prompt",
+            evidenceQuote: input.userPrompt,
+            temporalScope: "long_term_preference",
+          },
+          ...(input.assistantReply
+            ? [
+                {
+                  sourceRole: "assistant_reply",
+                  evidenceQuote: input.assistantReply,
+                  temporalScope: "draft_status",
+                  until: "default",
+                },
+              ]
+            : []),
+        ],
+      };
+    }
+    return { facts: [] };
+  };
+
   const startup = createDaemon({
     dataDir,
     port: 0,
     models,
+    postTurnMemoryJudge: winterB2Judge,
     disableExternalHarnesses: true,
     watchS2Assets: false,
     defaultModel: { provider: modelA.provider.id, modelId: "editorial-alpha-v1" },

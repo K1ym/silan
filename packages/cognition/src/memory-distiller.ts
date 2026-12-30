@@ -143,9 +143,39 @@ export function isQuoteOptedOutInUserPrompt(userPrompt: string, quote: string): 
   const trimmedQuote = quote.trim();
   if (!trimmedQuote || !userPrompt) return false;
   if (hasExplicitMemoryOptOut(trimmedQuote)) return true;
-  const allowed = filterNonOptedOutUserSegments(splitMemCellSegments(userPrompt));
-  if (allowed.length === 0) return true;
-  return !allowed.join("\n").includes(trimmedQuote) && !allowed.join(" ").includes(trimmedQuote);
+  const segments = splitMemCellSegments(userPrompt);
+  if (segments.length === 0) return false;
+  const optedOut = new Array<boolean>(segments.length).fill(false);
+  for (let i = 0; i < segments.length; i += 1) {
+    const seg = segments[i]!;
+    if (hasExplicitMemoryOptOut(seg)) {
+      optedOut[i] = true;
+      if (i > 0 && PREV_SENTENCE_OPT_OUT_RX.test(seg)) {
+        optedOut[i - 1] = true;
+      }
+    }
+  }
+  if (!optedOut.some(Boolean)) return false;
+
+  const optedOutSpans: Array<readonly [number, number]> = [];
+  let cursor = 0;
+  for (let i = 0; i < segments.length; i += 1) {
+    const seg = segments[i]!;
+    const idx = userPrompt.indexOf(seg, cursor);
+    if (idx >= 0) {
+      if (optedOut[i]) optedOutSpans.push([idx, idx + seg.length]);
+      cursor = idx + seg.length;
+    } else if (optedOut[i]) {
+      return true;
+    }
+  }
+
+  for (let at = userPrompt.indexOf(trimmedQuote); at >= 0; at = userPrompt.indexOf(trimmedQuote, at + 1)) {
+    const end = at + trimmedQuote.length;
+    const overlapsOptedOut = optedOutSpans.some(([s, e]) => s < end && e > at);
+    if (!overlapsOptedOut) return false;
+  }
+  return true;
 }
 
 function normalizeText(text: string): string {

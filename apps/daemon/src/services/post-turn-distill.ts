@@ -65,8 +65,8 @@ const POST_TURN_MAX_CONFLICTS = 8;
 const POST_TURN_MAX_CONFLICTS_PER_FACT = 4;
 const POST_TURN_MAX_CONFLICT_HEADS = 40;
 const POST_TURN_CONFLICT_HEAD_MAX_CHARS = 1_500;
-const POST_TURN_JUDGE_MAX_PROMPT_CHARS = 16_000;
-const POST_TURN_JUDGE_MAX_REPLY_CHARS = 16_000;
+const POST_TURN_JUDGE_MAX_PROMPT_CHARS = 120_000;
+const POST_TURN_JUDGE_MAX_REPLY_CHARS = 120_000;
 const POST_TURN_JUDGE_DEFAULT_TIMEOUT_MS = 30_000;
 const POST_TURN_JUDGE_MIN_TIMEOUT_MS = 10;
 const POST_TURN_JUDGE_MAX_TIMEOUT_MS = 120_000;
@@ -105,6 +105,33 @@ const postTurnDiagnostics: PostTurnDistillDiagnostics = {
 };
 
 const judgeInFlightByStore = new WeakMap<object, number>();
+
+interface ActiveBgDistillEntry {
+  readonly controller: AbortController;
+  readonly providers: Set<string>;
+}
+
+const activeBgDistillByStore = new WeakMap<object, Set<ActiveBgDistillEntry>>();
+
+/** Aborts in-flight background model distillations bound to any newly disabled or removed custom gateway provider. */
+export function abortPostTurnDistillForDisabledGateways(
+  storeKey: object,
+  isProviderDisabled: (providerId: string) => boolean,
+): number {
+  const entries = activeBgDistillByStore.get(storeKey);
+  if (!entries || entries.size === 0) return 0;
+  let aborted = 0;
+  for (const entry of [...entries]) {
+    const matchesDisabled = [...entry.providers].some((p) => isProviderDisabled(p));
+    if (!matchesDisabled) continue;
+    if (!entry.controller.signal.aborted) {
+      entry.controller.abort(new Error("GatewayDisabledAbort"));
+      aborted += 1;
+    }
+    entries.delete(entry);
+  }
+  return aborted;
+}
 
 /** Returns secret-free diagnostic counters for post-turn MemCell distillation. */
 export function getPostTurnDistillDiagnostics(): PostTurnDistillDiagnostics {
@@ -245,6 +272,8 @@ export interface SchedulePostTurnMemoryDistillInput {
   speakerKind?: "silan" | "bot";
   turnProvider?: string;
   turnModelId?: string;
+  /** False when the foreground turn degraded to `local_context_only` so background `direct_model` never egresses silently. */
+  allowBackgroundModelDistill?: boolean;
   trustedTargetRefs?: readonly string[];
   timeZone?: string;
   runBasis?: Parameters<typeof validateRunBasis>[1];
@@ -279,7 +308,9 @@ export function schedulePostTurnMemoryDistill(
   const injectedJudge = deps.postTurnMemoryJudge;
   const normalizedTimeZone = normalizeIanaTimeZone(params.timeZone) ?? undefined;
   const canTryBackgroundJudge =
-    typeof injectedJudge !== "function" && hasActivePostTurnSemanticJudge(deps);
+    params.allowBackgroundModelDistill !== false &&
+    typeof injectedJudge !== "function" &&
+    hasActivePostTurnSemanticJudge(deps);
   const memoryJudgeTemplate =
     typeof injectedJudge === "function" || canTryBackgroundJudge
       ? deps.s2AssetRegistry?.getSnapshot().prompts.templates.memoryJudge
@@ -400,6 +431,7 @@ export function schedulePostTurnMemoryDistill(
           postTurnDiagnostics.judgeSucceeded += 1;
           semanticEvidenceValidated = true;
         } else if (
+          params.allowBackgroundModelDistill !== false &&
           hasActivePostTurnSemanticJudge(deps) &&
           deps.backgroundCognitionPort &&
           deps.backgroundCognitionBudgetStore
@@ -442,12 +474,30 @@ export function schedulePostTurnMemoryDistill(
               params.turnProvider && params.turnModelId
                 ? { provider: params.turnProvider, modelId: params.turnModelId }
                 : undefined;
+            const gatewayAbortEntry: ActiveBgDistillEntry = {
+              controller: new AbortController(),
+              providers: new Set(
+                params.turnProvider ? [params.turnProvider.trim().toLowerCase()] : [],
+              ),
+            };
+            let storeEntries = activeBgDistillByStore.get(deps.memoryStore);
+            if (!storeEntries) {
+              storeEntries = new Set<ActiveBgDistillEntry>();
+              activeBgDistillByStore.set(deps.memoryStore, storeEntries);
+            }
+            storeEntries.add(gatewayAbortEntry);
 
             const runInferAttempt = async (
               input: Parameters<PostTurnMemoryJudge>[0],
               callSignal?: AbortSignal,
               explicitModel?: { readonly provider: string; readonly modelId: string },
             ) => {
+              if (explicitModel?.provider) {
+                gatewayAbortEntry.providers.add(explicitModel.provider.trim().toLowerCase());
+              }
+              const mergedSignal = callSignal
+                ? AbortSignal.any([callSignal, gatewayAbortEntry.controller.signal])
+                : gatewayAbortEntry.controller.signal;
               const slots = buildSemanticMemoryPromptSlots(input);
               const t0 = performance.now();
               const res = await bgPort.infer(
@@ -471,71 +521,81 @@ export function schedulePostTurnMemoryDistill(
                   requestedAtMs: input.nowMs,
                 },
                 {
-                  ...(callSignal ? { signal: callSignal } : {}),
+                  signal: mergedSignal,
                   isManualOnDemand: false,
                   ...(preferredModel ? { preferredModel } : {}),
                 },
               );
+              if (res.providerUsed) {
+                gatewayAbortEntry.providers.add(res.providerUsed.trim().toLowerCase());
+              }
               const latencyMs = Math.round(performance.now() - t0);
               return { res, latencyMs };
             };
 
-            const outcome = await invokePostTurnMemoryJudge({
-              storeKey: deps.memoryStore,
-              judge: async (input, callSignal) => {
-                const first = await runInferAttempt(input, callSignal);
-                const firstParsed =
-                  first.res.status === "completed" ? parseRawJudgment(first.res.outputText ?? "") : null;
-                if (first.res.providerUsed && first.res.modelUsed) {
-                  deps.backgroundModelHealthTracker?.recordOutcome({
-                    provider: first.res.providerUsed,
-                    modelId: first.res.modelUsed,
-                    ok: first.res.status === "completed" && firstParsed !== null,
-                    latencyMs: first.latencyMs,
-                    rejectedJson: first.res.status === "completed" && firstParsed === null,
-                    nowMs: deps.nowMs(),
-                  });
-                }
-                // Dynamic 1-shot escalation: if a dynamically chosen secondary model failed or emitted invalid JSON,
-                // escalate once to the turn's primary model within the remaining timeout budget.
-                const canEscalateToPrimary =
-                  !callSignal?.aborted &&
-                  first.res.status !== "aborted" &&
-                  first.res.status !== "blocked_security" &&
-                  firstParsed === null &&
-                  preferredModel &&
-                  first.res.providerUsed &&
-                  first.res.modelUsed &&
-                  (first.res.providerUsed.toLowerCase() !== preferredModel.provider.toLowerCase() ||
-                    first.res.modelUsed !== preferredModel.modelId);
-                if (canEscalateToPrimary) {
-                  const escalated = await runInferAttempt(input, callSignal, preferredModel);
-                  const escParsed =
-                    escalated.res.status === "completed" ? parseRawJudgment(escalated.res.outputText ?? "") : null;
-                  if (escalated.res.providerUsed && escalated.res.modelUsed) {
+            let outcome: JudgeCallOutcome;
+            try {
+              outcome = await invokePostTurnMemoryJudge({
+                storeKey: deps.memoryStore,
+                judge: async (input, callSignal) => {
+                  const first = await runInferAttempt(input, callSignal);
+                  const firstParsed =
+                    first.res.status === "completed" ? parseRawJudgment(first.res.outputText ?? "") : null;
+                  if (first.res.providerUsed && first.res.modelUsed) {
                     deps.backgroundModelHealthTracker?.recordOutcome({
-                      provider: escalated.res.providerUsed,
-                      modelId: escalated.res.modelUsed,
-                      ok: escalated.res.status === "completed" && escParsed !== null,
-                      latencyMs: escalated.latencyMs,
-                      rejectedJson: escalated.res.status === "completed" && escParsed === null,
+                      provider: first.res.providerUsed,
+                      modelId: first.res.modelUsed,
+                      ok: first.res.status === "completed" && firstParsed !== null,
+                      latencyMs: first.latencyMs,
+                      rejectedJson: first.res.status === "completed" && firstParsed === null,
                       nowMs: deps.nowMs(),
                     });
                   }
-                  return escalated.res;
-                }
-                return first.res;
-              },
-              input: {
-                userPrompt: promptText,
-                ...(safeAssistantReply !== undefined ? { assistantReply: safeAssistantReply } : {}),
-                nowMs,
-                ...(normalizedTimeZone !== undefined ? { timeZone: normalizedTimeZone } : {}),
-                ...(memoryJudgeTemplate !== undefined ? { memoryJudgeTemplate } : {}),
-              },
-              timeoutMs: effectiveTimeoutMs,
-              shutdownSignal: deps.daemonShutdownSignal,
-            });
+                  // Dynamic 1-shot escalation: if a dynamically chosen secondary model failed or emitted invalid JSON,
+                  // escalate once to the turn's primary model within the remaining timeout budget.
+                  const canEscalateToPrimary =
+                    !callSignal?.aborted &&
+                    !gatewayAbortEntry.controller.signal.aborted &&
+                    first.res.status !== "aborted" &&
+                    first.res.status !== "blocked_security" &&
+                    firstParsed === null &&
+                    preferredModel &&
+                    first.res.providerUsed &&
+                    first.res.modelUsed &&
+                    (first.res.providerUsed.toLowerCase() !== preferredModel.provider.toLowerCase() ||
+                      first.res.modelUsed !== preferredModel.modelId);
+                  if (canEscalateToPrimary) {
+                    const escalated = await runInferAttempt(input, callSignal, preferredModel);
+                    const escParsed =
+                      escalated.res.status === "completed" ? parseRawJudgment(escalated.res.outputText ?? "") : null;
+                    if (escalated.res.providerUsed && escalated.res.modelUsed) {
+                      deps.backgroundModelHealthTracker?.recordOutcome({
+                        provider: escalated.res.providerUsed,
+                        modelId: escalated.res.modelUsed,
+                        ok: escalated.res.status === "completed" && escParsed !== null,
+                        latencyMs: escalated.latencyMs,
+                        rejectedJson: escalated.res.status === "completed" && escParsed === null,
+                        nowMs: deps.nowMs(),
+                      });
+                    }
+                    return escalated.res;
+                  }
+                  return first.res;
+                },
+                input: {
+                  userPrompt: promptText,
+                  ...(safeAssistantReply !== undefined ? { assistantReply: safeAssistantReply } : {}),
+                  nowMs,
+                  ...(normalizedTimeZone !== undefined ? { timeZone: normalizedTimeZone } : {}),
+                  ...(memoryJudgeTemplate !== undefined ? { memoryJudgeTemplate } : {}),
+                },
+                timeoutMs: effectiveTimeoutMs,
+                shutdownSignal: deps.daemonShutdownSignal,
+              });
+            } finally {
+              storeEntries.delete(gatewayAbortEntry);
+              if (storeEntries.size === 0) activeBgDistillByStore.delete(deps.memoryStore);
+            }
             if (!outcome.ok) {
               if (outcome.reason === "shutdown") postTurnDiagnostics.skippedShutdownOrRace += 1;
               else if (outcome.reason === "timeout") postTurnDiagnostics.judgeTimedOut += 1;

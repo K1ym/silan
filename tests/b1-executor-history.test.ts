@@ -147,8 +147,14 @@ async function startMockOpenAiSseGateway(replyForCall: (callIdx: number) => stri
       callIdx += 1;
       const c1 = { id: `c${callIdx}`, object: "chat.completion.chunk", created: 1, model: "pi-mock", choices: [{ index: 0, delta: { role: "assistant", content: replyForCall(callIdx) }, finish_reason: null }] };
       const c2 = { id: `c${callIdx}`, object: "chat.completion.chunk", created: 1, model: "pi-mock", choices: [{ index: 0, delta: {}, finish_reason: "stop" }], usage: { prompt_tokens: 12, completion_tokens: 5, total_tokens: 17 } };
-      res.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-cache", connection: "close" });
-      res.end(`data: ${JSON.stringify(c1)}\n\ndata: ${JSON.stringify(c2)}\n\ndata: [DONE]\n\n`);
+      const sseBody = `data: ${JSON.stringify(c1)}\n\ndata: ${JSON.stringify(c2)}\n\ndata: [DONE]\n\n`;
+      res.writeHead(200, {
+        "content-type": "text/event-stream",
+        "cache-control": "no-cache",
+        "content-length": String(Buffer.byteLength(sseBody, "utf8")),
+        connection: "close",
+      });
+      res.end(sseBody);
     });
   });
   await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
@@ -463,10 +469,11 @@ for (const e of [
   } as const;
 
   const runTurn = async (spaceId: string, conversationId: string, harness: keyof typeof targets, prompt: string) => {
+    const beforeLen = gw.payloads.length;
     const res = await apiJson(daemon.url, tok, "POST", "/api/runtime/turn", { spaceId, conversationId, harness, ...targets[harness], prompt });
     assert.equal(res.status, 200, JSON.stringify(res.json));
     assert.equal(res.json.executedHarness, harness);
-    return res.json;
+    return { json: res.json, piPayloads: gw.payloads.slice(beforeLen) };
   };
 
   try {
@@ -480,15 +487,23 @@ for (const e of [
     assert.equal(putGw.status, 200);
 
     const convId = "conv_b1_chain";
-    await runTurn(spA.id, convId, "s2", "Start task: mark INITIAL_REQ_500");
-    await runTurn(spA.id, convId, "pi", "Latest correction: change date to Monday (CORR_MONDAY_505)");
-    const t3 = await runTurn(spA.id, convId, "codex", "STEP3_PROMPT: execute based on latest correction");
-    const t4 = await runTurn(spA.id, convId, "codex", "STEP4_PROMPT: continue after step 3");
-    await runTurn(spA.id, convId, "pi", "STEP5_PROMPT: summarize status");
+    const t1Run = await runTurn(spA.id, convId, "s2", "Start task: mark INITIAL_REQ_500");
+    assert.equal(t1Run.piPayloads.length, 0, "S2 turn must not hit local-pi-gw");
+    const t2Run = await runTurn(spA.id, convId, "pi", "Latest correction: change date to Monday (CORR_MONDAY_505)");
+    const t3Run = await runTurn(spA.id, convId, "codex", "STEP3_PROMPT: execute based on latest correction");
+    assert.equal(t3Run.piPayloads.length, 0, "Codex turn 3 must not hit local-pi-gw");
+    const t4Run = await runTurn(spA.id, convId, "codex", "STEP4_PROMPT: continue after step 3");
+    assert.equal(t4Run.piPayloads.length, 0, "Codex turn 4 must not hit local-pi-gw");
+    const t5Run = await runTurn(spA.id, convId, "pi", "STEP5_PROMPT: summarize status");
+    const t3 = t3Run.json;
+    const t4 = t4Run.json;
 
     // Turn 2 (S2 -> Pi)
-    assertContainsAll(gw.payloads[0]!, ["S2_TURN1_DONE_501", "S2_TURN1_TODO_502"], "S2->Pi");
-    assert.equal(gw.payloads[0]!.split("CORR_MONDAY_505").length - 1, 1, "S2->Pi must not duplicate current prompt");
+    assert.ok(t2Run.piPayloads.length >= 1, "Expected at least 1 Pi request for Turn 2");
+    for (const p of t2Run.piPayloads) {
+      assertContainsAll(p, ["S2_TURN1_DONE_501", "S2_TURN1_TODO_502"], "S2->Pi");
+      assert.equal(p.split("CORR_MONDAY_505").length - 1, 1, "S2->Pi must not duplicate current prompt");
+    }
 
     // Turn 3 (Pi -> Codex) & Turn 4 (Codex -> Codex) inside real bwrap
     type CodexProof = { argvLeak: boolean; hasFence: boolean; hasDone: boolean; hasTodo: boolean; hasCorr: boolean; hasTurn3: boolean; promptDupCount: number };
@@ -504,15 +519,26 @@ for (const e of [
     );
 
     // Turn 5 (Codex -> Pi)
-    assertContainsAll(gw.payloads[1]!, ["S2_TURN1_DONE_501", "CORR_MONDAY_505", "CODEX_TURN3_DONE_503", "CODEX_TURN4_DONE_504"], "Codex->Pi");
-    assert.equal(gw.payloads[1]!.split("STEP5_PROMPT").length - 1, 1, "Codex->Pi must not duplicate current prompt");
+    assert.ok(t5Run.piPayloads.length >= 1, "Expected at least 1 Pi request for Turn 5");
+    for (const p of t5Run.piPayloads) {
+      assertContainsAll(p, ["S2_TURN1_DONE_501", "CORR_MONDAY_505", "CODEX_TURN3_DONE_503", "CODEX_TURN4_DONE_504"], "Codex->Pi");
+      assert.equal(p.split("STEP5_PROMPT").length - 1, 1, "Codex->Pi must not duplicate current prompt");
+    }
 
     // Cross-space, new-conversation, and Ring-0 Forget isolation
-    await runTurn(spB.id, convId, "pi", "Fresh space B question");
-    assertContainsNone(gw.payloads[2]!, ["CORR_MONDAY_505", "CODEX_TURN4_DONE_504", "Prior Session Context"], "SpaceB-isolation");
+    const spBRun = await runTurn(spB.id, convId, "pi", "Fresh space B question");
+    assert.ok(spBRun.piPayloads.length >= 1, "Expected at least 1 Pi request for Space B turn");
+    for (const p of spBRun.piPayloads) {
+      assertContainsAll(p, ["Fresh space B question"], "SpaceB-turn");
+      assertContainsNone(p, ["CORR_MONDAY_505", "CODEX_TURN4_DONE_504", "Prior Session Context"], "SpaceB-isolation");
+    }
 
-    await runTurn(spA.id, "conv_b1_fresh", "pi", "New conversation in Space A");
-    assertContainsNone(gw.payloads[3]!, ["CORR_MONDAY_505", "Prior Session Context"], "NewConv-isolation");
+    const freshConvRun = await runTurn(spA.id, "conv_b1_fresh", "pi", "New conversation in Space A");
+    assert.ok(freshConvRun.piPayloads.length >= 1, "Expected at least 1 Pi request for NewConv turn");
+    for (const p of freshConvRun.piPayloads) {
+      assertContainsAll(p, ["New conversation in Space A"], "NewConv-turn");
+      assertContainsNone(p, ["CORR_MONDAY_505", "Prior Session Context"], "NewConv-isolation");
+    }
 
     const forgetRes = await apiJson(daemon.url, tok, "POST", `/api/compartments/${spA.compartmentId}/shred`, {});
     assert.equal(forgetRes.status, 200, JSON.stringify(forgetRes.json));

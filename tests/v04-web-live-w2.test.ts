@@ -271,7 +271,7 @@ test("V04W2-1: Runtime model & multi-gateway settings, SSRF guard, live key look
     assert.equal(putOk.status, 200, putOk.raw);
     assert.equal(putOk.json.settings.customGateways[0].baseUrl, `${mockGw.url}/v1`);
     assert.equal(putOk.json.settings.customGateways[1].models[0].contextWindow, 128_000);
-    assert.equal(putOk.json.settings.customGateways[1].models[0].maxTokens, 16_384);
+    assert.equal(putOk.json.settings.customGateways[1].models[0].maxTokens, undefined);
     assert.deepStrictEqual(putOk.json.activeDefaultModel, { provider: "new-api", modelId: "custom-pro" });
 
     // 4. Store lowercase vault secrets: "openai" and "newapi_key"
@@ -333,8 +333,12 @@ test("V04W2-1: Runtime model & multi-gateway settings, SSRF guard, live key look
     assert.equal(turnRes.status, 200, turnRes.raw);
     assert.equal(turnRes.json.mode, "model");
     assert.match(turnRes.json.replyText, /Mock reply from custom-pro/);
-    assert.equal(mockGw.requests.length, 1);
-    assert.equal(mockGw.requests[0].authHeader, `Bearer ${NEWAPI_SECRET}`);
+    await new Promise((r) => setTimeout(r, 30));
+    assert.ok(mockGw.requests.length >= 1 && mockGw.requests.length <= 2);
+    for (const req of mockGw.requests) {
+      assert.equal(req.authHeader, `Bearer ${NEWAPI_SECRET}`);
+    }
+    const requestsBeforeIso = mockGw.requests.length;
     // 1000 * $10/1M + 500 * $20/1M = $0.01 + $0.01 = $0.02
     assert.ok(Math.abs(turnRes.json.modelResult.usage.costUsd - 0.02) < 1e-6, `Expected $0.02, got ${turnRes.json.modelResult.usage.costUsd}`);
 
@@ -355,7 +359,11 @@ test("V04W2-1: Runtime model & multi-gateway settings, SSRF guard, live key look
     });
     assert.equal(isoTurn.status, 200);
     assert.equal(isoTurn.json.mode, "local_context_only");
-    assert.equal(mockGw.requests.length, 1, "Isolated gateway with missing secret must NOT dispatch HTTP request or use OPENAI key");
+    await new Promise((r) => setTimeout(r, 40));
+    assert.equal(mockGw.requests.length, requestsBeforeIso, "Isolated gateway with missing secret must NOT dispatch HTTP request or use OPENAI key");
+    for (const req of mockGw.requests) {
+      assert.equal(req.authHeader, `Bearer ${NEWAPI_SECRET}`);
+    }
 
     // 7. Lowercase "openai" vault key resolves cleanly in runtime turn (enters model execution, NOT local_context_only!)
     const openaiTurn = await apiJson<{ mode?: string; error?: string }>(daemon.url, "/api/runtime/turn", {
@@ -466,6 +474,7 @@ test("V04W2-1: Runtime model & multi-gateway settings, SSRF guard, live key look
     assert.equal(afterRestart.json.settings.customGateways.length, 4);
 
     // Turn after restart still hits persisted custom gateway cleanly
+    const requestsBeforePostRestart = mockGw.requests.length;
     const postRestartTurn = await apiJson<{ mode: string; replyText: string }>(daemon.url, "/api/runtime/turn", {
       method: "POST",
       token: ADMIN,
@@ -473,7 +482,8 @@ test("V04W2-1: Runtime model & multi-gateway settings, SSRF guard, live key look
     });
     assert.equal(postRestartTurn.status, 200, postRestartTurn.raw);
     assert.equal(postRestartTurn.json.mode, "model");
-    assert.equal(mockGw.requests.length, 2);
+    assert.ok(mockGw.requests.length >= requestsBeforePostRestart + 1);
+    assert.equal(mockGw.requests.at(-1)?.authHeader, `Bearer ${NEWAPI_SECRET}`);
   } finally {
     await daemon.close();
     await mockGw.close();
@@ -1734,7 +1744,7 @@ test("V04W2-7: B-2 BuiltinProviderCollision + disabled-gateway isolation, B-3 Cl
     });
     assert.equal(gwTurn.status, 200, gwTurn.raw);
     assert.equal(gwTurn.json.mode, "model");
-    assert.equal(mockGw.requests.length, 1);
+    assert.ok(mockGw.requests.length >= 1 && mockGw.requests.length <= 2);
     assert.equal(mockGw.requests[0].authHeader, "Bearer silan-local-keyless");
     assert.notEqual(mockGw.requests[0].authHeader, `Bearer ${LOCAL_GW_SECRET}`);
     assert.notEqual(mockGw.requests[0].authHeader, `Bearer ${OPENAI_SECRET}`);
@@ -1778,8 +1788,16 @@ test("V04W2-7: B-2 BuiltinProviderCollision + disabled-gateway isolation, B-3 Cl
       },
     });
     assert.equal(disableRes.status, 200, disableRes.raw);
+    await new Promise((r) => setTimeout(r, 30));
+    assert.ok(mockGw.requests.length >= 1 && mockGw.requests.length <= 2);
+    for (const req of mockGw.requests) {
+      assert.equal(req.authHeader, "Bearer silan-local-keyless");
+      assert.notEqual(req.authHeader, `Bearer ${LOCAL_GW_SECRET}`);
+      assert.notEqual(req.authHeader, `Bearer ${OPENAI_SECRET}`);
+    }
+    const requestsAfterDisable = mockGw.requests.length;
 
-    // Disabled custom gateway degrades cleanly (never dispatches) while built-in openai remains intact!
+    // Disabled custom gateway degrades cleanly (never dispatches foreground OR background distill) while built-in openai remains intact!
     const disTurn = await apiJson<{ mode: string }>(daemon.url, "/api/runtime/turn", {
       method: "POST",
       token: TOKEN,
@@ -1787,7 +1805,8 @@ test("V04W2-7: B-2 BuiltinProviderCollision + disabled-gateway isolation, B-3 Cl
     });
     assert.equal(disTurn.status, 200);
     assert.equal(disTurn.json.mode, "local_context_only");
-    assert.equal(mockGw.requests.length, 1);
+    await new Promise((r) => setTimeout(r, 50));
+    assert.equal(mockGw.requests.length, requestsAfterDisable, "Disabled gw_local must receive 0 foreground or background requests");
 
     const openaiStillWorks = await apiJson(daemon.url, "/api/runtime/turn", {
       method: "POST",
