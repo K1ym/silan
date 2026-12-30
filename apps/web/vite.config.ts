@@ -2,13 +2,14 @@ import path from "node:path";
 import tailwindcss from "@tailwindcss/vite";
 import react from "@vitejs/plugin-react";
 import { defineConfig } from "vite";
+import { silanCjkFontsPlugin } from "../../scripts/vite-cjk-fonts.ts";
 
 const daemonTarget =
   process.env.SILAN_DEV_DAEMON_URL ?? process.env.SILAN_DAEMON_URL ?? "http://127.0.0.1:4731";
 const rootDir = import.meta.dirname;
 
 export default defineConfig({
-  plugins: [react(), tailwindcss()],
+  plugins: [silanCjkFontsPlugin(), react(), tailwindcss()],
   resolve: {
     alias: [
       {

@@ -33,6 +33,7 @@
     "@tiptap/pm": "^3.35.3",
     "@tiptap/react": "^3.35.3",
     "@tiptap/starter-kit": "^3.35.3",
+    "boopface": "^0.10.3",
     "class-variance-authority": "^0.7.1",
     "clsx": "^2.1.1",
     "date-fns": "^4.4.0",

@@ -127,6 +127,15 @@
     --k-color-ios-primary-tint: #2D62F0;
     --k-color-ios-primary-shade: #123EC2;
 
+    /* ── Velvet Bot Companion Palette (Semantic Role & Eye Tokens) ── */
+    --color-bot-core: #164CE0;
+    --color-bot-researcher: #1A2342;
+    --color-bot-writer: #1C1D21;
+    --color-bot-planner: #2F6A5B;
+    --color-bot-verifier: #B95234;
+    --color-bot-coder: #5A498E;
+    --color-bot-eye: #F8FAFF;
+
     /* ── Semantic States ── */
     --color-confirm-text: #A05200;
     --color-confirm-bg: #FFF8EB;
@@ -194,7 +203,7 @@
     /* ── Typography & Canonical 7-Step Scale (12px Strict Floor, 4-Role Aligned DNA) ── */
     --font-ui: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Silan Sans Variable", "PingFang SC", "Hiragino Sans GB", "Noto Sans CJK SC", "Noto Sans SC", "Segoe UI", "Microsoft YaHei", system-ui, sans-serif;
     --font-display: -apple-system, BlinkMacSystemFont, "SF Pro Display", "Silan Sans Variable", "PingFang SC", "Hiragino Sans GB", "Noto Sans CJK SC", "Noto Sans SC", "Segoe UI", "Microsoft YaHei", system-ui, sans-serif;
-    --font-editorial: "Cormorant Garamond", "Noto Serif SC", "Songti SC", "Source Han Serif SC", Georgia, serif;
+    --font-editorial: "Cormorant Garamond", "Songti SC", "STSong", "Noto Serif CJK SC", "Source Han Serif SC", "Noto Serif SC Variable", "Noto Serif SC", Georgia, serif;
     --font-wordmark: "Syne", -apple-system, BlinkMacSystemFont, system-ui, sans-serif;
     --font-mono: "JetBrains Mono Variable", "SF Mono", ui-monospace, "Cascadia Mono", Menlo, Consolas, monospace;
 
@@ -313,6 +322,14 @@
     --k-color-ios-primary: #2F6BFF;
     --k-color-ios-primary-tint: #477EFF;
     --k-color-ios-primary-shade: #1D56E6;
+
+    --color-bot-core: #2F6BFF;
+    --color-bot-researcher: #2B3B6E;
+    --color-bot-writer: #323642;
+    --color-bot-planner: #377D6C;
+    --color-bot-verifier: #CC6344;
+    --color-bot-coder: #6E5AA8;
+    --color-bot-eye: #F8FAFF;
 
     --color-confirm-text: #FBBF24;
     --color-confirm-bg: rgba(217, 119, 6, 0.18);
@@ -531,10 +548,28 @@
     animation-delay: -0.68s;
   }
 
+  /* Calm Focused Velvet Bot Breathing (Replaces Frantic Spinning Eyes While Executing) */
+  @keyframes silan-bot-breathe {
+    0%, 100% {
+      transform: scale(1);
+    }
+    50% {
+      transform: scale(1.036);
+    }
+  }
+
+  .silan-bot-running {
+    animation: silan-bot-breathe 2.4s ease-in-out infinite;
+    will-change: transform;
+  }
+
   @media (prefers-reduced-motion: reduce) {
     .silan-wave-bar {
       animation: none;
       height: 10px;
+    }
+    .silan-bot-running {
+      animation: none;
     }
     .silan-shimmer {
       animation: none;

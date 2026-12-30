@@ -2,6 +2,7 @@
 
 All external UI libraries bundled or adapted inside `packages/ui` use permissive open-source licenses:
 
+- **BoopFace** (`boopface@0.10.3`) — MIT License (code only; Silan defines its own antenna-free Velvet Forget-Me-Not companion silhouettes & palette)
 - **Konsta UI** (`konsta@5.6.0`) — MIT License (iOS 26 Liquid Glass mobile components for React & Tailwind CSS v4)
 - **Base UI** (`@base-ui/react`) — MIT License
 - **Tiptap v3** (`@tiptap/*`) — MIT License
@@ -19,3 +20,4 @@ Bundled offline Latin font subsets (`packages/ui/src/foundation/fonts/*.woff2`) 
 - **Cormorant Garamond** (`400–700` variable) — SIL OFL 1.1
 - **Inter Variable** (aliased as `Silan Sans Variable`, `400–700`) — SIL OFL 1.1
 - **JetBrains Mono Variable** (`400–700`) — SIL OFL 1.1
+- **Noto Serif SC Variable** (`@fontsource-variable/noto-serif-sc@6.0.1`) — SIL OFL 1.1 (local-first cross-platform CJK editorial fallback via `scripts/vite-cjk-fonts.ts`)

@@ -122,6 +122,13 @@
     "--color-border-hairline",
     "--color-border-strong",
     "--color-border-subtle",
+    "--color-bot-coder",
+    "--color-bot-core",
+    "--color-bot-eye",
+    "--color-bot-planner",
+    "--color-bot-researcher",
+    "--color-bot-verifier",
+    "--color-bot-writer",
     "--color-callout-bg",
     "--color-canvas-dot",
     "--color-code-bg",
@@ -315,6 +322,79 @@
           "name": "ApprovalSlipExample",
           "file": "packages/ui/src/ai/ApprovalSlip/ApprovalSlip.examples.tsx",
           "exportName": "ApprovalSlipExample"
+        }
+      ]
+    },
+    {
+      "id": "ai/BotAvatar",
+      "name": "BotAvatar",
+      "layer": "ai",
+      "entry": "packages/ui/src/ai/BotAvatar/BotAvatar.tsx",
+      "barrel": "packages/ui/src/ai/index.ts",
+      "exportName": "BotAvatar",
+      "props": [
+        {
+          "name": "className",
+          "type": "string",
+          "required": false
+        },
+        {
+          "name": "color",
+          "type": "string",
+          "required": false
+        },
+        {
+          "name": "decorative",
+          "type": "boolean",
+          "required": false
+        },
+        {
+          "name": "followPointer",
+          "type": "boolean",
+          "required": false
+        },
+        {
+          "name": "label",
+          "type": "string",
+          "required": false
+        },
+        {
+          "name": "material",
+          "type": "SilanBotMaterial",
+          "required": false
+        },
+        {
+          "name": "role",
+          "type": "SilanBotRole",
+          "required": false
+        },
+        {
+          "name": "seed",
+          "type": "string",
+          "required": false
+        },
+        {
+          "name": "shape",
+          "type": "SilanBotShape",
+          "required": false
+        },
+        {
+          "name": "size",
+          "type": "number",
+          "required": false
+        },
+        {
+          "name": "status",
+          "type": "SilanBotStatus | \"unknown\"",
+          "required": false
+        }
+      ],
+      "slots": [],
+      "examples": [
+        {
+          "name": "BotAvatarGalleryExample",
+          "file": "packages/ui/src/ai/BotAvatar/BotAvatar.examples.tsx",
+          "exportName": "BotAvatarGalleryExample"
         }
       ]
     },

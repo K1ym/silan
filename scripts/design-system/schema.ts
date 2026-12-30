@@ -80,6 +80,7 @@ export const CANONICAL_UI_LIBRARY_PACKAGES = [
   "@tanstack/react-table",
   "@tanstack/react-virtual",
   "@tiptap/",
+  "boopface",
   "class-variance-authority",
   "clsx",
   "date-fns",

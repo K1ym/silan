@@ -1,5 +1,21 @@
 export { ApprovalSlip } from "./ApprovalSlip/ApprovalSlip.tsx";
 export type { ApprovalSlipProps } from "./ApprovalSlip/ApprovalSlip.tsx";
+export {
+  BotAvatar,
+  SILAN_BOT_PRESETS,
+  normalizeSilanBotStatus,
+  resolveSilanBotPreset,
+} from "./BotAvatar/BotAvatar.tsx";
+export type {
+  BotAvatarProps,
+  ResolveSilanBotPresetOptions,
+  SilanBotColorToken,
+  SilanBotMaterial,
+  SilanBotPreset,
+  SilanBotRole,
+  SilanBotShape,
+  SilanBotStatus,
+} from "./BotAvatar/BotAvatar.tsx";
 export { HonestReceipt } from "./HonestReceipt/HonestReceipt.tsx";
 export type { HonestReceiptProps } from "./HonestReceipt/HonestReceipt.tsx";
 export { ReasoningTrace } from "./ReasoningTrace/ReasoningTrace.tsx";

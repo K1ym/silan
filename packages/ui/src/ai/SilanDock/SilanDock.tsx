@@ -1,11 +1,11 @@
 import { useEffect, useState } from "react";
 import { Glass, KonstaProvider } from "konsta/react";
 import { AnimatePresence, motion } from "motion/react";
-import { SilanLogo } from "../../brand/SilanLogo.tsx";
 import { Button } from "../../components/Button/Button.tsx";
 import { Icon } from "../../components/Icon/Icon.tsx";
 import { cn } from "../../lib/cn.ts";
 import { BaseDrawer } from "../../primitives/BaseDrawer.tsx";
+import { BotAvatar, normalizeSilanBotStatus } from "../BotAvatar/BotAvatar.tsx";
 import type { SourceCitationItem } from "../SourceCitations/SourceCitations.tsx";
 import type { ToolCallStepItem } from "../ToolTrace/ToolTrace.tsx";
 import { SilanConversationStream } from "./SilanConversationStream.tsx";
@@ -176,6 +176,7 @@ export function SilanDock({
 
   const shortContextLabel = contextLabel ? contextLabel.replace(/^[^·]+·\s*/, "") : undefined;
   const hasDraft = draft.trim().length > 0;
+  const botStatus = normalizeSilanBotStatus(status);
 
   const renderEditorialComposer = (isPage: boolean) => (
     <div
@@ -445,7 +446,7 @@ export function SilanDock({
                 <div className="w-full max-w-[680px] mx-auto space-y-6">
                   <div className="text-center space-y-2">
                     <div className="flex justify-center pb-1">
-                      <SilanLogo variant="cobalt" size={32} decorative />
+                      <BotAvatar role="core" size={56} status={botStatus} decorative />
                     </div>
                     <h1 className="font-editorial text-display font-semibold text-ink tracking-tight">
                       Silan，暂且这么叫你。
@@ -541,7 +542,7 @@ export function SilanDock({
           {/* Real Konsta UI v5.6 iOS 26 Liquid Glass Single Studio Pill */}
           <div className="pointer-events-auto w-full max-w-[540px] mx-auto">
             <Glass className="min-h-[52px] rounded-pill pl-3 pr-2 flex items-center gap-2 focus-within:ring-1 focus-within:ring-accent">
-              <SilanLogo variant="cobalt" size={20} decorative className="shrink-0" />
+              <BotAvatar role="core" size={22} status={botStatus} decorative />
               <input
                 type="text"
                 value={draft}
@@ -642,7 +643,7 @@ export function SilanDock({
               className="flex items-center gap-2 min-w-0 text-left cursor-pointer group"
               aria-label="展开 Silan 输入栏"
             >
-              <SilanLogo variant="cobalt" size={22} decorative className="shrink-0" />
+              <BotAvatar role="core" size={22} status={botStatus} decorative />
               {status === "running" ? (
                 <span className="flex items-center gap-1 h-4 shrink-0" aria-hidden="true">
                   <span className="silan-wave-bar" />
@@ -809,7 +810,7 @@ export function SilanDock({
             ) : null}
 
             <div className="h-12 pl-3 pr-2 flex items-center gap-2">
-              <SilanLogo variant="cobalt" size={22} decorative className="shrink-0" />
+              <BotAvatar role="core" size={22} status={botStatus} decorative />
 
               {contextLabel && contextAttached ? (
                 <span className="inline-flex items-center gap-1 h-6 px-2 rounded-pill bg-promptbar-surface text-promptbar-muted text-micro font-medium max-w-[136px] shrink-0">

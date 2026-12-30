@@ -15,6 +15,7 @@
     "build": "vite build"
   },
   "dependencies": {
+    "@fontsource-variable/noto-serif-sc": "^6.0.1",
     "@silan/contracts": "file:../../packages/contracts",
     "@silan/ui": "file:../../packages/ui",
     "@xyflow/react": "^13.1.0",
