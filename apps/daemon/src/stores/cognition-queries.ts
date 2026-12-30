@@ -14,6 +14,7 @@ import {
   type MemoryRetractionCascadeInput,
   type MemoryRetractionCascadeResult,
   type PersonalWikiCompilerDeps,
+  type SeamsEvolutionStore,
 } from "../../../../packages/cognition/src/index.ts";
 import { createMemoryStoreImeLookup } from "../../../../packages/ports/src/ime/index.ts";
 import type {
@@ -329,6 +330,7 @@ export class CognitionQueryStore {
       synthesisStore?: LivingSynthesisStore;
       noteStore?: RouteSafeNoteStore;
       playbookStore?: PlaybookV2Store;
+      seamsStore?: SeamsEvolutionStore;
       commitmentStore?: RouteSafeCommitmentStore;
       resetPreferenceTrialCounter?: (spaceId: string, dimension?: string) => void;
       strictCompartmentIds?: ReadonlySet<string>;
@@ -343,6 +345,7 @@ export class CognitionQueryStore {
         synthesisStore: params.synthesisStore,
         noteStore: params.noteStore,
         playbookStore: params.playbookStore,
+        seamsStore: params.seamsStore,
         commitmentStore: params.commitmentStore as CommitmentStore | undefined,
         resetPreferenceTrialCounter: params.resetPreferenceTrialCounter,
         strictCompartmentIds: params.strictCompartmentIds,

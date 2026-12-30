@@ -35,7 +35,7 @@ import {
 } from "./resume-live-context.ts";
 import { buildExplicitDirectoryGrantGuidelines, buildRuntimeS2RunConfig } from "./space-instructions.ts";
 import { createS2BatchSagaBackend, createS2ToolBackend, mintSpaceS2Cap } from "./tool-backend.ts";
-import { deleteS2ResumeSnapshot, isPersistedOriginExcluded, reconstructResumedHistory, scrubAndRepairPersistedHistory } from "./trajectory-store.ts";
+import { deleteS2ResumeSnapshot, isPersistedOriginExcluded, loadAndVerifyS2ResumePrivateMeta, reconstructResumedHistory, scrubAndRepairPersistedHistory } from "./trajectory-store.ts";
 import { collectShreddedExclusions, persistS2TurnOutcome } from "./turn-persistence.ts";
 import type { DaemonAuthContext, RouteSafeDaemonDeps } from "../types.ts";
 
@@ -438,7 +438,8 @@ export async function executeS2FiberResume(params: RunS2FiberResumeParams): Prom
     }
 
     const liveSpace = deps.store.getSpace(space.id) ?? space;
-    const s2RunConfig = buildRuntimeS2RunConfig({ registry: deps.s2AssetRegistry, dataDir: deps.dataDir, space: liveSpace, botId: snapshot.botId, redactor: activeRedactor, scanner: callerScanner });
+    const resumeMeta = loadAndVerifyS2ResumePrivateMeta({ dataDir: deps.dataDir, kernel: deps.kernel, snapshot, expectedSpaceId: liveSpace.id, expectedCompartmentId: liveSpace.compartmentId, expectedActorId: actorId, expectedBotId: bot?.id ?? null, expectedBotCompartmentId: bot?.compartmentId ?? null });
+    const s2RunConfig = buildRuntimeS2RunConfig({ registry: deps.s2AssetRegistry, dataDir: deps.dataDir, space: liveSpace, botId: snapshot.botId, seamsStore: deps.seamsStore, turnProfile: resumeMeta?.turnProfile ?? null, turnTargetRef: resumeMeta?.memoryTargetRef ?? null, provider: snapshot.provider, modelId: snapshot.modelId, redactor: activeRedactor, scanner: callerScanner });
     const remainingSteps = isRevokeContinuation
       ? 0
       : Math.max(0, Math.min(S2_HARD_KERNEL_CEILINGS.absoluteMaxToolSteps, s2RunConfig.policy.loop.maxToolSteps) - snapshot.priorStepsExecuted);

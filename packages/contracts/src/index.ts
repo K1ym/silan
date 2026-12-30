@@ -33,5 +33,6 @@ export * from "./v056-background-cognition.ts";
 export * from "./v056-draft-placeholders.ts";
 export * from "./v056-personal-software.ts";
 export * from "./v057-space-recipe.ts";
+export * from "./v058-seams-rsi.ts";
 export * from "./v06-federation.ts";
 export * from "./privacy-devices.ts";

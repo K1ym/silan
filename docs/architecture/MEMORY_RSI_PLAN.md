@@ -73,6 +73,27 @@
 
 随后检验换模型、再次纠正和支持来源失效后的表现。原任务改善但新任务无收益时限制复用范围。不得扩大权限、重放外部副作用或用平均分抵消撤回失败。出现退化时验证能否停用候选并恢复先前有效做法。
 
+### P2 第一阶段落地与离线端到端复验记录
+
+**已完成结构/行为解耦、SEAMS 原子软组件演化与三任务草稿级重放门禁实现及隔离 daemon 复验。** Ring-0/1（`packages/kernel`、`packages/vm`）零改动，新增契约保持向后兼容，通过 [tests/memory-p2-seams-rsi-replay.test.ts](../../tests/memory-p2-seams-rsi-replay.test.ts) 与 [tests/w2c-cls-rsi-shadow-rollback.test.ts](../../tests/w2c-cls-rsi-shadow-rollback.test.ts) 逐项验收：
+
+- **消除结构假通过（结构合法性 vs 行为证据解耦）**（[playbook-v2-reflector.ts](../../packages/cognition/src/playbook-v2-reflector.ts)、[playbook-v2-shadow-gate.ts](../../packages/cognition/src/playbook-v2-shadow-gate.ts)、[seams-evolution-store.ts](../../packages/cognition/src/seams-evolution-store.ts)）。
+  - 单次治理暂停（`human_pause`）不再自动触发演化提案，单独传入影子门禁时返回 `single_pause_not_failure` 拒绝晋升。
+  - 纯文本提示/条款补丁（如 `add_replan_hint`、`playbook_clause`、`tool_guideline`、`prompt_template`）在缺少真实草稿级行为重放时仅记录 `structuralValid: true`，`verificationStatus` 保持 `pending_behavioral_replay`（`fixes: 0, passed: false`），晋升接口严格闭锁拒绝（`422 SeamsReplayGateBlocked`）。
+- **SEAMS 四类原子软组件拆解、硬核永久锁死与服务端签名范围探针租约**（[v058-seams-rsi.ts](../../packages/contracts/src/v058-seams-rsi.ts)、[seams-scope-probe.ts](../../packages/cognition/src/seams-scope-probe.ts)、[seams-store-schema.ts](../../packages/cognition/src/seams-store-schema.ts)）。
+  - 永久硬锁 Ring-0/1、能力令牌、2PC 审批、污点防火墙、`S2_TOOL_SECURITY_BINDINGS`、`systemPreamble`、`cleanroomReview`、`tools.sandboxMountReadOnlyDefault` 及 `S2_HARD_KERNEL_CEILINGS`，并拒绝未接通草稿重放的非内置工具/保留模板槽位；越界修改、提权绕审话术、易变时间戳及客户端伪造范围字段（`client_scope_override_forbidden`）直接 `422` 拦截。
+  - `POST /seams/probe` 在服务端持久化带有效期的 `probeId` 范围租约并在提交事务内二次复核实时 `seams_target_states` 停滞计数，绝不信任客户端参数解锁 `frozen` 目标；路由全线要求 `isUnrestrictedHuman` 主权权限，并严格校验 `supportingMemoryIds` 同空间活跃归属（阻断跨空间 IDOR 与无效 ID 静默丢弃）。
+- **零外部副作用的三任务草稿级成对重放门禁、密钥防火墙与复用范围自动收窄**（[seams-paired-replay-runner.ts](../../apps/daemon/src/services/seams-paired-replay-runner.ts)、[seams.ts](../../apps/daemon/src/routes/seams.ts)、[space-instructions.ts](../../apps/daemon/src/s2/space-instructions.ts)、[resume-runner.ts](../../apps/daemon/src/s2/resume-runner.ts)、[post-turn-distill.ts](../../apps/daemon/src/services/post-turn-distill.ts)、[sovereignty.ts](../../apps/daemon/src/routes/sovereignty.ts)）。
+  - 强制要求 `origin_failed` + `adjacent_healthy` + 无交集 `holdout_transfer` 三类任务齐备；接入真实只读 `memoryCtx`、空间 Vault 扫描/脱敏器与总重放预算上限（累计 `maxCostUsd`），按每任务 `reuseScope` 与候选替代基线语义（绝不 `v1 + v2` 叠加）执行，打通 `memoryJudge` / `rewriteAssist` / `noToolContinuation` 实时与重放链路，并拦截基线与候选有效载荷完全相同的无变化补丁（`identical_baseline_candidate_payload`）。
+  - 严格要求 `fixes >= 1 && breaks === 0`；留出题零收益时自动收窄为 `target_scoped` / `profile_scoped`；2PC `/resume` 与实时回合共享同一覆盖配置，单旋钮回滚或范围过滤时自动执行配对安全夹紧，绝不打断线上对话。
+- **动态冻结 / 停滞受控解冻 / 负翻转冷却回滚、换模型 `degradedModels` 回退、唯一依据撤回级联与 0-byte 遗忘**（[seams-evolution-store.ts](../../packages/cognition/src/seams-evolution-store.ts)、[seams-store-schema.ts](../../packages/cognition/src/seams-store-schema.ts)、[memory-retraction-cascade.ts](../../packages/cognition/src/memory-retraction-cascade.ts)、[derived-artifact-provenance.ts](../../packages/cognition/src/derived-artifact-provenance.ts)、[shred-bot-records.ts](../../apps/daemon/src/services/shred-bot-records.ts)）。
+  - 已拒/已评估提案禁止重复重放洗白（`409 SeamsProposalNotPending`），基线版本漂移或支持记忆失效在提交拒绝态后闭锁阻断晋升；切换模型退化时将模型记入 `degradedModels` 并回退至干净 `superseded` 版本。
+  - `seams_shadow_records` 完整追踪重放与跨模型校验产生的全部 Ring-0 影子记录；贡献者 Bot `Forget` 在保留 Space 自身存活 `active` 修订的前提下清理冷却残留与全部关联影子记录，Space / Bot `Forget` 跨三库达到 **0-byte 物理清除**。
+
+**当前已验证范围与仍存边界（区分脚本模型与真实模型）。**
+- **已验证（确定性离线隔离 daemon，`fauxProvider` 脚本模型，0 在线扣费）**：结构假通过拦截、硬核锁死与整包改写拦截、三任务草稿级零副作用成对重放、`breaks === 0` 冷却隔离、留出题零收益范围收窄、收敛冻结与连续停滞受控解冻、跨模型负翻转自动回退、用户再次纠正、唯一记忆撤回级联及 Bot / Space 0-byte `Forget`。
+- **尚未验证（待 P2 在线真模型实测与 P3 推进）**：① 真实在线大模型在开放自然语言返工轨迹上自动生成候选软补丁并在未见真实任务上取得泛化净收益、降低返工率与 token 成本的端到端表现尚未实测；② P3 长期多技能组合冲突消解、跨周长周期经验老化淘汰及与外部 CLI Harness（`agy acp` 等）协同的演化尚未覆盖。
+
 ## 验收成本与分工
 
 只跑能改变决策的对照。确定性问题用本地存储、固定时钟和隔离原件验证。需要判断自主理解或泛化时再用获授权的真模型，记录包含建库、读取、重试、验证在内的调用量、时间和已知费用。脚本模型、真实模型和未验证路径分别报告。按改动范围运行回归，稳定版本再联合验收。

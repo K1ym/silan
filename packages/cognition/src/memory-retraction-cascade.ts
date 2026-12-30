@@ -22,6 +22,7 @@ import {
 } from "./derived-artifact-provenance.ts";
 import { recordRetractedDistillerSourceFactsInDb } from "./memory-distiller.ts";
 import type { PlaybookV2Store } from "./playbook-v2-store.ts";
+import { SeamsEvolutionStore } from "./seams-evolution-store.ts";
 import { extractPreferenceDimensionFromTags } from "./preference-samples.ts";
 import {
   reviseSynthesis,
@@ -54,6 +55,7 @@ export interface MemoryRetractionCascadeDeps {
   readonly synthesisStore?: LivingSynthesisStore;
   readonly noteStore?: RetractionCascadeNotePort;
   readonly playbookStore?: PlaybookV2Store;
+  readonly seamsStore?: SeamsEvolutionStore;
   readonly commitmentStore?: CommitmentStore;
   readonly resetPreferenceTrialCounter?: (spaceId: string, dimension?: string) => void;
   readonly strictCompartmentIds?: ReadonlySet<string>;
@@ -76,6 +78,8 @@ export interface MemoryRetractionCascadeResult {
   readonly deletedOrPrunedWikiNoteIds: string[];
   readonly rejectedPlaybookProposalIds: string[];
   readonly rolledBackPlaybooks: Array<{ slug: string; fromVersion: number; toVersion: number | null }>;
+  readonly rejectedSeamsProposalIds?: string[];
+  readonly rolledBackSeamsTargets?: Array<{ targetId: string; fromRevision: number; toRevision: number }>;
   readonly cancelledCommitmentIds: string[];
 }
 
@@ -337,7 +341,43 @@ export function reconcileDerivedArtifactsAfterMemoryRetraction(
     rolledBackPlaybooks = pbRes.rolledBackPlaybooks;
   }
 
-  // 6. Unaccepted ('proposed') commitments backed by retracted memories or matching an active suppression
+  // 5b. SEAMS atomic soft-harness proposals & active revisions (via support graph, including global `spaceId === null` retractions)
+  let rejectedSeamsProposalIds: string[] = [];
+  let rolledBackSeamsTargets: Array<{ targetId: string; fromRevision: number; toRevision: number }> = [];
+  const hasSeamsTable = Boolean(
+    cogDb
+      .prepare(`SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'seams_active_revisions'`)
+      .get(),
+  );
+  const activeSeamsStore =
+    deps.seamsStore ?? (hasSeamsTable ? new SeamsEvolutionStore({ db: cogDb, nowMs: () => now }) : null);
+  if (activeSeamsStore) {
+    const targetSpaceIds = new Set<string>();
+    if (input.spaceId) {
+      targetSpaceIds.add(input.spaceId);
+    } else if (
+      cogDb
+        .prepare(`SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'derived_artifact_support_edges'`)
+        .get()
+    ) {
+      const spaceRows = cogDb
+        .prepare(
+          `SELECT DISTINCT artifact_space_id FROM derived_artifact_support_edges
+           WHERE artifact_kind IN ('seams_proposal', 'seams_revision') AND artifact_space_id IS NOT NULL`,
+        )
+        .all() as Array<{ artifact_space_id: string }>;
+      for (const r of spaceRows) targetSpaceIds.add(r.artifact_space_id);
+    }
+    for (const spId of targetSpaceIds) {
+      const seamsRes = activeSeamsStore.reconcileRetractedMemoryEvidence({
+        spaceId: spId,
+        strictCompartmentIds: strictCmps,
+        nowMs: now,
+      });
+      rejectedSeamsProposalIds.push(...seamsRes.rejectedProposalIds);
+      rolledBackSeamsTargets.push(...seamsRes.rolledBackTargets);
+    }
+  }
   const cancelledCommitmentIds: string[] = [];
   if (input.spaceId && deps.commitmentStore) {
     const openProposed = deps.commitmentStore.listCommitments({ spaceId: input.spaceId, status: "proposed" });
@@ -399,6 +439,8 @@ export function reconcileDerivedArtifactsAfterMemoryRetraction(
     deletedOrPrunedWikiNoteIds,
     rejectedPlaybookProposalIds,
     rolledBackPlaybooks,
+    rejectedSeamsProposalIds,
+    rolledBackSeamsTargets,
     cancelledCommitmentIds,
   };
 }

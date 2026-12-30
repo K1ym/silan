@@ -44,6 +44,7 @@ import { registerNodeRoutes } from "./nodes.ts";
 import { registerNoteRoutes } from "./notes.ts";
 import { registerPlanRoutes } from "./plans.ts";
 import { registerPlaybookV2Routes } from "./playbooks.ts";
+import { registerSeamsRoutes } from "./seams.ts";
 import { registerProactiveTriggerRoutes } from "./proactive-triggers.ts";
 import { registerSpaceRecipeRoutes } from "./recipes.ts";
 import { registerRuntimeRoutes } from "./runtime.ts";
@@ -204,6 +205,7 @@ export function createDaemonRouter(deps: DaemonDeps): Hono<{ Variables: DaemonVa
   registerS2RunRoutes(app, deps);
   registerPlanRoutes(app, deps);
   registerPlaybookV2Routes(app, deps);
+  registerSeamsRoutes(app, deps);
   registerSharedSpaceRoutes(app, deps);
   registerSharedSpaceModeBRoutes(app, deps);
   registerSpaceRecipeRoutes(app, deps);

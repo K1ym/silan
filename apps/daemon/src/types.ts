@@ -12,6 +12,7 @@ import type {
   PostTurnMemoryJudge,
   PreferenceRecorder,
   S2MessageQueue,
+  SeamsEvolutionStore,
   TensionCardStore,
   TrustCellStore,
   WorkspaceGrantStore,
@@ -320,6 +321,7 @@ export interface DaemonHandle {
   readonly deliberationSearchStore: DeliberationSearchStore;
   readonly planStore: PlanStore;
   readonly playbookStore: PlaybookV2Store;
+  readonly seamsStore: SeamsEvolutionStore;
   readonly trustCellStore: TrustCellStore;
   readonly workspaceGrantStore: WorkspaceGrantStore;
   readonly preferenceRecorder: PreferenceRecorder<DaemonAuthRequest>;
@@ -504,6 +506,7 @@ export interface NotesDeps extends RouteNotesDeps {
 export interface CognitionRuntimeDeps {
   planStore: PlanStore;
   playbookStore: PlaybookV2Store;
+  seamsStore?: SeamsEvolutionStore;
   trustCellStore: TrustCellStore;
   workspaceGrantStore?: WorkspaceGrantStore;
   pendingTrustEffectMeta: Map<string, PendingTrustEffectMeta>;

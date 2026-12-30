@@ -75,6 +75,7 @@ export const RuntimeTurnBodySchema = z
     disclosedCompartmentIds: z.array(CompartmentIdSchema).max(16).optional(),
     validAtMs: NonNegativeEpochMsSchema.optional(),
     targetRef: z.string().trim().min(2).max(48).optional(),
+    profile: z.string().trim().min(1).max(80).optional(),
     timeZone: z.string().trim().min(1).max(64).refine(isValidIanaTimeZone, "Invalid IANA timeZone").optional(),
     locale: z.enum(["zh", "en"]).optional(),
     clientRequestId: IdSchema.optional(),

@@ -50,11 +50,13 @@ type SovereigntyRouteDeps = Pick<RouteStorageCoreDeps, "kernel" | "store" | "now
   Pick<RouteMemoryWikiDeps, "memoryStore" | "commitmentStore"> &
   Pick<RouteNotesDeps, "noteStore"> &
   Pick<CognitionRuntimeDeps, "defaultModel" | "modelPort" | "getRuntimeModelSettings" | "hasInjectedModels"> &
+  Partial<Pick<CognitionRuntimeDeps, "seamsStore">> &
   Pick<S2Deps, "s2AssetRegistry"> &
   Pick<RouteConnectorsDeps, "audioPort" | "clipperPort">;
 import { isSpaceCompartmentShredded } from "../runtime/basis.ts";
 import { collectLiveMemoryExclusions, createLinkedTurnAbort } from "../runtime/bot-turn.ts";
 import { createQuickSummonSseResponse } from "../runtime/single-turn-fallback.ts";
+import { scrubSeamsText } from "../s2/space-instructions.ts";
 import {
   assertControlledGatewayIsolationPolicy,
   inspectSensitiveWritePayload,
@@ -774,7 +776,20 @@ export function registerSovereigntyRoutes(
                 locale: effectiveLocale,
                 text: body.text,
                 instruction: body.instruction,
-                rewriteTemplate: deps.s2AssetRegistry?.getSnapshot().prompts.templates.rewriteAssist,
+                rewriteTemplate: (() => {
+                  const basePrompts = deps.s2AssetRegistry?.getSnapshot().prompts;
+                  const overlay =
+                    effectiveSpaceId && deps.seamsStore
+                      ? deps.seamsStore.resolveApplicableOverlayForTurn({
+                          spaceId: effectiveSpaceId,
+                          basePromptBundle: basePrompts,
+                          provider,
+                          modelId,
+                        })
+                      : null;
+                  const rawTpl = overlay?.promptBundle.templates.rewriteAssist ?? basePrompts?.templates.rewriteAssist;
+                  return rawTpl ? scrubSeamsText(rawTpl, baseSummonRedactor, deps.scanner) : undefined;
+                })(),
               })
             : body.text,
         explicitWeight: "lightweight",

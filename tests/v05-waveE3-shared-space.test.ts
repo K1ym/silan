@@ -1257,7 +1257,7 @@ test("E3-SS5: R3 Hardening Regressions (RT-E3-R3-B1..B3, NB1..NB2, QA-E3-R3-NB1.
     for (let i = 0; i < 3; i++) {
       assert.equal(
         (await apiJson(daemonA.url, tokA, "POST", `/api/spaces/${pSpace.id}/playbooks/v2/${pbRes.data.playbook.id}/run`, {
-          stepSimulations: [{ stepIndex: 0, frictionKind: "step_failed" }],
+          stepSimulations: [{ stepIndex: 0, frictionKind: "slow_step" }],
         })).status,
         200,
       );

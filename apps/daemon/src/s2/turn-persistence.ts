@@ -785,6 +785,7 @@ export function persistS2TurnOutcome(params: {
         ...(params.memoryCtx?.validAtMs !== undefined ? { memoryValidAtMs: params.memoryCtx.validAtMs } : {}),
         ...(params.memoryCtx?.targetRef ? { memoryTargetRef: params.memoryCtx.targetRef } : {}),
         ...(params.memoryCtx?.timeZone ? { memoryTimeZone: params.memoryCtx.timeZone } : {}),
+        ...(params.s2RunConfig.turnProfile ? { turnProfile: params.s2RunConfig.turnProfile } : {}),
         snapshot: {
           version: 1, fiberId, runId: params.runId, turnId: params.turnId, conversationId: params.conversationId,
           spaceId: space.id, compartmentId: space.compartmentId, botId: bot?.id ?? null,

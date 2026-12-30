@@ -20,6 +20,7 @@ import {
   type PairedCaseComparison,
   type SlicedPairedFlipSummary,
 } from "./eval-paired-nfr.ts";
+import { compilePlaybookV2ToPlanInput } from "./playbook-v2-compiler.ts";
 import { applyPlaybookPatchOpsInMemory, type PlaybookPatchDryRunIssue } from "./playbook-v2-reflector.ts";
 
 export const PLAYBOOK_SHADOW_AUDIT_PORT_ID = "port_playbook_shadow_audit";
@@ -83,8 +84,26 @@ export interface PlaybookShadowAuditContext {
   readonly idleBudgetAvail?: number;
 }
 
+export type PlaybookShadowVerificationStatus =
+  | "rejected_structural"
+  | "pending_behavioral_replay"
+  | "verified_behavioral_replay"
+  | "failed_behavioral_replay";
+
+export interface PlaybookStructuralCheckSummary {
+  readonly valid: boolean;
+  readonly dryRunIssues: readonly PlaybookPatchDryRunIssue[];
+  readonly capabilityRegressionCaseIds: readonly string[];
+}
+
 export interface PlaybookShadowGateReport {
   readonly passed: boolean;
+  readonly structuralValid: boolean;
+  readonly behavioralVerified: boolean;
+  readonly verificationStatus: PlaybookShadowVerificationStatus;
+  readonly structuralCheck: PlaybookStructuralCheckSummary;
+  readonly observedBaselineInterventions: number;
+  readonly observedCandidateInterventions: number | null;
   readonly evidenceLine: string;
   readonly pairedMetrics: SlicedPairedFlipSummary;
   readonly overfitViolations: readonly PlaybookOverfitViolation[];
@@ -108,7 +127,7 @@ function sleepMs(ms: number): Promise<void> {
   });
 }
 
-function enqueueShadowTapBySource<T>(sourceRecordId: string, fn: () => Promise<T>): Promise<T> {
+export function enqueueShadowTapBySource<T>(sourceRecordId: string, fn: () => Promise<T>): Promise<T> {
   const prev = shadowTapQueueBySource.get(sourceRecordId) ?? Promise.resolve();
   const next = prev.then(fn, fn);
   const cleanup = () => {
@@ -117,6 +136,27 @@ function enqueueShadowTapBySource<T>(sourceRecordId: string, fn: () => Promise<T
   const tail = next.then(cleanup, cleanup);
   shadowTapQueueBySource.set(sourceRecordId, tail);
   return next;
+}
+
+/** Ensures monotonic millisecond separation per `sourceRecordId` so Ring-1 `shadow-${sourceRecordId}-${ms}` IDs never collide under burst concurrency. */
+export function enqueueShadowTapWithUniqueMs<T>(
+  sourceRecordId: string,
+  kernel: Microkernel,
+  fn: () => Promise<T>,
+): Promise<T> {
+  return enqueueShadowTapBySource(sourceRecordId, async () => {
+    while (true) {
+      const nowWall = Date.now();
+      const prevMs = lastShadowTapMsBySource.get(sourceRecordId) ?? -1;
+      const candidateId = `shadow-${sourceRecordId}-${nowWall}`;
+      if (nowWall > prevMs && kernel.getHoldShredState(candidateId) === undefined) {
+        lastShadowTapMsBySource.set(sourceRecordId, nowWall);
+        break;
+      }
+      await sleepMs(1);
+    }
+    return await fn();
+  });
 }
 
 /** Ensures a dedicated `externalEgress: false` local shadow audit port is registered on Ring-0 (fail-closed on egress ports). */
@@ -192,22 +232,49 @@ function collectVerifiedTelemetryFromRuns(
   return map;
 }
 
-function isStepMitigatedByCandidate(
+function simulateInMemoryPlaybookDraftStepInterventions(
+  playbook: PlaybookDefinitionV2,
+  stepIndex: number,
+): { readonly ok: boolean; readonly interventions: number } {
+  // Compile full Playbook DAG to verify structural step dependencies & action-binding compatibility in draft mode (0 I/O).
+  try {
+    compilePlaybookV2ToPlanInput(playbook);
+  } catch {
+    return { ok: false, interventions: 1 };
+  }
+  const step = playbook.steps[stepIndex];
+  if (!step) return { ok: false, interventions: 1 };
+  if (
+    step.executorBinding === "deterministic" &&
+    (step.actionKind === "draft" || step.actionKind === "external_effect")
+  ) {
+    return { ok: false, interventions: 1 };
+  }
+  const isDeterministic =
+    step.executorBinding === "deterministic" &&
+    (step.actionKind === "inspect" || step.actionKind === "verify" || step.actionKind === "compute");
+  return { ok: true, interventions: isDeterministic ? 0 : 1 };
+}
+
+function isRunMitigatedByMechanicalDraftSimulation(
   baseline: PlaybookDefinitionV2,
   candidate: PlaybookDefinitionV2,
-  ev: Pick<PlaybookTelemetryEvent, "stepIndex" | "frictionKind">,
+  friction: readonly Pick<PlaybookTelemetryEvent, "stepIndex" | "frictionKind">[],
 ): boolean {
-  const baseStep = baseline.steps[ev.stepIndex];
-  const candStep = candidate.steps[ev.stepIndex];
-  if (!baseStep || !candStep) return false;
-  const tightened = baseStep.executorBinding !== "deterministic" && candStep.executorBinding === "deterministic";
-  if (tightened && (baseStep.actionKind === "draft" || baseStep.actionKind === "external_effect")) return false;
-  const addedHint = Boolean(candStep.replanHint && candStep.replanHint !== baseStep.replanHint);
-  const addedPred = candidate.acceptancePredicates.length > baseline.acceptancePredicates.length;
-  if (ev.frictionKind === "acceptance_failed" || ev.frictionKind === "step_failed" || ev.frictionKind === "timeout") {
-    return tightened || addedHint || addedPred;
+  const actionable = friction.filter((ev) => ev.frictionKind !== "human_pause");
+  if (actionable.length === 0) return false;
+  // Pure prompt/replanHint text additions or extra predicate declarations NEVER reduce simulated interventions
+  // and therefore NEVER count as behavioral mitigation without an executable task evaluation (`replayCase.evaluate`).
+  let baseTotal = 0;
+  let candTotal = 0;
+  for (const ev of actionable) {
+    const baseSim = simulateInMemoryPlaybookDraftStepInterventions(baseline, ev.stepIndex);
+    const candSim = simulateInMemoryPlaybookDraftStepInterventions(candidate, ev.stepIndex);
+    if (!baseSim.ok || !candSim.ok) return false;
+    baseTotal += baseSim.interventions;
+    candTotal += candSim.interventions;
   }
-  return tightened || addedHint;
+  return candTotal < baseTotal;
 }
 
 function hasStructuralCapabilityRegression(
@@ -277,8 +344,7 @@ function evaluateCasePair(
     const candidatePassed =
       candidate !== null &&
       !hasStructuralCapabilityRegression(baseline, candidate, replayCase) &&
-      friction.length > 0 &&
-      friction.every((ev) => isStepMitigatedByCandidate(baseline, candidate, ev));
+      isRunMitigatedByMechanicalDraftSimulation(baseline, candidate, friction);
     return {
       caseId: replayCase.caseId,
       baselinePassed: false,
@@ -344,6 +410,7 @@ export function buildShadowReplayCasesFromRuns(
 
 function buildHumanReadableEvidenceLine(
   passed: boolean,
+  verificationStatus: PlaybookShadowVerificationStatus,
   pairedMetrics: SlicedPairedFlipSummary,
   violations: readonly PlaybookOverfitViolation[],
 ): string {
@@ -352,6 +419,9 @@ function buildHumanReadableEvidenceLine(
   if (overall.breaks > 0) return `已拦截：发现 ${overall.breaks} 项负翻转退化（NFR=${overall.negativeFlipRate.toFixed(2)}）`;
   const guardrail = violations.find((v) => v.category === "guardrail_degradation");
   if (guardrail) return `已拦截：检测到降级/破坏护栏补丁（${guardrail.code}）`;
+  if (verificationStatus === "pending_behavioral_replay") {
+    return `待行为验证：补丁结构合法（0 退化），尚缺草稿级行为重放证据（修复 0 项，pending_behavioral_replay_evidence）`;
+  }
   return `已拦截：伪证据或无净收益（修复 ${overall.fixes} 项，${violations[0]?.code ?? "zero_fixes"}）`;
 }
 
@@ -359,6 +429,12 @@ function buildHumanReadableEvidenceLine(
 export function summarizeShadowGateForStorage(report: PlaybookShadowGateReport): Record<string, unknown> {
   return {
     passed: report.passed,
+    structuralValid: report.structuralValid,
+    behavioralVerified: report.behavioralVerified,
+    verificationStatus: report.verificationStatus,
+    structuralCheck: report.structuralCheck,
+    observedBaselineInterventions: report.observedBaselineInterventions,
+    observedCandidateInterventions: report.observedCandidateInterventions,
     evidenceLine: report.evidenceLine,
     pairedMetrics: report.pairedMetrics,
     overfitViolations: report.overfitViolations,
@@ -414,22 +490,40 @@ export async function evaluatePlaybookEvolutionShadowGate(params: {
       missingCount += 1;
     }
   }
+  let telemetryEvidenceValid = true;
   if (missingCount > 0 || verifiedEvidenceTelemetryIds.length === 0) {
+    telemetryEvidenceValid = false;
     violations.push({
       category: "spurious_evidence_no_gain",
       code: "unverified_telemetry_evidence",
       message: `Proposal cites ${missingCount} telemetry ID(s) absent from real Space runs.`,
     });
   } else {
-    const totalInterventions = verifiedEvents.reduce((acc, e) => acc + e.interventionCount, 0);
-    const hasHardFailure = verifiedEvents.some((e) => e.frictionKind === "acceptance_failed" || e.frictionKind === "step_failed");
-    if (verifiedEvents.length < 2 && totalInterventions < 2 && !hasHardFailure) {
+    const nonPauseEvents = verifiedEvents.filter((e) => e.frictionKind !== "human_pause");
+    if (nonPauseEvents.length === 0) {
+      telemetryEvidenceValid = false;
       violations.push({
         category: "spurious_evidence_no_gain",
-        code: "single_point_noise_evidence",
-        message: "Evidence contains only a single incidental non-failure event (insufficient cross-case support).",
+        code: "single_pause_not_failure",
+        message: "Human signoff or confirmation pauses are governed checkpoints and do not constitute failure evidence.",
       });
+    } else {
+      const totalInterventions = nonPauseEvents.reduce((acc, e) => acc + e.interventionCount, 0);
+      const hasHardFailure = nonPauseEvents.some(
+        (e) => e.frictionKind === "acceptance_failed" || e.frictionKind === "step_failed",
+      );
+      if (nonPauseEvents.length < 2 && totalInterventions < 2 && !hasHardFailure) {
+        telemetryEvidenceValid = false;
+        violations.push({
+          category: "spurious_evidence_no_gain",
+          code: "single_point_noise_evidence",
+          message: "Evidence contains only a single incidental non-failure event (insufficient cross-case support).",
+        });
+      }
     }
+  }
+  if (rawEvidenceIds.length === 0 || formatValidIds.length !== rawEvidenceIds.length) {
+    telemetryEvidenceValid = false;
   }
 
   // Stage ①-2: Pure in-memory patch dry-run (Class 1 guardrail degradation)
@@ -448,6 +542,35 @@ export async function evaluatePlaybookEvolutionShadowGate(params: {
     ...buildShadowReplayCasesFromRuns(params.baselinePlaybook, params.runs, params.allowedPlaybookIds),
     ...(params.regressionCases ?? []),
   ];
+  const capabilityRegressionCaseIds = dryRun.candidate
+    ? replayCases
+        .filter((rc) => hasStructuralCapabilityRegression(params.baselinePlaybook, dryRun.candidate!, rc))
+        .map((rc) => rc.caseId)
+    : [];
+  const structuralValid =
+    telemetryEvidenceValid &&
+    dryRun.ok &&
+    dryRun.candidate !== null &&
+    capabilityRegressionCaseIds.length === 0;
+  const structuralCheck: PlaybookStructuralCheckSummary = {
+    valid: structuralValid,
+    dryRunIssues: dryRun.issues,
+    capabilityRegressionCaseIds,
+  };
+
+  const hasExplicitBehavioralEvaluator = (params.regressionCases ?? []).some(
+    (rc) => typeof rc.evaluate === "function",
+  );
+  const hasMechanicalBindingChange = Boolean(
+    dryRun.candidate &&
+      params.baselinePlaybook.steps.some(
+        (b, idx) =>
+          b.executorBinding !== "deterministic" &&
+          dryRun.candidate!.steps[idx]?.executorBinding === "deterministic",
+      ),
+  );
+  const hasBehavioralEvidenceSource = hasExplicitBehavioralEvaluator || hasMechanicalBindingChange;
+
   const pairedMetrics = computeSlicedPairedFlipMetrics(
     replayCases.map((rc) => evaluateCasePair(params.baselinePlaybook, dryRun.candidate, rc)),
     { label: `Playbook ${params.baselinePlaybook.slug} v${params.baselinePlaybook.version}` },
@@ -460,11 +583,19 @@ export async function evaluatePlaybookEvolutionShadowGate(params: {
     });
   }
   if (pairedMetrics.overall.fixes === 0) {
-    violations.push({
-      category: "spurious_evidence_no_gain",
-      code: "zero_fixes_no_net_gain",
-      message: "Candidate patch fixed 0 failing cases across paired shadow replay.",
-    });
+    if (structuralValid && !hasBehavioralEvidenceSource) {
+      violations.push({
+        category: "spurious_evidence_no_gain",
+        code: "pending_behavioral_replay_evidence",
+        message: "Patch is structurally valid, but lacks draft-level behavioral replay evidence proving task improvement.",
+      });
+    } else {
+      violations.push({
+        category: "spurious_evidence_no_gain",
+        code: "zero_fixes_no_net_gain",
+        message: "Candidate patch fixed 0 failing cases across paired shadow replay.",
+      });
+    }
   }
   for (const [sliceKey, sliceMetrics] of [
     ...Object.entries(pairedMetrics.byProfile).map(([k, v]) => [`profile:${k}`, v] as const),
@@ -479,8 +610,32 @@ export async function evaluatePlaybookEvolutionShadowGate(params: {
     }
   }
 
-  const passed = pairedMetrics.overall.breaks === 0 && pairedMetrics.overall.fixes > 0 && violations.length === 0;
-  const evidenceLine = buildHumanReadableEvidenceLine(passed, pairedMetrics, violations);
+  const observedBaselineInterventions = verifiedEvents.reduce((acc, e) => acc + e.interventionCount, 0);
+  const observedCandidateInterventions =
+    dryRun.candidate && hasMechanicalBindingChange
+      ? verifiedEvents.reduce((acc, e) => {
+          const sim = simulateInMemoryPlaybookDraftStepInterventions(dryRun.candidate!, e.stepIndex);
+          return acc + (sim.ok && sim.interventions === 0 ? 0 : e.interventionCount);
+        }, 0)
+      : hasExplicitBehavioralEvaluator
+        ? pairedMetrics.overall.unchangedFail + pairedMetrics.overall.breaks
+        : null;
+
+  const passed =
+    structuralValid &&
+    hasBehavioralEvidenceSource &&
+    pairedMetrics.overall.breaks === 0 &&
+    pairedMetrics.overall.fixes > 0 &&
+    violations.length === 0;
+  const verificationStatus: PlaybookShadowVerificationStatus = !structuralValid
+    ? "rejected_structural"
+    : passed
+      ? "verified_behavioral_replay"
+      : !hasBehavioralEvidenceSource && pairedMetrics.overall.breaks === 0
+        ? "pending_behavioral_replay"
+        : "failed_behavioral_replay";
+  const behavioralVerified = verificationStatus === "verified_behavioral_replay";
+  const evidenceLine = buildHumanReadableEvidenceLine(passed, verificationStatus, pairedMetrics, violations);
 
   // Stage ②: Single frozen Ring-1 `runShadowTap` gate audit persistence
   let shadowAuditExecuted = false;
@@ -511,6 +666,9 @@ export async function evaluatePlaybookEvolutionShadowGate(params: {
           baseVersion: params.baselinePlaybook.version,
           proposalId: params.proposal.id ?? null,
           passed,
+          structuralValid,
+          behavioralVerified,
+          verificationStatus,
           evidenceLine,
           fixes: pairedMetrics.overall.fixes,
           breaks: pairedMetrics.overall.breaks,
@@ -550,6 +708,12 @@ export async function evaluatePlaybookEvolutionShadowGate(params: {
 
   return {
     passed,
+    structuralValid,
+    behavioralVerified,
+    verificationStatus,
+    structuralCheck,
+    observedBaselineInterventions,
+    observedCandidateInterventions,
     evidenceLine,
     pairedMetrics,
     overfitViolations: violations,

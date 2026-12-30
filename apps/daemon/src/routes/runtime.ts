@@ -304,10 +304,8 @@ export function registerRuntimeRoutes(app: Hono<{ Variables: DaemonVariables }>,
     }
     prepared.speaker = { ...prepared.speaker, harness: harnessRes.speakerHarness };
     const s2RunConfig = buildRuntimeS2RunConfig({
-      registry: deps.s2AssetRegistry,
-      dataDir: deps.dataDir,
-      space,
-      botId: prepared.bot?.id ?? null,
+      registry: deps.s2AssetRegistry, dataDir: deps.dataDir, space, botId: prepared.bot?.id ?? null,
+      seamsStore: deps.seamsStore, turnProfile: body.profile, turnTargetRef: prepared.memoryCtx.targetRef ?? null, provider, modelId,
       redactor: auth.isHuman && space.spaceKind !== "shared" ? deps.getRedactorForAuth(auth) : deps.getRedactorForSpace(space.id),
       scanner: scannerToUse,
     });

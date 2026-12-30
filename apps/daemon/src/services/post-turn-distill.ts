@@ -22,6 +22,7 @@ import { deriveActorId } from "../routes/helpers.ts";
 import { getCallerSpaceScanner } from "../runtime/tools.ts";
 import { inspectSensitiveWritePayload, resolveSensitiveWriteFirewall } from "../security/sensitive-write-guard.ts";
 import { listSharedSpaceCompartmentIds } from "../security/shared-space-policy.ts";
+import { scrubSeamsText } from "../s2/space-instructions.ts";
 import { resolveCognitionQueries } from "../stores/cognition-queries.ts";
 import type {
   AuthSecurityDeps,
@@ -46,10 +47,10 @@ export type PostTurnDistillDeps = Pick<RouteStorageCoreDeps, "kernel" | "store" 
       | "backgroundCognitionPort"
     >
   > &
-  Partial<Pick<CognitionRuntimeDeps, "hasInjectedModels">> &
+  Partial<Pick<CognitionRuntimeDeps, "hasInjectedModels" | "seamsStore">> &
   Partial<Pick<S2Deps, "s2AssetRegistry">> &
   Pick<AuthSecurityDeps, "getScannerForSpace" | "scanner"> &
-  Partial<Pick<AuthSecurityDeps, "leakFirewall" | "getLeakFirewallForAuth" | "getLeakFirewallForSpace">>;
+  Partial<Pick<AuthSecurityDeps, "redactor" | "getRedactorForSpace" | "leakFirewall" | "getLeakFirewallForAuth" | "getLeakFirewallForSpace">>;
 
 export type UserOverrideFeedbackDeps = Pick<RouteStorageCoreDeps, "kernel" | "store"> &
   Partial<Pick<RouteStorageCoreDeps, "nowMs">> &
@@ -311,10 +312,21 @@ export function schedulePostTurnMemoryDistill(
     params.allowBackgroundModelDistill !== false &&
     typeof injectedJudge !== "function" &&
     hasActivePostTurnSemanticJudge(deps);
-  const memoryJudgeTemplate =
-    typeof injectedJudge === "function" || canTryBackgroundJudge
-      ? deps.s2AssetRegistry?.getSnapshot().prompts.templates.memoryJudge
-      : undefined;
+  const resolveSpaceMemoryJudgeTemplate = (): string | undefined => {
+    if (!(typeof injectedJudge === "function" || canTryBackgroundJudge)) return undefined;
+    const basePrompts = deps.s2AssetRegistry?.getSnapshot().prompts;
+    const overlay = deps.seamsStore?.resolveApplicableOverlayForTurn({
+      spaceId: params.spaceId,
+      basePromptBundle: basePrompts,
+      provider: params.turnProvider ?? null,
+      modelId: params.turnModelId ?? null,
+    });
+    const rawTpl = overlay?.promptBundle.templates.memoryJudge ?? basePrompts?.templates.memoryJudge;
+    if (!rawTpl) return undefined;
+    const redactor = deps.getRedactorForSpace?.(params.spaceId) ?? deps.redactor;
+    return scrubSeamsText(rawTpl, redactor, deps.getScannerForSpace(params.spaceId));
+  };
+  const memoryJudgeTemplate = resolveSpaceMemoryJudgeTemplate();
 
   setImmediate(() => {
     void (async () => {

@@ -347,12 +347,19 @@ export function proposePlaybookEvolutionFromTelemetry(params: {
   for (const [stepIndex, evs] of [...eventsByStep.entries()].sort((a, b) => a[0] - b[0])) {
     const step = playbook.steps[stepIndex];
     if (!step) continue;
-    const kinds = new Set(evs.map((e) => e.frictionKind));
-    const totalInterventions = evs.reduce((acc, e) => acc + e.interventionCount, 0);
-    const hasRepeatedFriction = evs.length >= 2 || totalInterventions >= 2 || kinds.has("acceptance_failed") || kinds.has("step_failed");
+    // Governed human signoff / confirmation pauses are intentional checkpoints, never failures to eliminate.
+    const actionableEvs = evs.filter((e) => e.frictionKind !== "human_pause");
+    if (actionableEvs.length === 0) continue;
+    const kinds = new Set(actionableEvs.map((e) => e.frictionKind));
+    const totalInterventions = actionableEvs.reduce((acc, e) => acc + e.interventionCount, 0);
+    const hasRepeatedFriction =
+      actionableEvs.length >= 2 ||
+      totalInterventions >= 2 ||
+      kinds.has("acceptance_failed") ||
+      kinds.has("step_failed");
     if (!hasRepeatedFriction) continue;
 
-    for (const e of evs.slice(0, 8)) {
+    for (const e of actionableEvs.slice(0, 8)) {
       if (!evidenceIds.includes(e.telemetryId) && evidenceIds.length < 64) {
         evidenceIds.push(e.telemetryId);
       }
@@ -361,7 +368,7 @@ export function proposePlaybookEvolutionFromTelemetry(params: {
     if (
       step.executorBinding !== "deterministic" &&
       (step.actionKind === "compute" || step.actionKind === "verify" || step.actionKind === "inspect") &&
-      (kinds.has("slow_step") || kinds.has("human_edit") || kinds.has("human_pause") || kinds.has("replan_triggered"))
+      (kinds.has("slow_step") || kinds.has("human_edit") || kinds.has("replan_triggered"))
     ) {
       patchOps.push({
         op: "tighten_executor_binding",

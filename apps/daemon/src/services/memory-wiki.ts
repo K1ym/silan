@@ -453,10 +453,10 @@ export type DaemonMemoryRetractionDeps = Pick<RouteStorageCoreDeps, "store" | "n
   Pick<RouteMemoryWikiDeps, "memoryStore" | "cognitionQueries"> &
   Partial<Pick<RouteMemoryWikiDeps, "commitmentStore" | "synthesisStore" | "preferenceRecorder">> &
   Partial<Pick<import("../types.ts").RouteNotesDeps, "noteStore">> &
-  Partial<Pick<import("../types.ts").CognitionRuntimeDeps, "playbookStore">> &
+  Partial<Pick<import("../types.ts").CognitionRuntimeDeps, "playbookStore" | "seamsStore">> &
   Partial<Pick<import("../types.ts").SpaceConversationDeps, "sharedSpaces">>;
 
-/** Reconciles derived summaries, Wiki blocks, Playbooks, proposed commitments, and preference trial state on memory retraction. */
+/** Reconciles derived summaries, Wiki blocks, Playbooks, SEAMS revisions, proposed commitments, and preference trial state on memory retraction. */
 export function reconcileDaemonMemoryRetraction(
   deps: DaemonMemoryRetractionDeps,
   input: import("../../../../packages/cognition/src/index.ts").MemoryRetractionCascadeInput,
@@ -467,6 +467,7 @@ export function reconcileDaemonMemoryRetraction(
       synthesisStore: deps.synthesisStore,
       noteStore: deps.noteStore,
       playbookStore: deps.playbookStore,
+      seamsStore: deps.seamsStore,
       commitmentStore: deps.commitmentStore,
       resetPreferenceTrialCounter: (spaceId, dimension) => {
         deps.preferenceRecorder?.resetDimension?.(spaceId, dimension);

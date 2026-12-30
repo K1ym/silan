@@ -23,6 +23,8 @@ export const DERIVED_ARTIFACT_KINDS = [
   "playbook_proposal",
   "playbook_version",
   "proposed_commitment",
+  "seams_proposal",
+  "seams_revision",
 ] as const;
 
 export type DerivedArtifactKind = (typeof DERIVED_ARTIFACT_KINDS)[number];
@@ -56,14 +58,20 @@ export interface EvaluatedArtifactSupport {
 }
 
 export function initDerivedArtifactProvenanceSchema(db: DatabaseSync): void {
-  db.exec(`
+  const existing = db
+    .prepare(`SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'derived_artifact_support_edges'`)
+    .get() as { sql?: string } | undefined;
+  const needsUpgrade = Boolean(existing?.sql && !existing.sql.includes("'seams_revision'"));
+  const createDdl = `
     CREATE TABLE IF NOT EXISTS derived_artifact_support_edges (
       artifact_kind TEXT NOT NULL CHECK (artifact_kind IN (
         'synthesis_line',
         'wiki_block',
         'playbook_proposal',
         'playbook_version',
-        'proposed_commitment'
+        'proposed_commitment',
+        'seams_proposal',
+        'seams_revision'
       )),
       artifact_id TEXT NOT NULL,
       artifact_space_id TEXT,
@@ -85,7 +93,28 @@ export function initDerivedArtifactProvenanceSchema(db: DatabaseSync): void {
       ON derived_artifact_support_edges(src_compartment_id);
     CREATE INDEX IF NOT EXISTS idx_derived_support_art_cmp
       ON derived_artifact_support_edges(artifact_compartment_id);
-  `);
+  `;
+  if (!needsUpgrade) {
+    db.exec(createDdl);
+    return;
+  }
+  db.exec("SAVEPOINT migrate_derived_support_edges_v2");
+  try {
+    db.exec(`ALTER TABLE derived_artifact_support_edges RENAME TO _derived_artifact_support_edges_legacy_v1;`);
+    db.exec(createDdl);
+    db.exec(`
+      INSERT OR IGNORE INTO derived_artifact_support_edges
+      SELECT * FROM _derived_artifact_support_edges_legacy_v1;
+      DROP TABLE _derived_artifact_support_edges_legacy_v1;
+    `);
+    db.exec("RELEASE SAVEPOINT migrate_derived_support_edges_v2");
+  } catch (err) {
+    try {
+      db.exec("ROLLBACK TO SAVEPOINT migrate_derived_support_edges_v2");
+      db.exec("RELEASE SAVEPOINT migrate_derived_support_edges_v2");
+    } catch { /* ignore */ }
+    throw err;
+  }
 }
 
 export function hasDerivedArtifactProvenanceTable(db: DatabaseSync): boolean {
@@ -166,6 +195,7 @@ export function pruneDeletedMemorySupportEdgesInDb(
 export function resolveMemorySupportRefsByIdsInDb(
   db: DatabaseSync,
   memoryIds: readonly string[],
+  scope?: { readonly spaceId?: string | null; readonly compartmentId?: string },
 ): DerivedMemorySupportRef[] {
   const orderedIds = [...new Set(memoryIds.map((id) => id.trim()).filter(Boolean))];
   if (orderedIds.length === 0) return [];
@@ -174,9 +204,22 @@ export function resolveMemorySupportRefsByIdsInDb(
     .get();
   if (!hasMemTable) return [];
   const ph = orderedIds.map(() => "?").join(", ");
+  const clauses = [`id IN (${ph})`];
+  const args: Array<string | null> = [...orderedIds];
+  if (scope?.compartmentId !== undefined) {
+    clauses.push(`compartment_id = ?`);
+    args.push(scope.compartmentId);
+  }
+  if (scope?.spaceId !== undefined) {
+    if (scope.spaceId === null) clauses.push(`space_id IS NULL`);
+    else {
+      clauses.push(`space_id = ?`);
+      args.push(scope.spaceId);
+    }
+  }
   const rows = db
-    .prepare(`SELECT id, lineage_id, compartment_id FROM memory_entries WHERE id IN (${ph})`)
-    .all(...orderedIds) as Array<{ id: string; lineage_id: string; compartment_id: string }>;
+    .prepare(`SELECT id, lineage_id, compartment_id FROM memory_entries WHERE ${clauses.join(" AND ")}`)
+    .all(...args) as Array<{ id: string; lineage_id: string; compartment_id: string }>;
   const byId = new Map(
     rows.map((r) => [
       r.id,
@@ -184,6 +227,58 @@ export function resolveMemorySupportRefsByIdsInDb(
     ]),
   );
   return orderedIds.map((id) => byId.get(id)).filter((r): r is DerivedMemorySupportRef => r !== undefined);
+}
+
+/**
+ * Strictly validates that every ID in `memoryIds` exists, is active & unsuppressed, and belongs
+ * to `(spaceId, compartmentId)` (closing cross-space IDOR and silent missing-ID drops).
+ */
+export function validateSameSpaceSupportingMemoriesInDb(
+  db: DatabaseSync,
+  params: {
+    readonly spaceId: string;
+    readonly compartmentId: string;
+    readonly memoryIds: readonly string[];
+    readonly strictCompartmentIds?: ReadonlySet<string>;
+  },
+):
+  | { readonly ok: true; readonly refs: readonly DerivedMemorySupportRef[]; readonly invalidMemoryIds: readonly [] }
+  | { readonly ok: false; readonly refs: readonly []; readonly invalidMemoryIds: readonly string[] } {
+  const orderedIds = [...new Set(params.memoryIds.map((id) => id.trim()).filter(Boolean))];
+  if (orderedIds.length === 0) return { ok: true, refs: [], invalidMemoryIds: [] };
+  const hasMemTable = db
+    .prepare(`SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'memory_entries'`)
+    .get();
+  if (!hasMemTable) return { ok: false, refs: [], invalidMemoryIds: orderedIds };
+
+  const ph = orderedIds.map(() => "?").join(", ");
+  const rows = db
+    .prepare(`SELECT * FROM memory_entries WHERE id IN (${ph}) AND space_id = ? AND compartment_id = ?`)
+    .all(...orderedIds, params.spaceId, params.compartmentId) as unknown as MemoryEntryRow[];
+  const compiledSups = loadCompiledSuppressions(db);
+  const strictSet = params.strictCompartmentIds ?? new Set<string>();
+  const validById = new Map<string, DerivedMemorySupportRef>();
+
+  for (const row of rows) {
+    const entry = mapMemoryEntryRow(row);
+    if (entry.lifecycleState !== "active" || entry.supersededAtMs !== null) continue;
+    if (compiledSups.length > 0 && matchesCompiledSuppression(compiledSups, entry, strictSet) !== null) continue;
+    validById.set(entry.id, {
+      id: entry.id,
+      lineageId: entry.lineageId,
+      compartmentId: entry.compartmentId,
+    });
+  }
+
+  const invalidMemoryIds = orderedIds.filter((id) => !validById.has(id));
+  if (invalidMemoryIds.length > 0) {
+    return { ok: false, refs: [], invalidMemoryIds };
+  }
+  return {
+    ok: true,
+    refs: orderedIds.map((id) => validById.get(id)!),
+    invalidMemoryIds: [],
+  };
 }
 
 function collectResolvedSupportRefs(

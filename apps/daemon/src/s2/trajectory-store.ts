@@ -81,6 +81,7 @@ export const S2ResumePrivateMetaSchema = z
     memoryValidAtMs: z.number().int().nonnegative().optional(),
     memoryTargetRef: z.string().trim().min(2).max(48).optional(),
     memoryTimeZone: z.string().trim().min(1).max(64).optional(),
+    turnProfile: z.string().trim().min(1).max(80).optional(),
     createdAtMs: z.number().int().nonnegative(),
   })
   .strict();
@@ -504,6 +505,7 @@ export function saveS2ResumeSnapshot(params: {
   memoryValidAtMs?: number;
   memoryTargetRef?: string;
   memoryTimeZone?: string;
+  turnProfile?: string;
   mountedFolders?: readonly string[];
   captureMountedFilesBaseline?: boolean;
 }): void {
@@ -530,6 +532,10 @@ export function saveS2ResumeSnapshot(params: {
     typeof params.memoryTimeZone === "string" && params.memoryTimeZone.trim().length >= 1 && params.memoryTimeZone.trim().length <= 64
       ? params.memoryTimeZone.trim()
       : undefined;
+  const turnProfile =
+    typeof params.turnProfile === "string" && params.turnProfile.trim().length >= 1 && params.turnProfile.trim().length <= 80
+      ? params.turnProfile.trim()
+      : undefined;
   const resolvedMounts =
     params.captureMountedFilesBaseline === false
       ? []
@@ -544,7 +550,8 @@ export function saveS2ResumeSnapshot(params: {
     mountedFilesBaseline !== undefined ||
     memValidAtMs !== undefined ||
     memTargetRef !== undefined ||
-    memTimeZone !== undefined
+    memTimeZone !== undefined ||
+    turnProfile !== undefined
   ) {
     const meta = S2ResumePrivateMetaSchema.parse({
       version: 1,
@@ -568,6 +575,7 @@ export function saveS2ResumeSnapshot(params: {
       ...(memValidAtMs !== undefined ? { memoryValidAtMs: memValidAtMs } : {}),
       ...(memTargetRef !== undefined ? { memoryTargetRef: memTargetRef } : {}),
       ...(memTimeZone !== undefined ? { memoryTimeZone: memTimeZone } : {}),
+      ...(turnProfile !== undefined ? { turnProfile } : {}),
       createdAtMs: parsed.createdAtMs,
     });
     envStore.saveCompartmentArtifact(parsed.compartmentId, "sessions", metaArtId, meta, parsed.createdAtMs);
@@ -695,6 +703,7 @@ export function loadAndVerifyS2ResumePrivateMeta(params: {
   readonly memoryValidAtMs?: number;
   readonly memoryTargetRef?: string;
   readonly memoryTimeZone?: string;
+  readonly turnProfile?: string;
 } | null {
   const { snapshot } = params;
   if (!isDirIntact(params.dataDir, params.expectedCompartmentId)) return null;
@@ -740,6 +749,7 @@ export function loadAndVerifyS2ResumePrivateMeta(params: {
     ...(meta.memoryValidAtMs !== undefined ? { memoryValidAtMs: meta.memoryValidAtMs } : {}),
     ...(meta.memoryTargetRef !== undefined ? { memoryTargetRef: meta.memoryTargetRef } : {}),
     ...(meta.memoryTimeZone !== undefined ? { memoryTimeZone: meta.memoryTimeZone } : {}),
+    ...(meta.turnProfile !== undefined ? { turnProfile: meta.turnProfile } : {}),
   };
 }
 
