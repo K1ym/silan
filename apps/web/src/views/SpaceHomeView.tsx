@@ -36,6 +36,7 @@ export interface SpaceHomeViewProps {
   readonly onMountFolder: (folderPath: string) => Promise<void>;
   readonly onRefresh: () => void;
   readonly onInspectApproval: () => void;
+  readonly onOpenConversationHistory?: () => void;
   readonly onOpenSpacesDrawer?: () => void;
   readonly onMobileBackHome?: () => void;
 }
@@ -92,6 +93,7 @@ export function SpaceHomeView({
   onMountFolder,
   onRefresh,
   onInspectApproval,
+  onOpenConversationHistory,
   onOpenSpacesDrawer,
   onMobileBackHome,
 }: SpaceHomeViewProps) {
@@ -207,12 +209,21 @@ export function SpaceHomeView({
                     { id: "new-note", label: "新建动态笔记", icon: "filePlus", onSelect: onCreateNote },
                     { id: "new-canvas", label: "新建无边画布", icon: "layers", onSelect: onCreateCanvas },
                     { id: "mount", label: "挂载本机目录", icon: "folderOpen", onSelect: () => setMounting((v) => !v) },
+                    ...(onOpenConversationHistory
+                      ? [{ id: "history", label: "对话历史", icon: "clock" as const, onSelect: onOpenConversationHistory }]
+                      : []),
                   ]}
                 />
               </div>
 
               {/* Desktop/Tablet Actions */}
               <div className="hidden sm:flex items-center gap-2 shrink-0">
+                {onOpenConversationHistory ? (
+                  <Button variant="ghost" size="sm" onClick={onOpenConversationHistory}>
+                    <Icon name="clock" size="sm" />
+                    对话历史
+                  </Button>
+                ) : null}
                 <Button variant="ghost" size="sm" onClick={() => setMounting((v) => !v)}>
                   <Icon name="folderOpen" size="sm" />
                   挂载目录

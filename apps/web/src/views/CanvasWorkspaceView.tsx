@@ -1,5 +1,10 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import type { CanvasDocument, CanvasPatchOp, NoteDocument } from "@silan/contracts";
+import {
+  SurfaceSpecV1Schema,
+  type CanvasDocument,
+  type CanvasPatchOp,
+  type NoteDocument,
+} from "@silan/contracts";
 import {
   Badge,
   ErrorBanner,
@@ -34,6 +39,7 @@ import {
 } from "../lib/canvas-adapter.ts";
 import { silanApi, type CanvasRefNoteSummary } from "../transport/api.ts";
 import { CanvasInspectorPanel } from "./CanvasInspectorPanel.tsx";
+import { SurfaceSpecRunner } from "./SurfaceSpecRunner.tsx";
 
 export interface CanvasWorkspaceViewProps {
   readonly spaceId: string;
@@ -357,6 +363,25 @@ export function CanvasWorkspaceView({
       }
 
       if (node.kind === "surface") {
+        const parsedSpec = data.surfaceSpec
+          ? SurfaceSpecV1Schema.safeParse(data.surfaceSpec)
+          : null;
+        if (parsedSpec?.success) {
+          return (
+            <div className="nodrag nowheel nopan">
+              <SurfaceSpecRunner
+                spaceId={spaceId}
+                canvasId={canvas.id}
+                nodeId={node.id}
+                canvasRevision={canvas.revision}
+                spec={parsedSpec.data}
+                compact
+                onSpecUpdated={() => void reloadCanvas()}
+                onToast={onToast}
+              />
+            </div>
+          );
+        }
         return (
           <div className="space-y-1.5">
             <div className="inline-flex items-center gap-1 text-micro font-medium text-accent-text">
@@ -386,7 +411,7 @@ export function CanvasWorkspaceView({
         </div>
       );
     },
-    [onOpenNote],
+    [canvas.id, canvas.revision, onOpenNote, onToast, reloadCanvas, spaceId],
   );
 
   const showRight = rightOpen && !hideRightRail;

@@ -1,7 +1,11 @@
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type { NoteBlock } from "@silan/contracts";
+import type { CanvasNode, NoteBlock, NoteDocument, SurfaceSpecV1 } from "@silan/contracts";
+import { toInfiniteNode } from "../src/lib/canvas-adapter.ts";
+import { buildCommandPaletteItems } from "../src/lib/command-palette.ts";
 import { buildLosslessNoteEditOps, daemonBlocksToPaper } from "../src/lib/note-ops.ts";
+import { cognitionApi, silanApi, surfaceTodayApi, systemApi } from "../src/transport/api.ts";
+import { PaperStudioView } from "../src/views/PaperStudioView.tsx";
 import { App } from "../src/App.tsx";
 
 afterEach(() => {
@@ -178,5 +182,176 @@ describe("App shell", () => {
     await waitFor(() => {
       expect(screen.getByText("创建你的第一个空间")).toBeTruthy();
     });
+  });
+
+  it("includes conversation history in CommandPalette and exposes unified transport barrel", () => {
+    const onOpenConversationHistory = vi.fn();
+    const items = buildCommandPaletteItems({
+      activeSpace: null,
+      spaces: [],
+      allNotes: [],
+      allCanvases: [],
+      searchHits: [],
+      onCreateNote: vi.fn(),
+      onCreateCanvas: vi.fn(),
+      onSummonSilan: vi.fn(),
+      onOpenConversationHistory,
+      onOpenSettings: vi.fn(),
+      onOpenNote: vi.fn(),
+      onOpenNoteById: vi.fn(),
+      onOpenCanvas: vi.fn(),
+      onOpenToday: vi.fn(),
+    });
+
+    const historyItem = items.find((item) => item.id === "cmd:conversation-history");
+    expect(historyItem).toBeDefined();
+    expect(historyItem?.label).toBe("对话历史");
+    expect(historyItem?.subtitle).toContain("切换或管理当前空间历史会话");
+    historyItem?.onSelect();
+    expect(onOpenConversationHistory).toHaveBeenCalledTimes(1);
+
+    expect(typeof silanApi.getAuthSession).toBe("function");
+    expect(typeof systemApi.listPrivacyDevices).toBe("function");
+    expect(typeof cognitionApi.listMemories).toBe("function");
+    expect(typeof surfaceTodayApi.listMarginNotes).toBe("function");
+  });
+
+  it("forwards surfaceSpec through canvas-adapter and runs surface blocks + margin notes in PaperStudioView", async () => {
+    const sampleSpec: SurfaceSpecV1 = {
+      version: 1,
+      id: "surf_budget",
+      title: "印刷预算测算",
+      summary: "调整印数查看实时总价",
+      primitive: {
+        kind: "parameter_tuner",
+        inputs: [
+          { id: "qty", label: "印数", value: 100, min: 10, max: 1000, step: 10, unit: "本" },
+          { id: "price", label: "单价", value: 20, min: 5, max: 100, step: 5, unit: "元" },
+        ],
+        derived: [
+          { id: "total", label: "总价", formula: "qty * price", unit: "元", precision: 0 },
+        ],
+      },
+    };
+
+    const canvasNode: CanvasNode = {
+      id: "node_surf_1",
+      type: "text",
+      x: 10,
+      y: 20,
+      width: 380,
+      height: 320,
+      text: "印刷预算测算",
+      silan: { surfaceSpec: sampleSpec },
+    };
+
+    const infiniteNode = toInfiniteNode(canvasNode, new Map(), {});
+    expect(infiniteNode.kind).toBe("surface");
+    expect(infiniteNode.data?.surfaceSpec).toEqual(sampleSpec);
+
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+      if (url.includes("/api/margin-notes")) {
+        return new Response(
+          JSON.stringify({
+            marginNotes: [
+              {
+                id: "mn_1",
+                spaceId: "sp_book",
+                compartmentId: "cmp_book",
+                noteId: "note_book",
+                sectionId: null,
+                blockId: "blk_surf",
+                trigger: "folder_new_material",
+                collisionFingerprint: "a1b2c3d4e5f60718",
+                title: "新报价单已入目录",
+                body: "检测到供应商更新了四月纸张报价，可核对单价参数。",
+                evidenceQuote: "300g 哑粉纸单价调整为 22 元",
+                status: "open",
+                ignoreCount: 0,
+                estimatedCostUsd: 0,
+                createdAtMs: 1_700_000_000_000,
+                updatedAtMs: 1_700_000_000_000,
+              },
+            ],
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        );
+      }
+      return new Response(JSON.stringify({}), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      });
+    });
+
+    const note: NoteDocument = {
+      id: "note_book",
+      spaceId: "sp_book",
+      compartmentId: "cmp_book",
+      title: "春季画册预算",
+      revision: 2,
+      blocks: [
+        {
+          id: "blk_surf",
+          noteId: "note_book",
+          sectionId: null,
+          position: 0,
+          kind: "surface",
+          headingLevel: null,
+          content: JSON.stringify(sampleSpec),
+          contentHash: "a1b2c3d4e5f60718",
+          author: "silan",
+          attribution: {
+            author: "silan",
+            actorId: "silan",
+            createdAtMs: 1_700_000_000_000,
+            updatedAtMs: 1_700_000_000_000,
+            revision: 2,
+          },
+        },
+      ],
+      sections: [],
+      tags: [],
+      createdAtMs: 1_700_000_000_000,
+      updatedAtMs: 1_700_000_000_000,
+    };
+
+    const origWidth = window.innerWidth;
+    Object.defineProperty(window, "innerWidth", { configurable: true, writable: true, value: 1440 });
+    try {
+      render(
+        <PaperStudioView
+          note={note}
+          spaceName="春季画册"
+          title={note.title}
+          blocks={daemonBlocksToPaper(note.blocks)}
+          saveState="saved"
+          conflict={null}
+          coverId="sainte-adresse"
+          onChangeCover={vi.fn()}
+          onTitleChange={vi.fn()}
+          onChangeBlock={vi.fn()}
+          onAddBlock={vi.fn()}
+          onDeleteBlock={vi.fn()}
+          onResolveConflict={vi.fn()}
+          onAskSilanAboutBlock={vi.fn()}
+          onBack={vi.fn()}
+          onDeleteNote={vi.fn()}
+          onToast={vi.fn()}
+        />,
+      );
+
+      const runnerSection = screen.getByLabelText("文档内嵌个人工具");
+      expect(within(runnerSection).getByText("印刷预算测算")).toBeTruthy();
+      expect(within(runnerSection).getByText("2000 元")).toBeTruthy();
+
+      fireEvent.click(screen.getByRole("tab", { name: "信息" }));
+      await waitFor(() => {
+        expect(screen.getByText("新报价单已入目录")).toBeTruthy();
+      });
+      expect(screen.getByText(/300g 哑粉纸单价调整为 22 元/)).toBeTruthy();
+    } finally {
+      Object.defineProperty(window, "innerWidth", { configurable: true, writable: true, value: origWidth });
+    }
   });
 });

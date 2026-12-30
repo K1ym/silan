@@ -20,6 +20,10 @@ import {
 import { createRuntimeApi } from "./runtime-api.ts";
 import { createWorkspaceApi } from "./workspace-api.ts";
 
+export { cognitionApi } from "./cognition-api.ts";
+export { surfaceTodayApi } from "./surface-today-api.ts";
+export { systemApi } from "./system-api.ts";
+
 export {
   DaemonApiError,
   SilanApiError,

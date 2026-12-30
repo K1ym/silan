@@ -11,6 +11,7 @@ export interface BuildCommandPaletteInput {
   readonly onCreateNote: () => void;
   readonly onCreateCanvas: () => void;
   readonly onSummonSilan: () => void;
+  readonly onOpenConversationHistory?: () => void;
   readonly onOpenSettings: () => void;
   readonly onOpenNote: (note: NoteDocument) => void;
   readonly onOpenNoteById: (noteId: string) => void;
@@ -45,6 +46,7 @@ export function buildCommandPaletteItems({
   onCreateNote,
   onCreateCanvas,
   onSummonSilan,
+  onOpenConversationHistory,
   onOpenSettings,
   onOpenNote,
   onOpenNoteById,
@@ -82,6 +84,20 @@ export function buildCommandPaletteItems({
       icon: "message",
       onSelect: onSummonSilan,
     },
+    ...(onOpenConversationHistory
+      ? [
+          {
+            id: "cmd:conversation-history",
+            label: "对话历史",
+            subtitle: activeSpace
+              ? `切换或管理「${activeSpace.name}」历史会话`
+              : "切换或管理当前空间历史会话",
+            group: "常用操作",
+            icon: "clock" as IconName,
+            onSelect: onOpenConversationHistory,
+          },
+        ]
+      : []),
     {
       id: "cmd:settings",
       label: "打开设置",

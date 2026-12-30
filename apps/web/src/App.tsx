@@ -1,6 +1,7 @@
 import { lazy, Suspense, useCallback, useEffect, useMemo, useState } from "react";
 import type { CanvasDocument, NoteDocument } from "@silan/contracts";
 import {
+  Button,
   CommandPalette,
   ErrorBanner,
   Icon,
@@ -24,6 +25,7 @@ import {
 import { silanApi, type GlobalSearchHit } from "./transport/api.ts";
 import { AppSidebar, type PrimaryDestination } from "./views/AppSidebar.tsx";
 import { BotsView } from "./views/BotsView.tsx";
+import { ConversationHistoryDrawer } from "./views/ConversationHistoryDrawer.tsx";
 import { FilePreviewView } from "./views/FilePreviewView.tsx";
 import { KnowledgeSpaceView, type KnowledgeTab } from "./views/KnowledgeSpaceView.tsx";
 import { MobileBottomNav } from "./views/MobileBottomNav.tsx";
@@ -56,6 +58,7 @@ export function App() {
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [searchHits, setSearchHits] = useState<GlobalSearchHit[]>([]);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [historyDrawerOpen, setHistoryDrawerOpen] = useState(false);
 
   const showToast = useCallback((msg: string) => {
     toast(msg);
@@ -194,6 +197,7 @@ export function App() {
   const handleLogout = useCallback(async () => {
     editor.closeNote();
     setSettingsOpen(false);
+    setHistoryDrawerOpen(false);
     await workspace.handleLogout();
   }, [editor, workspace]);
 
@@ -277,6 +281,7 @@ export function App() {
         onCreateNote: () => void handleCreateNote(),
         onCreateCanvas: () => void handleCreateCanvas(),
         onSummonSilan: () => dock.setMode("sheet"),
+        onOpenConversationHistory: () => setHistoryDrawerOpen(true),
         onOpenSettings: () => setSettingsOpen(true),
         onOpenNote: (n) => void openNote(n),
         onOpenNoteById: openNoteById,
@@ -461,6 +466,16 @@ export function App() {
                   <Icon name="menu" size="md" />
                 </button>
                 <div className="flex items-center gap-1 shrink-0">
+                  {workspace.activeSpaceId ? (
+                    <button
+                      type="button"
+                      aria-label="对话历史"
+                      onClick={() => setHistoryDrawerOpen((v) => !v)}
+                      className="size-8 rounded-sm text-ink-secondary hover:text-ink hover:bg-surface-hover inline-flex items-center justify-center transition-colors cursor-pointer"
+                    >
+                      <Icon name="clock" size="md" />
+                    </button>
+                  ) : null}
                   <button
                     type="button"
                     aria-label="搜索"
@@ -510,7 +525,7 @@ export function App() {
                     saveState={editor.saveState}
                     error={editor.error}
                     conflict={editor.conflict}
-                    hideRightRail={dock.mode === "docked"}
+                    hideRightRail={dock.mode === "docked" || historyDrawerOpen}
                     onBack={editor.closeNote}
                     onTitleChange={editor.updateTitle}
                     onChangeBlock={editor.updateBlock}
@@ -544,7 +559,7 @@ export function App() {
                     spaceName={workspace.spaces.find((s) => s.id === workspace.activeCanvas?.spaceId)?.name}
                     canvas={workspace.activeCanvas}
                     notes={workspace.spaceNotes}
-                    hideRightRail={dock.mode === "docked"}
+                    hideRightRail={dock.mode === "docked" || historyDrawerOpen}
                     onCanvasUpdated={workspace.upsertCanvas}
                     onCanvasDeleted={workspace.removeCanvas}
                     onOpenNote={openNoteById}
@@ -578,15 +593,34 @@ export function App() {
                   }}
                 />
               ) : destination === "chat" ? (
-                <SilanDock
-                  {...sharedDockProps}
-                  mode="page"
-                  onMobileBack={() => setDestination(returnDest)}
-                />
+                <div className="h-full w-full flex flex-col overflow-hidden">
+                  {workspace.activeSpace ? (
+                    <div className="h-10 px-4 bg-surface md:bg-studio flex items-center justify-between gap-2 shrink-0 select-none">
+                      <span className="text-micro text-ink-muted truncate">
+                        当前空间：{workspace.activeSpace.name}
+                      </span>
+                      <Button
+                        variant={historyDrawerOpen ? "secondary" : "ghost"}
+                        size="xs"
+                        onClick={() => setHistoryDrawerOpen((v) => !v)}
+                      >
+                        <Icon name="clock" size="sm" />
+                        <span>对话历史</span>
+                      </Button>
+                    </div>
+                  ) : null}
+                  <div className="flex-1 min-h-0">
+                    <SilanDock
+                      {...sharedDockProps}
+                      mode="page"
+                      onMobileBack={() => setDestination(returnDest)}
+                    />
+                  </div>
+                </div>
               ) : destination === "today" ? (
                 <TodayView
                   activeSpaceId={workspace.activeSpaceId}
-                  hideRightRail={dock.mode === "docked"}
+                  hideRightRail={dock.mode === "docked" || historyDrawerOpen}
                   initialTab={todayInitialTab}
                   commitments={workspace.commitments}
                   widgets={workspace.todayWidgets}
@@ -640,6 +674,7 @@ export function App() {
                         if (workspace.activeSpace) void workspace.loadSpaceData(workspace.activeSpace);
                       }}
                       onMobileBackHome={() => setMobileSpaceDrilled(false)}
+                      onOpenConversationHistory={() => setHistoryDrawerOpen(true)}
                       onInspectApproval={() => {
                         if (typeof window !== "undefined" && window.innerWidth < 768) {
                           setReturnDest("space");
@@ -720,6 +755,42 @@ export function App() {
           ) : (
             <div ref={setRightRailHost} className="hidden lg:flex shrink-0 h-full" />
           )}
+
+          <ConversationHistoryDrawer
+            open={historyDrawerOpen}
+            onOpenChange={setHistoryDrawerOpen}
+            spaceId={workspace.activeSpaceId}
+            spaceName={workspace.activeSpace?.name}
+            activeConversationId={dock.activeConversationId ?? null}
+            onSelectConversation={(convId) => {
+              void dock.selectConversation(convId);
+              setHistoryDrawerOpen(false);
+              if (destination !== "chat" && dock.mode === "pill") {
+                dock.setMode("sheet");
+              }
+            }}
+            onStartNewConversation={() => {
+              dock.startNewConversation();
+              setHistoryDrawerOpen(false);
+              if (destination !== "chat" && dock.mode === "pill") {
+                dock.setMode("sheet");
+              }
+            }}
+            onDeletedConversation={(convId) => {
+              if (dock.activeConversationId === convId) {
+                dock.startNewConversation();
+              }
+              void dock.refreshConversations();
+            }}
+            onResumeRecovery={({ conversationId }) => {
+              void dock.selectConversation(conversationId);
+              setHistoryDrawerOpen(false);
+              if (destination !== "chat") {
+                dock.setMode("sheet");
+              }
+            }}
+            onToast={showToast}
+          />
 
           <CommandPalette
             open={paletteOpen}

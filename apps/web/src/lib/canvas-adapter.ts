@@ -3,6 +3,7 @@ import type {
   CanvasNode,
   CanvasPatchOp,
   NoteDocument,
+  SurfaceSpecV1,
 } from "@silan/contracts";
 import type {
   InfiniteCanvasConnection,
@@ -24,6 +25,7 @@ export interface CanvasNodeCardData {
   readonly filePath?: string;
   readonly subpath?: string;
   readonly url?: string;
+  readonly surfaceSpec?: SurfaceSpecV1;
   readonly surfaceSummary?: string;
 }
 
@@ -51,6 +53,7 @@ export function toInfiniteNode(
   let filePath: string | undefined;
   let subpath: string | undefined;
   let url: string | undefined;
+  let surfaceSpec: SurfaceSpecV1 | undefined;
   let surfaceSummary: string | undefined;
 
   if (node.type === "group") {
@@ -58,6 +61,7 @@ export function toInfiniteNode(
     body = title;
   } else if (kind === "surface") {
     const spec = node.silan?.surfaceSpec;
+    surfaceSpec = spec;
     title = spec?.title ?? (node.type === "text" ? node.text.slice(0, 48) : "工具卡片");
     surfaceSummary = spec?.summary;
     body =
@@ -94,8 +98,8 @@ export function toInfiniteNode(
     kind,
     x: node.x,
     y: node.y,
-    width: node.width || (kind === "group" ? 420 : 260),
-    height: node.height || (kind === "group" ? 280 : 140),
+    width: node.width || (kind === "group" ? 420 : kind === "surface" ? 380 : 260),
+    height: node.height || (kind === "group" ? 280 : kind === "surface" ? 320 : 140),
     label: node.type === "group" ? (node.label ?? "分组") : title ?? body.slice(0, 32),
     color: node.color,
     data: {
@@ -106,6 +110,7 @@ export function toInfiniteNode(
       filePath,
       subpath,
       url,
+      surfaceSpec,
       surfaceSummary,
     },
   };

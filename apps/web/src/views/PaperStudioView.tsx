@@ -1,5 +1,10 @@
-import { useMemo, useState } from "react";
-import type { NoteDocument } from "@silan/contracts";
+import { useCallback, useEffect, useMemo, useState } from "react";
+import {
+  SurfaceSpecV1Schema,
+  type MarginNote,
+  type NoteDocument,
+  type SurfaceSpecV1,
+} from "@silan/contracts";
 import {
   Badge,
   Button,
@@ -23,9 +28,46 @@ import {
   type DocumentCoverId,
 } from "../lib/covers.ts";
 import { noteToMarkdown } from "../lib/note-ops.ts";
+import { listMarginNotes } from "../transport/surface-today-api.ts";
 import { RightRailPortal } from "./RightRailPortal.tsx";
+import { SurfaceSpecRunner } from "./SurfaceSpecRunner.tsx";
 
 type InspectorTab = "outline" | "style" | "insert" | "info";
+
+const MARGIN_TRIGGER_LABELS: Readonly<Record<MarginNote["trigger"], string>> = {
+  draft_closed: "成稿复核",
+  folder_new_material: "新材料关联",
+  commitment_due_soon: "临近跟进",
+};
+
+const MARGIN_STATUS_LABELS: Readonly<Record<MarginNote["status"], string>> = {
+  open: "待看",
+  accepted: "已采纳",
+  dismissed: "已忽略",
+  archived: "已归档",
+};
+
+function parseSurfaceSpecFromBlock(content: string): SurfaceSpecV1 | null {
+  const trimmed = content.trim();
+  if (!trimmed) return null;
+  const unwrapped = trimmed.startsWith("```")
+    ? trimmed.replace(/^```[^\n]*\n?/, "").replace(/\n?```$/, "").trim()
+    : trimmed;
+  try {
+    const raw = JSON.parse(unwrapped) as unknown;
+    const direct = SurfaceSpecV1Schema.safeParse(raw);
+    if (direct.success) return direct.data;
+    if (raw && typeof raw === "object" && "surfaceSpec" in raw) {
+      const nested = SurfaceSpecV1Schema.safeParse(
+        (raw as Record<string, unknown>).surfaceSpec,
+      );
+      if (nested.success) return nested.data;
+    }
+  } catch {
+    return null;
+  }
+  return null;
+}
 
 export interface PaperStudioViewProps {
   readonly note: NoteDocument;
@@ -79,6 +121,55 @@ export function PaperStudioView({
   );
   const [inspectorTab, setInspectorTab] = useState<InspectorTab>("style");
   const [widePage, setWidePage] = useState(false);
+  const [marginNotes, setMarginNotes] = useState<MarginNote[]>([]);
+  const [marginNotesLoading, setMarginNotesLoading] = useState(false);
+  const [marginNotesError, setMarginNotesError] = useState<string | null>(null);
+
+  const loadMarginNotes = useCallback(async () => {
+    setMarginNotesLoading(true);
+    setMarginNotesError(null);
+    try {
+      const res = await listMarginNotes({ spaceId: note.spaceId, noteId: note.id });
+      setMarginNotes(res.marginNotes ?? []);
+    } catch (err) {
+      setMarginNotes([]);
+      setMarginNotesError(err instanceof Error ? err.message : "读取旁注失败");
+    } finally {
+      setMarginNotesLoading(false);
+    }
+  }, [note.id, note.spaceId]);
+
+  useEffect(() => {
+    let active = true;
+    setMarginNotesLoading(true);
+    setMarginNotesError(null);
+    void listMarginNotes({ spaceId: note.spaceId, noteId: note.id })
+      .then((res) => {
+        if (!active) return;
+        setMarginNotes(res.marginNotes ?? []);
+      })
+      .catch((err) => {
+        if (!active) return;
+        setMarginNotes([]);
+        setMarginNotesError(err instanceof Error ? err.message : "读取旁注失败");
+      })
+      .finally(() => {
+        if (active) setMarginNotesLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [note.id, note.spaceId]);
+
+  const runnableSurfaces = useMemo(() => {
+    const out: Array<{ readonly blockId: string; readonly spec: SurfaceSpecV1 }> = [];
+    for (const blk of blocks) {
+      if (blk.kind !== "surface") continue;
+      const spec = parseSurfaceSpecFromBlock(blk.content);
+      if (spec) out.push({ blockId: blk.id, spec });
+    }
+    return out;
+  }, [blocks]);
 
   const coverSrc = getDocumentCoverSrc(coverId);
   const activeCover = DOCUMENT_COVER_OPTIONS.find((c) => c.id === coverId);
@@ -219,6 +310,33 @@ export function PaperStudioView({
                   onResolveConflict={onResolveConflict}
                   onAskSilanAboutBlock={onAskSilanAboutBlock}
                 />
+
+                {runnableSurfaces.length > 0 ? (
+                  <section
+                    aria-label="文档内嵌个人工具"
+                    className="pt-6 border-t border-hairline space-y-4"
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="inline-flex items-center gap-2 text-caption font-medium text-ink-secondary">
+                        <Icon name="wrench" size="sm" className="text-accent" />
+                        <span>交互式个人工具</span>
+                      </div>
+                      <Badge tone="neutral" size="xs" className="tabular-nums">
+                        {runnableSurfaces.length} 项
+                      </Badge>
+                    </div>
+                    <div className="space-y-4">
+                      {runnableSurfaces.map((item) => (
+                        <SurfaceSpecRunner
+                          key={item.blockId}
+                          spaceId={note.spaceId}
+                          spec={item.spec}
+                          onToast={onToast}
+                        />
+                      ))}
+                    </div>
+                  </section>
+                ) : null}
               </div>
             </article>
           </div>
@@ -377,6 +495,84 @@ export function PaperStudioView({
                       </span>
                     </div>
                   </div>
+
+                  <section aria-label="静默旁注" className="pt-3 border-t border-hairline space-y-3">
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="flex items-center gap-2">
+                        <span className="text-caption font-medium text-ink-secondary">静默旁注</span>
+                        {marginNotes.length > 0 ? (
+                          <Badge tone="neutral" size="xs" className="tabular-nums">
+                            {marginNotes.length}
+                          </Badge>
+                        ) : null}
+                      </div>
+                      <Button
+                        variant="ghost"
+                        size="icon"
+                        aria-label="刷新旁注"
+                        disabled={marginNotesLoading}
+                        onClick={() => void loadMarginNotes()}
+                      >
+                        <Icon name="refresh" size="sm" />
+                      </Button>
+                    </div>
+
+                    {marginNotesError ? (
+                      <ErrorBanner
+                        title="无法读取旁注"
+                        message={marginNotesError}
+                        onRetry={() => void loadMarginNotes()}
+                      />
+                    ) : marginNotesLoading && marginNotes.length === 0 ? (
+                      <p className="text-caption text-ink-muted">正在读取旁注…</p>
+                    ) : marginNotes.length === 0 ? (
+                      <EmptyState
+                        compact
+                        icon="message"
+                        title="暂无旁注"
+                        description="当本篇出现新的关联材料或临近跟进时，静默旁注会出现在这里。"
+                      />
+                    ) : (
+                      <div className="divide-y divide-hairline">
+                        {marginNotes.map((mn) => (
+                          <div key={mn.id} className="py-3 space-y-2">
+                            <div className="flex items-start justify-between gap-2">
+                              <span className="text-caption font-semibold text-ink">
+                                {mn.title}
+                              </span>
+                              <Badge
+                                tone={mn.status === "open" ? "accent" : "neutral"}
+                                size="xs"
+                                className="shrink-0"
+                              >
+                                {MARGIN_STATUS_LABELS[mn.status]}
+                              </Badge>
+                            </div>
+                            <p className="text-caption text-ink-secondary whitespace-pre-wrap break-words">
+                              {mn.body}
+                            </p>
+                            {mn.evidenceQuote ? (
+                              <div className="px-2 py-1 rounded-sm bg-recessed text-micro text-ink-muted">
+                                「{mn.evidenceQuote}」
+                              </div>
+                            ) : null}
+                            <div className="flex items-center justify-between gap-2 text-micro text-ink-muted">
+                              <span>{MARGIN_TRIGGER_LABELS[mn.trigger]}</span>
+                              {mn.blockId ? (
+                                <button
+                                  type="button"
+                                  onClick={() => scrollToBlock(mn.blockId!)}
+                                  className="text-accent-text hover:underline cursor-pointer"
+                                >
+                                  定位段落
+                                </button>
+                              ) : null}
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </section>
 
                   <div className="space-y-2">
                     {onSaveNow ? (
