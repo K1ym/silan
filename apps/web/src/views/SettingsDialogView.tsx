@@ -25,6 +25,7 @@ import {
 import { silanApi, type ModelCatalogEntry, type ResolvedModelProfileView } from "../transport/api.ts";
 import { systemApi } from "../transport/system-api.ts";
 import { BackupPrivacySettingsPanel } from "./BackupPrivacySettingsPanel.tsx";
+import { ExecutionPolicySettingsCard } from "./ExecutionPolicySettingsCard.tsx";
 import { ImeDevicesSettingsPanel } from "./ImeDevicesSettingsPanel.tsx";
 import { CustomGatewaysPanel, VaultBudgetSettingsPanel } from "./VaultBudgetSettingsPanel.tsx";
 
@@ -468,6 +469,13 @@ export function SettingsDialogView({
                 value={theme}
                 onValueChange={onThemeChange}
                 options={[{ value: "light", label: "浅色" }, { value: "dark", label: "深色" }, { value: "system", label: "跟随系统" }]}
+              />
+            </div>
+
+            <div className="pt-4 border-t border-hairline">
+              <ExecutionPolicySettingsCard
+                open={open && tab === "appearance"}
+                onToast={onToast}
               />
             </div>
 

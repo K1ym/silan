@@ -1,15 +1,85 @@
 import type {
+  CanvasBlockTransclusion,
+  CanvasBlockTransclusionStatus,
   CanvasDocument,
   CanvasEdge,
   CanvasEdgeInput,
   CanvasNode,
   CanvasNodeInput,
   CanvasPatchOp,
+  DegradedCanvasBlockTransclusion,
   ImportJsonCanvasHttpBody,
   JsonCanvas10File,
+  NoteBlock,
+  PatchNoteBlockBody,
+  PatchNoteBlockResponse,
+  ResolvedCanvasBlockTransclusion,
 } from "@silan/contracts";
-import type { SilanHttpClient } from "./http.ts";
+import {
+  SilanApiError,
+  buildQueryString,
+  defaultHttpClient,
+  type SilanHttpClient,
+} from "./http.ts";
 import type { CanvasRefNoteSummary } from "./types.ts";
+
+export type {
+  CanvasBlockTransclusion,
+  CanvasBlockTransclusionStatus,
+  DegradedCanvasBlockTransclusion,
+  PatchNoteBlockBody,
+  PatchNoteBlockResponse,
+  ResolvedCanvasBlockTransclusion,
+};
+
+export interface CanvasDocumentWithTransclusions {
+  readonly canvas: CanvasDocument;
+  readonly refNotes?: Record<string, CanvasRefNoteSummary>;
+  readonly transclusions?: Record<string, CanvasBlockTransclusion>;
+}
+
+export interface CanvasTransclusionConflictPayload {
+  readonly code: string;
+  readonly message: string;
+  readonly noteId?: string;
+  readonly blockId?: string;
+  readonly expectedRevision?: number;
+  readonly actualRevision?: number;
+  readonly expectedBlockRevision?: number;
+  readonly actualBlockRevision?: number;
+  readonly currentBlock?: NoteBlock;
+  readonly conflicts?: readonly unknown[];
+}
+
+export function extractTransclusionConflict(
+  err: unknown,
+): CanvasTransclusionConflictPayload | null {
+  if (!(err instanceof SilanApiError) || err.status !== 409) return null;
+  const rec =
+    err.body && typeof err.body === "object" && !Array.isArray(err.body)
+      ? (err.body as Record<string, unknown>)
+      : null;
+  const currentBlock =
+    rec?.currentBlock && typeof rec.currentBlock === "object" && !Array.isArray(rec.currentBlock)
+      ? (rec.currentBlock as NoteBlock)
+      : undefined;
+  return {
+    code: typeof rec?.code === "string" ? rec.code : err.code ?? "revision_conflict",
+    message: err.message,
+    ...(typeof rec?.noteId === "string" ? { noteId: rec.noteId } : {}),
+    ...(typeof rec?.blockId === "string" ? { blockId: rec.blockId } : {}),
+    ...(typeof rec?.expectedRevision === "number" ? { expectedRevision: rec.expectedRevision } : {}),
+    ...(typeof rec?.actualRevision === "number" ? { actualRevision: rec.actualRevision } : {}),
+    ...(typeof rec?.expectedBlockRevision === "number"
+      ? { expectedBlockRevision: rec.expectedBlockRevision }
+      : {}),
+    ...(typeof rec?.actualBlockRevision === "number"
+      ? { actualBlockRevision: rec.actualBlockRevision }
+      : {}),
+    ...(currentBlock ? { currentBlock } : {}),
+    ...(Array.isArray(rec?.conflicts) ? { conflicts: rec.conflicts } : {}),
+  };
+}
 
 const FORBIDDEN_CANVAS_ENVELOPE_KEYS = new Set([
   "author",
@@ -31,12 +101,31 @@ function stripForbiddenKeys(obj: Record<string, unknown>): Record<string, unknow
 /**
  * Strips server-owned authorship & revision fields (`author`, `actorId`, `attribution`,
  * `nodeRevision`, `edgeRevision`) from top-level and `silan.*` on a canvas node/edge envelope
- * without altering user-authored `silan.surfaceSpec` content.
+ * while preserving valid `refNoteId` / `refBlockId` transclusion references and user-authored
+ * `silan.surfaceSpec` content.
  */
 export function sanitizeCanvasNodeInput<T extends Record<string, unknown>>(node: T): CanvasNodeInput {
   const cleaned = stripForbiddenKeys(node);
   if (cleaned.silan && typeof cleaned.silan === "object" && !Array.isArray(cleaned.silan)) {
     const cleanSilan = stripForbiddenKeys(cleaned.silan as Record<string, unknown>);
+    if (typeof cleanSilan.refNoteId === "string") {
+      const trimmedNoteId = cleanSilan.refNoteId.trim();
+      if (trimmedNoteId.length > 0) {
+        cleanSilan.refNoteId = trimmedNoteId;
+      } else {
+        delete cleanSilan.refNoteId;
+      }
+    }
+    if (typeof cleanSilan.refBlockId === "string") {
+      const trimmedBlockId = cleanSilan.refBlockId.trim();
+      if (trimmedBlockId.length > 0 && typeof cleanSilan.refNoteId === "string") {
+        cleanSilan.refBlockId = trimmedBlockId;
+      } else {
+        delete cleanSilan.refBlockId;
+      }
+    } else if ("refBlockId" in cleanSilan && cleanSilan.refBlockId === undefined) {
+      delete cleanSilan.refBlockId;
+    }
     if (Object.keys(cleanSilan).length > 0) {
       cleaned.silan = cleanSilan;
     } else {
@@ -122,9 +211,53 @@ export function createCanvasApi(http: SilanHttpClient) {
     getCanvas(
       spaceId: string,
       canvasId: string,
-    ): Promise<{ canvas: CanvasDocument; refNotes?: Record<string, CanvasRefNoteSummary> }> {
-      return http.fetchJson(
-        `/api/spaces/${encodeURIComponent(spaceId)}/canvases/${encodeURIComponent(canvasId)}`,
+      opts?: { readonly includeTransclusions?: boolean },
+    ): Promise<CanvasDocumentWithTransclusions> {
+      const qs = opts?.includeTransclusions === false
+        ? buildQueryString({ includeTransclusions: false })
+        : "";
+      return http.fetchJson<CanvasDocumentWithTransclusions>(
+        `/api/spaces/${encodeURIComponent(spaceId)}/canvases/${encodeURIComponent(canvasId)}${qs}`,
+      );
+    },
+
+    patchCanvasNodeTransclusion(
+      spaceId: string,
+      canvasId: string,
+      nodeId: string,
+      body: PatchNoteBlockBody,
+    ): Promise<PatchNoteBlockResponse> {
+      if (body.baseBlockRevision === undefined && body.baseNoteRevision === undefined) {
+        return Promise.reject(
+          new SilanApiError(
+            "Provide baseBlockRevision and/or baseNoteRevision for optimistic concurrency control",
+            400,
+            "missing_base_revision",
+          ),
+        );
+      }
+      const raw = stripForbiddenKeys(body as unknown as Record<string, unknown>);
+      const payload: Record<string, unknown> = {
+        content: typeof raw.content === "string" ? raw.content : "",
+      };
+      if (typeof raw.baseBlockRevision === "number") payload.baseBlockRevision = raw.baseBlockRevision;
+      if (typeof raw.baseNoteRevision === "number") payload.baseNoteRevision = raw.baseNoteRevision;
+      if (typeof raw.kind === "string") payload.kind = raw.kind;
+      if (raw.headingLevel === null || typeof raw.headingLevel === "number") {
+        payload.headingLevel = raw.headingLevel;
+      }
+      if (typeof raw.sourceRef === "string" && raw.sourceRef.trim().length > 0) {
+        payload.sourceRef = raw.sourceRef.trim().slice(0, 512);
+      }
+      if (typeof raw.changeSummary === "string" && raw.changeSummary.trim().length > 0) {
+        payload.changeSummary = raw.changeSummary.trim().slice(0, 300);
+      }
+      return http.fetchJson<PatchNoteBlockResponse>(
+        `/api/spaces/${encodeURIComponent(spaceId)}/canvases/${encodeURIComponent(canvasId)}/nodes/${encodeURIComponent(nodeId)}/transclusion`,
+        {
+          method: "PATCH",
+          body: JSON.stringify(payload),
+        },
       );
     },
 
@@ -205,3 +338,7 @@ export function createCanvasApi(http: SilanHttpClient) {
     },
   };
 }
+
+const defaultCanvasApi = createCanvasApi(defaultHttpClient);
+
+export const patchCanvasNodeTransclusion = defaultCanvasApi.patchCanvasNodeTransclusion;

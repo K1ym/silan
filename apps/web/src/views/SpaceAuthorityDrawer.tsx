@@ -1,17 +1,24 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import type { CapabilityCell, CapabilityCellEvent, Space, WorkspaceGrant, WorkspaceGrantStatus } from "@silan/contracts";
 import {
   Badge, Button, EmptyState, ErrorBanner, FloatingSidePanel, Icon, Input, SelectField, Tabs,
   type BadgeTone, type SelectFieldOption,
 } from "@silan/ui/components";
 import { formatRelativeTime } from "../lib/note-ops.ts";
+import { SilanApiError } from "../transport/http.ts";
 import {
-  archiveSpace, freezeTrustCell, getDaemonHealth, getSpaceLocalOnlyPolicy,
+  archiveSpace, freezeTrustCell, getSpaceLocalOnlyPolicy,
   listSpaceGrants, listSpaceTrustCells, listTrustCellEvents, resetTrustCell,
   revokeSpaceGrant, revokeTrustCell, updateSpaceLocalOnlyPolicy, updateTrustCellEnvelope,
   wakeSpace, type RevokeWorkspaceGrantResponse,
 } from "../transport/space-governance-api.ts";
-import type { DaemonHealthStatus } from "../transport/types.ts";
+import {
+  EXECUTION_POLICY_CHANGED_EVENT,
+  notifyExecutionPolicyChanged,
+  systemApi,
+  type ApiHealthStatus,
+  type ExecutionPolicySource,
+} from "../transport/system-api.ts";
 
 export type SpaceAuthorityTab = "trust_cells" | "grants" | "lifecycle";
 
@@ -56,6 +63,13 @@ interface EnvelopeDraft { readonly cellId: string; readonly maxFilesPerAction: s
 
 const errMsg = (err: unknown, fallback: string) => (err instanceof Error ? err.message : fallback);
 
+function formatPolicySource(source?: ExecutionPolicySource): { readonly label: string; readonly tone: BadgeTone } | null {
+  if (!source) return null;
+  if (source === "cli_or_env") return { label: "CLI / 环境变量锁定", tone: "confirm" };
+  if (source === "persisted_setting") return { label: "已持久化", tone: "accent" };
+  return { label: "默认策略", tone: "neutral" };
+}
+
 function formatGrantTerm(grant: WorkspaceGrant): string {
   if (grant.term.kind === "until_revoked") return "持续有效，直至手动撤销";
   const d = new Date(grant.term.expiresAtMs);
@@ -77,8 +91,10 @@ export function SpaceAuthorityDrawer({
   const [loadingEventsId, setLoadingEventsId] = useState<string | null>(null);
   const [envelopeDraft, setEnvelopeDraft] = useState<EnvelopeDraft | null>(null);
 
-  const [health, setHealth] = useState<DaemonHealthStatus | null>(null);
+  const [health, setHealth] = useState<ApiHealthStatus | null>(null);
   const [loadingHealth, setLoadingHealth] = useState(false);
+  const [enablingDefaultB, setEnablingDefaultB] = useState(false);
+  const [authModeLockedByError, setAuthModeLockedByError] = useState(false);
   const [grantsFilter, setGrantsFilter] = useState("all");
   const [grants, setGrants] = useState<readonly WorkspaceGrant[]>([]);
   const [loadingGrants, setLoadingGrants] = useState(false);
@@ -86,6 +102,7 @@ export function SpaceAuthorityDrawer({
   const [pendingGrantRevoke, setPendingGrantRevoke] = useState<{ readonly grantId: string; readonly reason: string } | null>(null);
   const [revokingGrant, setRevokingGrant] = useState(false);
   const [lastRevokeOutcome, setLastRevokeOutcome] = useState<RevokeWorkspaceGrantResponse | null>(null);
+  const selfPolicyDispatchRef = useRef(false);
 
   const [localOnlyPaths, setLocalOnlyPaths] = useState<string[]>([]);
   const [policyUpdatedAtMs, setPolicyUpdatedAtMs] = useState(0);
@@ -115,9 +132,14 @@ export function SpaceAuthorityDrawer({
     setLoadingHealth(true);
     setGrantsError(null);
     try {
-      const h = await getDaemonHealth();
+      const h = await systemApi.getApiHealth();
       setHealth(h);
-      if (h.authorizationMode !== "explicit_default_b") {
+      const authSource = h.executionPolicySources?.authorizationMode;
+      if (authSource !== "cli_or_env") setAuthModeLockedByError(false);
+      const grantsEnabled =
+        h.authorizationMode === "explicit_default_b" &&
+        (h.capabilities ? h.capabilities.workspaceGrantsEnabled : true);
+      if (!grantsEnabled) {
         setGrants([]);
         return;
       }
@@ -155,6 +177,16 @@ export function SpaceAuthorityDrawer({
     else if (activeTab === "grants") void loadGrantsAndHealth(spaceId, grantsFilter);
     else void loadLocalOnlyPolicy(spaceId);
   }, [open, spaceId, activeTab, grantsFilter, loadTrustCells, loadGrantsAndHealth, loadLocalOnlyPolicy]);
+
+  useEffect(() => {
+    if (!open || !spaceId || typeof window === "undefined") return;
+    const handlePolicyChanged = () => {
+      if (selfPolicyDispatchRef.current) return;
+      if (activeTab === "grants") void loadGrantsAndHealth(spaceId, grantsFilter);
+    };
+    window.addEventListener(EXECUTION_POLICY_CHANGED_EVENT, handlePolicyChanged);
+    return () => window.removeEventListener(EXECUTION_POLICY_CHANGED_EVENT, handlePolicyChanged);
+  }, [open, spaceId, activeTab, grantsFilter, loadGrantsAndHealth]);
 
   const handleToggleEvents = async (cellId: string) => {
     if (expandedEventsCellId === cellId) { setExpandedEventsCellId(null); return; }
@@ -217,6 +249,34 @@ export function SpaceAuthorityDrawer({
     }
   };
 
+  const handleEnableDefaultB = async () => {
+    if (!spaceId) return;
+    setEnablingDefaultB(true);
+    setGrantsError(null);
+    try {
+      const updated = await systemApi.updateExecutionPolicy({ authorizationMode: "explicit_default_b" });
+      selfPolicyDispatchRef.current = true;
+      try {
+        notifyExecutionPolicyChanged(updated);
+      } finally {
+        selfPolicyDispatchRef.current = false;
+      }
+      onToast?.("已开启持续托付模式（Default B）并持久化");
+      await loadGrantsAndHealth(spaceId, grantsFilter);
+    } catch (err) {
+      if (err instanceof SilanApiError && err.status === 409) {
+        setAuthModeLockedByError(true);
+        setGrantsError("授权模式已由启动参数（CLI）或环境变量锁定，无法在界面直接开启持续托付。");
+      } else if (err instanceof SilanApiError && err.status === 403) {
+        setGrantsError("当前会话缺少不受限的本机人类主权权限，无法修改全局授权模式。");
+      } else {
+        setGrantsError(errMsg(err, "开启持续托付模式失败"));
+      }
+    } finally {
+      setEnablingDefaultB(false);
+    }
+  };
+
   const handleConfirmRevokeGrant = async () => {
     if (!spaceId || !pendingGrantRevoke) return;
     setRevokingGrant(true);
@@ -275,7 +335,16 @@ export function SpaceAuthorityDrawer({
     }
   };
 
-  const isDefaultBEnabled = health?.authorizationMode === "explicit_default_b";
+  const isDefaultBEnabled =
+    health?.authorizationMode === "explicit_default_b" &&
+    (health.capabilities ? health.capabilities.workspaceGrantsEnabled : true);
+  const authFieldSource = health?.executionPolicySources?.authorizationMode;
+  const policySourceBadge = formatPolicySource(authFieldSource ?? health?.executionPolicySource);
+  const isAuthModeLocked =
+    authModeLockedByError ||
+    (authFieldSource !== undefined
+      ? authFieldSource === "cli_or_env"
+      : health?.executionPolicySource === "cli_or_env");
   const isArchived = space?.lifecycleState === "archived";
 
   return (
@@ -428,24 +497,49 @@ export function SpaceAuthorityDrawer({
                 <p className="text-caption text-ink-muted">正在检查当前后台授权模式…</p>
               ) : !isDefaultBEnabled ? (
                 <div className="rounded-control bg-recessed p-4 space-y-3">
-                  <div className="flex items-center justify-between gap-2">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
                     <div className="flex items-center gap-2">
                       <Icon name="info" size="sm" className="text-ink-secondary" />
                       <span className="text-caption font-semibold text-ink">当前守护进程未启用 Default B 持续授权</span>
                     </div>
-                    <Badge tone="neutral" size="xs">{health?.authorizationMode ?? "未知模式"}</Badge>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <Badge tone="neutral" size="xs">{health?.authorizationMode ?? "未知模式"}</Badge>
+                      {policySourceBadge ? <Badge tone={policySourceBadge.tone} size="xs">{policySourceBadge.label}</Badge> : null}
+                      {health?.capabilities ? (
+                        <Badge tone="neutral" size="xs" icon="minus">持续托付未启用</Badge>
+                      ) : null}
+                    </div>
                   </div>
                   <p className="text-caption text-ink-secondary">
-                    当前后台以传统 TrustCell 逐次/收敛授权模式运行，目录级持续授权（Default B）未开启。如需查看已收敛权限，请切换到「TrustCell 权限边界」标签页。
+                    当前后台以传统 TrustCell 逐次/收敛授权模式运行，目录级持续授权（Default B）未开启。你可以直接开启并持久化持续托付，或切换到「TrustCell 权限边界」查看已收敛权限。
                   </p>
-                  <Button variant="secondary" size="xs" disabled={loadingHealth} onClick={() => void loadGrantsAndHealth(space.id, grantsFilter)}>
-                    重新检测后台模式
-                  </Button>
+                  {isAuthModeLocked ? (
+                    <div className="rounded-sm bg-confirm-surface px-3 py-2 flex items-start gap-2 text-micro text-confirm">
+                      <Icon name="lock" size="sm" className="shrink-0 mt-1" />
+                      <span>授权模式当前由启动参数（CLI）或环境变量锁定，无法在界面一键开启。请移除相关覆盖配置并重启守护进程后再调整。</span>
+                    </div>
+                  ) : null}
+                  <div className="flex flex-wrap items-center gap-2">
+                    {!isAuthModeLocked ? (
+                      <Button variant="primary" size="xs" disabled={enablingDefaultB || loadingHealth} onClick={() => void handleEnableDefaultB()}>
+                        {enablingDefaultB ? "正在开启…" : "一键开启持续托付"}
+                      </Button>
+                    ) : null}
+                    <Button variant="secondary" size="xs" disabled={loadingHealth || enablingDefaultB} onClick={() => void loadGrantsAndHealth(space.id, grantsFilter)}>
+                      重新检测后台模式
+                    </Button>
+                  </div>
                 </div>
               ) : (
                 <div className="space-y-4">
-                  <div className="flex items-center justify-between gap-2">
-                    <Badge tone="success" size="xs" dot>Default B 已启用</Badge>
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <Badge tone="success" size="xs" dot>Default B 已启用</Badge>
+                      {policySourceBadge ? <Badge tone={policySourceBadge.tone} size="xs">{policySourceBadge.label}</Badge> : null}
+                      {health?.capabilities?.workspaceGrantsEnabled ? (
+                        <Badge tone="success" size="xs" icon="check">持续托付就绪</Badge>
+                      ) : null}
+                    </div>
                     <SelectField ariaLabel="按状态筛选持续授权" value={grantsFilter} onValueChange={setGrantsFilter} options={GRANT_FILTER_OPTIONS} />
                   </div>
                   {lastRevokeOutcome ? (

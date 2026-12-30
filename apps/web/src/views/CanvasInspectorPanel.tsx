@@ -1,20 +1,40 @@
-import { useEffect, useState } from "react";
-import type { CanvasDocument, NoteDocument } from "@silan/contracts";
+import { useEffect, useMemo, useRef, useState } from "react";
+import type { CanvasDocument, NoteBlock, NoteBlockKind, NoteDocument } from "@silan/contracts";
 import {
+  Badge,
   Button,
   EmptyState,
   FloatingSidePanel,
   Icon,
   Input,
+  SelectField,
   Switch,
   Tabs,
   Textarea,
+  type SelectFieldOption,
 } from "@silan/ui/components";
 import type { InfiniteCanvasNode } from "@silan/ui/patterns";
-import type { CanvasNodeCardData } from "../lib/canvas-adapter.ts";
+import {
+  DEGRADED_TRANSCLUSION_LABELS,
+  type CanvasNodeCardData,
+} from "../lib/canvas-adapter.ts";
+import { silanApi } from "../transport/api.ts";
 import { RightRailPortal } from "./RightRailPortal.tsx";
 
 type CanvasInspectorTab = "add" | "nodes" | "style" | "info";
+
+const WHOLE_NOTE_OPTION = "__whole_note__";
+
+const BLOCK_KIND_LABELS: Readonly<Record<NoteBlockKind, string>> = {
+  paragraph: "段落",
+  heading: "标题",
+  list: "清单",
+  quote: "引述",
+  code: "代码",
+  divider: "分隔线",
+  table: "表格",
+  surface: "工具",
+};
 
 export interface CanvasInspectorPanelProps {
   readonly open: boolean;
@@ -28,7 +48,10 @@ export interface CanvasInspectorPanelProps {
   readonly onSelectNode: (nodeId: string) => void;
   readonly onAddTextNode: (text: string) => Promise<void>;
   readonly onAddGroup: (label: string) => Promise<void>;
-  readonly onCiteNote: (note: NoteDocument) => Promise<void>;
+  readonly onCiteNote: (
+    note: NoteDocument,
+    refBlock?: Pick<NoteBlock, "id" | "content"> | null,
+  ) => Promise<void>;
   readonly onDeleteNode: (nodeId: string) => void;
   readonly onOpenNote: (noteId: string) => void;
   readonly onShowGridChange: (show: boolean) => void;
@@ -58,6 +81,11 @@ export function CanvasInspectorPanel({
   const [inspectorTab, setInspectorTab] = useState<CanvasInspectorTab>("add");
   const [newCardText, setNewCardText] = useState("");
   const [newGroupLabel, setNewGroupLabel] = useState("");
+  const [selectedNoteId, setSelectedNoteId] = useState<string>(() => notes[0]?.id ?? "");
+  const [selectedBlockId, setSelectedBlockId] = useState<string>(WHOLE_NOTE_OPTION);
+  const [fetchedBlocksByNote, setFetchedBlocksByNote] = useState<Record<string, NoteBlock[]>>({});
+  const fetchedNoteIdsRef = useRef(new Set<string>());
+  const [loadingBlocks, setLoadingBlocks] = useState(false);
   const [exporting, setExporting] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [deleting, setDeleting] = useState(false);
@@ -65,6 +93,76 @@ export function CanvasInspectorPanel({
   useEffect(() => {
     setConfirmDelete(false);
   }, [canvas.id]);
+
+  useEffect(() => {
+    setSelectedNoteId((prev) =>
+      notes.some((n) => n.id === prev) ? prev : (notes[0]?.id ?? ""),
+    );
+  }, [notes]);
+
+  const activeNote = useMemo(
+    () => notes.find((n) => n.id === selectedNoteId) ?? null,
+    [notes, selectedNoteId],
+  );
+
+  useEffect(() => {
+    setSelectedBlockId(WHOLE_NOTE_OPTION);
+  }, [activeNote?.id]);
+
+  useEffect(() => {
+    if (!activeNote) return;
+    if (activeNote.blocks.length > 0 || fetchedNoteIdsRef.current.has(activeNote.id)) return;
+    let cancelled = false;
+    fetchedNoteIdsRef.current.add(activeNote.id);
+    setLoadingBlocks(true);
+    void silanApi
+      .getNote(canvas.spaceId, activeNote.id)
+      .then((res) => {
+        if (cancelled || !res?.note) return;
+        setFetchedBlocksByNote((prev) => ({
+          ...prev,
+          [activeNote.id]: [...res.note.blocks],
+        }));
+      })
+      .catch(() => {
+        fetchedNoteIdsRef.current.delete(activeNote.id);
+      })
+      .finally(() => {
+        if (!cancelled) setLoadingBlocks(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [activeNote, canvas.spaceId]);
+
+  const activeNoteBlocks = useMemo(() => {
+    if (!activeNote) return [];
+    const list =
+      activeNote.blocks.length > 0
+        ? activeNote.blocks
+        : (fetchedBlocksByNote[activeNote.id] ?? []);
+    return [...list].sort((a, b) => a.position - b.position);
+  }, [activeNote, fetchedBlocksByNote]);
+
+  const noteSelectOptions = useMemo<SelectFieldOption[]>(
+    () => notes.map((n) => ({ value: n.id, label: n.title })),
+    [notes],
+  );
+
+  const blockSelectOptions = useMemo<SelectFieldOption[]>(
+    () => [
+      { value: WHOLE_NOTE_OPTION, label: "整篇笔记摘要卡片" },
+      ...activeNoteBlocks.map((b, idx) => {
+        const clean = b.content.replace(/\s+/g, " ").trim();
+        const preview = clean.length > 26 ? `${clean.slice(0, 26)}…` : clean || "空白段落";
+        return {
+          value: b.id,
+          label: `#${idx + 1} [${BLOCK_KIND_LABELS[b.kind]}] ${preview}`,
+        };
+      }),
+    ],
+    [activeNoteBlocks],
+  );
 
   const closeOnNarrowScreen = () => {
     if (typeof window !== "undefined" && window.innerWidth < 1024) {
@@ -84,8 +182,13 @@ export function CanvasInspectorPanel({
     closeOnNarrowScreen();
   };
 
-  const handleCite = async (note: NoteDocument) => {
-    await onCiteNote(note);
+  const handleCiteSelected = async () => {
+    if (!activeNote) return;
+    const chosenBlock =
+      selectedBlockId !== WHOLE_NOTE_OPTION
+        ? (activeNoteBlocks.find((b) => b.id === selectedBlockId) ?? null)
+        : null;
+    await onCiteNote(activeNote, chosenBlock);
     closeOnNarrowScreen();
   };
 
@@ -163,7 +266,7 @@ export function CanvasInspectorPanel({
                   </Button>
                 </div>
 
-                <div className="space-y-2.5 pt-4 border-t border-hairline">
+                <div className="space-y-3 pt-4 border-t border-hairline">
                   <Input
                     label="添加分组框"
                     size="sm"
@@ -183,31 +286,51 @@ export function CanvasInspectorPanel({
                   </Button>
                 </div>
 
-                <div className="space-y-2 pt-4 border-t border-hairline">
-                  <div className="text-caption font-medium text-ink-secondary">引用本空间动态笔记</div>
+                <div className="space-y-3 pt-4 border-t border-hairline">
+                  <div className="text-caption font-medium text-ink-secondary">
+                    引用动态笔记与实时段落
+                  </div>
                   {notes.length === 0 ? (
                     <EmptyState
                       compact
                       icon="fileText"
                       title="本空间暂无动态笔记"
-                      description="先创建动态笔记，再一键引用到画布中建立关系。"
+                      description="先创建动态笔记，再引用整篇笔记或嵌入单个实时段落。"
                     />
                   ) : (
                     <div className="space-y-2">
-                      {notes.map((n) => (
-                        <button
-                          key={n.id}
-                          type="button"
-                          onClick={() => void handleCite(n)}
-                          className="w-full px-3 py-2 rounded-control bg-recessed hover:bg-surface-hover flex items-center justify-between gap-2 text-left text-caption text-ink transition-colors cursor-pointer"
-                        >
-                          <span className="inline-flex items-center gap-2 min-w-0">
-                            <Icon name="fileText" size="sm" className="text-ink-muted shrink-0" />
-                            <span className="truncate">{n.title}</span>
-                          </span>
-                          <Icon name="plus" size="sm" className="text-accent shrink-0" />
-                        </button>
-                      ))}
+                      <SelectField
+                        ariaLabel="选择要引用的动态笔记"
+                        value={selectedNoteId}
+                        onValueChange={setSelectedNoteId}
+                        options={noteSelectOptions}
+                      />
+                      <SelectField
+                        ariaLabel="选择引用范围或段落"
+                        value={selectedBlockId}
+                        onValueChange={setSelectedBlockId}
+                        options={blockSelectOptions}
+                        disabled={loadingBlocks}
+                      />
+                      {loadingBlocks ? (
+                        <p className="text-micro text-ink-muted">正在读取笔记段落…</p>
+                      ) : selectedBlockId !== WHOLE_NOTE_OPTION ? (
+                        <p className="text-micro text-ink-muted">
+                          嵌入单个段落后，可在画布内直接编辑并实时写回原稿。
+                        </p>
+                      ) : null}
+                      <Button
+                        variant="secondary"
+                        size="sm"
+                        className="w-full justify-center"
+                        disabled={saving || !activeNote}
+                        onClick={() => void handleCiteSelected()}
+                      >
+                        <Icon name={selectedBlockId === WHOLE_NOTE_OPTION ? "fileText" : "link"} size="sm" />
+                        {selectedBlockId === WHOLE_NOTE_OPTION
+                          ? "引用整篇笔记到画布"
+                          : "嵌入实时段落卡片"}
+                      </Button>
                     </div>
                   )}
                 </div>
@@ -229,7 +352,9 @@ export function CanvasInspectorPanel({
                       node.kind === "group"
                         ? "group"
                         : node.kind === "note"
-                          ? "fileText"
+                          ? data?.refBlockId
+                            ? "link"
+                            : "fileText"
                           : node.kind === "file"
                             ? "file"
                             : node.kind === "link"
@@ -237,6 +362,10 @@ export function CanvasInspectorPanel({
                               : node.kind === "surface"
                                 ? "wrench"
                                 : "layers";
+                    const degradedStatus =
+                      data?.transclusion && data.transclusion.status !== "resolved"
+                        ? data.transclusion.status
+                        : null;
                     return (
                       <div
                         key={node.id}
@@ -250,12 +379,28 @@ export function CanvasInspectorPanel({
                           type="button"
                           onClick={() => {
                             onSelectNode(node.id);
-                            if (data?.refNoteId) onOpenNote(data.refNoteId);
+                            if (data?.refNoteId && degradedStatus !== "access_denied") {
+                              onOpenNote(data.refNoteId);
+                            }
                           }}
                           className="flex-1 min-w-0 flex items-center gap-2 text-left cursor-pointer"
                         >
                           <Icon name={iconName} size="sm" className="text-ink-muted shrink-0" />
-                          <span className="truncate">{data?.title ?? data?.body ?? node.label ?? "卡片"}</span>
+                          <span className="truncate">
+                            {data?.title ?? data?.body ?? node.label ?? "卡片"}
+                          </span>
+                          {degradedStatus ? (
+                            <Badge
+                              tone={degradedStatus === "access_denied" ? "danger" : "confirm"}
+                              size="xs"
+                            >
+                              {DEGRADED_TRANSCLUSION_LABELS[degradedStatus].badge}
+                            </Badge>
+                          ) : data?.refBlockId ? (
+                            <Badge tone="accent" size="xs">
+                              实时段落
+                            </Badge>
+                          ) : null}
                         </button>
                         <button
                           type="button"
@@ -324,7 +469,7 @@ export function CanvasInspectorPanel({
                       删除此画布
                     </Button>
                   ) : (
-                    <div className="rounded-control border border-hairline bg-danger-surface p-3 space-y-2">
+                    <div className="rounded-control bg-danger-surface p-3 space-y-2">
                       <p className="text-micro text-danger font-medium">
                         删除后将无法恢复此画布的排布与连线（引用的动态笔记不受影响）。
                       </p>

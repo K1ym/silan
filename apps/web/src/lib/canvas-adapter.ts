@@ -1,8 +1,11 @@
 import type {
+  CanvasBlockTransclusion,
   CanvasEdge,
   CanvasNode,
   CanvasPatchOp,
+  NoteBlock,
   NoteDocument,
+  PatchNoteBlockResponse,
   SurfaceSpecV1,
 } from "@silan/contracts";
 import type {
@@ -22,12 +25,31 @@ export interface CanvasNodeCardData {
   readonly title?: string;
   readonly body: string;
   readonly refNoteId?: string;
+  readonly refBlockId?: string;
+  readonly transclusion?: CanvasBlockTransclusion;
   readonly filePath?: string;
   readonly subpath?: string;
   readonly url?: string;
   readonly surfaceSpec?: SurfaceSpecV1;
   readonly surfaceSummary?: string;
 }
+
+export const DEGRADED_TRANSCLUSION_LABELS: Readonly<
+  Record<Exclude<CanvasBlockTransclusion["status"], "resolved">, { readonly badge: string; readonly detail: string }>
+> = {
+  access_denied: {
+    badge: "无权读取",
+    detail: "当前空间没有读取该段落原文的权限，请联系空间所有者确认挂载范围。",
+  },
+  missing_block: {
+    badge: "段落已删除",
+    detail: "原笔记中的对应段落已被移除，无法继续写回。",
+  },
+  missing_note: {
+    badge: "原笔记缺失",
+    detail: "引用的原始笔记已不存在或已被移除。",
+  },
+};
 
 export function resolveNodeKind(node: CanvasNode): InfiniteCanvasNodeKind {
   if (node.type === "group") return "group";
@@ -42,11 +64,14 @@ export function toInfiniteNode(
   node: CanvasNode,
   notesById: ReadonlyMap<string, NoteDocument>,
   refNotes: Readonly<Record<string, CanvasRefNoteSummary>>,
+  transclusions?: Readonly<Record<string, CanvasBlockTransclusion>>,
 ): InfiniteCanvasNode<CanvasNodeCardData> {
   const kind = resolveNodeKind(node);
   const refNoteId = node.silan?.refNoteId;
+  const refBlockId = node.silan?.refBlockId;
   const linkedNote = refNoteId ? notesById.get(refNoteId) : undefined;
   const refSummary = refNoteId ? refNotes[refNoteId] : undefined;
+  const transclusion = transclusions?.[node.id];
 
   let title: string | undefined;
   let body = "";
@@ -72,10 +97,27 @@ export function toInfiniteNode(
           ? node.text
           : "结构化工具视图");
   } else if (kind === "note") {
-    title = linkedNote?.title ?? refSummary?.title ?? (node.type === "text" ? node.text : "引用动态笔记");
-    body =
-      linkedNote?.blocks.find((b) => b.content.trim().length > 0)?.content.trim().slice(0, 120) ??
-      (refSummary ? `共 ${refSummary.blockCount} 个内容块 · 第 ${refSummary.revision} 版` : "点击右上角打开原稿");
+    if (transclusion?.status === "resolved") {
+      title = transclusion.noteTitle;
+      body = transclusion.content;
+    } else if (transclusion) {
+      title =
+        linkedNote?.title ??
+        refSummary?.title ??
+        (node.type === "text" && node.text.trim().length > 0 ? node.text : "引用的笔记段落");
+      body = DEGRADED_TRANSCLUSION_LABELS[transclusion.status].detail;
+    } else if (refBlockId) {
+      const matchedBlock = linkedNote?.blocks.find((b) => b.id === refBlockId);
+      title = linkedNote?.title ?? refSummary?.title ?? (node.type === "text" ? node.text : "引用动态笔记");
+      body =
+        matchedBlock?.content ??
+        (node.type === "text" && node.text.trim().length > 0 ? node.text : "正在同步原段落内容…");
+    } else {
+      title = linkedNote?.title ?? refSummary?.title ?? (node.type === "text" ? node.text : "引用动态笔记");
+      body =
+        linkedNote?.blocks.find((b) => b.content.trim().length > 0)?.content.trim().slice(0, 120) ??
+        (refSummary ? `共 ${refSummary.blockCount} 个内容块 · 第 ${refSummary.revision} 版` : "点击右上角打开原稿");
+    }
   } else if (node.type === "file") {
     filePath = node.file;
     subpath = node.subpath;
@@ -93,13 +135,16 @@ export function toInfiniteNode(
     body = node.text;
   }
 
+  const defaultWidth = kind === "group" ? 420 : kind === "surface" ? 380 : refBlockId ? 320 : 260;
+  const defaultHeight = kind === "group" ? 280 : kind === "surface" ? 320 : refBlockId ? 220 : 140;
+
   return {
     id: node.id,
     kind,
     x: node.x,
     y: node.y,
-    width: node.width || (kind === "group" ? 420 : kind === "surface" ? 380 : 260),
-    height: node.height || (kind === "group" ? 280 : kind === "surface" ? 320 : 140),
+    width: node.width || defaultWidth,
+    height: node.height || defaultHeight,
     label: node.type === "group" ? (node.label ?? "分组") : title ?? body.slice(0, 32),
     color: node.color,
     data: {
@@ -107,6 +152,8 @@ export function toInfiniteNode(
       title,
       body,
       refNoteId,
+      refBlockId,
+      transclusion,
       filePath,
       subpath,
       url,
@@ -114,6 +161,102 @@ export function toInfiniteNode(
       surfaceSummary,
     },
   };
+}
+
+export function applyPatchedBlockToTransclusions(
+  prev: Readonly<Record<string, CanvasBlockTransclusion>>,
+  res: Pick<PatchNoteBlockResponse, "note" | "block">,
+): Record<string, CanvasBlockTransclusion> {
+  let changed = false;
+  const next: Record<string, CanvasBlockTransclusion> = { ...prev };
+  for (const [nodeId, entry] of Object.entries(prev)) {
+    if (entry.refNoteId !== res.note.id || entry.refBlockId !== res.block.id) continue;
+    next[nodeId] = {
+      nodeId,
+      refNoteId: res.note.id,
+      refBlockId: res.block.id,
+      status: "resolved",
+      noteSpaceId: res.note.spaceId,
+      noteTitle: res.note.title,
+      noteRevision: res.note.revision,
+      blockId: res.block.id,
+      kind: res.block.kind,
+      headingLevel: res.block.headingLevel,
+      content: res.block.content,
+      contentHash: res.block.contentHash,
+      author: res.block.author,
+      actorId: res.block.attribution.actorId,
+      blockRevision: res.block.attribution.revision,
+      updatedAtMs: res.block.attribution.updatedAtMs,
+    };
+    changed = true;
+  }
+  return changed ? next : (prev as Record<string, CanvasBlockTransclusion>);
+}
+
+export function applyServerBlockSnapshotToTransclusion(
+  prev: Readonly<Record<string, CanvasBlockTransclusion>>,
+  nodeId: string,
+  block: NoteBlock,
+  noteRevision?: number,
+): Record<string, CanvasBlockTransclusion> {
+  const existing = prev[nodeId];
+  if (!existing || existing.status !== "resolved") return prev as Record<string, CanvasBlockTransclusion>;
+  return {
+    ...prev,
+    [nodeId]: {
+      ...existing,
+      noteRevision: noteRevision ?? existing.noteRevision,
+      kind: block.kind,
+      headingLevel: block.headingLevel,
+      content: block.content,
+      contentHash: block.contentHash,
+      author: block.author,
+      actorId: block.attribution.actorId,
+      blockRevision: block.attribution.revision,
+      updatedAtMs: block.attribution.updatedAtMs,
+    },
+  };
+}
+
+export const TRANSCLUSION_SYNC_EVENT = "silan:transclusion-updated";
+
+export interface TransclusionSyncEventDetail {
+  readonly spaceId: string;
+  readonly noteId: string;
+  readonly blockId: string;
+  readonly affectedCanvasIds: readonly string[];
+  readonly sourceInstanceId?: string;
+}
+
+export function shouldReloadCanvasForTransclusionSync(
+  canvasId: string,
+  nodes: readonly CanvasNode[],
+  detail: TransclusionSyncEventDetail,
+  currentInstanceId?: string,
+): boolean {
+  if (currentInstanceId && detail.sourceInstanceId === currentInstanceId) return false;
+  if (detail.affectedCanvasIds.includes(canvasId)) return true;
+  return nodes.some(
+    (n) => n.silan?.refNoteId === detail.noteId && n.silan?.refBlockId === detail.blockId,
+  );
+}
+
+export function buildRefNotesRevisionSignature(
+  nodes: readonly CanvasNode[],
+  notesById: ReadonlyMap<string, NoteDocument>,
+): string {
+  const ids = new Set<string>();
+  for (const node of nodes) {
+    if (node.silan?.refNoteId) ids.add(node.silan.refNoteId);
+  }
+  return [...ids]
+    .sort()
+    .map((id) => {
+      const n = notesById.get(id);
+      return n ? `${id}:${n.revision}:${n.updatedAtMs}` : `${id}:missing`;
+    })
+    .join("|");
 }
 
 export function toInfiniteEdges(edges: readonly CanvasEdge[]): InfiniteCanvasEdge[] {
@@ -177,10 +320,19 @@ export function buildGroupNodeUpsertOp(existingCount: number, rawLabel: string):
   };
 }
 
-export function buildCiteNoteUpsertOp(existingCount: number, note: NoteDocument): CanvasPatchOp {
-  const id = `ref_${note.id}_${Date.now().toString(36).slice(-4)}`;
+export function buildCiteNoteUpsertOp(
+  existingCount: number,
+  note: NoteDocument,
+  refBlock?: Pick<NoteBlock, "id" | "content"> | null,
+): CanvasPatchOp {
+  const suffix = Date.now().toString(36).slice(-4);
+  const rawId = refBlock ? `ref_${note.id}_${refBlock.id}_${suffix}` : `ref_${note.id}_${suffix}`;
+  const id = rawId.slice(0, 96);
   const x = 120 + (existingCount % 3) * 300;
   const y = 90 + Math.floor(existingCount / 3) * 200;
+  const previewText = refBlock?.content.trim()
+    ? refBlock.content.trim().slice(0, 240)
+    : note.title;
   return {
     op: "upsert_node",
     node: {
@@ -188,10 +340,12 @@ export function buildCiteNoteUpsertOp(existingCount: number, note: NoteDocument)
       type: "text",
       x,
       y,
-      width: 270,
-      height: 150,
-      text: note.title,
-      silan: { refNoteId: note.id },
+      width: refBlock ? 320 : 270,
+      height: refBlock ? 220 : 150,
+      text: previewText,
+      silan: refBlock
+        ? { refNoteId: note.id, refBlockId: refBlock.id }
+        : { refNoteId: note.id },
     },
   };
 }

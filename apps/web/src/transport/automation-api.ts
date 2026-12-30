@@ -8,9 +8,11 @@ import type {
   PlaybookPatchOp, PlaybookRunV2, ProactiveTriggerConfig, ProactiveTriggerRunRecord,
   RegisterFederationPeerRequestInput, ReplanInput, RunPlaybookV2Input,
   ScanContractsInput, ScanContractsResult, SeamsActiveRevision,
-  SeamsAtomicTargetPatch, SeamsEvolutionProposal, SeamsFailureAttributionInput,
-  SeamsReplayTaskSpec, SeamsScopeProbeResult, SeamsTargetControlState,
-  SeamsThreeTaskReplayReport, Space, SpaceCapabilities, SpaceRecipePackage,
+  SeamsAgingPolicy, SeamsAtomicTargetPatch, SeamsConflictReport,
+  SeamsEvolutionProposal, SeamsFailureAttributionInput, SeamsProposerResult,
+  SeamsReplayTaskSpec, SeamsRevisionHealthVerdict, SeamsRevisionTelemetry,
+  SeamsScopeProbeResult, SeamsTargetControlState, SeamsThreeTaskReplayReport,
+  Space, SpaceCapabilities, SpaceRecipePackage,
   UpdateProactiveTriggerConfigBody, WorkstreamBinding,
 } from "@silan/contracts";
 import { SilanApiError, buildQueryString, clampInt, fetchJson } from "./http.ts";
@@ -231,13 +233,73 @@ export interface ProbeSeamsScopeInput {
 
 export interface CreateSeamsProposalInput {
   readonly probeId?: string; readonly originTaskIds: readonly string[];
-  readonly patches: readonly SeamsAtomicTargetPatch[]; readonly rationale: string;
+  readonly patches: readonly SeamsAtomicTargetPatch[];
+  readonly supersedesTargetIds?: readonly string[]; readonly rationale: string;
   readonly contributorBotIds?: readonly string[]; readonly supportingMemoryIds?: readonly string[];
+  readonly maxActiveCharsCeiling?: number;
 }
 
 export interface CreateSeamsProposalResponse {
   readonly proposal: SeamsEvolutionProposal;
+  readonly conflictReport?: SeamsConflictReport;
   readonly issues: ReadonlyArray<{ readonly index: number; readonly code: string; readonly message: string }>;
+}
+
+export interface SeamsDraftTrajectoryInput {
+  readonly originTaskIds: readonly string[]; readonly failedPrompt: string;
+  readonly failedDraftExcerpt?: string; readonly observedToolCalls?: readonly string[];
+  readonly userCorrection: string; readonly adjacentSafetyHint?: string;
+  readonly contributorBotIds?: readonly string[]; readonly supportingMemoryIds?: readonly string[];
+}
+
+export interface DraftSeamsProposalInput {
+  readonly probeId: string; readonly trajectory: SeamsDraftTrajectoryInput;
+  readonly provider?: string; readonly modelId?: string;
+  readonly preferredProvider?: string; readonly preferredModelId?: string;
+  readonly autoSubmit?: boolean; readonly timeoutMs?: number;
+  readonly maxActiveCharsCeiling?: number;
+}
+
+export interface SeamsGovernanceBudgetView {
+  readonly totalActiveChars: number; readonly estimatedActiveTokens: number;
+  readonly maxActiveCharsCeiling: number; readonly utilizationRatio: number;
+}
+
+export interface SeamsGovernanceReportResponse {
+  readonly spaceId: string; readonly evaluatedAtMs: number;
+  readonly budget: SeamsGovernanceBudgetView; readonly conflictMatrix: SeamsConflictReport;
+  readonly activeRevisions: SeamsActiveRevision[]; readonly retiredRevisions: SeamsActiveRevision[];
+  readonly telemetry: SeamsRevisionTelemetry[]; readonly healthVerdicts: SeamsRevisionHealthVerdict[];
+}
+
+export interface PinSeamsRevisionInput {
+  readonly pinned: boolean; readonly revision?: number;
+}
+
+export interface PinSeamsRevisionResponse {
+  readonly targetId: string; readonly revision: number;
+  readonly pinnedByHuman: boolean; readonly telemetry: SeamsRevisionTelemetry;
+}
+
+export interface ReconcileSeamsAgingInput {
+  readonly dryRun?: boolean; readonly policy?: Partial<SeamsAgingPolicy>;
+}
+
+export interface ReconcileSeamsAgingResponse {
+  readonly dryRun: boolean; readonly evaluatedAtMs: number;
+  readonly verdicts: SeamsRevisionHealthVerdict[];
+  readonly retiredRevisions: SeamsActiveRevision[];
+  readonly unlockedStates: SeamsTargetControlState[];
+}
+
+export interface RestoreRetiredSeamsRevisionInput {
+  readonly revision?: number; readonly resetOverrideCounters?: boolean;
+  readonly maxActiveCharsCeiling?: number;
+}
+
+export interface RestoreRetiredSeamsRevisionResponse {
+  readonly revision: SeamsActiveRevision; readonly targetState: SeamsTargetControlState;
+  readonly telemetry: SeamsRevisionTelemetry; readonly conflictReport: SeamsConflictReport;
 }
 
 export interface RunSeamsReplayInput {
@@ -299,6 +361,56 @@ export function createSeamsProposal(spaceId: string, input: CreateSeamsProposalI
     method: "POST",
     body: JSON.stringify(input),
   });
+}
+
+export function draftSeamsProposal(spaceId: string, input: DraftSeamsProposalInput): Promise<SeamsProposerResult> {
+  return fetchJson<SeamsProposerResult>(`/api/spaces/${enc(spaceId)}/seams/draft-proposal`, {
+    method: "POST",
+    body: JSON.stringify(input),
+  });
+}
+
+export function getSeamsGovernance(
+  spaceId: string,
+  opts?: { readonly maxActiveCharsCeiling?: number },
+): Promise<SeamsGovernanceReportResponse> {
+  const qs = buildQueryString({
+    maxActiveCharsCeiling:
+      opts?.maxActiveCharsCeiling !== undefined ? clampInt(opts.maxActiveCharsCeiling, 64, 64_000) : undefined,
+  });
+  return fetchJson<SeamsGovernanceReportResponse>(`/api/spaces/${enc(spaceId)}/seams/governance${qs}`);
+}
+
+export function pinSeamsRevision(
+  spaceId: string,
+  targetId: string,
+  input: PinSeamsRevisionInput,
+): Promise<PinSeamsRevisionResponse> {
+  return fetchJson<PinSeamsRevisionResponse>(
+    `/api/spaces/${enc(spaceId)}/seams/revisions/${enc(targetId)}/pin`,
+    { method: "POST", body: JSON.stringify(input) },
+  );
+}
+
+export function reconcileSeamsAging(
+  spaceId: string,
+  input?: ReconcileSeamsAgingInput,
+): Promise<ReconcileSeamsAgingResponse> {
+  return fetchJson<ReconcileSeamsAgingResponse>(`/api/spaces/${enc(spaceId)}/seams/reconcile-aging`, {
+    method: "POST",
+    body: JSON.stringify(input ?? {}),
+  });
+}
+
+export function restoreRetiredSeamsRevision(
+  spaceId: string,
+  targetId: string,
+  input?: RestoreRetiredSeamsRevisionInput,
+): Promise<RestoreRetiredSeamsRevisionResponse> {
+  return fetchJson<RestoreRetiredSeamsRevisionResponse>(
+    `/api/spaces/${enc(spaceId)}/seams/revisions/${enc(targetId)}/restore-retired`,
+    { method: "POST", body: JSON.stringify(input ?? {}) },
+  );
 }
 
 export async function runSeamsProposalReplay(
@@ -524,8 +636,10 @@ export const automationApi = {
   rollbackPlaybookV2, listPlaybookV2Runs, runPlaybookV2, signoffPlaybookV2Run,
   proposePlaybookV2Evolution, resolvePlaybookV2Proposal,
   exportSpaceRecipe, importSpaceRecipe, listRecipeTemplates,
-  getSeamsState, probeSeamsScope, createSeamsProposal, runSeamsProposalReplay,
-  promoteSeamsProposal, verifySeamsModelSwitch, rollbackSeamsTarget, reconcileSeamsCorrection,
+  getSeamsState, probeSeamsScope, createSeamsProposal, draftSeamsProposal,
+  runSeamsProposalReplay, promoteSeamsProposal, verifySeamsModelSwitch,
+  rollbackSeamsTarget, reconcileSeamsCorrection, getSeamsGovernance,
+  pinSeamsRevision, reconcileSeamsAging, restoreRetiredSeamsRevision,
   getProactiveTriggers, updateProactiveTriggers, listProactiveTriggerRuns,
   listSpacePlans, createSpacePlan, getPlanBundle, replanRun, regroundPlanRun,
   listSpaceCollaborations, resumeCollaboration, cancelCollaboration,

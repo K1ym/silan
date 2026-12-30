@@ -1,6 +1,12 @@
 import type {
   BackupCreateResult,
+  DaemonHealthCapabilities,
   ExecutionNode,
+  ExecutionPolicyFieldSources,
+  ExecutionPolicySettings,
+  ExecutionPolicySource,
+  ExecutionPolicyStateResponse,
+  ExecutionPolicyTransitionReceipt,
   FetchGatewayModelsInput,
   FetchGatewayModelsResult,
   ImeDeviceSession,
@@ -12,10 +18,12 @@ import type {
   ParsedSpendBudgetConfig,
   PrivacyDevicesResponse,
   RuntimeModelSettings,
+  S2AuthorizationMode,
   SecretKind,
   SecretMetadata,
   Space,
   SpendBudgetConfigInput,
+  UpdateExecutionPolicyBody,
 } from "@silan/contracts";
 import {
   SilanApiError,
@@ -315,6 +323,76 @@ export interface SystemLockResponse {
   readonly locked: true;
   readonly lockEpoch: number;
   readonly lockedAtMs: number;
+}
+
+// --- Sovereign Execution Policy & Live Health Capabilities (v0.5.9) ---
+
+export type ExecutionPolicyState = ExecutionPolicyStateResponse;
+export type ExecutionPolicyUpdateInput = UpdateExecutionPolicyBody;
+export type ApiHealthCapabilities = DaemonHealthCapabilities;
+export type {
+  ExecutionPolicyFieldSources,
+  ExecutionPolicySettings,
+  ExecutionPolicySource,
+  ExecutionPolicyTransitionReceipt,
+  S2AuthorizationMode,
+};
+
+export interface ApiHealthStatus {
+  readonly ok: boolean;
+  readonly status: string;
+  readonly version: string;
+  readonly chainValid: boolean;
+  readonly startupPhases?: Readonly<Record<string, unknown>>;
+  readonly reconciledCount: number;
+  readonly authorizationMode: S2AuthorizationMode;
+  readonly enableDetachedRuns: boolean;
+  readonly executionPolicySource?: ExecutionPolicySource;
+  readonly executionPolicySources?: ExecutionPolicyFieldSources;
+  readonly capabilities?: ApiHealthCapabilities;
+}
+
+export interface ExecutionPolicyLockedConflictBody {
+  readonly error?: string;
+  readonly code?: string;
+  readonly policy?: ExecutionPolicySettings;
+  readonly source?: ExecutionPolicySource;
+  readonly fieldSources?: ExecutionPolicyFieldSources;
+  readonly lockedFields?: {
+    readonly authorizationMode: boolean;
+    readonly enableDetachedRuns: boolean;
+  };
+}
+
+export const EXECUTION_POLICY_CHANGED_EVENT = "silan:execution-policy-changed" as const;
+
+export function notifyExecutionPolicyChanged(state?: ExecutionPolicyState): void {
+  if (typeof window === "undefined") return;
+  window.dispatchEvent(
+    new CustomEvent<ExecutionPolicyState | undefined>(EXECUTION_POLICY_CHANGED_EVENT, {
+      detail: state,
+    }),
+  );
+}
+
+export function getExecutionPolicy(): Promise<ExecutionPolicyState> {
+  return fetchJson<ExecutionPolicyState>("/api/settings/execution-policy");
+}
+
+export function updateExecutionPolicy(
+  body: ExecutionPolicyUpdateInput,
+): Promise<ExecutionPolicyState> {
+  const payload: ExecutionPolicyUpdateInput = {};
+  if (body.authorizationMode !== undefined) payload.authorizationMode = body.authorizationMode;
+  if (body.enableDetachedRuns !== undefined) payload.enableDetachedRuns = body.enableDetachedRuns;
+  return fetchJson<ExecutionPolicyState>("/api/settings/execution-policy", {
+    method: "PUT",
+    body: JSON.stringify(payload),
+  });
+}
+
+export function getApiHealth(): Promise<ApiHealthStatus> {
+  return fetchJson<ApiHealthStatus>("/api/health");
 }
 
 function parseFilenameFromDisposition(header: string | null): string {
@@ -624,4 +702,9 @@ export const systemApi = {
   lockSystem(): Promise<SystemLockResponse> {
     return fetchJson<SystemLockResponse>("/api/system/lock", { method: "POST" });
   },
+
+  // --- Sovereign Execution Policy & Live Health Capabilities ---
+  getExecutionPolicy,
+  updateExecutionPolicy,
+  getApiHealth,
 };

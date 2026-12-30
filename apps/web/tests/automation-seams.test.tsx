@@ -5,11 +5,13 @@ import type {
   ContractDriftAlert, FederationIdentityCard, FederationPeer, IncomingClaim,
   PlanRun, PlaybookDefinitionV2, PlaybookEvolutionProposal, PlaybookRunV2,
   ProactiveTriggerConfig, SeamsActiveRevision, SeamsEvolutionProposal,
+  SeamsProposerResult, SeamsRevisionHealthVerdict, SeamsRevisionTelemetry,
   SeamsTargetControlState, SeamsThreeTaskReplayReport, Space,
 } from "@silan/contracts";
 import { PlaybooksRecipesPanel } from "../src/views/PlaybooksRecipesPanel.tsx";
 import { ProactivePlansPanel } from "../src/views/ProactivePlansPanel.tsx";
 import { SeamsEvolutionPanel } from "../src/views/SeamsEvolutionPanel.tsx";
+import { automationApi, type SeamsGovernanceReportResponse } from "../src/transport/automation-api.ts";
 
 const SAMPLE_SPACE: Space = {
   id: "sp_alpha", name: "研究与写作", compartmentId: "cmp_sp_alpha", description: "日常研究空间",
@@ -239,7 +241,8 @@ describe("SeamsEvolutionPanel", () => {
       proposalId: "seamsprop_prev", status: "active",
       patch: { kind: "prompt_template", targetId: "prompt_template:rewriteAssist", slotName: "rewriteAssist", content: "保持客观简洁。" },
       reuseScope: { level: "space_wide", scopeNarrowed: false, narrowReason: null, allowedProfiles: [], allowedTargetRefs: [], verifiedModels: [{ provider: "openai", modelId: "gpt-5.4" }], degradedModels: [] },
-      contributorBotIds: [], createdAtMs: 1_700_000_000_000, updatedAtMs: 1_700_000_000_000,
+      contributorBotIds: [], supersededByProposalId: null, retirementReason: null, retiredAtMs: null,
+      createdAtMs: 1_700_000_000_000, updatedAtMs: 1_700_000_000_000,
     };
     const targetState: SeamsTargetControlState = {
       spaceId: "sp_alpha", compartmentId: "cmp_sp_alpha", targetId: "prompt_template:rewriteAssist",
@@ -252,6 +255,7 @@ describe("SeamsEvolutionPanel", () => {
       status: "pending_verification", structuralValid: true, verificationStatus: "pending_behavioral_replay",
       originTaskIds: ["task_origin_1"],
       patches: [{ kind: "prompt_template", targetId: "prompt_template:rewriteAssist", slotName: "rewriteAssist", content: "优先引用原始证据再润色。" }],
+      supersedesTargetIds: [],
       probedEditableTargetIds: ["prompt_template:rewriteAssist"], authorizedUnfrozenTargetIds: [],
       baseRevisionByTarget: { "prompt_template:rewriteAssist": 1 }, rationale: "修复润色时遗漏事实引用的问题",
       contributorBotIds: [], supportingMemoryIds: [], replayReport: null, promotedRevisionNumbers: {},
@@ -343,6 +347,280 @@ describe("SeamsEvolutionPanel", () => {
     fireEvent.change(screen.getByLabelText("目标模型 (modelId)"), { target: { value: "claude-sonnet-4" } });
     fireEvent.click(screen.getByRole("button", { name: "执行模型切换核验" }));
     await waitFor(() => expect(screen.getByText("模型兼容验证通过")).toBeTruthy());
+  });
+
+  it("wires P2.5 autonomous drafting (draftSeamsProposal + supersedesTargetIds) into 3-task replay -> promote", async () => {
+    const calls: RecordedCall[] = [];
+    const peerRev: SeamsActiveRevision = {
+      id: "seamsrev_peer", spaceId: "sp_alpha", compartmentId: "cmp_sp_alpha",
+      targetId: "playbook_clause:brief:legacy_tone", targetKind: "playbook_clause", revision: 1,
+      proposalId: "seamsprop_old", status: "active",
+      patch: { kind: "playbook_clause", targetId: "playbook_clause:brief:legacy_tone", slug: "brief", clauseKey: "legacy_tone", clauseText: "使用冗长开场白。" },
+      reuseScope: { level: "space_wide", scopeNarrowed: false, narrowReason: null, allowedProfiles: [], allowedTargetRefs: [], verifiedModels: [], degradedModels: [] },
+      contributorBotIds: [], supersededByProposalId: null, retirementReason: null, retiredAtMs: null,
+      createdAtMs: 1_700_000_000_000, updatedAtMs: 1_700_000_000_000,
+    };
+    const draftedPatch = {
+      kind: "playbook_clause" as const, targetId: "playbook_clause:brief:concise",
+      slug: "brief", clauseKey: "concise", clauseText: "摘要直接给出核心事实与来源链接。",
+    };
+    const makeDraftedProp = (id: string, supersedes: string[]): SeamsEvolutionProposal => ({
+      id, spaceId: "sp_alpha", compartmentId: "cmp_sp_alpha", probeId: "seamsprobe_p25",
+      status: "pending_verification", structuralValid: true, verificationStatus: "pending_behavioral_replay",
+      originTaskIds: ["task_origin_1"], patches: [draftedPatch], supersedesTargetIds: supersedes,
+      probedEditableTargetIds: ["playbook_clause:brief:concise"], authorizedUnfrozenTargetIds: [],
+      baseRevisionByTarget: { "playbook_clause:brief:concise": 0 }, rationale: "改用简洁直达事实的摘要规范并替代旧冗长规则",
+      contributorBotIds: [], supportingMemoryIds: [], replayReport: null, promotedRevisionNumbers: {},
+      createdAtMs: 1_700_000_100_000, updatedAtMs: 1_700_000_100_000, resolvedAtMs: null,
+    });
+
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+      const c = reqInfo(input, init);
+      calls.push(c);
+      if (c.url === "/api/spaces/sp_alpha/seams/state" && c.method === "GET") {
+        return jsonResponse({ spaceId: "sp_alpha", activeRevisions: [peerRev], targetStates: [], proposals: [] });
+      }
+      if (c.url === "/api/spaces/sp_alpha/seams/probe" && c.method === "POST") {
+        return jsonResponse({
+          probe: { probeId: "seamsprobe_p25", actionable: true, editableTargetIds: ["playbook_clause:brief:concise"], frozenSkippedTargetIds: [], cooldownSkippedTargetIds: [], unfrozenTargetIds: [], maxEditableTargets: 1, reasonCode: "scoped_editable", rationale: "允许演进 concise 条款" },
+        });
+      }
+      if (c.url === "/api/spaces/sp_alpha/seams/draft-proposal" && c.method === "POST") {
+        const body = c.body as { autoSubmit?: boolean };
+        const result: SeamsProposerResult = {
+          probeId: "seamsprobe_p25",
+          drafted: { rationale: "改用简洁直达事实的摘要规范并替代旧冗长规则", patches: [draftedPatch], supersedesTargetIds: ["playbook_clause:brief:legacy_tone"] },
+          proposal: body.autoSubmit === false ? null : makeDraftedProp("seamsprop_p25_auto", ["playbook_clause:brief:legacy_tone"]),
+          providerUsed: "openai", modelUsed: "gpt-5.4", inputTokens: 420, outputTokens: 180, costUsd: 0.0031, latencyMs: 640,
+        };
+        return jsonResponse(result, body.autoSubmit === false ? 200 : 201);
+      }
+      if (c.url === "/api/spaces/sp_alpha/seams/proposals" && c.method === "POST") {
+        const body = c.body as { supersedesTargetIds?: string[] };
+        return jsonResponse({ proposal: makeDraftedProp("seamsprop_p25_sup", body.supersedesTargetIds ?? []), issues: [] }, 201);
+      }
+      if (c.url.endsWith("/replay") && c.method === "POST") {
+        const passReport = makeReplayReport(true);
+        const propId = c.url.includes("seamsprop_p25_sup") ? "seamsprop_p25_sup" : "seamsprop_p25_auto";
+        return jsonResponse({
+          proposal: { ...makeDraftedProp(propId, ["playbook_clause:brief:legacy_tone"]), status: "verified_ready", verificationStatus: "verified_behavioral_replay", replayReport: passReport },
+          replayReport: passReport, updatedTargetStates: [],
+        });
+      }
+      if (c.url.endsWith("/promote") && c.method === "POST") {
+        return jsonResponse({
+          proposal: { ...makeDraftedProp("seamsprop_p25_sup", ["playbook_clause:brief:legacy_tone"]), status: "promoted" },
+          revisions: [{ ...peerRev, id: "seamsrev_new", targetId: "playbook_clause:brief:concise", patch: draftedPatch }],
+          frozenStates: [],
+        });
+      }
+      return jsonResponse({});
+    });
+
+    render(<SeamsEvolutionPanel space={SAMPLE_SPACE} onToast={vi.fn()} />);
+    await waitFor(() => expect(screen.getAllByText("playbook_clause:brief:legacy_tone").length).toBeGreaterThan(0));
+
+    fireEvent.click(screen.getByRole("tab", { name: /探测与提案/ }));
+    fireEvent.click(screen.getByRole("button", { name: "执行作用域探测" }));
+    await waitFor(() => {
+      expect(screen.getByText(/seamsprobe_p25/)).toBeTruthy();
+      expect(screen.getByText("已绑定服务端 probeId")).toBeTruthy();
+    });
+
+    // Select active peer revision in supersedesTargetIds selector & draft
+    fireEvent.click(screen.getByRole("button", { name: "替代 playbook_clause:brief:legacy_tone (r1)" }));
+    fireEvent.change(screen.getByLabelText("失败任务提示词（轨迹上下文）"), { target: { value: "整理本日研究简报" } });
+    fireEvent.change(screen.getByLabelText("人工纠偏要求（预期目标）"), { target: { value: "去掉冗长开场白，直接列出核心事实与来源" } });
+    fireEvent.change(screen.getByLabelText("起草提供方（可选）"), { target: { value: "openai" } });
+    fireEvent.change(screen.getByLabelText("起草模型 ID（可选）"), { target: { value: "gpt-5.4" } });
+    fireEvent.click(screen.getByRole("button", { name: "自主起草提案" }));
+
+    await waitFor(() => expect(screen.getByText("三任务草稿回放门控 · seamsprop_p25_sup")).toBeTruthy());
+    const draftCall = calls.find((c) => c.url === "/api/spaces/sp_alpha/seams/draft-proposal");
+    expect(draftCall?.body).toEqual({
+      probeId: "seamsprobe_p25",
+      trajectory: {
+        originTaskIds: ["task_origin_1"], failedPrompt: "整理本日研究简报",
+        observedToolCalls: [], userCorrection: "去掉冗长开场白，直接列出核心事实与来源",
+        contributorBotIds: [], supportingMemoryIds: [],
+      },
+      provider: "openai", modelId: "gpt-5.4", autoSubmit: false,
+    });
+    const submitCall = calls.find((c) => c.url === "/api/spaces/sp_alpha/seams/proposals");
+    expect(submitCall?.body).toEqual(expect.objectContaining({
+      probeId: "seamsprobe_p25",
+      supersedesTargetIds: ["playbook_clause:brief:legacy_tone"],
+    }));
+    expect(screen.getByText("替代：playbook_clause:brief:legacy_tone")).toBeTruthy();
+
+    // Seamlessly run 3-task replay gate -> promote drafted proposal
+    fireEvent.change(screen.getByLabelText("原失败任务提示词"), { target: { value: "整理本日研究简报" } });
+    fireEvent.change(screen.getByLabelText("邻近健康任务提示词"), { target: { value: "撰写普通会议纪要" } });
+    fireEvent.change(screen.getByLabelText("留出泛化任务提示词"), { target: { value: "汇总行业研报要点" } });
+    fireEvent.click(screen.getByRole("button", { name: "运行三任务草稿回放门控" }));
+    await waitFor(() => expect(screen.getByText("三任务回放门控通过")).toBeTruthy());
+    fireEvent.click(screen.getByRole("button", { name: "晋升当前提案" }));
+    await waitFor(() => expect(calls.some((c) => c.url === "/api/spaces/sp_alpha/seams/proposals/seamsprop_p25_sup/promote")).toBe(true));
+
+    // Also verify direct transport contract call to draftSeamsProposal with autoSubmit=true
+    const directRes = await automationApi.draftSeamsProposal("sp_alpha", {
+      probeId: "seamsprobe_p25",
+      trajectory: { originTaskIds: ["task_origin_1"], failedPrompt: "简报", userCorrection: "简洁" },
+      autoSubmit: true,
+    });
+    expect(directRes.drafted.supersedesTargetIds).toEqual(["playbook_clause:brief:legacy_tone"]);
+    expect(directRes.proposal?.id).toBe("seamsprop_p25_auto");
+  });
+
+  it("renders P3 Long-Term Governance (budget, conflicts, telemetry, sovereign pin, aging dryRun/execute, restore retired)", async () => {
+    const calls: RecordedCall[] = [];
+    const activeConcise: SeamsActiveRevision = {
+      id: "seamsrev_c", spaceId: "sp_alpha", compartmentId: "cmp_sp_alpha",
+      targetId: "playbook_clause:brief:concise", targetKind: "playbook_clause", revision: 2,
+      proposalId: "seamsprop_c", status: "active",
+      patch: { kind: "playbook_clause", targetId: "playbook_clause:brief:concise", slug: "brief", clauseKey: "concise", clauseText: "优先给结论。" },
+      reuseScope: { level: "space_wide", scopeNarrowed: false, narrowReason: null, allowedProfiles: [], allowedTargetRefs: [], verifiedModels: [], degradedModels: [] },
+      contributorBotIds: [], supersededByProposalId: null, retirementReason: null, retiredAtMs: null,
+      createdAtMs: 1_700_000_000_000, updatedAtMs: 1_700_000_000_000,
+    };
+    const retiredDocSearch: SeamsActiveRevision = {
+      id: "seamsrev_ret", spaceId: "sp_alpha", compartmentId: "cmp_sp_alpha",
+      targetId: "tool_guideline:doc_search", targetKind: "tool_guideline", revision: 1,
+      proposalId: "seamsprop_old", status: "retired",
+      patch: { kind: "tool_guideline", targetId: "tool_guideline:doc_search", toolName: "doc_search", guidelines: ["检索前限定目录。"] },
+      reuseScope: { level: "space_wide", scopeNarrowed: false, narrowReason: null, allowedProfiles: [], allowedTargetRefs: [], verifiedModels: [], degradedModels: [] },
+      contributorBotIds: [], supersededByProposalId: null, retirementReason: "retire_stale: 连续 25 轮未触发", retiredAtMs: 1_700_000_500_000,
+      createdAtMs: 1_700_000_000_000, updatedAtMs: 1_700_000_500_000,
+    };
+
+    let pinned = false;
+    let hasConflicts = true;
+    let retiredList: SeamsActiveRevision[] = [retiredDocSearch];
+    let activeList: SeamsActiveRevision[] = [activeConcise];
+
+    const makeTelemetry = (): SeamsRevisionTelemetry => ({
+      spaceId: "sp_alpha", compartmentId: "cmp_sp_alpha", targetId: "playbook_clause:brief:concise", revision: 2,
+      appliedTurns: 10, consecutiveUnappliedTurns: 0, lastAppliedAtMs: 1_700_000_400_000,
+      totalInputTokens: 9000, totalOutputTokens: 3000, baselineInputTokensAvg: 700, baselineOutputTokensAvg: 250,
+      userOverrideCount: 6, consecutiveOverrideCount: 2, positiveOutcomeCount: 4, pinnedByHuman: pinned,
+      updatedAtMs: 1_700_000_400_000,
+    });
+    const makeVerdict = (): SeamsRevisionHealthVerdict => ({
+      targetId: "playbook_clause:brief:concise", revision: 2,
+      status: pinned ? "protected_anchor" : "retire_user_overridden",
+      pinnedByHuman: pinned, shouldRetire: !pinned,
+      advisoryRetirementStatus: pinned ? "retire_user_overridden" : null,
+      appliedTurns: 10, consecutiveUnappliedTurns: 0, userOverrideCount: 6, consecutiveOverrideCount: 2,
+      positiveOutcomeCount: 4, overrideRatio: 0.6, avgTotalTokensPerTurn: 1200, baselineTotalTokensAvg: 950,
+      avgTokenDeltaPerTurn: 250, injectedChars: 420, reason: "人工覆盖率 60% 触发退役建议",
+    });
+    const makeGovernance = (): SeamsGovernanceReportResponse => ({
+      spaceId: "sp_alpha", evaluatedAtMs: 1_700_000_600_000,
+      budget: { totalActiveChars: 6800, estimatedActiveTokens: 2267, maxActiveCharsCeiling: 8000, utilizationRatio: 0.85 },
+      conflictMatrix: {
+        blocking: hasConflicts, totalActiveCharsBefore: 6800, totalActiveCharsAfter: 6800,
+        maxActiveCharsCeiling: 8000, estimatedActiveTokensAfter: 2267,
+        conflicts: hasConflicts
+          ? [{ severity: "hard_conflict", candidateTargetId: "playbook_clause:brief:concise", conflictingTargetId: "playbook_clause:brief:verbose", conflictingRevision: 1, reason: "精简规则与详尽输出规则互斥", suggestedResolution: "supersede" }]
+          : [],
+      },
+      activeRevisions: activeList, retiredRevisions: retiredList,
+      telemetry: [makeTelemetry()], healthVerdicts: [makeVerdict()],
+    });
+
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+      const c = reqInfo(input, init);
+      calls.push(c);
+      if (c.url === "/api/spaces/sp_alpha/seams/state" && c.method === "GET") {
+        return jsonResponse({ spaceId: "sp_alpha", activeRevisions: activeList, targetStates: [], proposals: [] });
+      }
+      if (c.url === "/api/spaces/sp_alpha/seams/governance" && c.method === "GET") {
+        return jsonResponse(makeGovernance());
+      }
+      if (c.url === "/api/spaces/sp_alpha/seams/revisions/playbook_clause%3Abrief%3Aconcise/pin" && c.method === "POST") {
+        const body = c.body as { pinned: boolean; revision?: number };
+        pinned = body.pinned;
+        return jsonResponse({ targetId: "playbook_clause:brief:concise", revision: 2, pinnedByHuman: pinned, telemetry: makeTelemetry() });
+      }
+      if (c.url === "/api/spaces/sp_alpha/seams/reconcile-aging" && c.method === "POST") {
+        const body = c.body as { dryRun?: boolean };
+        const verdict = makeVerdict();
+        if (body.dryRun) {
+          return jsonResponse({ dryRun: true, evaluatedAtMs: 1_700_000_610_000, verdicts: [verdict], retiredRevisions: [], unlockedStates: [] });
+        }
+        return jsonResponse({
+          dryRun: false, evaluatedAtMs: 1_700_000_620_000, verdicts: [verdict],
+          retiredRevisions: pinned ? [] : [{ ...activeConcise, status: "retired", retirementReason: "retire_user_overridden: 覆盖率过高" }],
+          unlockedStates: [],
+        });
+      }
+      if (c.url === "/api/spaces/sp_alpha/seams/revisions/tool_guideline%3Adoc_search/restore-retired" && c.method === "POST") {
+        const restored: SeamsActiveRevision = { ...retiredDocSearch, status: "active", retirementReason: null, retiredAtMs: null };
+        hasConflicts = false;
+        retiredList = [];
+        activeList = [...activeList, restored];
+        return jsonResponse({
+          revision: restored,
+          targetState: { spaceId: "sp_alpha", compartmentId: "cmp_sp_alpha", targetId: "tool_guideline:doc_search", targetKind: "tool_guideline", mode: "frozen", activeRevision: 1, stagnationCount: 0, frozenAtMs: 1_700_000_700_000, frozenByProposalId: "seamsprop_old", cooldownUntilMs: null, cooldownReason: null, unfrozenByTargetId: null, updatedAtMs: 1_700_000_700_000 },
+          telemetry: { ...makeTelemetry(), targetId: "tool_guideline:doc_search", revision: 1, userOverrideCount: 0, consecutiveOverrideCount: 0, pinnedByHuman: false },
+          conflictReport: { blocking: false, totalActiveCharsBefore: 6800, totalActiveCharsAfter: 7000, maxActiveCharsCeiling: 8000, estimatedActiveTokensAfter: 2334, conflicts: [] },
+        });
+      }
+      return jsonResponse({});
+    });
+
+    render(<SeamsEvolutionPanel space={SAMPLE_SPACE} onToast={vi.fn()} />);
+    fireEvent.click(screen.getByRole("tab", { name: /长期治理 P3/ }));
+
+    await waitFor(() => {
+      expect(screen.getByText(/6,800 \/ 8,000 字符 \(85\.0%\)/)).toBeTruthy();
+      expect(screen.getByText("精简规则与详尽输出规则互斥")).toBeTruthy();
+      expect(screen.getByText("建议退役：高频人工覆盖")).toBeTruthy();
+      expect(screen.getByText(/Token-ROI 1200 tok\/轮 \(\Δ\+250\)/)).toBeTruthy();
+    });
+
+    // 1. Aging dryRun preview BEFORE pinning
+    fireEvent.click(screen.getByRole("button", { name: "预演老化 (dryRun)" }));
+    await waitFor(() => {
+      expect(screen.getByText("老化预演结果（未写入）")).toBeTruthy();
+      expect(screen.getByText(/预计退役：playbook_clause:brief:concise r2/)).toBeTruthy();
+    });
+    expect(calls.find((c) => c.url.endsWith("/seams/reconcile-aging"))?.body).toEqual({ dryRun: true });
+
+    // 2. Sovereign Pin toggle -> protects anchor from aging
+    fireEvent.click(screen.getByRole("switch", { name: "钉选锚点 playbook_clause:brief:concise" }));
+    await waitFor(() => {
+      expect(calls.find((c) => c.url.endsWith("/pin"))?.body).toEqual({ pinned: true, revision: 2 });
+      expect(screen.getByText("主权钉选锚点")).toBeTruthy();
+    });
+
+    // 3. Inline-confirmed Aging Execute (dryRun: false)
+    fireEvent.click(screen.getByRole("button", { name: "执行老化清理" }));
+    expect(calls.filter((c) => c.url.endsWith("/seams/reconcile-aging")).length).toBe(1);
+    fireEvent.click(screen.getByRole("button", { name: "确认执行老化清理" }));
+    await waitFor(() => {
+      const agingCalls = calls.filter((c) => c.url.endsWith("/seams/reconcile-aging"));
+      expect(agingCalls.length).toBe(2);
+      expect(agingCalls[1]?.body).toEqual({ dryRun: false });
+      expect(screen.getByText("老化清理执行结果")).toBeTruthy();
+    });
+
+    // 4. Restore retired revision & verify calm zero-conflict empty state after refresh
+    fireEvent.click(screen.getByRole("button", { name: "恢复已退役修订" }));
+    await waitFor(() => {
+      expect(calls.find((c) => c.url.endsWith("/restore-retired"))?.body).toEqual({ revision: 1, resetOverrideCounters: true });
+      expect(screen.getByText("暂无已退役修订")).toBeTruthy();
+      expect(screen.getByText("未检测到跨修订冲突")).toBeTruthy();
+    });
+
+    // 5. Unpin sovereign anchor & verify 2-arg restoreRetiredSeamsRevision contract
+    fireEvent.click(screen.getByRole("switch", { name: "解除钉选 playbook_clause:brief:concise" }));
+    await waitFor(() => {
+      const pinCalls = calls.filter((c) => c.url.endsWith("/pin"));
+      expect(pinCalls[1]?.body).toEqual({ pinned: false, revision: 2 });
+    });
+    const directRestored = await automationApi.restoreRetiredSeamsRevision("sp_alpha", "tool_guideline:doc_search");
+    expect(directRestored.revision.targetId).toBe("tool_guideline:doc_search");
   });
 });
 

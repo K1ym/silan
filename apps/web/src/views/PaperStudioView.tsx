@@ -36,8 +36,11 @@ import { SurfaceSpecRunner } from "./SurfaceSpecRunner.tsx";
 const LazyNoteCollabPanel = lazy(() =>
   import("./NoteCollabPanel.tsx").then((m) => ({ default: m.NoteCollabPanel })),
 );
+const LazyNoteRevisionsPanel = lazy(() =>
+  import("./NoteRevisionsPanel.tsx").then((m) => ({ default: m.NoteRevisionsPanel })),
+);
 
-type InspectorTab = "outline" | "style" | "insert" | "collab" | "info";
+type InspectorTab = "outline" | "style" | "insert" | "collab" | "history" | "info";
 
 const MARGIN_TRIGGER_LABELS: Readonly<Record<MarginNote["trigger"], string>> = {
   draft_closed: "成稿复核",
@@ -362,7 +365,7 @@ export function PaperStudioView({
           open={showRight}
           onOpenChange={setRightOpen}
           title="文档大纲与样式"
-          width={inspectorTab === "collab" ? "md" : "sm"}
+          width={inspectorTab === "collab" || inspectorTab === "history" ? "md" : "sm"}
         >
           <div className="h-full flex flex-col px-4 pt-4 pb-6 select-none overflow-y-auto">
             <div className="flex items-center justify-between gap-2 pb-1 shrink-0">
@@ -378,6 +381,7 @@ export function PaperStudioView({
                     { value: "style", label: "样式" },
                     { value: "insert", label: "插入" },
                     { value: "collab", label: "协作" },
+                    { value: "history", label: "历史" },
                     { value: "info", label: "信息" },
                   ]}
                 />
@@ -498,6 +502,21 @@ export function PaperStudioView({
                     onNoteUpdated={(updated) => onReloadNote?.(updated)}
                     onOpenNoteId={onOpenNoteId}
                     onInsertTextToNote={onInsertTextToNote}
+                    onToast={onToast}
+                  />
+                </Suspense>
+              ) : inspectorTab === "history" ? (
+                <Suspense
+                  fallback={
+                    <p className="text-caption text-ink-muted py-4">正在加载版本历史…</p>
+                  }
+                >
+                  <LazyNoteRevisionsPanel
+                    spaceId={note.spaceId}
+                    note={note}
+                    onNoteRestored={(updated) => onReloadNote?.(updated)}
+                    onRefreshNote={() => onReloadNote?.()}
+                    onJumpToBlock={scrollToBlock}
                     onToast={onToast}
                   />
                 </Suspense>

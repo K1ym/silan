@@ -28,6 +28,37 @@ export {
   mcpMemoryApi,
   sharedSpacesApi,
 } from "./connectors-shared-api.ts";
+export {
+  createNoteRevisionsApi,
+  extractBlockRevisionConflict,
+  extractHumanBlockProtectedError,
+  extractNoteRevisionConflict,
+  getNoteRevision,
+  isHumanBlockProtectedError,
+  listNoteBlockReferences,
+  listNoteRevisions,
+  noteRevisionsApi,
+  patchNoteBlock,
+  restoreNoteRevision,
+  type BlockCanvasReference,
+  type BlockRevisionConflictDetail,
+  type GetNoteRevisionOptions,
+  type GetNoteRevisionResponse,
+  type HumanBlockProtectedDetail,
+  type ListBlockCanvasReferencesResponse,
+  type ListNoteRevisionsOptions,
+  type ListNoteRevisionsResponse,
+  type NoteRevisionActorKind,
+  type NoteRevisionConflictDetail,
+  type NoteRevisionDiff,
+  type NoteRevisionSnapshot,
+  type NoteRevisionSourceKind,
+  type NoteRevisionSummary,
+  type PatchNoteBlockBody,
+  type PatchNoteBlockResponse,
+  type RestoreNoteRevisionBody,
+  type RestoreNoteRevisionResponse,
+} from "./note-revisions-api.ts";
 export { spaceGovernanceApi } from "./space-governance-api.ts";
 export { surfaceTodayApi } from "./surface-today-api.ts";
 export { systemApi } from "./system-api.ts";
