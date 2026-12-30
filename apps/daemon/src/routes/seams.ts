@@ -8,17 +8,25 @@ import {
 import {
   IdSchema,
   SeamsFailureAttributionInputSchema,
+  SeamsFailureTrajectoryEvidenceSchema,
   SeamsReplayTaskSpecSchema,
   type SeamsReplayTaskSpec,
   type Space,
 } from "../../../../packages/contracts/src/index.ts";
+import {
+  UnrepresentableSpendCapError,
+  UnverifiedModelPricingError,
+} from "../../../../packages/ports/src/index.ts";
 import { isSpaceCompartmentShredded } from "../runtime/basis.ts";
-import { getCallerSpaceScanner } from "../runtime/tools.ts";
-import { inspectSensitiveWritePayload, resolveSensitiveWriteFirewall } from "../security/sensitive-write-guard.ts";
 import { listSharedSpaceCompartmentIds } from "../security/shared-space-policy.ts";
 import { runSeamsThreeTaskDraftReplay } from "../services/seams-paired-replay-runner.ts";
+import {
+  collectStringsFromUnknownPayload,
+  draftAndSubmitSeamsProposal,
+  hasDetectedSecretInSeamsTexts,
+} from "../services/seams-proposer-service.ts";
 import { buildCompartmentShredded410Body } from "../stores/cursor-monotonic.ts";
-import type { DaemonAuthContext, DaemonVariables, RouteSafeDaemonDeps } from "../types.ts";
+import type { DaemonVariables, RouteSafeDaemonDeps } from "../types.ts";
 import { isIsolatedCompartmentId, isUnrestrictedHuman, parseJsonBody, readRawJsonBody, resolveAuthorizedSpaceId } from "./helpers.ts";
 import { collectBotCompartments, validatePlaybookBots } from "./playbooks.ts";
 
@@ -40,13 +48,54 @@ const SubmitProposalBodySchema = z
   })
   .strict();
 
+const DraftProposalBodySchema = z
+  .object({
+    probeId: IdSchema,
+    trajectory: SeamsFailureTrajectoryEvidenceSchema,
+    provider: z.string().trim().min(1).max(64).optional(),
+    modelId: z.string().trim().min(1).max(160).optional(),
+    preferredProvider: z.string().trim().min(1).max(64).optional(),
+    preferredModelId: z.string().trim().min(1).max(160).optional(),
+    autoSubmit: z.boolean().default(true),
+    timeoutMs: z.number().int().min(1_000).max(120_000).optional(),
+  })
+  .strict()
+  .superRefine((val, ctx) => {
+    if (val.modelId !== undefined && val.provider === undefined) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["provider"],
+        message: "provider is required when modelId is specified",
+      });
+    }
+    if (val.preferredModelId !== undefined && val.preferredProvider === undefined) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["preferredProvider"],
+        message: "preferredProvider is required when preferredModelId is specified",
+      });
+    }
+    if (
+      val.provider !== undefined &&
+      val.preferredProvider !== undefined &&
+      val.provider.trim().toLowerCase() !== val.preferredProvider.trim().toLowerCase()
+    ) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["preferredProvider"],
+        message: "preferredProvider must match provider to prevent cross-provider trust-domain escape",
+      });
+    }
+  });
+
 const RunReplayBodySchema = z
   .object({
     tasks: z.array(SeamsReplayTaskSpecSchema).min(1).max(32),
     provider: z.string().trim().min(1).max(64).optional(),
     modelId: z.string().trim().min(1).max(160).optional(),
-    maxCostUsd: z.number().finite().nonnegative().max(50).nullable().optional(),
+    maxCostUsd: z.number().finite().positive().max(50).nullable().optional(),
     cooldownMs: z.number().int().min(1000).max(7 * 86_400_000).optional(),
+    armTimeoutMs: z.number().int().min(5_000).max(180_000).optional(),
   })
   .strict();
 
@@ -56,8 +105,9 @@ const VerifyModelSwitchBodySchema = z
     modelId: z.string().trim().min(1).max(160),
     targetIds: z.array(z.string().trim().min(1).max(200)).max(16).optional(),
     tasks: z.array(SeamsReplayTaskSpecSchema).min(1).max(32),
-    maxCostUsd: z.number().finite().nonnegative().max(50).nullable().optional(),
+    maxCostUsd: z.number().finite().positive().max(50).nullable().optional(),
     cooldownMs: z.number().int().min(1000).max(7 * 86_400_000).optional(),
+    armTimeoutMs: z.number().int().min(5_000).max(180_000).optional(),
   })
   .strict();
 
@@ -114,49 +164,6 @@ function resolveActiveSeamsSpace(
     return { ok: false, status: 409, body: { error: `SpaceArchived: '${space.id}'` } };
   }
   return { ok: true, space };
-}
-
-function collectStringsFromUnknown(val: unknown, out: string[], depth = 0): void {
-  if (depth > 8 || val === null || val === undefined) return;
-  if (typeof val === "string") {
-    if (val.length > 0) out.push(val);
-    return;
-  }
-  if (Array.isArray(val)) {
-    for (const item of val) collectStringsFromUnknown(item, out, depth + 1);
-    return;
-  }
-  if (typeof val === "object") {
-    for (const v of Object.values(val as Record<string, unknown>)) {
-      collectStringsFromUnknown(v, out, depth + 1);
-    }
-  }
-}
-
-function hasDetectedSecretInTexts(
-  deps: RouteSafeDaemonDeps,
-  auth: DaemonAuthContext,
-  space: Space,
-  texts: readonly string[],
-): boolean {
-  if (texts.length === 0) return false;
-  const scanner = getCallerSpaceScanner(deps, auth, space);
-  const firewall = resolveSensitiveWriteFirewall(deps, auth, space);
-  const check = inspectSensitiveWritePayload({
-    firewall,
-    scanner,
-    texts: [...texts],
-    sourceKind: "note",
-  });
-  if (!check.clean) return true;
-  const authRedactor = deps.getRedactorForAuth(auth);
-  const spaceRedactor = deps.getRedactorForSpace(space.id);
-  for (const t of texts) {
-    if (authRedactor.size() > 0 && authRedactor.redactText(t) !== t) return true;
-    if (spaceRedactor.size() > 0 && spaceRedactor.redactText(t) !== t) return true;
-    if (deps.redactor.size() > 0 && deps.redactor.redactText(t) !== t) return true;
-  }
-  return false;
 }
 
 function validateThreeTaskReplaySuite(
@@ -218,6 +225,62 @@ export function registerSeamsRoutes(app: Hono<{ Variables: DaemonVariables }>, d
     return c.json({ probe });
   });
 
+  app.post("/api/spaces/:spaceId/seams/draft-proposal", async (c) => {
+    const auth = c.get("auth");
+    const res = resolveActiveSeamsSpace(deps, auth, c.req.param("spaceId"));
+    if (!res.ok) return c.json(res.body, res.status);
+
+    const rawBody = await readRawJsonBody(c.req.raw);
+    if (!rawBody.ok) return c.json({ error: rawBody.error }, 400);
+    if (rawBody.raw && typeof rawBody.raw === "object" && !Array.isArray(rawBody.raw)) {
+      const rec = rawBody.raw as Record<string, unknown>;
+      for (const forbiddenKey of FORBIDDEN_CLIENT_SCOPE_FIELDS) {
+        if (forbiddenKey in rec) {
+          return c.json(
+            {
+              error: "SeamsTargetValidationBlocked",
+              proposal: null,
+              issues: [
+                {
+                  index: -1,
+                  code: "client_scope_override_forbidden",
+                  message: `Client-supplied '${forbiddenKey}' is forbidden; call POST /seams/probe and pass server-minted 'probeId'.`,
+                },
+              ],
+            },
+            422,
+          );
+        }
+      }
+    }
+
+    const parsed = DraftProposalBodySchema.safeParse(rawBody.raw);
+    if (!parsed.success) {
+      return c.json(
+        { error: `InvalidJsonBody: ${parsed.error.issues.map((i) => `${i.path.join(".")}: ${i.message}`).join("; ")}` },
+        400,
+      );
+    }
+
+    const outcome = await draftAndSubmitSeamsProposal({
+      deps,
+      auth,
+      space: res.space,
+      probeId: parsed.data.probeId,
+      trajectory: parsed.data.trajectory,
+      explicitProvider: parsed.data.provider,
+      explicitModelId: parsed.data.modelId,
+      preferredProvider: parsed.data.preferredProvider,
+      preferredModelId: parsed.data.preferredModelId,
+      autoSubmit: parsed.data.autoSubmit,
+      timeoutMs: parsed.data.timeoutMs,
+    });
+    if (!outcome.ok) {
+      return c.json(outcome.body, outcome.status);
+    }
+    return c.json(outcome.result, outcome.status);
+  });
+
   app.post("/api/spaces/:spaceId/seams/proposals", async (c) => {
     const auth = c.get("auth");
     const res = resolveActiveSeamsSpace(deps, auth, c.req.param("spaceId"));
@@ -256,8 +319,8 @@ export function registerSeamsRoutes(app: Hono<{ Variables: DaemonVariables }>, d
     }
 
     const secretTexts: string[] = [parsed.data.rationale];
-    collectStringsFromUnknown(parsed.data.patches, secretTexts);
-    if (hasDetectedSecretInTexts(deps, auth, res.space, secretTexts)) {
+    collectStringsFromUnknownPayload(parsed.data.patches, secretTexts);
+    if (hasDetectedSecretInSeamsTexts(deps, auth, res.space, secretTexts)) {
       return c.json(
         {
           error: "SecretDetectedInSeamsProposal",
@@ -277,7 +340,7 @@ export function registerSeamsRoutes(app: Hono<{ Variables: DaemonVariables }>, d
     const botCheck = validatePlaybookBots(deps, res.space, parsed.data.contributorBotIds);
     if (!botCheck.ok) return c.json({ error: botCheck.error }, botCheck.status);
 
-    const strictCmps = new Set<string>(deps.sharedSpaces ? listSharedSpaceCompartmentIds(deps as never) : []);
+    const strictCmps = new Set<string>(listSharedSpaceCompartmentIds(deps));
     const basePolicy = deps.s2AssetRegistry?.getSnapshot().policy;
     const submitted = getSeamsStore().submitProposal({
       spaceId: res.space.id,
@@ -335,25 +398,38 @@ export function registerSeamsRoutes(app: Hono<{ Variables: DaemonVariables }>, d
     for (const t of parsed.data.tasks) {
       taskTexts.push(t.prompt, ...t.expectedDraftMustInclude, ...t.expectedDraftMustExclude);
     }
-    if (hasDetectedSecretInTexts(deps, auth, res.space, taskTexts)) {
+    if (hasDetectedSecretInSeamsTexts(deps, auth, res.space, taskTexts)) {
       return c.json({ error: "SecretDetectedInReplayTask" }, 422);
     }
 
     const botCmps = collectBotCompartments(deps, proposal.contributorBotIds);
-    const report = await runSeamsThreeTaskDraftReplay({
-      deps,
-      auth,
-      space: res.space,
-      proposalId: proposal.id,
-      contributorBotIds: proposal.contributorBotIds,
-      botCompartments: botCmps,
-      originTaskIds: proposal.originTaskIds,
-      candidatePatches: proposal.patches,
-      tasks: parsed.data.tasks,
-      provider: parsed.data.provider,
-      modelId: parsed.data.modelId,
-      maxCostUsd: parsed.data.maxCostUsd ?? null,
-    });
+    let report;
+    try {
+      report = await runSeamsThreeTaskDraftReplay({
+        deps,
+        auth,
+        space: res.space,
+        proposalId: proposal.id,
+        contributorBotIds: proposal.contributorBotIds,
+        botCompartments: botCmps,
+        originTaskIds: proposal.originTaskIds,
+        candidatePatches: proposal.patches,
+        tasks: parsed.data.tasks,
+        provider: parsed.data.provider,
+        modelId: parsed.data.modelId,
+        maxCostUsd: parsed.data.maxCostUsd ?? null,
+        armTimeoutMs: parsed.data.armTimeoutMs,
+      });
+    } catch (err) {
+      if (err instanceof UnverifiedModelPricingError || err instanceof UnrepresentableSpendCapError) {
+        return c.json({ error: err.message, code: err.code }, 402);
+      }
+      throw err;
+    }
+
+    if (deps.daemonShutdownSignal?.aborted) {
+      return c.json({ error: "DaemonShuttingDown", code: "DaemonShuttingDown" }, 503);
+    }
 
     try {
       const recorded = store.recordReplayEvaluation({
@@ -393,7 +469,7 @@ export function registerSeamsRoutes(app: Hono<{ Variables: DaemonVariables }>, d
     const botCheck = validatePlaybookBots(deps, res.space, existing.contributorBotIds);
     if (!botCheck.ok) return c.json({ error: botCheck.error }, botCheck.status);
 
-    const strictCmps = new Set<string>(deps.sharedSpaces ? listSharedSpaceCompartmentIds(deps as never) : []);
+    const strictCmps = new Set<string>(listSharedSpaceCompartmentIds(deps));
     try {
       const promoted = store.promoteVerifiedProposal({
         spaceId: res.space.id,
@@ -432,7 +508,7 @@ export function registerSeamsRoutes(app: Hono<{ Variables: DaemonVariables }>, d
     for (const t of parsed.data.tasks) {
       taskTexts.push(t.prompt, ...t.expectedDraftMustInclude, ...t.expectedDraftMustExclude);
     }
-    if (hasDetectedSecretInTexts(deps, auth, res.space, taskTexts)) {
+    if (hasDetectedSecretInSeamsTexts(deps, auth, res.space, taskTexts)) {
       return c.json({ error: "SecretDetectedInReplayTask" }, 422);
     }
 
@@ -448,21 +524,33 @@ export function registerSeamsRoutes(app: Hono<{ Variables: DaemonVariables }>, d
     const allContribBots = [...new Set(actives.flatMap((r) => r.contributorBotIds))];
     const botCmps = collectBotCompartments(deps, allContribBots);
     const originTasks = parsed.data.tasks.filter((t) => t.role === "origin_failed").map((t) => t.taskId);
-    const report = await runSeamsThreeTaskDraftReplay({
-      deps,
-      auth,
-      space: res.space,
-      contributorBotIds: allContribBots,
-      botCompartments: botCmps,
-      originTaskIds: originTasks.length > 0 ? originTasks : ["model_switch_origin"],
-      candidatePatches: actives.map((r) => r.patch),
-      excludeTargetIdsFromBaseline: activeTargetIds,
-      tasks: parsed.data.tasks,
-      provider: parsed.data.provider,
-      modelId: parsed.data.modelId,
-      maxCostUsd: parsed.data.maxCostUsd ?? null,
-    });
-    const strictCmps = new Set<string>(deps.sharedSpaces ? listSharedSpaceCompartmentIds(deps as never) : []);
+    let report;
+    try {
+      report = await runSeamsThreeTaskDraftReplay({
+        deps,
+        auth,
+        space: res.space,
+        contributorBotIds: allContribBots,
+        botCompartments: botCmps,
+        originTaskIds: originTasks.length > 0 ? originTasks : ["model_switch_origin"],
+        candidatePatches: actives.map((r) => r.patch),
+        excludeTargetIdsFromBaseline: activeTargetIds,
+        tasks: parsed.data.tasks,
+        provider: parsed.data.provider,
+        modelId: parsed.data.modelId,
+        maxCostUsd: parsed.data.maxCostUsd ?? null,
+        armTimeoutMs: parsed.data.armTimeoutMs,
+      });
+    } catch (err) {
+      if (err instanceof UnverifiedModelPricingError || err instanceof UnrepresentableSpendCapError) {
+        return c.json({ error: err.message, code: err.code }, 402);
+      }
+      throw err;
+    }
+    if (deps.daemonShutdownSignal?.aborted) {
+      return c.json({ error: "DaemonShuttingDown", code: "DaemonShuttingDown" }, 503);
+    }
+    const strictCmps = new Set<string>(listSharedSpaceCompartmentIds(deps));
     const outcome = store.reconcileModelSwitchReplay({
       spaceId: res.space.id,
       compartmentId: res.space.compartmentId,
@@ -485,7 +573,7 @@ export function registerSeamsRoutes(app: Hono<{ Variables: DaemonVariables }>, d
     if (!isValidSeamsTargetId(parsed.data.targetId)) {
       return c.json({ error: `InvalidSeamsTargetId: '${parsed.data.targetId}'` }, 400);
     }
-    const strictCmps = new Set<string>(deps.sharedSpaces ? listSharedSpaceCompartmentIds(deps as never) : []);
+    const strictCmps = new Set<string>(listSharedSpaceCompartmentIds(deps));
     try {
       const rb = getSeamsStore().rollbackTargetRevision({
         spaceId: res.space.id,
@@ -515,7 +603,7 @@ export function registerSeamsRoutes(app: Hono<{ Variables: DaemonVariables }>, d
     if (!parsed.ok) return c.json({ error: parsed.error }, 400);
     const badId = parsed.data.targetIds.find((id) => !isValidSeamsTargetId(id));
     if (badId) return c.json({ error: `InvalidSeamsTargetId: '${badId}'` }, 400);
-    const strictCmps = new Set<string>(deps.sharedSpaces ? listSharedSpaceCompartmentIds(deps as never) : []);
+    const strictCmps = new Set<string>(listSharedSpaceCompartmentIds(deps));
     try {
       const reconciled = getSeamsStore().reconcileUserCorrection({
         spaceId: res.space.id,

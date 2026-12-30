@@ -14,8 +14,15 @@ import {
   deleteArtifactMemorySupportEdgesInDb,
   evaluateArtifactMemorySupportInDb,
   purgeDerivedArtifactSupportEdgesInTx,
+  validateSameSpaceSupportingMemoriesInDb,
+  type DerivedMemorySupportRef,
 } from "./derived-artifact-provenance.ts";
-import { extractTargetKindFromId } from "./seams-scope-probe.ts";
+import {
+  DEFAULT_SEAMS_MAX_INITIAL_TARGETS,
+  extractTargetKindFromId,
+  probeSeamsEditableScope,
+  type SeamsTargetValidationIssue,
+} from "./seams-scope-probe.ts";
 
 export interface ProposalRow {
   id: string;
@@ -472,4 +479,138 @@ export function reconcileRetractedSeamsEvidenceInTx(params: {
     rolledBackTargets.push({ targetId: active.targetId, fromRevision: active.revision, toRevision: nextRev });
   }
   return { rejectedProposalIds, rolledBackTargets };
+}
+
+export function verifySeamsProbeAndSupportingMemoriesInDb(params: {
+  readonly db: DatabaseSync;
+  readonly spaceId: string;
+  readonly compartmentId: string;
+  readonly probeId: string | null | undefined;
+  readonly requireProbeId?: boolean;
+  readonly authorityEpoch?: number | null;
+  readonly supportingMemoryIds: readonly string[];
+  readonly strictCompartmentIds?: ReadonlySet<string>;
+  readonly targetStates: ReadonlyMap<string, SeamsTargetControlState>;
+  readonly getScopeProbeLease: (spaceId: string, probeId: string) => PersistedScopeProbeLease | null;
+  readonly nowMs: number;
+}):
+  | {
+      readonly ok: true;
+      readonly lease: PersistedScopeProbeLease | null;
+      readonly editableTargetIds: readonly string[] | undefined;
+      readonly authorizedUnfrozen: ReadonlySet<string>;
+      readonly maxTargets: number;
+      readonly dedupedSupportingMemoryIds: readonly string[];
+      readonly supportingMemoryRefs: readonly DerivedMemorySupportRef[];
+    }
+  | {
+      readonly ok: false;
+      readonly issues: readonly SeamsTargetValidationIssue[];
+    } {
+  let lease: PersistedScopeProbeLease | null = null;
+  let editableTargetIds: readonly string[] | undefined;
+  let authorizedUnfrozen = new Set<string>();
+  let maxTargets = DEFAULT_SEAMS_MAX_INITIAL_TARGETS;
+
+  if (params.requireProbeId && !params.probeId) {
+    return {
+      ok: false,
+      issues: [
+        {
+          index: -1,
+          code: "invalid_or_expired_scope_probe",
+          message: "Autonomous SEAMS drafting requires a server-minted 'probeId' from POST /seams/probe.",
+        },
+      ],
+    };
+  }
+
+  if (params.probeId) {
+    lease = params.getScopeProbeLease(params.spaceId, params.probeId);
+    if (
+      !lease ||
+      lease.consumedByProposalId !== null ||
+      params.nowMs > lease.expiresAtMs ||
+      (params.authorityEpoch !== undefined &&
+        params.authorityEpoch !== null &&
+        lease.authorityEpoch !== null &&
+        lease.authorityEpoch !== params.authorityEpoch)
+    ) {
+      return {
+        ok: false,
+        issues: [
+          {
+            index: -1,
+            code: "invalid_or_expired_scope_probe",
+            message: `Scope probe '${params.probeId}' is invalid, expired, consumed, or from a stale authorityEpoch.`,
+          },
+        ],
+      };
+    }
+    const liveReprobe = probeSeamsEditableScope({
+      attribution: lease.attribution,
+      targetStates: params.targetStates,
+      nowMs: params.nowMs,
+      stagnationUnfreezeThreshold: lease.stagnationThreshold,
+    });
+    if (!liveReprobe.actionable) {
+      return {
+        ok: false,
+        issues: [
+          {
+            index: -1,
+            code: "invalid_or_expired_scope_probe",
+            message: `Scope probe '${params.probeId}' is no longer actionable (${liveReprobe.reasonCode}).`,
+          },
+        ],
+      };
+    }
+    const liveEditableSet = new Set(liveReprobe.editableTargetIds);
+    editableTargetIds = lease.probe.editableTargetIds.filter((t) => liveEditableSet.has(t));
+    if (editableTargetIds.length === 0) {
+      return {
+        ok: false,
+        issues: [
+          {
+            index: -1,
+            code: "invalid_or_expired_scope_probe",
+            message: `Scope probe '${params.probeId}' has 0 remaining editable targets.`,
+          },
+        ],
+      };
+    }
+    const liveUnfrozenSet = new Set(liveReprobe.unfrozenTargetIds);
+    authorizedUnfrozen = new Set(lease.probe.unfrozenTargetIds.filter((t) => liveUnfrozenSet.has(t)));
+    maxTargets = Math.min(lease.probe.maxEditableTargets, liveReprobe.maxEditableTargets);
+  }
+
+  const dedupedSupportingMemoryIds = [...new Set(params.supportingMemoryIds)];
+  const memValidation = validateSameSpaceSupportingMemoriesInDb(params.db, {
+    spaceId: params.spaceId,
+    compartmentId: params.compartmentId,
+    memoryIds: dedupedSupportingMemoryIds,
+    strictCompartmentIds: params.strictCompartmentIds,
+  });
+  if (!memValidation.ok) {
+    return {
+      ok: false,
+      issues: [
+        {
+          index: -1,
+          code: "invalid_or_cross_space_supporting_memory",
+          message: `Supporting memory ID(s) [${memValidation.invalidMemoryIds.join(", ")}] are not active unsuppressed entries in Space '${params.spaceId}'.`,
+        },
+      ],
+    };
+  }
+
+  return {
+    ok: true,
+    lease,
+    editableTargetIds,
+    authorizedUnfrozen,
+    maxTargets,
+    dedupedSupportingMemoryIds,
+    supportingMemoryRefs: memValidation.refs,
+  };
 }

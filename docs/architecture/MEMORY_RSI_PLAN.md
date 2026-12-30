@@ -90,9 +90,31 @@
   - 已拒/已评估提案禁止重复重放洗白（`409 SeamsProposalNotPending`），基线版本漂移或支持记忆失效在提交拒绝态后闭锁阻断晋升；切换模型退化时将模型记入 `degradedModels` 并回退至干净 `superseded` 版本。
   - `seams_shadow_records` 完整追踪重放与跨模型校验产生的全部 Ring-0 影子记录；贡献者 Bot `Forget` 在保留 Space 自身存活 `active` 修订的前提下清理冷却残留与全部关联影子记录，Space / Bot `Forget` 跨三库达到 **0-byte 物理清除**。
 
-**当前已验证范围与仍存边界（区分脚本模型与真实模型）。**
-- **已验证（确定性离线隔离 daemon，`fauxProvider` 脚本模型，0 在线扣费）**：结构假通过拦截、硬核锁死与整包改写拦截、三任务草稿级零副作用成对重放、`breaks === 0` 冷却隔离、留出题零收益范围收窄、收敛冻结与连续停滞受控解冻、跨模型负翻转自动回退、用户再次纠正、唯一记忆撤回级联及 Bot / Space 0-byte `Forget`。
-- **尚未验证（待 P2 在线真模型实测与 P3 推进）**：① 真实在线大模型在开放自然语言返工轨迹上自动生成候选软补丁并在未见真实任务上取得泛化净收益、降低返工率与 token 成本的端到端表现尚未实测；② P3 长期多技能组合冲突消解、跨周长周期经验老化淘汰及与外部 CLI Harness（`agy acp` 等）协同的演化尚未覆盖。
+### P2.5 受控自主候选软补丁起草（SEAMS Proposer）与本机 New API 真模型闭环实测
+
+**已完成受控自主起草器落地、本机 New API `gemini-helium` 分布外端到端实测及两处真模型暴露缺陷的根因修复。**
+
+- **受控自主软补丁起草（`SEAMS Proposer`）**（[v058-seams-rsi.ts](../../packages/contracts/src/v058-seams-rsi.ts)、[seams-proposer.ts](../../packages/cognition/src/seams-proposer.ts)、[seams-proposer-service.ts](../../apps/daemon/src/services/seams-proposer-service.ts)、[seams.ts](../../apps/daemon/src/routes/seams.ts)）。
+  - `POST /api/spaces/:spaceId/seams/draft-proposal` 要求主权人类权限（`isUnrestrictedHuman`）与服务端签发的未消费 `probeId` 租约，在派发模型调用前前置核验实时目标冻结/冷却态、同空间活跃 `supportingMemoryIds` 与输入轨迹密钥卫生（违规直接 `403`/`422`，**0 模型调用、0 写入**）；后台认知处于暂停（`paused`）、禁用（`deterministic_only`）或无可用模型时严格闭锁返回 `409`/`503`（**0 调用、0 写入**）。
+  - 复用 `ControlledBackgroundCognitionPort`（`direct_model`）与同信任域动态选模（轻量次选模型输出越界或非法 JSON 时自动单次升级至主模型重试）；仅向模型暴露 `probe.editableTargetIds` 授权范围内的目标快照与补丁 schema，采用防碰撞边界令牌隔离未信任轨迹文本。
+  - 模型输出先经全局/空间双层 Vault 密钥及 `[REDACTED]` 占位符扫描，再过 Ring-1.5 结构 schema、范围白名单、`maxEditableTargets`、硬锁边界、防提权话术、KV-cache 静态前缀时间卫生与非空跑差分（拒绝与现行配置完全相同的回声补丁）校验，通过后原子持久化为 `pending_verification` 提案并消费 `probeId`。
+- **真模型实测暴露并根因修复的两处生产缺陷**（已固化为 [tests/memory-p25-seams-proposer.test.ts](../../tests/memory-p25-seams-proposer.test.ts) `P2.5-4`、`P2.5-5` 离线回归）：
+  1. **未知单价自定义网关 + 显式 `maxCostUsd` 污染提案状态**：未配置单价的自定义网关模型（`pricing.status === "unknown"`）在 `/replay` 或 `/verify-model` 传入显式美元上限时，此前在单臂内部捕获 `UnverifiedModelPricingError` 并记为 6 臂任务失败（实际发出 0 token），误将提案定格为评估失败并累加 `stagnationCount`。已在 [seams-paired-replay-runner.ts](../../apps/daemon/src/services/seams-paired-replay-runner.ts) 与 [seams.ts](../../apps/daemon/src/routes/seams.ts) 改为前置 `402 UnverifiedModelPricingUnderActiveBudget` 无副作用拦截，提案保持 `pending_verification` 且 `stagnationCount` 零污染。
+  2. **单臂硬编码 30 秒超时截断多步工具推理**：`runSingleDraftArm` 原硬编码 `AbortSignal.timeout(30_000)` 且未串联 `daemonShutdownSignal`，导致真模型在 `holdout_transfer` 执行 4 步连续工具检索与思考生成时在 30 秒边界被截断并误触发范围收窄。已升级为可配置 `armTimeoutMs`（默认 `90_000ms`，范围 `5_000..180_000ms`）并联合 `daemonShutdownSignal`。
+
+| 验证维度 | 脚本模型确定性验证（`fauxProvider` / 本地假网关，0 在线扣费） | 本机 New API 真模型实测（`http://127.0.0.1:3001/v1` · `gemini-helium`） | 仍存未覆盖边界 |
+|---|---|---|---|
+| 自主补丁起草与安全闭锁 | [memory-p25-seams-proposer.test.ts](../../tests/memory-p25-seams-proposer.test.ts) `P2.5-1..3` 与 `P2.5-6`（全套 6 项 `P2.5-1..6` 6/6 通过）：无模型/上游断连 `503`、未定价或超预算 `402`、暂停/禁用/非 `direct_model` 路由模式/同 `probeId` 并发重入 `409`、非主权鉴权 `403`、仅传 `provider` 严格锁死同信任域零云端回落、跨空间 IDOR 与输入/快照密钥防护 `422` 均 **0 越界调用、0 写入**；越界目标、整包多目标、硬锁槽位、提权话术、`memoryJudge` 钟表时间戳、全局/空间密钥污染输出及 Post-Await Bot `Forget` TOCTOU 全部闭锁拦截；Space `Forget` 达 0-byte 物理擦除。 | 分布外「独立书店线下放映场务与线上播客沙龙」场景：`POST /seams/probe` 锁定单目标 `playbook_clause:salon-ops:screening-venue-check` 后，`POST /seams/draft-proposal` **1 次在线调用一次起草通过**（耗时 `10.81s`，输入 `1,979` / 输出 `2,153` tokens），准确提炼三时段分节与 3 项场地硬指标（`≤38` 把折叠椅、B 区 `≤1800W`、`东侧木梯`静音离场）并显式排除线上播客邀约。 | `tool_guideline`、`prompt_template` 与 `soft_policy_knob` 三类目标的在线真模型自主起草尚未逐类专项实测（离线契约、上限提示与重放已覆盖）。 |
+| 三任务零副作用重放与线上泛化 | [memory-p2-seams-rsi-replay.test.ts](../../tests/memory-p2-seams-rsi-replay.test.ts) `P2-1..5` + `P2.5-4..6`：结构假通过拦截、留出题零收益收窄、停滞受控解冻、跨模型 `degradedModels` 回退、显式/全局预算下未定价网关 `402` 前置保护、真实挂起单臂 `armTimeoutMs` 超时与 `daemonShutdownSignal` 立即中断（0 副作用）全绿。 | 同一提案经三任务成对重放 **一次通过（`HTTP 200`，`fixes=2, breaks=0, holdoutGain=true, reuseScope=space_wide`）**：`origin_failed` 工具步数 `6→3`（转正）、`adjacent_healthy` 线上播客邀约 `7→3`（保持通过零污染）、未见 `holdout_transfer` 短片展映 `6→4`（泛化转正），重放期间 **0 磁盘/笔记/聊天回合副作用**，且候选臂总开销较基线净节省 **`11,219` 输入 / `5,498` 输出 tokens**（消除盲搜回路）；晋升冻结后，第 3 场全新放映夜 `/api/runtime/turn` 实测 6/6 指标一次达标。 | 跨不同供应商真实模型家族（如大模型起草晋升后切换轻量在线模型触发 `/seams/verify-model` 真实回退）尚未跑在线双模型交叉实测。 |
+| 负向门禁拦截与记忆撤回回滚 | 离线覆盖 `breaks > 0` 冷却隔离、唯一与多源 `supportingMemoryIds` 析取保留/撤回级联及 Bot `Forget` 保留空间活跃修订。 | **两组真模型负向对照全部通过**：① 删除唯一支持原则记忆（`DELETE /api/memory/:id`）后，已晋升冻结的 `r1` 立即自动回退至 `activeRevision=0 (editable)`；② 提交强制全局附带场地尾注的过宽提案，实测 `20` 次模型调用（耗时 `160.9s`，输入 `113,705` / 输出 `17,636` tokens），尽管两道放映题转正（`fixes=2, netGain=+1`），因污染相邻线上播客邀约（`breaks=1`）被门禁严格 `422` 拒绝（`negative_flip_regression`）并打入 `cooldown` 隔离。 | 多条已生效软组件长期并存时的隐性语义覆盖与外部 CLI Harness（`agy acp`）MCP 链路演化尚未在线实测。 |
+
+### P3 下一阶段具体入口（长期多组件冲突消解、低效老化淘汰与稳态治理）
+
+基于 P2.5 真模型实测中观察到的真实交互现象（例如当空间内已存在明确划定边界的 `screening-venue-check` 条款时，后续新增的过宽条款在模型注意力中会产生跨条款语义遮蔽与优先级竞争），P3 从以下三个具体入口推进：
+
+1. **多软组件语义冲突检测与裁决（BeliefGraph / EvoGraph 方向）**：在 `seams_active_revisions` 累积多条同域或相邻 `playbook_clause` / `tool_guideline` 时，在提案提交与晋升门禁中引入跨修订适用域重叠与相反指令冲突检测，要求新修订显式替代（`supersede`）或收窄旧修订，而非无序堆叠 `spaceInstructions`。
+2. **基于真实采纳率与 Token ROI 的老化淘汰（ProvGauge 方向）**：在线跟踪已晋升 `seams_active_revisions` 在后续真实回合中的命中频次、用户二次返工率与净 Token 增减；对长期零命中、引发额外上下文膨胀或连续被用户手改推翻的低效修订自动降级归档，防止软层长期只增不减。
+3. **跨周长周期稳态治理与外部执行器协同**：覆盖跨模型家族在线切换的增量兼容性巡检，以及受控外部 CLI Harness（`AcpExecutorAdapter` / `agy acp`）在只读草稿沙箱内的统一能力沉淀与撤回。
 
 ## 验收成本与分工
 

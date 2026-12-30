@@ -474,15 +474,25 @@ export class ControlledBackgroundCognitionPort implements BackgroundCognitionInf
 
     let chosen: ResolvedDirectModelConfig | null = null;
     if (opts?.preferFallback) {
-      chosen = resolved ?? opts.overrideModel ?? (req.provider && req.modelId ? { provider: req.provider, modelId: req.modelId } : null);
+      chosen = this.opts.resolveDirectModel
+        ? resolved
+        : (opts.overrideModel ??
+            (req.provider && req.modelId ? { provider: req.provider, modelId: req.modelId } : null));
     } else if (req.provider && req.modelId) {
-      const apiKey =
-        resolved && resolved.provider === req.provider
-          ? resolved.apiKey
-          : !this.opts.resolveDirectModel && this.opts.directModelFallback?.provider === req.provider
+      if (this.opts.resolveDirectModel) {
+        chosen =
+          resolved &&
+          resolved.provider.trim().toLowerCase() === req.provider.trim().toLowerCase() &&
+          resolved.modelId.trim() === req.modelId.trim()
+            ? resolved
+            : null;
+      } else {
+        const apiKey =
+          this.opts.directModelFallback?.provider === req.provider
             ? this.opts.directModelFallback.apiKey
             : undefined;
-      chosen = { provider: req.provider, modelId: req.modelId, ...(apiKey ? { apiKey } : {}) };
+        chosen = { provider: req.provider, modelId: req.modelId, ...(apiKey ? { apiKey } : {}) };
+      }
     } else {
       chosen = this.opts.resolveDirectModel ? resolved : (this.opts.directModelFallback ?? null);
     }

@@ -21,11 +21,9 @@ import {
   copyArtifactMemorySupportEdgesInDb,
   evaluateArtifactMemorySupportInDb,
   initDerivedArtifactProvenanceSchema,
-  validateSameSpaceSupportingMemoriesInDb,
 } from "./derived-artifact-provenance.ts";
 import {
   DEFAULT_SEAMS_COOLDOWN_MS,
-  DEFAULT_SEAMS_MAX_INITIAL_TARGETS,
   DEFAULT_SEAMS_PROBE_LEASE_TTL_MS,
   DEFAULT_SEAMS_STAGNATION_UNFREEZE_THRESHOLD,
   isValidSeamsTargetId,
@@ -41,6 +39,7 @@ import {
   makeTargetState,
   purgeSeamsCompartmentInTx,
   reconcileRetractedSeamsEvidenceInTx,
+  verifySeamsProbeAndSupportingMemoriesInDb,
   type PersistedScopeProbeLease,
   type ProposalRow,
   type RevisionRow,
@@ -237,6 +236,55 @@ export class SeamsEvolutionStore {
   }
 
   /**
+   * Read-only preflight verification for autonomous `SEAMS Proposer` before dispatching any LLM call:
+   * verifies `probeId` lease + live target actionable scope + same-Space active `supportingMemoryIds`.
+   */
+  preflightProposalDraft(params: {
+    readonly spaceId: string;
+    readonly compartmentId: string;
+    readonly probeId: string;
+    readonly authorityEpoch?: number | null;
+    readonly supportingMemoryIds?: readonly string[];
+    readonly strictCompartmentIds?: ReadonlySet<string>;
+  }):
+    | {
+        readonly ok: true;
+        readonly lease: PersistedScopeProbeLease;
+        readonly editableTargetIds: readonly string[];
+        readonly authorizedUnfrozen: ReadonlySet<string>;
+        readonly maxTargets: number;
+        readonly targetStates: Map<string, SeamsTargetControlState>;
+      }
+    | { readonly ok: false; readonly issues: readonly SeamsTargetValidationIssue[] } {
+    const now = this.nowMs();
+    const targetStates = this.getTargetStateMap(params.spaceId);
+    const verified = verifySeamsProbeAndSupportingMemoriesInDb({
+      db: this.db,
+      spaceId: params.spaceId,
+      compartmentId: params.compartmentId,
+      probeId: params.probeId,
+      requireProbeId: true,
+      authorityEpoch: params.authorityEpoch,
+      supportingMemoryIds: params.supportingMemoryIds ?? [],
+      strictCompartmentIds: params.strictCompartmentIds,
+      targetStates,
+      getScopeProbeLease: (sid, pid) => this.getScopeProbeLease(sid, pid),
+      nowMs: now,
+    });
+    if (!verified.ok || !verified.lease || !verified.editableTargetIds) {
+      return { ok: false, issues: verified.ok ? [] : verified.issues };
+    }
+    return {
+      ok: true,
+      lease: verified.lease,
+      editableTargetIds: verified.editableTargetIds,
+      authorizedUnfrozen: verified.authorizedUnfrozen,
+      maxTargets: verified.maxTargets,
+      targetStates,
+    };
+  }
+
+  /**
    * Atomically validates & persists a candidate soft-harness proposal inside a single `BEGIN IMMEDIATE` transaction.
    * - Never trusts client-supplied `probedEditableTargetIds` or `maxTargets` to unfreeze targets.
    * - Enforces strict same-Space & same-Compartment active `supportingMemoryIds` (zero cross-space IDOR).
@@ -262,70 +310,22 @@ export class SeamsEvolutionStore {
     return this.runInTx(() => {
       const now = this.nowMs();
       const targetStates = this.getTargetStateMap(params.spaceId);
-
-      // 1. Verify server-minted `probeId` lease (if supplied) and re-derive live stagnation unfreeze eligibility!
-      let allowedEditableIds: readonly string[] | undefined;
-      let authorizedUnfrozen = new Set<string>();
-      let maxTargets = DEFAULT_SEAMS_MAX_INITIAL_TARGETS;
-
-      if (params.probeId) {
-        const lease = this.getScopeProbeLease(params.spaceId, params.probeId);
-        if (
-          !lease ||
-          lease.consumedByProposalId !== null ||
-          now > lease.expiresAtMs ||
-          (params.authorityEpoch !== undefined &&
-            params.authorityEpoch !== null &&
-            lease.authorityEpoch !== null &&
-            lease.authorityEpoch !== params.authorityEpoch)
-        ) {
-          return {
-            ok: false,
-            proposal: null,
-            issues: [{ index: -1, code: "invalid_or_expired_scope_probe", message: `Scope probe '${params.probeId}' is invalid, expired, consumed, or from a stale authorityEpoch.` }],
-          };
-        }
-        const liveReprobe = probeSeamsEditableScope({
-          attribution: lease.attribution,
-          targetStates,
-          nowMs: now,
-          stagnationUnfreezeThreshold: lease.stagnationThreshold,
-        });
-        if (!liveReprobe.actionable) {
-          return {
-            ok: false,
-            proposal: null,
-            issues: [{ index: -1, code: "invalid_or_expired_scope_probe", message: `Scope probe '${params.probeId}' is no longer actionable (${liveReprobe.reasonCode}).` }],
-          };
-        }
-        const liveEditableSet = new Set(liveReprobe.editableTargetIds);
-        allowedEditableIds = lease.probe.editableTargetIds.filter((t) => liveEditableSet.has(t));
-        if (allowedEditableIds.length === 0) {
-          return {
-            ok: false,
-            proposal: null,
-            issues: [{ index: -1, code: "invalid_or_expired_scope_probe", message: `Scope probe '${params.probeId}' has 0 remaining editable targets.` }],
-          };
-        }
-        const liveUnfrozenSet = new Set(liveReprobe.unfrozenTargetIds);
-        authorizedUnfrozen = new Set(lease.probe.unfrozenTargetIds.filter((t) => liveUnfrozenSet.has(t)));
-        maxTargets = Math.min(lease.probe.maxEditableTargets, liveReprobe.maxEditableTargets);
-      }
-
-      const supportingMemoryIds = [...new Set(params.supportingMemoryIds ?? [])];
-      const memValidation = validateSameSpaceSupportingMemoriesInDb(this.db, {
+      const precheck = verifySeamsProbeAndSupportingMemoriesInDb({
+        db: this.db,
         spaceId: params.spaceId,
         compartmentId: params.compartmentId,
-        memoryIds: supportingMemoryIds,
+        probeId: params.probeId,
+        authorityEpoch: params.authorityEpoch,
+        supportingMemoryIds: params.supportingMemoryIds ?? [],
         strictCompartmentIds: params.strictCompartmentIds,
+        targetStates,
+        getScopeProbeLease: (sid, pid) => this.getScopeProbeLease(sid, pid),
+        nowMs: now,
       });
-      if (!memValidation.ok) {
-        return {
-          ok: false,
-          proposal: null,
-          issues: [{ index: -1, code: "invalid_or_cross_space_supporting_memory", message: `Supporting memory ID(s) [${memValidation.invalidMemoryIds.join(", ")}] are not active unsuppressed entries in Space '${params.spaceId}'.` }],
-        };
+      if (!precheck.ok) {
+        return { ok: false, proposal: null, issues: precheck.issues };
       }
+      const supportingMemoryIds = [...precheck.dedupedSupportingMemoryIds];
 
       // 3. Validate effective Space policy (incorporating already-active Space knob revisions!) + atomic target locks
       const activeOverlay = this.resolveApplicableOverlayForTurn({
@@ -334,11 +334,11 @@ export class SeamsEvolutionStore {
       });
       const validation = validateSeamsAtomicTargetPatches({
         rawPatches: params.rawPatches,
-        probedEditableTargetIds: allowedEditableIds,
-        authorizedUnfrozenTargetIds: authorizedUnfrozen,
+        probedEditableTargetIds: precheck.editableTargetIds,
+        authorizedUnfrozenTargetIds: precheck.authorizedUnfrozen,
         targetStates,
         basePolicy: activeOverlay.policy,
-        maxTargets,
+        maxTargets: precheck.maxTargets,
         nowMs: now,
       });
       if (!validation.ok) return { ok: false, proposal: null, issues: validation.issues };
@@ -360,8 +360,8 @@ export class SeamsEvolutionStore {
         verificationStatus: "pending_behavioral_replay",
         originTaskIds: [...new Set(params.originTaskIds)],
         patches: validation.patches,
-        probedEditableTargetIds: [...(allowedEditableIds ?? [])],
-        authorizedUnfrozenTargetIds: [...authorizedUnfrozen],
+        probedEditableTargetIds: [...(precheck.editableTargetIds ?? [])],
+        authorizedUnfrozenTargetIds: [...precheck.authorizedUnfrozen],
         baseRevisionByTarget,
         rationale: params.rationale,
         contributorBotIds: contributors,
@@ -391,14 +391,14 @@ export class SeamsEvolutionStore {
         );
       }
       this.recordProvenanceInTx("proposal", proposal.id, proposal.compartmentId, contributors, params.botCompartments);
-      if (memValidation.refs.length > 0) {
+      if (precheck.supportingMemoryRefs.length > 0) {
         addArtifactMemorySupportEdgesInDb(this.db, {
           artifactKind: "seams_proposal",
           artifactId: proposal.id,
           artifactSpaceId: proposal.spaceId,
           artifactCompartmentId: proposal.compartmentId,
           groupId: proposal.id,
-          supportingEntries: memValidation.refs,
+          supportingEntries: precheck.supportingMemoryRefs,
           nowMs: now,
         });
       }

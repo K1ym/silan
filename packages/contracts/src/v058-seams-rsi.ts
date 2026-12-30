@@ -409,3 +409,40 @@ export const SeamsActiveRevisionSchema = z
   })
   .strict();
 export type SeamsActiveRevision = z.infer<typeof SeamsActiveRevisionSchema>;
+
+export const SeamsFailureTrajectoryEvidenceSchema = z
+  .object({
+    originTaskIds: z.array(IdSchema).min(1).max(32),
+    failedPrompt: z.string().trim().min(1).max(16_000),
+    failedDraftExcerpt: z.string().trim().min(1).max(16_000).optional(),
+    observedToolCalls: z.array(z.string().trim().min(1).max(200)).max(32).default([]),
+    userCorrection: z.string().trim().min(1).max(8_000),
+    adjacentSafetyHint: z.string().trim().min(1).max(4_000).optional(),
+    contributorBotIds: z.array(IdSchema).max(32).default([]),
+    supportingMemoryIds: z.array(IdSchema).max(32).default([]),
+  })
+  .strict();
+export type SeamsFailureTrajectoryEvidence = z.infer<typeof SeamsFailureTrajectoryEvidenceSchema>;
+
+export const SeamsDraftedProposalCandidateSchema = z
+  .object({
+    rationale: z.string().trim().min(1).max(1000),
+    patches: z.array(SeamsAtomicTargetPatchSchema).min(1).max(3),
+  })
+  .strict();
+export type SeamsDraftedProposalCandidate = z.infer<typeof SeamsDraftedProposalCandidateSchema>;
+
+export const SeamsProposerResultSchema = z
+  .object({
+    probeId: IdSchema,
+    drafted: SeamsDraftedProposalCandidateSchema,
+    proposal: SeamsEvolutionProposalSchema.nullable(),
+    providerUsed: z.string().trim().min(1).max(64),
+    modelUsed: z.string().trim().min(1).max(160),
+    inputTokens: z.number().int().nonnegative(),
+    outputTokens: z.number().int().nonnegative(),
+    costUsd: z.number().finite().nonnegative(),
+    latencyMs: z.number().int().nonnegative(),
+  })
+  .strict();
+export type SeamsProposerResult = z.infer<typeof SeamsProposerResultSchema>;

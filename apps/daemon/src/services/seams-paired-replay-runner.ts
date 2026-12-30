@@ -28,6 +28,12 @@ import {
 } from "../../../../packages/contracts/src/index.ts";
 import type { CapToken } from "../../../../packages/kernel/src/index.ts";
 import type { MemoryAccessContext } from "../../../../packages/memory/src/index.ts";
+import {
+  BudgetExceededError,
+  UnrepresentableSpendCapError,
+  UnverifiedModelPricingError,
+  resolveOptionalExplicitSpendCapUsd,
+} from "../../../../packages/ports/src/index.ts";
 import type { OutboundLeakFirewall, OutputRedactor, PreSendSecretScanner } from "../../../../packages/secrets/src/index.ts";
 import { runShadowTap } from "../../../../packages/vm/src/index.ts";
 import { deriveActorId, isUnrestrictedHuman } from "../routes/helpers.ts";
@@ -355,6 +361,8 @@ interface ExecutedArmBundle {
   readonly budgetTripped: boolean;
 }
 
+const DEFAULT_SEAMS_REPLAY_ARM_TIMEOUT_MS = 90_000;
+
 async function runSingleDraftArm(params: {
   readonly deps: RouteSafeDaemonDeps;
   readonly auth: DaemonAuthContext;
@@ -365,6 +373,7 @@ async function runSingleDraftArm(params: {
   readonly apiKey: string | undefined;
   readonly remainingBudgetUsd: number | null;
   readonly budgetExhausted: boolean;
+  readonly armTimeoutMs: number;
   readonly armLabel: "baseline" | "candidate";
   readonly rawBasePromptBundle: MaterializedSeamsOverlay["promptBundle"];
   readonly rawBasePolicy: MaterializedSeamsOverlay["policy"];
@@ -454,12 +463,13 @@ async function runSingleDraftArm(params: {
     )
     .digest("hex");
 
-  if (params.budgetExhausted) {
+  const isShutdown = Boolean(params.deps.daemonShutdownSignal?.aborted);
+  if (params.budgetExhausted || isShutdown) {
     return {
       overlay,
       effectiveDigest,
       injectedTemplateSlot,
-      budgetTripped: true,
+      budgetTripped: params.budgetExhausted,
       outcome: {
         passed: false,
         draftText: "",
@@ -473,7 +483,7 @@ async function runSingleDraftArm(params: {
         inputTokens: 0,
         outputTokens: 0,
         costUsd: 0,
-        failureReasons: ["ReplayTotalBudgetExhausted"],
+        failureReasons: [isShutdown ? "ExecutionError: DaemonShutdownAborted" : "ReplayTotalBudgetExhausted"],
       },
     };
   }
@@ -586,19 +596,24 @@ async function runSingleDraftArm(params: {
       s2PolicyHash: computePolicyHash(overlay.policy),
       s2SpaceInstructions: combinedSpaceInstructions,
       s2WorkspaceSummary: params.workspaceSummary,
-      signal: AbortSignal.timeout(30_000),
+      signal: params.deps.daemonShutdownSignal
+        ? AbortSignal.any([AbortSignal.timeout(params.armTimeoutMs), params.deps.daemonShutdownSignal])
+        : AbortSignal.timeout(params.armTimeoutMs),
     });
     draftText = scrubSeamsText(stepRes.text, params.activeRedactor, params.activeScanner);
     inputTokens = Math.max(stepRes.usage.inputTokens, observedIn);
     outputTokens = Math.max(stepRes.usage.outputTokens, observedOut);
     costUsd = Math.max(stepRes.usage.costUsd, observedCost);
   } catch (err) {
+    if (err instanceof UnverifiedModelPricingError || err instanceof UnrepresentableSpendCapError) {
+      throw err;
+    }
     inputTokens = Math.max(inputTokens, observedIn);
     outputTokens = Math.max(outputTokens, observedOut);
     costUsd = Math.max(costUsd, observedCost);
     const msg = err instanceof Error ? err.message : String(err);
     const scrubbedErr = scrubSeamsText(msg, params.activeRedactor, params.activeScanner);
-    if (msg.includes("BudgetExceeded")) {
+    if (err instanceof BudgetExceededError || msg.includes("BudgetExceeded")) {
       budgetTripped = true;
       failureReasons.push("ReplayTotalBudgetExhausted");
     } else {
@@ -676,16 +691,47 @@ export async function runSeamsThreeTaskDraftReplay(params: {
   readonly provider?: string;
   readonly modelId?: string;
   readonly maxCostUsd?: number | null;
+  readonly armTimeoutMs?: number;
 }): Promise<SeamsThreeTaskReplayReport> {
   const { deps, auth, space } = params;
   const now = deps.nowMs();
+  const rawArmTimeout = params.armTimeoutMs;
+  const armTimeoutMs =
+    typeof rawArmTimeout === "number" && Number.isFinite(rawArmTimeout)
+      ? Math.max(5_000, Math.min(180_000, Math.floor(rawArmTimeout)))
+      : DEFAULT_SEAMS_REPLAY_ARM_TIMEOUT_MS;
   const activeSettings = deps.getRuntimeModelSettings();
   const resolvedProvider =
     params.provider ?? activeSettings.defaultProvider ?? deps.defaultModel?.provider ?? "openai";
   const resolvedModelId =
     params.modelId ?? activeSettings.defaultModelId ?? deps.defaultModel?.modelId ?? "gpt-4o-mini";
+  const maxCostUsd = resolveOptionalExplicitSpendCapUsd(params.maxCostUsd ?? undefined, "maxCostUsd");
+  const profile = deps.modelPort.resolveModelProfile(resolvedProvider, resolvedModelId);
+  if (profile.pricing.status === "unknown") {
+    if (maxCostUsd !== null) {
+      throw new UnverifiedModelPricingError({
+        scope: "task",
+        spentUsd: 0,
+        limitUsd: maxCostUsd,
+        provider: resolvedProvider,
+        modelId: resolvedModelId,
+      });
+    }
+    const budgetStatus = deps.modelPort.getBudgetStatus();
+    const activeGlobalCap = budgetStatus.enabled
+      ? (budgetStatus.dailyCapUsd ?? budgetStatus.perTaskCapUsd)
+      : null;
+    if (budgetStatus.enabled && !budgetStatus.allowUnpricedUsage && activeGlobalCap !== null) {
+      throw new UnverifiedModelPricingError({
+        scope: budgetStatus.dailyCapUsd !== null ? "daily" : "task",
+        spentUsd: budgetStatus.dailyCapUsd !== null ? budgetStatus.dailySpentUsd : 0,
+        limitUsd: activeGlobalCap,
+        provider: resolvedProvider,
+        modelId: resolvedModelId,
+      });
+    }
+  }
   const apiKey = await resolveProviderApiKey(deps, resolvedProvider, space.id, auth);
-  const maxCostUsd = params.maxCostUsd ?? null;
 
   const activeRedactor =
     auth.isHuman && space.spaceKind !== "shared" ? deps.getRedactorForAuth(auth) : deps.getRedactorForSpace(space.id);
@@ -765,6 +811,7 @@ export async function runSeamsThreeTaskDraftReplay(params: {
       apiKey,
       remainingBudgetUsd: baseBud.remaining,
       budgetExhausted: baseBud.exhausted,
+      armTimeoutMs,
       armLabel: "baseline",
       rawBasePromptBundle: rawBaseConfig.promptBundle,
       rawBasePolicy: rawBaseConfig.policy,
@@ -793,6 +840,7 @@ export async function runSeamsThreeTaskDraftReplay(params: {
       apiKey,
       remainingBudgetUsd: candBud.remaining,
       budgetExhausted: candBud.exhausted,
+      armTimeoutMs,
       armLabel: "candidate",
       rawBasePromptBundle: rawBaseConfig.promptBundle,
       rawBasePolicy: rawBaseConfig.policy,
@@ -873,6 +921,7 @@ export async function runSeamsThreeTaskDraftReplay(params: {
   // Persist single Ring-1 `runShadowTap` audit record serialized per `sourceRecordId` and tracked in `seams_shadow_records`
   let shadowAuditExecuted = false;
   let shadowRecordId: string | null = null;
+  if (!deps.daemonShutdownSignal?.aborted) {
   try {
     ensurePlaybookShadowAuditPort(deps.kernel, PLAYBOOK_SHADOW_AUDIT_PORT_ID);
     const sourceRecordId = resolveSpaceShadowRootRecordId(deps, space);
@@ -931,6 +980,7 @@ export async function runSeamsThreeTaskDraftReplay(params: {
     }
   } catch {
     // Fail safe on audit tap contention without mutating gate pass/fail verdict
+  }
   }
 
   return {

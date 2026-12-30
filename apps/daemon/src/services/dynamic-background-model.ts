@@ -124,7 +124,7 @@ export interface SelectDynamicBackgroundModelParams {
   readonly defaultModel?: DaemonDefaultModelConfig;
   readonly modelPort: ModelPort;
   readonly vault: CredentialVault;
-  readonly store: DaemonStore;
+  readonly store: Pick<DaemonStore, "getSpace">;
   readonly hasInjectedModels: boolean;
   readonly healthTracker?: BackgroundModelHealthTracker;
   readonly nowMs: number;
@@ -212,9 +212,18 @@ export async function selectDynamicBackgroundModel(
     };
   };
 
+  const budgetStatus = modelPort.getBudgetStatus();
+  const requireKnownPricing = budgetStatus.enabled && !budgetStatus.allowUnpricedUsage;
+
   // 1. Caller explicitly pinned exact `(provider, modelId)`
   if (explicitProvider && explicitModelId) {
-    return await tryBuildConfig(explicitProvider, explicitModelId);
+    const cfg = await tryBuildConfig(explicitProvider, explicitModelId);
+    if (!cfg) return null;
+    if (requireKnownPricing) {
+      const profile = modelPort.resolveModelProfile(cfg.provider, cfg.modelId);
+      if (profile.pricing.status !== "known") return null;
+    }
+    return cfg;
   }
 
   const activeDefault =
@@ -271,8 +280,6 @@ export async function selectDynamicBackgroundModel(
 
   const estInputTokens = Math.max(256, Math.ceil((params.estimatedInputChars ?? 2_400) / 3));
   const requiredWindow = estInputTokens + 1_024;
-  const budgetStatus = modelPort.getBudgetStatus();
-  const requireKnownPricing = budgetStatus.enabled && !budgetStatus.allowUnpricedUsage;
 
   const scored: ScoredCandidate[] = [];
   for (const cand of rawCandidates) {

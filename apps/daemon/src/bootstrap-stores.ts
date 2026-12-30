@@ -723,7 +723,7 @@ export function initializeBackgroundCognitionServices(params: {
     },
     evaluateBudget: ({ policy, taskKind, estimatedCostUsd, isManualOnDemand, nowMs: evalNow }) => {
       const useActiveTurnDefaultPolicy =
-        taskKind === "memcell_distill" &&
+        (taskKind === "memcell_distill" || (taskKind === "idle_consolidation" && isManualOnDemand === true)) &&
         !backgroundCognitionBudgetStore.hasCustomPolicy() &&
         policy.enabled === true &&
         !policy.paused;
