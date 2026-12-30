@@ -391,7 +391,7 @@ export async function executeStepWithSafeFailover(params: SafeFailoverRunParams)
     })();
 
     const reuseAcceptedAttempt = Boolean(
-      idx === 0 && params.initialAttemptId && deps.store.attempts.isDetachedStorageEnabled(),
+      idx === 0 && params.initialAttemptId && deps.store.attempts.hasDetachedSchema(),
     );
     const attempt = reuseAcceptedAttempt
       ? deps.store.attempts.prepareAcceptedAttemptForExecution({

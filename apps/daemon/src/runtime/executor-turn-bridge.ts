@@ -894,7 +894,7 @@ export function startStandaloneExecutorTurn(params: {
     return finalModelResult;
   })()
     .catch((err) => {
-      if (params.initialAttemptId && deps.store.attempts.isDetachedStorageEnabled()) {
+      if (params.initialAttemptId && deps.store.attempts.hasDetachedSchema()) {
         try {
           const isDirty = deps.store.attempts.hasDispatchedEffects(params.initialAttemptId);
           const settled = deps.store.attempts.settleDetachedAttempt(params.initialAttemptId, {

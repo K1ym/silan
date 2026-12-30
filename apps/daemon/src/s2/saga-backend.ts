@@ -340,7 +340,7 @@ export function createS2BatchSagaBackend(
     return scrubSecretPatterns(out);
   };
   const getPort = () => createS2FolderPort(deps, deps.store.getSpace(space.id) ?? space);
-  const authorizationMode: S2AuthorizationMode = deps.authorizationMode ?? "legacy_trust_cell";
+  const getLiveAuthorizationMode = (): S2AuthorizationMode => deps.authorizationMode ?? "legacy_trust_cell";
   const authActorId = deriveActorId(auth);
   const authMatchesSpaceHuman =
     auth.isHuman === true &&
@@ -353,17 +353,18 @@ export function createS2BatchSagaBackend(
         authMatchesSpaceHuman &&
         authActorId !== "human:unknown" &&
         authActorId !== "human:anonymous";
-  const ownerGrantEligible =
-    authorizationMode === "explicit_default_b" &&
+  const baseOwnerGrantEligible =
     derivedOwnerEligible &&
     (bot === null || bot === undefined) &&
     actorScope === "silan:brain" &&
     actorId.startsWith("human:") &&
     actorId !== "human:unknown" &&
     actorId !== "human:anonymous";
+  const isLiveOwnerGrantEligible = (): boolean =>
+    getLiveAuthorizationMode() === "explicit_default_b" && baseOwnerGrantEligible;
 
   const isExplicitDefaultBEligible = (): boolean => {
-    if (!ownerGrantEligible) return false;
+    if (!isLiveOwnerGrantEligible()) return false;
     const liveSpace = deps.store.getSpace(space.id);
     return Boolean(
       liveSpace &&
@@ -384,8 +385,12 @@ export function createS2BatchSagaBackend(
     botId: bot?.id ?? null,
     botCompartmentId: bot?.compartmentId ?? null,
     runId,
-    authorizationMode,
-    ownerGrantEligible,
+    get authorizationMode() {
+      return getLiveAuthorizationMode();
+    },
+    get ownerGrantEligible() {
+      return isLiveOwnerGrantEligible();
+    },
     isExplicitDefaultBEligible,
     getWorkspaceGrantEvalContext: () => {
       const liveSpace = deps.store.getSpace(space.id) ?? space;
@@ -399,7 +404,7 @@ export function createS2BatchSagaBackend(
         }
       }
       return {
-        isUnrestrictedHuman: ownerGrantEligible,
+        isUnrestrictedHuman: isLiveOwnerGrantEligible(),
         callerActorId: actorId,
         spaceKind: liveSpace.spaceKind,
         spaceStatus: liveSpace.status,
@@ -737,6 +742,7 @@ export function createS2BatchSagaBackend(
       const applied = deps.noteStore.applyBatchEdits(
         items.map((it) => ({
           noteId: it.noteId,
+          batchId: it.batchId ?? null,
           input: {
             baseRevision: it.baseRevision,
             operations: it.operations,
@@ -745,18 +751,46 @@ export function createS2BatchSagaBackend(
             spaceId: space.id,
             title: it.title,
             tags: it.tags,
+            batchId: it.batchId ?? null,
           },
         })),
       );
+      const updatedBlockIdsByNote = new Map<string, string[]>();
+      for (let idx = 0; idx < applied.length; idx++) {
+        const outcome = applied[idx]!;
+        const reqItem = items[idx]!;
+        const changed = new Set<string>();
+        for (const op of reqItem.operations) {
+          if (op.op === "insert") {
+            if (op.id) changed.add(op.id);
+          } else {
+            changed.add(op.blockId);
+          }
+        }
+        const prevHashes = new Map(outcome.priorSnapshot.blocks.map((b) => [b.id, b.contentHash]));
+        for (const blk of outcome.updated.blocks) {
+          if (prevHashes.get(blk.id) !== blk.contentHash) changed.add(blk.id);
+        }
+        updatedBlockIdsByNote.set(outcome.noteId, [...changed]);
+      }
       emitS2NoteUpdatedEvents({
         deps,
         notes: applied.map((a) => a.updated),
         source: "batch_apply",
+        primarySpaceId: space.id,
+        updatedBlockIdsByNote,
         redactErrorMessage: redactDiffText,
       });
       return applied.map((a) => a.priorSnapshot);
     },
     restoreNoteBatch(items) {
+      const priorByNoteId = new Map<string, Map<string, string>>();
+      for (const it of items) {
+        const cur = deps.noteStore.getNote(it.noteId, { spaceId: space.id });
+        if (cur) {
+          priorByNoteId.set(it.noteId, new Map(cur.blocks.map((b) => [b.id, b.contentHash])));
+        }
+      }
       const res = deps.noteStore.restoreBatchSnapshots(
         items.map((it) => ({
           ...it,
@@ -764,10 +798,25 @@ export function createS2BatchSagaBackend(
         })),
       );
       if (res.status === "Restored") {
+        const updatedBlockIdsByNote = new Map<string, string[]>();
+        for (const doc of res.restored) {
+          const prevHashes = priorByNoteId.get(doc.id) ?? new Map<string, string>();
+          const nextHashes = new Map(doc.blocks.map((b) => [b.id, b.contentHash]));
+          const changed = new Set<string>();
+          for (const [id, hash] of prevHashes.entries()) {
+            if (nextHashes.get(id) !== hash) changed.add(id);
+          }
+          for (const [id, hash] of nextHashes.entries()) {
+            if (prevHashes.get(id) !== hash) changed.add(id);
+          }
+          updatedBlockIdsByNote.set(doc.id, [...changed]);
+        }
         emitS2NoteUpdatedEvents({
           deps,
           notes: res.restored,
           source: "batch_restore",
+          primarySpaceId: space.id,
+          updatedBlockIdsByNote,
           redactErrorMessage: redactDiffText,
         });
         return { status: "Restored", restoredCount: res.restored.length };

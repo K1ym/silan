@@ -16,6 +16,7 @@ import {
   extractBlockIndexText,
   mapCanvasDocument,
   rebuildCanvasFtsInTx,
+  scrubNoteRevisionsInTx,
   type CanvasEdgeRow,
   type CanvasNodeRow,
   type CanvasRow,
@@ -902,7 +903,9 @@ export function executePostSendSecretScrub(params: {
     }
     if (counts.cognition_memory > 0) cogDb.exec(`INSERT INTO memory_fts(memory_fts) VALUES('optimize')`);
 
-    counts.cognition_notes = scrubNotesInTx(cogDb, space.compartmentId, scrub);
+    counts.cognition_notes =
+      scrubNotesInTx(cogDb, space.compartmentId, scrub) +
+      scrubNoteRevisionsInTx(cogDb, space.compartmentId, space.id, scrub);
     counts.cognition_canvases = scrubCanvasesInTx(cogDb, space, scrub);
     counts.cognition_checkpoints = scrubRows(
       cogDb, "conversation_checkpoints", "conversation_id", ["summary_text", "snapshot_json"],

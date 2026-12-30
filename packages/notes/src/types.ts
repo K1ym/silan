@@ -1,5 +1,9 @@
 import type { DatabaseSync } from "node:sqlite";
 import type {
+  NoteRevisionActorKind,
+  NoteRevisionSourceKind,
+} from "../../contracts/src/v059-notes-canvas-policy.ts";
+import type {
   NoteBlock,
   NoteBlockAttribution,
   NoteBlockAuthor,
@@ -64,6 +68,30 @@ export class NoteNotFoundError extends Error {
   }
 }
 
+export class NoteBlockNotFoundError extends Error {
+  readonly noteId: string;
+  readonly blockId: string;
+
+  constructor(noteId: string, blockId: string) {
+    super(`NoteBlockNotFound: block '${blockId}' does not exist in note '${noteId}'`);
+    this.name = "NoteBlockNotFoundError";
+    this.noteId = noteId;
+    this.blockId = blockId;
+  }
+}
+
+export class NoteRevisionNotFoundError extends Error {
+  readonly noteId: string;
+  readonly revision: number;
+
+  constructor(noteId: string, revision: number) {
+    super(`NoteRevisionNotFound: revision ${revision} does not exist for note '${noteId}'`);
+    this.name = "NoteRevisionNotFoundError";
+    this.noteId = noteId;
+    this.revision = revision;
+  }
+}
+
 export class NoteBoundaryError extends Error {
   readonly noteId: string;
   readonly expectedSpaceId: string;
@@ -103,6 +131,36 @@ export class RevisionConflictError extends Error {
   }
 }
 
+export class BlockRevisionConflictError extends RevisionConflictError {
+  readonly blockId: string;
+  readonly expectedBlockRevision?: number;
+  readonly actualBlockRevision: number;
+  readonly currentBlock: NoteBlock;
+
+  constructor(params: {
+    noteId: string;
+    blockId: string;
+    expectedRevision: number;
+    actualRevision: number;
+    expectedBlockRevision?: number;
+    actualBlockRevision: number;
+    currentBlock: NoteBlock;
+    conflicts: NoteBlockConflictDiff[];
+  }) {
+    super({
+      noteId: params.noteId,
+      expectedRevision: params.expectedRevision,
+      actualRevision: params.actualRevision,
+      conflicts: params.conflicts,
+    });
+    this.name = "BlockRevisionConflictError";
+    this.blockId = params.blockId;
+    this.expectedBlockRevision = params.expectedBlockRevision;
+    this.actualBlockRevision = params.actualBlockRevision;
+    this.currentBlock = params.currentBlock;
+  }
+}
+
 export class HumanBlockProtectedError extends Error {
   readonly noteId: string;
   readonly blockId: string;
@@ -133,6 +191,7 @@ export interface NoteStoreOptions {
   dbPath?: string;
   db?: DatabaseSync;
   nowMs?: () => number;
+  maxRevisionsPerNote?: number;
 }
 
 export interface NoteBlockDraft {
@@ -161,6 +220,7 @@ export interface CreateNoteInput {
   canonicalSlug?: string | null;
   aliases?: readonly string[];
   wikiStatus?: WikiPageStatus;
+  changeSummary?: string;
   nowMs?: number;
 }
 
@@ -204,6 +264,10 @@ export interface ApplyNoteEditsInput {
   wikiStatus?: WikiPageStatus;
   canonicalSlug?: string | null;
   operations: readonly NoteEditOp[];
+  sourceKind?: NoteRevisionSourceKind;
+  actorKind?: NoteRevisionActorKind;
+  changeSummary?: string;
+  batchId?: string | null;
   nowMs?: number;
 }
 
@@ -249,6 +313,7 @@ export interface ImportMarkdownIntoNoteInput {
   spaceId?: string;
   title?: string;
   tags?: readonly string[];
+  changeSummary?: string;
   nowMs?: number;
 }
 
@@ -295,6 +360,7 @@ export interface PurgeCompartmentNotesResult {
   deletedNotes: number;
   deletedBlocks: number;
   deletedSections: number;
+  deletedRevisions?: number;
   deletedFtsRows: number;
   unboundMounts: number;
   strippedCompiledBlocks: number;

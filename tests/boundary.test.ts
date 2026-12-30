@@ -315,6 +315,10 @@ const COHESIVE_FILE_ALLOWLIST: Readonly<Record<string, string>> = {
     "Cohesive end-to-end Space runtime turn orchestration, RunBasis commit guard, SSE/detached settlement, and turn telemetry pipeline",
   "apps/daemon/src/s2/resume-runner.ts":
     "Cohesive 2PC S2 fiber approval/revocation continuation, RunBasis verification, live delta reconstruction, and resumed turn telemetry settlement",
+  "packages/notes/src/revisions.ts":
+    "Single cohesive Note Revisions storage engine: schema, atomic snapshot & taint provenance, LIS diff, mount-gated timeline/restore, and 0-byte Forget/Bot scrubbing",
+  "apps/daemon/src/runtime/collaboration-queue.ts":
+    "Single cohesive async subtask admission, cooldown, recovery, and live detached-policy drain scheduler",
 };
 
 test(`BOUNDARY-1: Source files above ${REVIEWED_LOC_THRESHOLD} LOC require explicit cohesion self-audit`, () => {

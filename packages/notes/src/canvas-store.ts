@@ -43,6 +43,7 @@ import {
   type SearchCanvasesParams,
 } from "./canvas-search.ts";
 import { deleteCanvasPersonalSoftwareInTx } from "./surface-evolution.ts";
+import { validateCanvasBlockRefsInDb } from "./transclusion.ts";
 import { normalizeNoteTags } from "./edits.ts";
 import { NoteBoundaryError, NoteNotFoundError, NoteValidationError } from "./types.ts";
 
@@ -67,6 +68,8 @@ export interface CreateCanvasInput {
   edges?: readonly CanvasEdgeInput[];
   author: NoteBlockAuthor;
   actorId: string;
+  strictCompartmentId?: string | null;
+  excludedCompartmentIds?: readonly string[];
   nowMs?: number;
 }
 
@@ -183,6 +186,7 @@ function normalizeNodeRowFromInput(params: {
     background: parsed.type === "group" ? (parsed.background ?? null) : null,
     background_style: parsed.type === "group" ? (parsed.backgroundStyle ?? null) : null,
     ref_note_id: silan?.refNoteId ?? null,
+    ref_block_id: silan?.refBlockId ?? null,
     ref_surface_id: silan?.refSurfaceId ?? null,
     ref_space_id: silan?.refSpaceId ?? null,
     source_ref: silan?.sourceRef ?? null,
@@ -231,9 +235,9 @@ function insertNodeRow(db: DatabaseSync, row: CanvasNodeRow): void {
     `INSERT INTO canvas_nodes(
        id, canvas_id, space_id, compartment_id, type, x, y, width, height, z_index, color,
        text_content, file_path, subpath, link_url, group_label, background, background_style,
-       ref_note_id, ref_surface_id, ref_space_id, source_ref, surface_spec_json,
+       ref_note_id, ref_block_id, ref_surface_id, ref_space_id, source_ref, surface_spec_json,
        author, actor_id, node_revision, updated_at_ms
-     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
   ).run(
     row.id,
     row.canvas_id,
@@ -254,6 +258,7 @@ function insertNodeRow(db: DatabaseSync, row: CanvasNodeRow): void {
     row.background,
     row.background_style,
     row.ref_note_id,
+    row.ref_block_id,
     row.ref_surface_id,
     row.ref_space_id,
     row.source_ref,
@@ -397,6 +402,12 @@ export function createCanvasInDb(db: DatabaseSync, input: CreateCanvasInput, now
     if (exists) {
       throw new NoteValidationError(`DuplicateCanvasId: canvas '${id}' already exists`);
     }
+    validateCanvasBlockRefsInDb(db, {
+      spaceId,
+      strictCompartmentId: input.strictCompartmentId,
+      excludedCompartmentIds: input.excludedCompartmentIds,
+      nodes: rawNodes,
+    });
     db.prepare(
       `INSERT INTO canvases(id, space_id, compartment_id, title, kind, revision, meta_revision, tags_json, created_at_ms, updated_at_ms)
        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,

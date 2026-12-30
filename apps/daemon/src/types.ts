@@ -20,6 +20,7 @@ import type {
 import type {
   BackgroundCognitionInferencePort,
   DaemonEvent,
+  ExecutionPolicyStateResponse,
   OutboxDeliveryBatch,
   RuntimeModelSettings,
   S2AuthorizationMode,
@@ -27,6 +28,7 @@ import type {
   Space,
   SpendBudgetConfig,
   TrustCellEnvelope,
+  UpdateExecutionPolicyBody,
 } from "../../../packages/contracts/src/index.ts";
 import type { ClockSource, EffectState, KernelConfig, Microkernel } from "../../../packages/kernel/src/index.ts";
 import type { MemoryProjectionStore } from "../../../packages/memory/src/index.ts";
@@ -356,6 +358,8 @@ export interface DaemonHandle {
   flushDueOutboxBatches(
     opts?: FlushOutboxOptions,
   ): Array<{ readonly batch: OutboxDeliveryBatch; readonly event: DaemonEvent | null }>;
+  /** Live execution policy state (effective mode, source precedence, runtime readiness). */
+  getExecutionPolicyState?(): ExecutionPolicyStateResponse;
   /** Returns a SpendPersistenceStore adapter wiring ModelPort directly to daemon.sqlite across restarts. */
   createModelSpendStore(): SpendPersistenceStore;
   close(): Promise<void>;
@@ -530,6 +534,12 @@ export interface S2Deps {
   s2AssetRegistry?: S2AssetRegistry;
   authorizationMode?: DaemonAuthorizationMode;
   enableDetachedRuns?: boolean;
+  getExecutionPolicyHealth?: () => {
+    readonly source: ExecutionPolicyStateResponse["source"];
+    readonly fieldSources: ExecutionPolicyStateResponse["fieldSources"];
+  };
+  getExecutionPolicyState?: () => ExecutionPolicyStateResponse;
+  updateExecutionPolicy?: (input: UpdateExecutionPolicyBody) => Promise<ExecutionPolicyStateResponse>;
   subtaskHostMetricsProbe?: () => {
     readonly cpuCount: number;
     readonly loadAvg1m: number;

@@ -203,7 +203,7 @@ export function purgeCompartmentCanvasesInTx(db: DatabaseSync, compartmentId: st
 
   db.prepare(
     `UPDATE canvas_nodes
-     SET ref_note_id = NULL
+     SET ref_note_id = NULL, ref_block_id = NULL
      WHERE ref_note_id IN (SELECT id FROM notes WHERE compartment_id = ?)`,
   ).run(validCompartment);
 

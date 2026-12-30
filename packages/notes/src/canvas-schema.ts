@@ -50,6 +50,7 @@ export interface CanvasNodeRow {
   background: string | null;
   background_style: CanvasBackgroundStyle | null;
   ref_note_id: string | null;
+  ref_block_id: string | null;
   ref_surface_id: string | null;
   ref_space_id: string | null;
   source_ref: string | null;
@@ -144,6 +145,7 @@ export function initCanvasSchema(db: DatabaseSync): void {
       background TEXT,
       background_style TEXT CHECK(background_style IS NULL OR background_style IN ('cover', 'ratio', 'repeat')),
       ref_note_id TEXT,
+      ref_block_id TEXT,
       ref_surface_id TEXT,
       ref_space_id TEXT,
       source_ref TEXT,
@@ -196,7 +198,16 @@ export function initCanvasSchema(db: DatabaseSync): void {
     CREATE INDEX IF NOT EXISTS idx_canvas_op_log_compartment ON canvas_op_log(compartment_id);
   `);
 
+  ensureCanvasV059Columns(db);
   ensureCanvasFtsTrigram(db);
+}
+
+function ensureCanvasV059Columns(db: DatabaseSync): void {
+  const cols = db.prepare(`PRAGMA table_info(canvas_nodes)`).all() as unknown as Array<{ name: string }>;
+  if (!cols.some((c) => c.name === "ref_block_id")) {
+    db.exec(`ALTER TABLE canvas_nodes ADD COLUMN ref_block_id TEXT`);
+  }
+  db.exec(`CREATE INDEX IF NOT EXISTS idx_canvas_nodes_ref_note_block ON canvas_nodes(ref_note_id, ref_block_id);`);
 }
 
 function ensureCanvasFtsTrigram(db: DatabaseSync): void {
@@ -234,6 +245,7 @@ export function mapCanvasNodeRow(row: CanvasNodeRow): CanvasNode {
     actorId: row.actor_id,
     nodeRevision: row.node_revision,
     ...(row.ref_note_id ? { refNoteId: row.ref_note_id } : {}),
+    ...(row.ref_block_id && row.ref_note_id ? { refBlockId: row.ref_block_id } : {}),
     ...(row.ref_surface_id ? { refSurfaceId: row.ref_surface_id } : {}),
     ...(row.ref_space_id ? { refSpaceId: row.ref_space_id } : {}),
     ...(row.source_ref ? { sourceRef: row.source_ref } : {}),

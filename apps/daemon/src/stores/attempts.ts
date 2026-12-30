@@ -293,7 +293,8 @@ function mapDetachedAttemptRow(row: DetachedAttemptRow): DetachedAttemptRecord {
 export class ExecutorAttemptStore {
   private static readonly MAX_RUN_RUNTIME_META = 512;
   private static readonly MAX_COST_LATCH_ENTRIES = 1024;
-  readonly enableDetachedRuns: boolean;
+  private detachedEnabled: boolean;
+  private detachedSchemaInitialized: boolean;
   private readonly db: DatabaseSync;
   private readonly nowMs: () => number;
   private readonly signalAttemptIds = new WeakMap<AbortSignal, string>();
@@ -303,7 +304,8 @@ export class ExecutorAttemptStore {
   constructor(db: DatabaseSync, nowMs: () => number = () => Date.now(), opts?: ExecutorAttemptStoreOptions) {
     this.db = db;
     this.nowMs = nowMs;
-    this.enableDetachedRuns = opts?.enableDetachedRuns === true;
+    this.detachedEnabled = opts?.enableDetachedRuns === true;
+    this.detachedSchemaInitialized = false;
     this.db.exec(`
       CREATE TABLE IF NOT EXISTS executor_attempts (
         attempt_id TEXT PRIMARY KEY,
@@ -320,33 +322,33 @@ export class ExecutorAttemptStore {
       CREATE INDEX IF NOT EXISTS idx_executor_attempts_run ON executor_attempts(run_id, started_at_ms DESC);
       CREATE INDEX IF NOT EXISTS idx_executor_attempts_space ON executor_attempts(space_id, started_at_ms DESC);
     `);
-    if (this.enableDetachedRuns) this.ensureDetachedAttemptSchema();
+    if (this.detachedEnabled) { this.ensureDetachedAttemptSchema(); this.detachedSchemaInitialized = true; }
   }
 
-  isDetachedStorageEnabled(): boolean {
-    return this.enableDetachedRuns;
+  get enableDetachedRuns(): boolean { return this.detachedEnabled; }
+  isDetachedStorageEnabled(): boolean { return this.detachedEnabled; }
+  hasDetachedSchema(): boolean {
+    if (this.detachedSchemaInitialized) return true;
+    const cols = this.db.prepare(`PRAGMA table_info(executor_attempts)`).all() as Array<{ name: string }>;
+    return cols.some((c) => c.name === "conversation_id");
   }
-
-  private assertDetachedEnabled(): void {
-    if (!this.enableDetachedRuns) {
+  setEnableDetachedRuns(enabled: boolean): void {
+    if (enabled) { this.ensureDetachedAttemptSchema(); this.detachedSchemaInitialized = true; }
+    this.detachedEnabled = enabled;
+  }
+  private assertDetachedEnabled(allowInFlightSettlement = false): void {
+    if (!this.detachedEnabled && !(allowInFlightSettlement && this.detachedSchemaInitialized)) {
       throw new Error("DetachedExecutionDisabled: enableDetachedRuns must be true to access detached attempt storage");
     }
   }
-
   private ensureDetachedAttemptSchema(): void {
-    const existing = new Set(
-      (this.db.prepare(`PRAGMA table_info(executor_attempts)`).all() as Array<{ name: string }>).map((c) => c.name),
-    );
+    const existing = new Set((this.db.prepare(`PRAGMA table_info(executor_attempts)`).all() as Array<{ name: string }>).map((c) => c.name));
     for (const [colName, colType] of DETACHED_EXTRA_COLUMNS) {
       if (!existing.has(colName)) this.db.exec(`ALTER TABLE executor_attempts ADD COLUMN ${colName} ${colType}`);
     }
     this.db.exec(`
-      CREATE UNIQUE INDEX IF NOT EXISTS idx_executor_attempts_idempotency
-        ON executor_attempts(space_id, owner_actor_id, client_request_id)
-        WHERE client_request_id IS NOT NULL;
-      CREATE INDEX IF NOT EXISTS idx_executor_attempts_space_conv
-        ON executor_attempts(space_id, conversation_id, started_at_ms DESC)
-        WHERE conversation_id IS NOT NULL;
+      CREATE UNIQUE INDEX IF NOT EXISTS idx_executor_attempts_idempotency ON executor_attempts(space_id, owner_actor_id, client_request_id) WHERE client_request_id IS NOT NULL;
+      CREATE INDEX IF NOT EXISTS idx_executor_attempts_space_conv ON executor_attempts(space_id, conversation_id, started_at_ms DESC) WHERE conversation_id IS NOT NULL;
     `);
   }
 
@@ -605,7 +607,7 @@ export class ExecutorAttemptStore {
   }
 
   prepareAcceptedAttemptForExecution(params: PrepareAcceptedAttemptInput): DetachedAttemptRecord {
-    this.assertDetachedEnabled();
+    this.assertDetachedEnabled(true);
     const attempt = this.getDetachedAttemptById(params.attemptId);
     if (!attempt) throw new Error(`AcceptedAttemptNotFound: attempt '${params.attemptId}' does not exist`);
     if (attempt.status !== "running") throw new Error(`AcceptedAttemptNotRunning: attempt '${params.attemptId}' is already '${attempt.status}'`);
@@ -634,7 +636,7 @@ export class ExecutorAttemptStore {
   }
 
   getDetachedAttemptById(attemptId: string): DetachedAttemptRecord | null {
-    this.assertDetachedEnabled();
+    this.assertDetachedEnabled(true);
     const row = this.db.prepare(`SELECT ${DETACHED_COLS} FROM executor_attempts WHERE attempt_id = ?`).get(attemptId) as
       | DetachedAttemptRow
       | undefined;
@@ -795,7 +797,7 @@ export class ExecutorAttemptStore {
   }
 
   recordDetachedEffectSummary(attemptId: string, summary: DetachedAttemptEffectSummary): boolean {
-    this.assertDetachedEnabled();
+    this.assertDetachedEnabled(true);
     const validated = DetachedAttemptEffectSummarySchema.parse(summary);
     const res = this.db
       .prepare(`UPDATE executor_attempts SET effect_summary_json = ? WHERE attempt_id = ? AND status = 'running'`)
@@ -804,7 +806,7 @@ export class ExecutorAttemptStore {
   }
 
   settleDetachedAttempt(attemptId: string, params: SettleDetachedAttemptInput): boolean {
-    this.assertDetachedEnabled();
+    this.assertDetachedEnabled(true);
     const status = DetachedAttemptStatusSchema.exclude(["running"]).parse(params.status);
     if (status === "completed" && params.stopReason != null) {
       throw new Error("InvalidTerminalState: completed attempt cannot record a stopReason");
@@ -854,7 +856,7 @@ export class ExecutorAttemptStore {
   // --- Approved storage cost-state latch hooks (ModelPort/ledger wiring deferred) ---
 
   markAttemptCostDispatchStarted(attemptId: string): boolean {
-    this.assertDetachedEnabled();
+    this.assertDetachedEnabled(true);
     const res = this.db
       .prepare(`UPDATE executor_attempts SET cost_state = 'unsettled' WHERE attempt_id = ? AND status = 'running'`)
       .run(attemptId);
@@ -864,14 +866,14 @@ export class ExecutorAttemptStore {
   }
 
   latchAttemptCostUnsettled(attemptId: string): boolean {
-    this.assertDetachedEnabled();
+    this.assertDetachedEnabled(true);
     this.touchCostLatch(attemptId, { latchedUnsettled: true });
     const res = this.db.prepare(`UPDATE executor_attempts SET cost_state = 'unsettled' WHERE attempt_id = ?`).run(attemptId);
     return Number(res.changes ?? 0) > 0;
   }
 
   recordAttemptStepCostSettled(attemptId: string, origin: DetachedAttemptUsageOrigin): DetachedAttemptCostState | null {
-    this.assertDetachedEnabled();
+    this.assertDetachedEnabled(true);
     if (origin === "unavailable") return this.latchAttemptCostUnsettled(attemptId) ? "unsettled" : null;
     const latch = this.costLatchState.get(attemptId);
     if (latch?.latchedUnsettled) return "unsettled";
@@ -931,7 +933,7 @@ export class ExecutorAttemptStore {
   }
 
   purgeByConversation(spaceId: string, conversationId: string): AttemptPurgeResult {
-    if (!this.enableDetachedRuns) return { attemptIds: [], handoffArtifacts: [] };
+    if (!this.hasDetachedSchema()) return { attemptIds: [], handoffArtifacts: [] };
     const cleanSpaceId = assertRequiredId(spaceId, "spaceId");
     const cleanConvId = assertRequiredId(conversationId, "conversationId");
     const rows = this.db

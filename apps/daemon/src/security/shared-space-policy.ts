@@ -1,5 +1,6 @@
-import type { Space } from "../../../../packages/contracts/src/index.ts";
+import { PERSONAL_KNOWLEDGE_SPACE_ID, type Space } from "../../../../packages/contracts/src/index.ts";
 import type { MemoryAccessContext } from "../../../../packages/memory/src/index.ts";
+import { scrubSecretPatterns } from "../../../../packages/secrets/src/index.ts";
 import { resolveCognitionQueries } from "../stores/cognition-queries.ts";
 import type {
   AuthSecurityDeps,
@@ -60,6 +61,67 @@ export function redactSpendSummary<T extends { records: ReadonlyArray<{ spaceId?
   summary: T,
 ): T {
   return { ...summary, records: summary.records.map((r) => redactBySpaceScope(deps, auth, r, r.spaceId)) };
+}
+
+const NON_REDACT_STRUCTURAL_KEYS = new Set([
+  "id",
+  "noteId",
+  "blockId",
+  "nodeId",
+  "canvasId",
+  "spaceId",
+  "sourceNoteSpaceId",
+  "compartmentId",
+  "sectionId",
+  "batchId",
+  "contentHash",
+  "status",
+  "kind",
+  "author",
+  "actorKind",
+  "sourceKind",
+  "code",
+]);
+
+/**
+ * Explicitly redacts DB-loaded note/revision/diff/transclusion/409-conflict payloads before HTTP return (B3):
+ * - Shared Space (`isSharedSpace === true`): applies ONLY `getRedactorForSpace(spaceId)` + `scrubSecretPatterns`
+ *   (strict Mode A zero personal/global Vault oracle).
+ * - Personal Space (`isSharedSpace === false`): applies `getRedactorForSpace(spaceId)` + global `deps.redactor`
+ *   with `{ anonymous: true }` (no secret-name oracle for non-human / space-scoped callers) + `scrubSecretPatterns`.
+ */
+export function redactNoteSpacePayload<T>(
+  deps: Pick<AuthSecurityDeps, "redactor" | "getRedactorForSpace">,
+  params: { spaceId: string; isSharedSpace: boolean },
+  payload: T,
+): T {
+  const spaceRed =
+    params.spaceId !== PERSONAL_KNOWLEDGE_SPACE_ID ? deps.getRedactorForSpace(params.spaceId) : null;
+  const globalRed = !params.isSharedSpace ? deps.redactor : null;
+
+  const redactStr = (text: string): string => {
+    let out = spaceRed && spaceRed.size() > 0 ? spaceRed.redactText(text) : text;
+    if (globalRed && globalRed !== spaceRed && globalRed.size() > 0) {
+      out = globalRed.redactText(out, { anonymous: true });
+    }
+    return scrubSecretPatterns(out);
+  };
+
+  const walk = (val: unknown, depth = 0): unknown => {
+    if (depth > 24 || val === null || val === undefined) return val;
+    if (typeof val === "string") return redactStr(val);
+    if (Array.isArray(val)) return val.map((item) => walk(item, depth + 1));
+    if (typeof val === "object") {
+      const out: Record<string, unknown> = {};
+      for (const [k, v] of Object.entries(val as Record<string, unknown>)) {
+        out[k] = NON_REDACT_STRUCTURAL_KEYS.has(k) && typeof v === "string" ? v : walk(v, depth + 1);
+      }
+      return out;
+    }
+    return val;
+  };
+
+  return walk(payload) as T;
 }
 
 function safeDecodeSegment(raw: string): string {

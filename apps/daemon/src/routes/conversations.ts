@@ -244,9 +244,7 @@ export function registerConversationRoutes(
       conversationId: convId,
       deletedTurnIds,
     });
-    if (deps.enableDetachedRuns === true && deps.store.attempts.isDetachedStorageEnabled()) {
-      deps.store.attempts.purgeByConversation(space.id, convId);
-    }
+    deps.store.attempts.purgeByConversation(space.id, convId);
     deps.outboxDeliveryStore?.purgeByConversation(space.id, convId);
     deps.brainExecutorSessions?.purgeByConversation(space.id, convId, path.join(deps.dataDir, "artifacts"));
     deps.activeWorkStore?.purgeByConversation(space.id, convId);
