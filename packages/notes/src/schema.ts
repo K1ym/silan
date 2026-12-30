@@ -4,6 +4,7 @@ import { NoteSpaceMountSchema, NoteWikiLinkSchema } from "../../contracts/src/v0
 import { ftsTableNeedsTrigramUpgrade, runFtsMigrationInSavepoint } from "../../memory/src/index.ts";
 import { initCanvasSchema } from "./canvas-schema.ts";
 import { extractBlockIndexText } from "./markdown.ts";
+import { initNoteRevisionsSchema } from "./revisions.ts";
 import type {
   NoteBlock,
   NoteBlockAuthor,
@@ -274,6 +275,7 @@ export function initNotesSchema(db: DatabaseSync): void {
   `);
 
   ensureNoteFtsTrigram(db);
+  initNoteRevisionsSchema(db);
   initCanvasSchema(db);
 }
 

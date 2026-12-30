@@ -194,8 +194,10 @@ export async function handleDaemonCommand(ctx: CommandContext, rest: readonly st
     ctx.redactor.register("DAEMON_TOKEN", handle.authToken);
   }
   const tokenFile = handle.authToken !== null ? path.join(resolvedDataDir, "secrets", "daemon.token") : null;
-  const effectiveAuthorizationMode: S2AuthorizationMode = policyFlags.authorizationMode ?? "legacy_trust_cell";
-  const effectiveEnableDetachedRuns = policyFlags.enableDetachedRuns ?? false;
+  const livePolicy = handle.getExecutionPolicyState?.().policy;
+  const effectiveAuthorizationMode: S2AuthorizationMode =
+    livePolicy?.authorizationMode ?? policyFlags.authorizationMode ?? "legacy_trust_cell";
+  const effectiveEnableDetachedRuns = livePolicy?.enableDetachedRuns ?? policyFlags.enableDetachedRuns ?? false;
   const info = {
     status: "running",
     host: handle.host,

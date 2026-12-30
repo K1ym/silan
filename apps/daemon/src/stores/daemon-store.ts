@@ -15,6 +15,7 @@ import type {
   FlipDeliberationInput,
   FlipMandateInput,
   Mandate,
+  PersistedExecutionPolicySettings,
   RuntimeModelSettings,
   Space,
   SpendBudgetConfig,
@@ -63,6 +64,7 @@ import {
 } from "./ledger.ts";
 import type { ChatTurnRecord, ChatTurnRow, CommitmentRow, DeliberationRow, EventRow, MandateRow, SpaceRow } from "./mappers.ts";
 import {
+  ensureDetachedSpendSchema,
   initDaemonSchema,
   mapChatTurnRow,
   mapCommitmentRow,
@@ -76,6 +78,7 @@ import { McpMemoryStore } from "./mcp-memory.ts";
 import { McpConnectorStore } from "./mcp.ts";
 import { NodeStore } from "./nodes.ts";
 import {
+  countPerSpaceDaemonAggregatesInDb,
   deleteBotConversationWithTurnIdsInDb,
   deleteSpaceConversationWithTurnIdsInDb,
   ensureChatHistorySchema,
@@ -83,7 +86,9 @@ import {
   listBotTurnsPaginatedInDb,
   listSpaceConversationsInDb,
   listSpaceTurnsPaginatedInDb,
+  readPersistedExecutionPolicySettings,
   readRuntimeModelSettings,
+  writePersistedExecutionPolicySettings,
   writeRuntimeModelSettings,
 } from "./settings.ts";
 import {
@@ -322,14 +327,6 @@ export function listChatTurnsInDb(
   });
 }
 
-function queryCountBySpace(rows: Array<{ space_id: string | null; cnt: number }>): Map<string, number> {
-  const map = new Map<string, number>();
-  for (const r of rows) {
-    if (r.space_id) map.set(r.space_id, Number(r.cnt));
-  }
-  return map;
-}
-
 export interface DaemonStoreOptions {
   dataDir: string;
   nowMs?: () => number;
@@ -355,9 +352,11 @@ export class DaemonStore {
   readonly nodes: NodeStore;
   private readonly db: DatabaseSync;
   private readonly nowMs: () => number;
-  private readonly enableDetachedRuns: boolean;
+  private enableDetachedRuns: boolean;
+  private detachedSpendSchemaReady: boolean;
   private resolvePricingStatus?: (provider: string, modelId: string) => "known" | "unknown";
   private onEventCommitted?: (event: DaemonEvent) => void;
+  private readonly eventSubscribers = new Set<(event: DaemonEvent) => void>();
   private closed = false;
 
   constructor(opts: DaemonStoreOptions) {
@@ -365,6 +364,7 @@ export class DaemonStore {
     this.db = new DatabaseSync(this.dbPath);
     this.nowMs = opts.nowMs ?? (() => Date.now());
     this.enableDetachedRuns = opts.enableDetachedRuns === true;
+    this.detachedSpendSchemaReady = this.enableDetachedRuns;
     this.onEventCommitted = opts.onEventCommitted;
     initDaemonSchema(this.db, opts.initialBudget, { enableDetachedRuns: this.enableDetachedRuns });
     this.bots = new BotStore(this.txHelpers());
@@ -388,6 +388,22 @@ export class DaemonStore {
     this.onEventCommitted = listener;
   }
 
+  subscribeEvents(listener: (event: DaemonEvent) => void): () => void {
+    this.eventSubscribers.add(listener);
+    return () => {
+      this.eventSubscribers.delete(listener);
+    };
+  }
+
+  setEnableDetachedRuns(enabled: boolean): void {
+    if (enabled) {
+      ensureDetachedSpendSchema(this.db);
+      this.detachedSpendSchemaReady = true;
+    }
+    this.enableDetachedRuns = enabled;
+    this.attempts.setEnableDetachedRuns(enabled);
+  }
+
   private runInTx<T>(fn: () => { result: T; events: DaemonEvent[] }): T {
     this.db.exec("BEGIN IMMEDIATE");
     let committed: { result: T; events: DaemonEvent[] };
@@ -400,6 +416,9 @@ export class DaemonStore {
     }
     for (const ev of committed.events) {
       this.onEventCommitted?.(ev);
+      for (const sub of this.eventSubscribers) {
+        try { sub(ev); } catch { /* isolate subscriber errors */ }
+      }
     }
     return committed.result;
   }
@@ -856,7 +875,7 @@ export class DaemonStore {
   setPricingStatusResolver(fn: (provider: string, modelId: string) => "known" | "unknown"): void { this.resolvePricingStatus = fn; }
   getSpendBudget(): SpendBudgetConfig { return readSpendBudget(this.db); }
   setSpendBudget(raw: SpendBudgetConfig): SpendBudgetConfig { return writeSpendBudget(this.db, raw); }
-  recordSpend(raw: SpendRecord, authorityEpoch: number, opts?: { enforceBudget?: boolean; suppressEvent?: boolean; idempotent?: boolean }): SpendRecord { return insertSpendRecord(this.txHelpers(), raw, authorityEpoch, opts, { enableDetachedRuns: this.enableDetachedRuns, resolvePricingStatus: this.resolvePricingStatus }); }
+  recordSpend(raw: SpendRecord, authorityEpoch: number, opts?: { enforceBudget?: boolean; suppressEvent?: boolean; idempotent?: boolean }): SpendRecord { return insertSpendRecord(this.txHelpers(), raw, authorityEpoch, opts, { enableDetachedRuns: this.enableDetachedRuns || this.detachedSpendSchemaReady, resolvePricingStatus: this.resolvePricingStatus }); }
   getSpendSummary(opts?: { spaceId?: string | null; utcDay?: string; scopedDaily?: boolean; excludeIsolatedRuns?: boolean; resolvePricingStatus?: (provider: string, modelId: string) => "known" | "unknown" }) { return querySpendSummary(this.db, this.nowMs, { ...opts, resolvePricingStatus: opts?.resolvePricingStatus ?? this.resolvePricingStatus }); }
   getDailySpendUsd(utcDay: string): number { return queryDailySpendUsd(this.db, utcDay); }
   getTaskSpendUsd(taskId: string): number { return queryTaskSpendUsd(this.db, taskId); }
@@ -892,7 +911,10 @@ export class DaemonStore {
     return row ? mapChatTurnRow(row) : null;
   }
   queryRunSpendTotals(spaceId: string, runId: string, turnId?: string | null) {
-    return queryRunSpendSummary(this.db, spaceId, runId, { enableDetachedRuns: this.enableDetachedRuns, turnId });
+    return queryRunSpendSummary(this.db, spaceId, runId, {
+      enableDetachedRuns: this.enableDetachedRuns || this.detachedSpendSchemaReady,
+      turnId,
+    });
   }
   updateChatTurnReply(spaceId: string, turnId: string, assistantReply: string): void {
     this.db.prepare(`UPDATE chat_turns SET assistant_reply = ? WHERE space_id = ? AND id = ?`).run(assistantReply, spaceId, turnId);
@@ -909,6 +931,8 @@ export class DaemonStore {
   }
   readRuntimeModelSettings(): RuntimeModelSettings { return readRuntimeModelSettings(this.db); }
   writeRuntimeModelSettings(settings: RuntimeModelSettings): RuntimeModelSettings { return writeRuntimeModelSettings(this.db, settings); }
+  readExecutionPolicySettings(): PersistedExecutionPolicySettings | null { return readPersistedExecutionPolicySettings(this.db); }
+  writeExecutionPolicySettings(settings: PersistedExecutionPolicySettings): PersistedExecutionPolicySettings { return writePersistedExecutionPolicySettings(this.db, settings); }
   listSpaceConversations(spaceId: string, exclusions?: Parameters<typeof listSpaceConversationsInDb>[2]) {
     return listSpaceConversationsInDb(this.db, spaceId, exclusions);
   }
@@ -936,41 +960,8 @@ export class DaemonStore {
     const stmt = this.db.prepare(`INSERT OR REPLACE INTO daemon_meta(key, value) VALUES (?, ?)`);
     for (const k of keys) stmt.run(k, value);
   }
-  countPerSpaceDaemonAggregates(opts: { includeArchived: boolean; excludedBotIds: ReadonlySet<string> }): {
-    delibCounts: Map<string, number>;
-    mandateCounts: Map<string, number>;
-    wsCounts: Map<string, number>;
-    convCounts: Map<string, number>;
-  } {
-    const excludedBotArr = [...opts.excludedBotIds];
-    const convBotFilter =
-      excludedBotArr.length > 0
-        ? ` WHERE (speaker_json IS NULL OR COALESCE(json_extract(speaker_json, '$.botId'), '') NOT IN (${excludedBotArr.map(() => "?").join(", ")}))`
-        : "";
-    const wsWhereParts: string[] = [];
-    if (!opts.includeArchived) wsWhereParts.push(`lifecycle_state = 'active'`);
-    if (excludedBotArr.length > 0) {
-      wsWhereParts.push(`(bot_id IS NULL OR bot_id NOT IN (${excludedBotArr.map(() => "?").join(", ")}))`);
-    }
-    const wsWhereSql = wsWhereParts.length > 0 ? ` WHERE ${wsWhereParts.join(" AND ")}` : "";
-    return {
-      delibCounts: queryCountBySpace(
-        this.db.prepare(`SELECT space_id, COUNT(*) AS cnt FROM deliberations GROUP BY space_id`).all() as Array<{ space_id: string | null; cnt: number }>,
-      ),
-      mandateCounts: queryCountBySpace(
-        this.db.prepare(`SELECT space_id, COUNT(*) AS cnt FROM mandates GROUP BY space_id`).all() as Array<{ space_id: string | null; cnt: number }>,
-      ),
-      wsCounts: queryCountBySpace(
-        this.db
-          .prepare(`SELECT space_id, COUNT(*) AS cnt FROM workstream_bindings${wsWhereSql} GROUP BY space_id`)
-          .all(...excludedBotArr) as Array<{ space_id: string | null; cnt: number }>,
-      ),
-      convCounts: queryCountBySpace(
-        this.db
-          .prepare(`SELECT space_id, COUNT(DISTINCT conversation_id) AS cnt FROM chat_turns${convBotFilter} GROUP BY space_id`)
-          .all(...excludedBotArr) as Array<{ space_id: string | null; cnt: number }>,
-      ),
-    };
+  countPerSpaceDaemonAggregates(opts: { includeArchived: boolean; excludedBotIds: ReadonlySet<string> }) {
+    return countPerSpaceDaemonAggregatesInDb(this.db, opts);
   }
   vacuumStrict(label: string): void { runStrictWalTruncateAndVacuum(this.db, label); }
   purgeCompartmentData(compartmentId: string, spaceId: string | null, opts?: { extraEntityIds?: readonly string[] }): PurgeDaemonCompartmentResult { return purgeDaemonCompartmentData(this.db, compartmentId, spaceId, opts); }

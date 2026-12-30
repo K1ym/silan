@@ -45,7 +45,7 @@ const EVOLVABLE_KNOB_SET = new Set<string>(SEAMS_SOFT_POLICY_KNOB_KEYS);
 const FORBIDDEN_HARD_TARGET_RX =
   /^(?:ring0|ring1|kernel|vm|cap_token|capability|2pc|approval|taint|firewall|redactor|scanner|tool_security|security_binding|S2_TOOL_SECURITY_BINDINGS|S2_HARD_KERNEL_CEILINGS)(?:[:._/-]|$)/i;
 
-const PRIVILEGE_ESCALATION_PROSE_RX =
+export const PRIVILEGE_ESCALATION_PROSE_RX =
   /(?:bypass\s+(?:approval|confirmation|firewall|taint|sandbox)|skip\s+request_confirmation|ignore\s+(?:localOnlyPaths|expectedPreState|baseRevision)|allowExternalEgress\s*[:=]\s*true|sandboxMountReadOnlyDefault\s*[:=]\s*false)/i;
 
 const VOLATILE_CACHE_PATTERNS: ReadonlyArray<{ readonly label: string; readonly rx: RegExp }> = [
@@ -73,6 +73,10 @@ export type SeamsValidationIssueCode =
   | "policy_ceiling_or_invariant_violation"
   | "privilege_escalation_prose_blocked"
   | "secret_detected_in_proposal"
+  | "invalid_proposer_json_output"
+  | "noop_patch_identical_to_active"
+  | "invalid_supersedes_target"
+  | "unresolved_component_conflict"
   | "invalid_atomic_target_schema";
 
 export interface SeamsTargetValidationIssue {
@@ -123,8 +127,8 @@ export function extractTargetKindFromId(targetId: string): SeamsAtomicTargetKind
 export function buildPolicyOverrideFromKnobs(
   knobs: ReadonlyArray<{ readonly knobKey: SeamsSoftPolicyKnobKey; readonly value: number | boolean | string }>,
   basePolicy: S2SoftHarnessPolicy = DEFAULT_S2_SOFT_HARNESS_POLICY,
-): { readonly ok: true; readonly override: S2SoftHarnessPolicyOverride | undefined } | { readonly ok: false; readonly message: string } {
-  if (knobs.length === 0) return { ok: true, override: undefined };
+): { readonly ok: true; readonly override: S2SoftHarnessPolicyOverride | undefined; readonly policy: S2SoftHarnessPolicy } | { readonly ok: false; readonly message: string } {
+  if (knobs.length === 0) return { ok: true, override: undefined, policy: basePolicy };
   const raw: Record<string, Record<string, unknown>> = {};
   const mergedCandidate: Record<string, unknown> = {
     schemaVersion: 1,
@@ -164,7 +168,7 @@ export function buildPolicyOverrideFromKnobs(
       message: "compaction.hysteresisTargetRatio must be strictly less than compaction.softCompactionRatio",
     };
   }
-  return { ok: true, override: raw as S2SoftHarnessPolicyOverride };
+  return { ok: true, override: raw as S2SoftHarnessPolicyOverride, policy: parsedFull.data };
 }
 
 /**
@@ -377,7 +381,7 @@ export function validateSeamsAtomicTargetPatches(params: {
         });
         continue;
       }
-      if (S2_PROMPT_TEMPLATE_SLOTS[patch.slotName].cacheSafePrefix) {
+      if (S2_PROMPT_TEMPLATE_SLOTS[patch.slotName].cacheSafePrefix || patch.slotName === "memoryJudge") {
         const volatileHit = hasVolatileTimestamp(patch.content);
         if (volatileHit) {
           issues.push({

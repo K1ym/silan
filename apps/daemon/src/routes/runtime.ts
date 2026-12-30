@@ -456,6 +456,7 @@ export function registerRuntimeRoutes(app: Hono<{ Variables: DaemonVariables }>,
       replyText: string,
       deliveredQueuedMessages?: readonly S2DeliveredQueuedMessage[],
       suspendedFiberId?: string | null,
+      turnUsage?: { readonly inputTokens?: number; readonly outputTokens?: number } | null,
     ) => {
       const check = validateRunBasis(deps, runBasis);
       if (!check.ok) {
@@ -527,6 +528,17 @@ export function registerRuntimeRoutes(app: Hono<{ Variables: DaemonVariables }>,
         },
       });
       spaceHandoff.commit();
+      if (mode === "model" && !suspendedFiberId && auth.isHuman === true && prepared.bot === null && deps.seamsStore) {
+        try {
+          deps.seamsStore.recordTurnTelemetry({
+            spaceId: space.id,
+            compartmentId: space.compartmentId,
+            appliedRevisions: s2RunConfig.appliedSeamsRevisions ?? [],
+            inputTokens: turnUsage?.inputTokens ?? 0,
+            outputTokens: turnUsage?.outputTokens ?? 0,
+          });
+        } catch { /* non-fatal SEAMS utility telemetry */ }
+      }
       if (!suspendedFiberId) {
         schedulePostTurnMemoryDistill(deps, {
           spaceId: space.id,
@@ -822,7 +834,7 @@ export function registerRuntimeRoutes(app: Hono<{ Variables: DaemonVariables }>,
                   if (settledAborted2) publishDetachedRunSettlement(deps, { space, attemptId });
                   throw new Error("S2Aborted: run aborted before commit");
                 }
-                const committed = commitTurnIfBasisValid("model", ensured.result.text, stepResult.s2DeliveredQueuedMessages, stepResult.suspendedFiberId);
+                const committed = commitTurnIfBasisValid("model", ensured.result.text, stepResult.s2DeliveredQueuedMessages, stepResult.suspendedFiberId, ensured.result.usage);
                 if (!committed.ok) {
                   const basisNow = validateRunBasis(deps, runBasis);
                   settleStaleOrAbortedBeforeCommit(attemptId, !basisNow.ok ? basisNow.reason : "basis_invalid");
@@ -913,9 +925,9 @@ export function registerRuntimeRoutes(app: Hono<{ Variables: DaemonVariables }>,
           allowedToolNames,
           subscribeExecutorEvents: bridged.subscribeExecutorEvents,
           checkBasis: checkSpaceBasis,
-          commit: (replyText) => {
+          commit: (replyText, sseSafeResult) => {
             const sr = bridged.getStepResult();
-            const committed = commitTurnIfBasisValid("model", replyText, sr?.s2DeliveredQueuedMessages, sr?.suspendedFiberId);
+            const committed = commitTurnIfBasisValid("model", replyText, sr?.s2DeliveredQueuedMessages, sr?.suspendedFiberId, sseSafeResult?.usage ?? sr?.usage);
             return committed.ok ? { ok: true } : { ok: false, status: 409, payload: committed.stalePayload };
           },
           onInvalidate: () => turnAbort.controller.abort(),
@@ -961,7 +973,7 @@ export function registerRuntimeRoutes(app: Hono<{ Variables: DaemonVariables }>,
       const safeResult = ensured.result;
       const safeMeta = turnRedactor.redactUnknown(runMeta);
       const srFinal = bridged.getStepResult();
-      const committed = commitTurnIfBasisValid("model", safeResult.text, srFinal?.s2DeliveredQueuedMessages, srFinal?.suspendedFiberId);
+      const committed = commitTurnIfBasisValid("model", safeResult.text, srFinal?.s2DeliveredQueuedMessages, srFinal?.suspendedFiberId, safeResult.usage);
       releaseTurnResources();
       if (!committed.ok) return c.json(committed.stalePayload, 409);
       const finalSafeResult =

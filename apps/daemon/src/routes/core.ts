@@ -8,6 +8,7 @@ import {
   IdSchema,
   SpendBudgetConfigSchema,
   SpendRecordSchema,
+  type DaemonEvent,
   type SpendRecord,
   UpdateSpaceInputSchema,
 } from "../../../../packages/contracts/src/index.ts";
@@ -59,11 +60,13 @@ import {
 import { DAEMON_VERSION } from "./index.ts";
 
 type CoreRouteDeps = Pick<RouteStorageCoreDeps, "dataDir" | "kernel" | "store" | "envelopeStore" | "startupReport" | "nowMs"> &
+  Partial<Pick<RouteStorageCoreDeps, "daemonShutdownSignal">> &
   Pick<AuthSecurityDeps, "kekManager" | "vault" | "getRedactorForAuth" | "getRedactorForSpace"> &
   Pick<SpaceConversationDeps, "shredCompartment" | "teardownSpaceExternalPorts"> &
   Pick<RouteMemoryWikiDeps, "memoryStore" | "cognitionQueries" | "deliberationSearchStore"> &
   Pick<CognitionRuntimeDeps, "modelPort" | "planStore" | "trustCellStore" | "workspaceGrantStore" | "activeCollaborationAborts"> &
   Pick<S2Deps, "activeS2RunAborts" | "authorizationMode" | "enableDetachedRuns"> &
+  Partial<Pick<S2Deps, "getExecutionPolicyHealth" | "getExecutionPolicyState">> &
   Pick<RouteConnectorsDeps, "nodeHub"> &
   SpaceActivityDeps;
 
@@ -156,8 +159,14 @@ export function registerCoreRoutes(
   app: Hono<{ Variables: DaemonVariables }>,
   deps: CoreRouteDeps,
 ): void {
-  // --- Authenticated Health & Policy Mode Exposure ---
+  // --- Authenticated Health & Live Policy Mode Exposure ---
   app.get("/api/health", (c) => {
+    const policySummary = deps.getExecutionPolicyHealth?.() ?? deps.getExecutionPolicyState?.();
+    const authorizationMode = deps.authorizationMode ?? "legacy_trust_cell";
+    const enableDetachedRuns = deps.enableDetachedRuns === true;
+    const workspaceGrantsEnabled =
+      authorizationMode === "explicit_default_b" && Boolean(deps.workspaceGrantStore?.hasSchema());
+    const detachedStorageEnabled = enableDetachedRuns && deps.store.attempts.isDetachedStorageEnabled();
     return c.json({
       ok: true,
       status: "ready",
@@ -165,14 +174,202 @@ export function registerCoreRoutes(
       chainValid: deps.startupReport.chainValid,
       startupPhases: deps.startupReport.phases,
       reconciledCount: deps.startupReport.reconciledEffects.length,
-      authorizationMode: deps.authorizationMode ?? "legacy_trust_cell",
-      enableDetachedRuns: deps.enableDetachedRuns === true,
+      authorizationMode,
+      enableDetachedRuns,
+      executionPolicySource: policySummary?.source ?? "default",
+      executionPolicySources: policySummary?.fieldSources ?? {
+        authorizationMode: "default",
+        enableDetachedRuns: "default",
+      },
+      capabilities: {
+        noteRevisions: true,
+        canvasBlockTransclusion: true,
+        workspaceGrantsEnabled,
+        detachedStorageEnabled,
+        eventsSse: true,
+      },
     });
   });
 
-  // --- Events catch-up ---
+  // --- Events catch-up (JSON) & Real-Time SSE (`Accept: text/event-stream` or `?stream=true`) ---
   app.get("/api/events", (c) => {
     const auth = c.get("auth");
+    if (!auth.isHuman && auth.spaceId === undefined) {
+      return c.json({ error: "SovereignGateDenied: non-human principal lacks bound spaceId" }, 403);
+    }
+
+    const acceptHeader = (c.req.header("accept") ?? "").toLowerCase();
+    const wantsSse = c.req.query("stream") === "true" || acceptHeader.includes("text/event-stream");
+    const rawSpaceFilter = c.req.query("spaceId")?.trim() || undefined;
+    let spaceFilter: string | undefined;
+    if (rawSpaceFilter !== undefined) {
+      const scope = resolveAuthorizedSpaceId(auth, rawSpaceFilter);
+      if (!scope.ok) return c.json({ error: scope.error }, scope.status);
+      spaceFilter = rawSpaceFilter;
+    }
+
+    const isEventVisible = (e: DaemonEvent): boolean => {
+      if (spaceFilter !== undefined) {
+        if (e.type === "compartment.shredded" && e.spaceId === null) {
+          const shreddedSpaceId = typeof e.payload.shreddedSpaceId === "string" ? e.payload.shreddedSpaceId : null;
+          if (shreddedSpaceId !== spaceFilter) return false;
+        } else if (e.spaceId !== spaceFilter) {
+          return false;
+        }
+      }
+      if (isUnrestrictedHuman(auth)) return true;
+      const allowedSpace = auth.spaceId ?? null;
+      if (!auth.isHuman && (e.type.startsWith("isolated_run.") || e.type.startsWith("s2.run_") || e.type.startsWith("outbox."))) {
+        return false;
+      }
+      if (e.type === "compartment.shredded" && e.spaceId === null) {
+        const shreddedSpaceId = typeof e.payload.shreddedSpaceId === "string" ? e.payload.shreddedSpaceId : null;
+        return shreddedSpaceId !== null && shreddedSpaceId === allowedSpace;
+      }
+      return e.spaceId === allowedSpace;
+    };
+
+    if (wantsSse) {
+      const rawAfterQuery = c.req.query("afterCursor");
+      const rawAfterSse =
+        rawAfterQuery !== undefined && rawAfterQuery !== ""
+          ? rawAfterQuery
+          : c.req.header("last-event-id")?.trim();
+      let startCursor: number;
+      if (rawAfterSse === undefined || rawAfterSse === "") {
+        startCursor = deps.store.getLatestCursor();
+      } else {
+        if (!/^\d+$/.test(rawAfterSse)) {
+          return c.json({ error: "InvalidQuery: afterCursor must be a non-negative integer" }, 400);
+        }
+        const parsedAfter = Number(rawAfterSse);
+        if (!Number.isSafeInteger(parsedAfter)) {
+          return c.json({ error: "InvalidQuery: afterCursor out of safe integer range" }, 400);
+        }
+        startCursor = parsedAfter;
+      }
+
+      const enc = new TextEncoder();
+      const reqSignal = c.req.raw.signal;
+      const shutdownSignal = deps.daemonShutdownSignal;
+      c.set("sharedSpaceId", PRE_REDACTED_SENTINEL_SPACE_ID);
+
+      let unsubscribe: (() => void) | null = null;
+      let keepaliveTimer: ReturnType<typeof setInterval> | null = null;
+      let closed = false;
+      let abortCleanup: (() => void) | null = null;
+
+      const stream = new ReadableStream<Uint8Array>({
+        start(controller) {
+          let syncing = true;
+          let lastSentCursor = startCursor;
+          const pending: DaemonEvent[] = [];
+
+          const cleanup = () => {
+            if (closed) return;
+            closed = true;
+            if (keepaliveTimer) {
+              clearInterval(keepaliveTimer);
+              keepaliveTimer = null;
+            }
+            unsubscribe?.();
+            unsubscribe = null;
+            if (abortCleanup) {
+              reqSignal.removeEventListener("abort", abortCleanup);
+              shutdownSignal?.removeEventListener("abort", abortCleanup);
+              abortCleanup = null;
+            }
+            try {
+              controller.close();
+            } catch {
+              // already closed
+            }
+          };
+
+          const emitFrame = (ev: DaemonEvent) => {
+            if (closed) return;
+            if (!isEventVisible(ev)) return;
+            const safeEv = redactBySpaceScope(deps, auth, ev, ev.spaceId);
+            try {
+              controller.enqueue(
+                enc.encode(`id: ${safeEv.cursor}\nevent: ${safeEv.type}\ndata: ${JSON.stringify(safeEv)}\n\n`),
+              );
+            } catch {
+              cleanup();
+            }
+          };
+
+          abortCleanup = cleanup;
+          if (reqSignal.aborted || shutdownSignal?.aborted) {
+            cleanup();
+            return;
+          }
+          reqSignal.addEventListener("abort", abortCleanup, { once: true });
+          shutdownSignal?.addEventListener("abort", abortCleanup, { once: true });
+
+          unsubscribe = deps.store.subscribeEvents((ev) => {
+            if (closed) return;
+            if (syncing) {
+              pending.push(ev);
+              return;
+            }
+            if (ev.cursor > lastSentCursor) {
+              lastSentCursor = ev.cursor;
+              emitFrame(ev);
+            }
+          });
+
+          let cursor = startCursor;
+          while (!closed) {
+            const batch = deps.store.getEventsAfter(cursor, 200);
+            for (const ev of batch.events) {
+              if (ev.cursor > lastSentCursor) {
+                lastSentCursor = ev.cursor;
+                emitFrame(ev);
+              }
+            }
+            if (!batch.hasMore || batch.events.length === 0) break;
+            cursor = lastSentCursor;
+          }
+
+          pending.sort((a, b) => a.cursor - b.cursor);
+          for (const ev of pending) {
+            if (ev.cursor > lastSentCursor) {
+              lastSentCursor = ev.cursor;
+              emitFrame(ev);
+            }
+          }
+          pending.length = 0;
+          lastSentCursor = Math.max(lastSentCursor, deps.store.getLatestCursor());
+          syncing = false;
+          if (!closed) {
+            controller.enqueue(enc.encode(`event: synced\ndata: ${JSON.stringify({ cursor: lastSentCursor })}\n\n`));
+            keepaliveTimer = setInterval(() => {
+              if (closed) return;
+              try {
+                controller.enqueue(enc.encode(`: keepalive\n\n`));
+              } catch {
+                cleanup();
+              }
+            }, 25_000);
+            keepaliveTimer.unref?.();
+          }
+        },
+        cancel() {
+          if (abortCleanup) abortCleanup();
+        },
+      });
+
+      return new Response(stream, {
+        status: 200,
+        headers: {
+          "content-type": "text/event-stream; charset=utf-8",
+          "cache-control": "no-cache",
+          connection: "keep-alive",
+        },
+      });
+    }
+
     const rawAfter = c.req.query("afterCursor") ?? "0";
     const rawLimit = c.req.query("limit") ?? "100";
     if (!/^\d+$/.test(rawAfter) || !/^\d+$/.test(rawLimit)) {
@@ -183,27 +380,17 @@ export function registerCoreRoutes(
     if (!Number.isSafeInteger(afterNum) || !Number.isSafeInteger(limitNum)) {
       return c.json({ error: "InvalidQuery: cursor/limit out of safe integer range" }, 400);
     }
-    if (!auth.isHuman && auth.spaceId === undefined) {
-      return c.json({ error: "SovereignGateDenied: non-human principal lacks bound spaceId" }, 403);
-    }
     const batch = deps.store.getEventsAfter(afterNum, limitNum);
     if (isUnrestrictedHuman(auth)) {
       c.set("sharedSpaceId", PRE_REDACTED_SENTINEL_SPACE_ID);
-      return c.json({ ...batch, events: batch.events.map((e) => redactBySpaceScope(deps, auth, e, e.spaceId)) });
+      return c.json({
+        ...batch,
+        events: batch.events.filter(isEventVisible).map((e) => redactBySpaceScope(deps, auth, e, e.spaceId)),
+      });
     }
-    const allowedSpace = auth.spaceId ?? null;
     return c.json({
       ...batch,
-      events: batch.events.filter((e) => {
-        if (!auth.isHuman && (e.type.startsWith("isolated_run.") || e.type.startsWith("s2.run_") || e.type.startsWith("outbox."))) {
-          return false;
-        }
-        if (e.type === "compartment.shredded" && e.spaceId === null) {
-          const shreddedSpaceId = typeof e.payload.shreddedSpaceId === "string" ? e.payload.shreddedSpaceId : null;
-          return shreddedSpaceId !== null && shreddedSpaceId === allowedSpace;
-        }
-        return e.spaceId === allowedSpace;
-      }),
+      events: batch.events.filter(isEventVisible),
     });
   });
 

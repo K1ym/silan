@@ -133,7 +133,6 @@ export function createS2ToolBackend(params: CreateS2BackendParams): S2ToolBacken
       })
     : null;
   const noteAuthor: "silan" | "persona" = bot || !effectiveAuth.isHuman ? "persona" : "silan";
-  const enableExplicitDirectoryGrants = Boolean(resolvedOwnerGrantEligible && deps.authorizationMode === "explicit_default_b");
   const hasSpaceNodes = Boolean(
     space && deps.store.nodes.listNodes().some((n) => n.allowedSpaceIds.includes(space.id)),
   );
@@ -150,7 +149,9 @@ export function createS2ToolBackend(params: CreateS2BackendParams): S2ToolBacken
     : [];
 
   return {
-    enableExplicitDirectoryGrants,
+    get enableExplicitDirectoryGrants() {
+      return Boolean(resolvedOwnerGrantEligible && deps.authorizationMode === "explicit_default_b");
+    },
     leakFirewall: firewall,
     get extraTools() {
       const preDiscovered = getPreDiscoveredRunExtraTools(runId);
@@ -560,10 +561,23 @@ export function createS2ToolBackend(params: CreateS2BackendParams): S2ToolBacken
         throw err;
       }
       params.onNotePatchCommitted?.({ noteId: updated.id, revision: updated.revision });
+      const editedIds = new Set<string>();
+      for (const op of args.operations) {
+        if (op.op === "insert") {
+          if (op.id) editedIds.add(op.id);
+        } else {
+          editedIds.add(op.blockId);
+        }
+      }
+      for (const blk of updated.blocks) {
+        if (blk.attribution.revision === updated.revision) editedIds.add(blk.id);
+      }
       emitS2NoteUpdatedEvents({
         deps,
         notes: [updated],
         source: "note_patch_blocks",
+        primarySpaceId: space.id,
+        updatedBlockIdsByNote: new Map([[updated.id, [...editedIds]]]),
         redactErrorMessage: redactText,
       });
       return {

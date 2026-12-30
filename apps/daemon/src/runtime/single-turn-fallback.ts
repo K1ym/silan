@@ -357,7 +357,10 @@ export function createGuardedTurnSseResponse(params: {
   turnRedactor: ReturnType<typeof buildTurnRedactor>;
   allowedToolNames: ReadonlySet<string>;
   checkBasis: () => { ok: true } | { ok: false; status: number; payload: Record<string, unknown> };
-  commit: (replyText: string) => { ok: true } | { ok: false; status: number; payload: Record<string, unknown> };
+  commit: (
+    replyText: string,
+    safeResult?: ModelTurnResult,
+  ) => { ok: true } | { ok: false; status: number; payload: Record<string, unknown> };
   onInvalidate: () => void;
   onFinally: () => void;
   subscribeExecutorEvents?: (listener: (ev: ExecutorEvent) => void) => () => void;
@@ -494,7 +497,7 @@ export function createGuardedTurnSseResponse(params: {
               if (fText) send("text_delta", { delta: fText });
               safeResult = resolved.result;
             }
-            const committed = params.commit(safeResult.text);
+            const committed = params.commit(safeResult.text, safeResult);
             if (!committed.ok) {
               params.onInvalidate();
               send("error", { ...committed.payload, status: committed.status });

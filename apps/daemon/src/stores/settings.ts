@@ -1,9 +1,11 @@
 import type { DatabaseSync } from "node:sqlite";
 import type { WorkspaceGrantStore } from "../../../../packages/cognition/src/index.ts";
 import {
+  PersistedExecutionPolicySettingsSchema,
   RuntimeModelSettingsSchema,
   S2AuthorizationModeSchema,
   type ModelGatewayConfig,
+  type PersistedExecutionPolicySettings,
   type RuntimeModelSettings,
   type S2AuthorizationMode,
   type SpeakerAttribution,
@@ -25,6 +27,32 @@ import type { DaemonDefaultModelConfig } from "../types.ts";
 
 export const RUNTIME_MODEL_SETTINGS_META_KEY = "runtime_model_settings_json";
 export const LAST_AUTHORIZATION_MODE_META_KEY = "last_authorization_mode";
+export const EXECUTION_POLICY_SETTINGS_META_KEY = "execution_policy_settings_json";
+
+export function readPersistedExecutionPolicySettings(db: DatabaseSync): PersistedExecutionPolicySettings | null {
+  const row = db
+    .prepare(`SELECT value FROM daemon_meta WHERE key = ?`)
+    .get(EXECUTION_POLICY_SETTINGS_META_KEY) as { value?: string } | undefined;
+  if (!row?.value) return null;
+  try {
+    const parsed = PersistedExecutionPolicySettingsSchema.safeParse(JSON.parse(row.value));
+    return parsed.success ? parsed.data : null;
+  } catch {
+    return null;
+  }
+}
+
+export function writePersistedExecutionPolicySettings(
+  db: DatabaseSync,
+  raw: PersistedExecutionPolicySettings,
+): PersistedExecutionPolicySettings {
+  const parsed = PersistedExecutionPolicySettingsSchema.parse(raw);
+  db.prepare(`INSERT OR REPLACE INTO daemon_meta(key, value) VALUES (?, ?)`).run(
+    EXECUTION_POLICY_SETTINGS_META_KEY,
+    JSON.stringify(parsed),
+  );
+  return parsed;
+}
 
 export interface AuthorizationModeSettingsStore {
   getLastAuthorizationMode(): S2AuthorizationMode | null;
@@ -624,4 +652,50 @@ export function deleteBotConversationInDb(
   conversationId: string,
 ): number {
   return deleteBotConversationWithTurnIdsInDb(db, botId, conversationId).deletedTurns;
+}
+
+function querySpaceCounts(rows: Array<{ space_id: string | null; cnt: number }>): Map<string, number> {
+  const map = new Map<string, number>();
+  for (const r of rows) if (r.space_id) map.set(r.space_id, Number(r.cnt));
+  return map;
+}
+
+export function countPerSpaceDaemonAggregatesInDb(
+  db: DatabaseSync,
+  opts: { includeArchived: boolean; excludedBotIds: ReadonlySet<string> },
+): {
+  delibCounts: Map<string, number>;
+  mandateCounts: Map<string, number>;
+  wsCounts: Map<string, number>;
+  convCounts: Map<string, number>;
+} {
+  const excludedBotArr = [...opts.excludedBotIds];
+  const convBotFilter =
+    excludedBotArr.length > 0
+      ? ` WHERE (speaker_json IS NULL OR COALESCE(json_extract(speaker_json, '$.botId'), '') NOT IN (${excludedBotArr.map(() => "?").join(", ")}))`
+      : "";
+  const wsWhereParts: string[] = [];
+  if (!opts.includeArchived) wsWhereParts.push(`lifecycle_state = 'active'`);
+  if (excludedBotArr.length > 0) {
+    wsWhereParts.push(`(bot_id IS NULL OR bot_id NOT IN (${excludedBotArr.map(() => "?").join(", ")}))`);
+  }
+  const wsWhereSql = wsWhereParts.length > 0 ? ` WHERE ${wsWhereParts.join(" AND ")}` : "";
+  return {
+    delibCounts: querySpaceCounts(
+      db.prepare(`SELECT space_id, COUNT(*) AS cnt FROM deliberations GROUP BY space_id`).all() as Array<{ space_id: string | null; cnt: number }>,
+    ),
+    mandateCounts: querySpaceCounts(
+      db.prepare(`SELECT space_id, COUNT(*) AS cnt FROM mandates GROUP BY space_id`).all() as Array<{ space_id: string | null; cnt: number }>,
+    ),
+    wsCounts: querySpaceCounts(
+      db
+        .prepare(`SELECT space_id, COUNT(*) AS cnt FROM workstream_bindings${wsWhereSql} GROUP BY space_id`)
+        .all(...excludedBotArr) as Array<{ space_id: string | null; cnt: number }>,
+    ),
+    convCounts: querySpaceCounts(
+      db
+        .prepare(`SELECT space_id, COUNT(DISTINCT conversation_id) AS cnt FROM chat_turns${convBotFilter} GROUP BY space_id`)
+        .all(...excludedBotArr) as Array<{ space_id: string | null; cnt: number }>,
+    ),
+  };
 }

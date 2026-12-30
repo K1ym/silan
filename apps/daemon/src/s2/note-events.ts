@@ -1,4 +1,8 @@
-import { BatchCoEditManifestSchema, type NoteBlockAuthor } from "../../../../packages/contracts/src/index.ts";
+import {
+  BatchCoEditManifestSchema,
+  PERSONAL_KNOWLEDGE_SPACE_ID,
+  type NoteBlockAuthor,
+} from "../../../../packages/contracts/src/index.ts";
 import type { NoteDocument } from "../../../../packages/notes/src/index.ts";
 import { scrubSecretPatterns } from "../../../../packages/secrets/src/index.ts";
 import type { RouteSafeDaemonDeps } from "../types.ts";
@@ -24,9 +28,11 @@ export interface S2NoteVerifiedActorMeta {
 
 export interface EmitS2NoteUpdatedParams {
   readonly deps: Pick<RouteSafeDaemonDeps, "store" | "kernel"> &
-    Partial<Pick<RouteSafeDaemonDeps, "envelopeStore" | "activeS2RunAborts">>;
+    Partial<Pick<RouteSafeDaemonDeps, "envelopeStore" | "activeS2RunAborts" | "noteStore" | "memoryStore" | "kekManager">>;
   readonly notes: readonly NoteDocument[];
   readonly source: S2NoteUpdateSource;
+  readonly primarySpaceId?: string;
+  readonly updatedBlockIdsByNote?: ReadonlyMap<string, readonly string[]>;
   readonly actor?: S2NoteVerifiedActorMeta;
   readonly redactErrorMessage?: (text: string) => string;
   readonly onError?: (failure: S2NoteEventEmitFailure) => void;
@@ -205,28 +211,104 @@ export function emitS2NoteUpdatedEvents(params: EmitS2NoteUpdatedParams): EmitS2
     try {
       const authorityEpoch = deps.kernel.getAuthorityEpoch();
       const actorMeta = params.actor ?? deriveActorFromNoteHeadOrRuntime(deps, note, source);
-      deps.store.emitEvent({
-        type: "note.updated",
-        spaceId: note.spaceId,
-        entityId: note.id,
-        authorityEpoch,
-        payload: {
-          title: note.title,
-          revision: note.revision,
-          blockCount: note.blocks.length,
-          ...(actorMeta
+      const primarySpaceId = params.primarySpaceId ?? note.spaceId;
+      const rawUpdatedBlockIds = params.updatedBlockIdsByNote?.get(note.id) ?? [];
+
+      const actorFields = actorMeta
+        ? {
+            ...(actorMeta.author ? { author: actorMeta.author } : {}),
+            actorKind: actorMeta.actorKind,
+            actorId: actorMeta.actorId,
+            actorCertainty: actorMeta.actorCertainty,
+            botId: actorMeta.botId,
+            initiatedByActorId: actorMeta.initiatedByActorId,
+          }
+        : {};
+
+      const primarySpace =
+        primarySpaceId !== PERSONAL_KNOWLEDGE_SPACE_ID ? deps.store.getSpace(primarySpaceId) : undefined;
+      const primaryIsShared = primarySpace?.spaceKind === "shared";
+
+      let bySpace = new Map<string, string[]>();
+      const activePersonalSpaceIds = new Set<string>();
+      const spaceById = new Map<string, { spaceKind: string; compartmentId: string }>();
+      if (deps.noteStore) {
+        const excludedCmps = new Set<string>();
+        for (const sp of deps.store.listSpaces({ includeArchived: true })) {
+          spaceById.set(sp.id, { spaceKind: sp.spaceKind, compartmentId: sp.compartmentId });
+          const shredded =
+            deps.store.isCompartmentShredded(sp.compartmentId) ||
+            Boolean(deps.memoryStore?.isCompartmentShredded(sp.compartmentId));
+          if (sp.lifecycleState === "archived" || sp.status === "dropped" || shredded) {
+            excludedCmps.add(sp.compartmentId);
+            continue;
+          }
+          if (sp.spaceKind === "shared") {
+            if (sp.id !== primarySpaceId) excludedCmps.add(sp.compartmentId);
+            continue;
+          }
+          activePersonalSpaceIds.add(sp.id);
+        }
+        const allowedSpaceIds = primaryIsShared
+          ? [primarySpaceId]
+          : [...new Set([primarySpaceId, ...activePersonalSpaceIds])];
+        bySpace = deps.noteStore.listAffectedCanvasIdsBySpace({
+          noteId: note.id,
+          blockIds: rawUpdatedBlockIds.length > 0 ? rawUpdatedBlockIds : undefined,
+          excludedCompartmentIds: [...excludedCmps],
+          allowedSpaceIds,
+        });
+      }
+
+      const targetSpaces = new Set<string>([primarySpaceId]);
+      if (!primaryIsShared) {
+        if (note.spaceId !== primarySpaceId && activePersonalSpaceIds.has(note.spaceId)) {
+          targetSpaces.add(note.spaceId);
+        }
+        for (const spId of bySpace.keys()) {
+          if (activePersonalSpaceIds.has(spId)) targetSpaces.add(spId);
+        }
+      }
+
+      for (const targetSpaceId of targetSpaces) {
+        const affectedCanvasIds = bySpace.get(targetSpaceId) ?? [];
+        const targetMeta = spaceById.get(targetSpaceId);
+        const targetStrictCmp = targetMeta?.spaceKind === "shared" ? targetMeta.compartmentId : null;
+        const visibleUpdatedBlockIds =
+          deps.noteStore && rawUpdatedBlockIds.length > 0
+            ? deps.noteStore.filterAccessibleBlockIdsForSpace(note.id, targetSpaceId, rawUpdatedBlockIds, {
+                strictCompartmentId: targetStrictCmp,
+              })
+            : [...rawUpdatedBlockIds];
+
+        if (targetSpaceId !== primarySpaceId && visibleUpdatedBlockIds.length === 0 && affectedCanvasIds.length === 0) {
+          continue;
+        }
+        const legacyOnly = targetSpaceId === primarySpaceId && affectedCanvasIds.length === 0;
+        deps.store.emitEvent({
+          type: "note.updated",
+          spaceId: targetSpaceId,
+          entityId: note.id,
+          authorityEpoch,
+          payload: legacyOnly
             ? {
-                ...(actorMeta.author ? { author: actorMeta.author } : {}),
-                actorKind: actorMeta.actorKind,
-                actorId: actorMeta.actorId,
-                actorCertainty: actorMeta.actorCertainty,
-                botId: actorMeta.botId,
-                initiatedByActorId: actorMeta.initiatedByActorId,
+                title: note.title,
+                revision: note.revision,
+                blockCount: note.blocks.length,
+                ...actorFields,
               }
-            : {}),
-        },
-      });
-      emitted += 1;
+            : {
+                title: note.title,
+                revision: note.revision,
+                blockCount: note.blocks.length,
+                ...actorFields,
+                updatedBlockIds: visibleUpdatedBlockIds,
+                affectedCanvasIds,
+                ...(targetSpaceId !== note.spaceId ? { sourceNoteSpaceId: note.spaceId } : {}),
+              },
+        });
+        emitted += 1;
+      }
     } catch (error) {
       const failure: S2NoteEventEmitFailure = {
         source,

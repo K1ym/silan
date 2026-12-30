@@ -465,8 +465,8 @@ function purgeCrossSpaceCanvasDerivedTextParticipant(): ShredParticipant {
       withSecureTx(db, () => {
         const survivingNodes = db.prepare(`SELECT * FROM canvas_nodes WHERE compartment_id != ?`).all(ctx.compartmentId) as unknown as CanvasNodeRow[];
         const touchedCanvasIds = new Set<string>();
-        const wipeStmt = db.prepare(`UPDATE canvas_nodes SET text_content=CASE WHEN type='text' THEN '' ELSE NULL END, file_path=CASE WHEN type='file' THEN '' ELSE NULL END, subpath=NULL, link_url=CASE WHEN type='link' THEN '' ELSE NULL END, group_label=NULL, ref_note_id=NULL, ref_surface_id=NULL, ref_space_id=NULL, source_ref=NULL, surface_spec_json=NULL, updated_at_ms=? WHERE canvas_id=? AND id=?`);
-        const clearRefStmt = db.prepare(`UPDATE canvas_nodes SET ref_note_id=NULL, ref_space_id=NULL, updated_at_ms=? WHERE canvas_id=? AND id=?`);
+        const wipeStmt = db.prepare(`UPDATE canvas_nodes SET text_content=CASE WHEN type='text' THEN '' ELSE NULL END, file_path=CASE WHEN type='file' THEN '' ELSE NULL END, subpath=NULL, link_url=CASE WHEN type='link' THEN '' ELSE NULL END, group_label=NULL, ref_note_id=NULL, ref_block_id=NULL, ref_surface_id=NULL, ref_space_id=NULL, source_ref=NULL, surface_spec_json=NULL, updated_at_ms=? WHERE canvas_id=? AND id=?`);
+        const clearRefStmt = db.prepare(`UPDATE canvas_nodes SET ref_note_id=NULL, ref_block_id=NULL, ref_space_id=NULL, updated_at_ms=? WHERE canvas_id=? AND id=?`);
 
         for (const node of survivingNodes) {
           const matchesRefNote = Boolean(node.ref_note_id && sourceNoteIds.has(node.ref_note_id));

@@ -309,7 +309,16 @@ function detectLayer(absPath: string, rootDir = ROOT): string | null {
 // (Global Elegance > arbitrary line-packing `-ext`/`-v03` splits).
 const REVIEWED_LOC_THRESHOLD = 1000;
 const COHESIVE_FILE_ALLOWLIST: Readonly<Record<string, string>> = {
-  // Example: "packages/contracts/src/foo.ts": "Single cohesive declarative schema catalog",
+  "packages/cognition/src/seams-evolution-store.ts":
+    "Cohesive transactional SEAMS evolution, cross-target supersession, memory-retraction rollback, telemetry/aging governance, and 0-byte Forget store",
+  "apps/daemon/src/routes/runtime.ts":
+    "Cohesive end-to-end Space runtime turn orchestration, RunBasis commit guard, SSE/detached settlement, and turn telemetry pipeline",
+  "apps/daemon/src/s2/resume-runner.ts":
+    "Cohesive 2PC S2 fiber approval/revocation continuation, RunBasis verification, live delta reconstruction, and resumed turn telemetry settlement",
+  "packages/notes/src/revisions.ts":
+    "Single cohesive Note Revisions storage engine: schema, atomic snapshot & taint provenance, LIS diff, mount-gated timeline/restore, and 0-byte Forget/Bot scrubbing",
+  "apps/daemon/src/runtime/collaboration-queue.ts":
+    "Single cohesive async subtask admission, cooldown, recovery, and live detached-policy drain scheduler",
 };
 
 test(`BOUNDARY-1: Source files above ${REVIEWED_LOC_THRESHOLD} LOC require explicit cohesion self-audit`, () => {

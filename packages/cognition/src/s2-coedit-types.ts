@@ -117,6 +117,7 @@ export interface S2BatchSagaBackend {
   applyNoteBatch(
     items: Array<{
       noteId: string;
+      batchId?: string | null;
       baseRevision: number;
       operations: S2NoteEditOp[];
       author: "silan" | "persona";
@@ -128,6 +129,9 @@ export interface S2BatchSagaBackend {
   restoreNoteBatch(
     items: Array<{
       noteId: string;
+      batchId?: string | null;
+      author?: "user" | "silan" | "persona";
+      actorId?: string;
       expectedCurrentRevision: number;
       title: string;
       tags: string[];

@@ -19,6 +19,7 @@ import {
   readRawJsonBody,
   resolveAuthorizedSpaceId,
 } from "./helpers.ts";
+import { emitMultiCanvasNoteUpdatedEvents } from "./note-revisions.ts";
 import { isCompartmentShreddedAnywhere, isSpaceCompartmentShredded } from "../runtime/basis.ts";
 import { collectLiveMemoryExclusions } from "../runtime/bot-turn.ts";
 import { getScannerForAuth } from "../runtime/tools.ts";
@@ -535,11 +536,8 @@ export function registerNoteRoutes(
 
     const actorMeta = deriveVerifiedRouteActor(auth);
     const { author, actorId } = actorMeta;
-    const priorNote =
-      author === "user" && resolved.spaceId !== PERSONAL_KNOWLEDGE_SPACE_ID
-        ? deps.noteStore.getNote(noteId, { spaceId: resolved.spaceId })
-        : null;
     try {
+      const priorNote = deps.noteStore.getNote(noteId, { spaceId: resolved.spaceId });
       const note = deps.noteStore.applyEdits(noteId, {
         baseRevision: parsed.data.baseRevision,
         author,
@@ -549,30 +547,25 @@ export function registerNoteRoutes(
         tags: parsed.data.tags,
         operations: parsed.data.operations as NoteEditOp[],
       });
-      deps.store.emitEvent({
-        type: "note.updated",
-        spaceId: resolved.spaceId,
-        entityId: note.id,
-        authorityEpoch: deps.kernel.getAuthorityEpoch(),
-        payload: {
-          title: note.title,
-          revision: note.revision,
-          blockCount: note.blocks.length,
-          author,
-          ...toPersistedActorPayload(actorMeta),
-        },
-      });
+      const editedBlockIds = parsed.data.operations
+        .map((op) => (op.op === "insert" ? op.id : op.blockId))
+        .filter((id): id is string => typeof id === "string" && id.length > 0);
       if (priorNote) {
+        const prevIds = new Set(priorNote.blocks.map((b) => b.id));
+        for (const b of note.blocks) if (!prevIds.has(b.id) && !editedBlockIds.includes(b.id)) editedBlockIds.push(b.id);
+      }
+      emitMultiCanvasNoteUpdatedEvents(deps, {
+        actorMeta,
+        primarySpaceId: resolved.spaceId,
+        note,
+        updatedBlockIds: editedBlockIds,
+        source: "note.edit",
+        preserveStrictLegacyPayloadWhenNoCanvas: true,
+      });
+      if (priorNote && author === "user" && resolved.spaceId !== PERSONAL_KNOWLEDGE_SPACE_ID) {
         scheduleNoteOverrideFeedbackFromDiff(deps, { auth, spaceId: resolved.spaceId, priorNote, updatedNote: note });
       }
       if (author === "user") {
-        const editedBlockIds = parsed.data.operations
-          .map((op) => (op.op === "insert" ? op.id : op.op === "delete" ? undefined : op.blockId))
-          .filter((id): id is string => typeof id === "string" && id.length > 0);
-        if (priorNote) {
-          const prevIds = new Set(priorNote.blocks.map((b) => b.id));
-          for (const b of note.blocks) if (!prevIds.has(b.id) && !editedBlockIds.includes(b.id)) editedBlockIds.push(b.id);
-        }
         deps.idleCognitionScheduler?.recordHumanNoteEdit(resolved.spaceId, note.id, editedBlockIds);
       }
       return c.json({ note });
@@ -642,11 +635,8 @@ export function registerNoteRoutes(
 
     const actorMeta = deriveVerifiedRouteActor(auth);
     const { author, actorId } = actorMeta;
-    const priorNote =
-      author === "user" && resolved.spaceId !== PERSONAL_KNOWLEDGE_SPACE_ID
-        ? deps.noteStore.getNote(noteId, { spaceId: resolved.spaceId })
-        : null;
     try {
+      const priorNote = deps.noteStore.getNote(noteId, { spaceId: resolved.spaceId });
       const note = deps.noteStore.importMarkdownIntoNote(noteId, {
         baseRevision: parsed.data.baseRevision,
         markdown: parsed.data.markdown,
@@ -656,25 +646,24 @@ export function registerNoteRoutes(
         title: parsed.data.title,
         tags: parsed.data.tags,
       });
-      deps.store.emitEvent({
-        type: "note.updated",
-        spaceId: resolved.spaceId,
-        entityId: note.id,
-        authorityEpoch: deps.kernel.getAuthorityEpoch(),
-        payload: {
-          title: note.title,
-          revision: note.revision,
-          blockCount: note.blocks.length,
-          author,
-          ...toPersistedActorPayload(actorMeta),
-        },
+      const prevById = new Map(priorNote?.blocks.map((b) => [b.id, b.contentHash]) ?? []);
+      const nextIds = new Set(note.blocks.map((b) => b.id));
+      const editedBlockIds = [
+        ...note.blocks.filter((b) => prevById.get(b.id) !== b.contentHash).map((b) => b.id),
+        ...(priorNote?.blocks.filter((b) => !nextIds.has(b.id)).map((b) => b.id) ?? []),
+      ];
+      emitMultiCanvasNoteUpdatedEvents(deps, {
+        actorMeta,
+        primarySpaceId: resolved.spaceId,
+        note,
+        updatedBlockIds: editedBlockIds,
+        source: "note.import_md",
+        preserveStrictLegacyPayloadWhenNoCanvas: true,
       });
-      if (priorNote) {
+      if (priorNote && author === "user" && resolved.spaceId !== PERSONAL_KNOWLEDGE_SPACE_ID) {
         scheduleNoteOverrideFeedbackFromDiff(deps, { auth, spaceId: resolved.spaceId, priorNote, updatedNote: note });
       }
       if (author === "user") {
-        const prevById = new Map(priorNote?.blocks.map((b) => [b.id, b.content]) ?? []);
-        const editedBlockIds = note.blocks.filter((b) => prevById.get(b.id) !== b.content).map((b) => b.id);
         deps.idleCognitionScheduler?.recordHumanNoteEdit(resolved.spaceId, note.id, editedBlockIds);
       }
       return c.json({ note });

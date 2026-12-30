@@ -3,6 +3,7 @@ import {
   FetchGatewayModelsInputSchema,
   FetchGatewayModelsResultSchema,
   RuntimeModelSettingsSchema,
+  UpdateExecutionPolicyBodySchema,
   type ModelGatewayConfig,
   type RuntimeModelSettings,
 } from "../../../../packages/contracts/src/index.ts";
@@ -18,7 +19,8 @@ import {
   scrubSecretPatterns,
   type RuntimeCredentialLease,
 } from "../../../../packages/secrets/src/index.ts";
-import { isUnrestrictedHuman, parseJsonBody } from "./helpers.ts";
+import { containsForbiddenClientAuthField, isUnrestrictedHuman, parseJsonBody, readRawJsonBody } from "./helpers.ts";
+import { ExecutionPolicyLockedError } from "../services/execution-policy.ts";
 import { acquireProviderCredentialLease } from "../runtime/tools.ts";
 import {
   assertControlledGatewayIsolationPolicy,
@@ -34,6 +36,7 @@ import type {
   DaemonVariables,
   RouteMemoryWikiDeps,
   RouteStorageCoreDeps,
+  S2Deps,
 } from "../types.ts";
 
 type SettingsRouteDeps = Pick<RouteStorageCoreDeps, "kernel" | "store" | "daemonHost" | "getDaemonPort" | "nowMs"> &
@@ -44,7 +47,8 @@ type SettingsRouteDeps = Pick<RouteStorageCoreDeps, "kernel" | "store" | "daemon
     CognitionRuntimeDeps,
     "modelPort" | "defaultModel" | "initialDefaultModel" | "hasInjectedModels" | "getRuntimeModelSettings"
   > &
-  Pick<RouteConnectorsDeps, "netDnsLookup">;
+  Pick<RouteConnectorsDeps, "netDnsLookup"> &
+  Partial<Pick<S2Deps, "authorizationMode" | "enableDetachedRuns" | "getExecutionPolicyState" | "updateExecutionPolicy">>;
 
 function scrubSettingsError(
   deps: Pick<AuthSecurityDeps, "getRedactorForAuth">,
@@ -303,6 +307,65 @@ export function registerSettingsRoutes(
     } finally {
       resolvedApiKey = undefined;
       lease?.dispose();
+    }
+  });
+
+  // --- Sovereign Execution Policy Settings (Detached Runs & Default B Standing Grants) ---
+  app.get("/api/settings/execution-policy", (c) => {
+    if (!isUnrestrictedHuman(c.get("auth"))) {
+      return c.json(
+        { error: "SovereignGateDenied: reading execution policy settings requires unrestricted human authority" },
+        403,
+      );
+    }
+    if (!deps.getExecutionPolicyState) {
+      return c.json({ error: "ExecutionPolicyUnavailable" }, 503);
+    }
+    return c.json(deps.getExecutionPolicyState());
+  });
+
+  app.put("/api/settings/execution-policy", async (c) => {
+    if (!isUnrestrictedHuman(c.get("auth"))) {
+      return c.json(
+        { error: "SovereignGateDenied: updating execution policy settings requires unrestricted human authority" },
+        403,
+      );
+    }
+    if (!deps.updateExecutionPolicy) {
+      return c.json({ error: "ExecutionPolicyUnavailable" }, 503);
+    }
+    const rawRead = await readRawJsonBody(c.req.raw);
+    if (!rawRead.ok) return c.json({ error: rawRead.error }, 400);
+    const forbidden = containsForbiddenClientAuthField(rawRead.raw);
+    if (forbidden) {
+      return c.json(
+        { error: `SovereignGateDenied: forbidden client authority field '${forbidden}'` },
+        403,
+      );
+    }
+    const parsed = UpdateExecutionPolicyBodySchema.safeParse(rawRead.raw);
+    if (!parsed.success) {
+      const issue = parsed.error.issues[0];
+      return c.json({ error: `ValidationError: ${issue?.path.join(".") || "body"} ${issue?.message ?? "invalid"}` }, 400);
+    }
+    try {
+      const state = await deps.updateExecutionPolicy(parsed.data);
+      return c.json(state);
+    } catch (err) {
+      if (err instanceof ExecutionPolicyLockedError) {
+        return c.json(
+          {
+            error: err.message,
+            code: err.code,
+            policy: err.state.policy,
+            source: err.state.source,
+            fieldSources: err.state.fieldSources,
+            lockedFields: err.state.lockedFields,
+          },
+          409,
+        );
+      }
+      return c.json({ error: err instanceof Error ? err.message : "ExecutionPolicyUpdateFailed" }, 400);
     }
   });
 }

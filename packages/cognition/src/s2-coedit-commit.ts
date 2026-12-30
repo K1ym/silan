@@ -77,6 +77,9 @@ export async function rollbackManifestLive(params: {
     const restored = backend.restoreNoteBatch(
       manifest.priorNoteSnapshots.map((s) => ({
         noteId: s.noteId,
+        batchId: manifest.batchId,
+        author: manifest.noteAuthor,
+        actorId: "daemon:s2_rollback",
         expectedCurrentRevision: s.newRevision,
         title: s.title,
         tags: s.tags,
@@ -168,6 +171,7 @@ export async function commitPreparedManifest(params: {
       const priorSnapshots = backend.applyNoteBatch(
         manifest.notes.map((n) => ({
           noteId: n.noteId,
+          batchId: manifest.batchId,
           baseRevision: n.baseRevision,
           operations: n.operations,
           author: manifest.noteAuthor,

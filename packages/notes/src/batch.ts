@@ -2,11 +2,13 @@ import { IdSchema } from "../../contracts/src/common.ts";
 import { NoteBlockAuthorSchema, NoteBlockSchema } from "../../contracts/src/v03-cognition.ts";
 import { applyEditOperationsToBlocks, buildStaleConflicts, normalizeNoteTags } from "./edits.ts";
 import { computeBlockContentHash } from "./markdown.ts";
+import { deriveNoteRevisionActorKind, type NoteRevisionWriteMeta } from "./revisions.ts";
 import { NoteValidationError, RevisionConflictError } from "./types.ts";
-import type { ApplyNoteEditsInput, NoteBlock, NoteDocument } from "./types.ts";
+import type { ApplyNoteEditsInput, NoteBlock, NoteBlockAuthor, NoteDocument } from "./types.ts";
 
 export interface BatchNoteEditItem {
   noteId: string;
+  batchId?: string | null;
   input: ApplyNoteEditsInput;
 }
 
@@ -26,6 +28,9 @@ export interface BatchNoteEditOutcome {
 export interface BatchNoteSnapshotRestoreItem {
   noteId: string;
   spaceId?: string;
+  batchId?: string | null;
+  author?: NoteBlockAuthor;
+  actorId?: string;
   expectedCurrentRevision: number;
   title: string;
   tags: readonly string[];
@@ -56,7 +61,9 @@ export interface NoteBatchTxCallbacks {
     createdAtMs: number;
     updatedAtMs: number;
     isNew: boolean;
+    revisionMeta?: NoteRevisionWriteMeta;
   }) => NoteDocument;
+  maxRevisionsPerNote?: number;
   nowMs: () => number;
 }
 
@@ -128,6 +135,15 @@ export function applyBatchNoteEditsInTx(
       createdAtMs: current.createdAtMs,
       updatedAtMs: now,
       isNew: false,
+      revisionMeta: {
+        author: callerAuthor,
+        actorId: callerActorId,
+        actorKind: input.actorKind ?? deriveNoteRevisionActorKind(callerAuthor, callerActorId),
+        sourceKind: input.sourceKind ?? "batch_commit",
+        changeSummary: input.changeSummary ?? "Batch edit committed",
+        batchId: item.batchId ?? input.batchId ?? null,
+        maxRevisionsPerNote: cb.maxRevisionsPerNote,
+      },
     });
 
     outcomes.push({
@@ -191,6 +207,8 @@ export function restoreBatchNoteSnapshotsInTx(
         contentHash: computeBlockContentHash(parsed.kind, parsed.headingLevel, parsed.content),
       };
     });
+    const restoreAuthor = item.author ? NoteBlockAuthorSchema.parse(item.author) : "silan";
+    const restoreActorId = item.actorId ? IdSchema.parse(item.actorId) : "daemon:batch_undo";
     const doc = cb.persistNoteStateInTx({
       id: current.id,
       spaceId: current.spaceId,
@@ -202,6 +220,15 @@ export function restoreBatchNoteSnapshotsInTx(
       createdAtMs: current.createdAtMs,
       updatedAtMs: now,
       isNew: false,
+      revisionMeta: {
+        author: restoreAuthor,
+        actorId: restoreActorId,
+        actorKind: deriveNoteRevisionActorKind(restoreAuthor, restoreActorId),
+        sourceKind: "batch_undo",
+        changeSummary: "Batch edit undone",
+        batchId: item.batchId ?? null,
+        maxRevisionsPerNote: cb.maxRevisionsPerNote,
+      },
     });
     restored.push(doc);
   }

@@ -9,8 +9,15 @@ import {
   scoreTextMatch,
 } from "../../memory/src/index.ts";
 import { purgeCompartmentCanvasesInTx } from "./canvas-store.ts";
-import { extractBlockIndexText } from "./markdown.ts";
+import { computeBlockContentHash, extractBlockIndexText } from "./markdown.ts";
 import { writeNoteProjectionInTx } from "./mounts.ts";
+import {
+  deleteNoteRevisionsInTx,
+  matchesForgottenBotActorId,
+  purgeCompartmentNoteRevisionsInTx,
+  scrubBotFromNoteRevisionsInTx,
+  scrubStrippedBlocksFromNoteRevisionsInTx,
+} from "./revisions.ts";
 import { mapNoteBlockRow, type NoteBlockRow, type NoteRow } from "./schema.ts";
 import type {
   NoteBlockKind,
@@ -188,7 +195,12 @@ export function searchNotesInDb(db: DatabaseSync, params: SearchNotesParams): No
     .slice(0, limit);
 }
 
-function rebuildSurvivingNoteAfterStripInTx(db: DatabaseSync, noteId: string, nowMs: number): boolean {
+function rebuildSurvivingNoteAfterStripInTx(
+  db: DatabaseSync,
+  noteId: string,
+  nowMs: number,
+  strippedBlockIds: ReadonlySet<string>,
+): boolean {
   const row = db.prepare(`SELECT * FROM notes WHERE id = ?`).get(noteId) as NoteRow | undefined;
   if (!row) return false;
 
@@ -198,6 +210,7 @@ function rebuildSurvivingNoteAfterStripInTx(db: DatabaseSync, noteId: string, no
   // R1-B4: When an AI-compiled Personal Wiki page (`page_kind = 'wiki'`) loses all blocks on compartment
   // shred (zero human blocks retained), hard-delete its metadata/FTS/links/mounts/embeddings for 0-byte Forget.
   if (remainingRows.length === 0 && row.page_kind === "wiki") {
+    deleteNoteRevisionsInTx(db, row.id);
     db.prepare(`DELETE FROM note_fts WHERE note_id = ?`).run(row.id);
     db.prepare(`DELETE FROM note_sections WHERE note_id = ?`).run(row.id);
     db.prepare(`DELETE FROM note_space_mounts WHERE note_id = ?`).run(row.id);
@@ -210,6 +223,7 @@ function rebuildSurvivingNoteAfterStripInTx(db: DatabaseSync, noteId: string, no
     return true;
   }
 
+  scrubStrippedBlocksFromNoteRevisionsInTx(db, row.id, strippedBlockIds);
   const nextUpdatedAt = Math.max(row.updated_at_ms, nowMs);
   db.prepare(`UPDATE notes SET revision = ?, updated_at_ms = ? WHERE id = ?`).run(row.revision + 1, nextUpdatedAt, row.id);
 
@@ -240,9 +254,10 @@ function rebuildSurvivingNoteAfterStripInTx(db: DatabaseSync, noteId: string, no
 export function purgeCompartmentNotes(
   db: DatabaseSync,
   compartmentId: string,
-  opts?: { inExistingTx?: boolean; skipVacuum?: boolean },
+  opts?: { botId?: string; inExistingTx?: boolean; skipVacuum?: boolean },
 ): PurgeCompartmentNotesResult {
   const validCompartment = CompartmentIdSchema.parse(compartmentId);
+  const validBotId = opts?.botId?.trim() || undefined;
 
   const execDelete = (): PurgeCompartmentNotesResult => {
     const nowMs = Date.now();
@@ -254,6 +269,7 @@ export function purgeCompartmentNotes(
     const ownedNoteIds = (
       db.prepare(`SELECT id FROM notes WHERE compartment_id = ?`).all(validCompartment) as Array<{ id: string }>
     ).map((r) => r.id);
+    const deletedRevisions = purgeCompartmentNoteRevisionsInTx(db, validCompartment);
     const ftsDel = db.prepare(`DELETE FROM note_fts WHERE compartment_id = ?`).run(validCompartment);
     const blockDel = db.prepare(`DELETE FROM note_blocks WHERE compartment_id = ?`).run(validCompartment);
     const sectionDel = db.prepare(`DELETE FROM note_sections WHERE compartment_id = ?`).run(validCompartment);
@@ -263,28 +279,100 @@ export function purgeCompartmentNotes(
 
     const mountDel = db.prepare(`DELETE FROM note_space_mounts WHERE space_compartment_id = ?`).run(validCompartment);
 
-    const tainted = db
+    const taintedLive = db
       .prepare(`SELECT DISTINCT note_id, block_id FROM note_block_source_compartments WHERE source_compartment_id = ?`)
       .all(validCompartment) as unknown as Array<{ note_id: string; block_id: string }>;
+    const hasRevSrcTable = Boolean(
+      db.prepare(`SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'note_revision_source_compartments'`).get(),
+    );
+    const taintedRev = hasRevSrcTable
+      ? (db
+          .prepare(`SELECT DISTINCT note_id, block_id FROM note_revision_source_compartments WHERE source_compartment_id = ?`)
+          .all(validCompartment) as unknown as Array<{ note_id: string; block_id: string }>)
+      : [];
+
+    const allTaintedBlocksByNote = new Map<string, Set<string>>();
+    const addTaintedBlock = (nId: string, bId: string) => {
+      let blkSet = allTaintedBlocksByNote.get(nId);
+      if (!blkSet) {
+        blkSet = new Set<string>();
+        allTaintedBlocksByNote.set(nId, blkSet);
+      }
+      blkSet.add(bId);
+    };
+    for (const row of taintedLive) addTaintedBlock(row.note_id, row.block_id);
+    for (const row of taintedRev) addTaintedBlock(row.note_id, row.block_id);
+
     const stripBlockStmt = db.prepare(`DELETE FROM note_blocks WHERE note_id = ? AND id = ? AND author != 'user'`);
     const affectedNoteIds = new Set<string>();
+    const strippedBlocksByNote = new Map<string, Set<string>>();
     let strippedCompiledBlocks = 0;
 
-    for (const row of tainted) {
-      const count = Number(stripBlockStmt.run(row.note_id, row.block_id).changes);
-      if (count > 0) {
-        strippedCompiledBlocks += count;
-        affectedNoteIds.add(row.note_id);
+    for (const [nId, blkIds] of allTaintedBlocksByNote.entries()) {
+      for (const bId of blkIds) {
+        const count = Number(stripBlockStmt.run(nId, bId).changes);
+        if (count > 0) {
+          strippedCompiledBlocks += count;
+          affectedNoteIds.add(nId);
+          let blkSet = strippedBlocksByNote.get(nId);
+          if (!blkSet) {
+            blkSet = new Set<string>();
+            strippedBlocksByNote.set(nId, blkSet);
+          }
+          blkSet.add(bId);
+        }
       }
     }
     db.prepare(`DELETE FROM note_block_source_compartments WHERE source_compartment_id = ?`).run(validCompartment);
+    if (hasRevSrcTable) {
+      db.prepare(`DELETE FROM note_revision_source_compartments WHERE source_compartment_id = ?`).run(validCompartment);
+    }
+
+    // B2: Also strip live non-user note blocks authored by a forgotten Bot before rebuilding surviving notes.
+    if (validBotId) {
+      const botBlocks = db
+        .prepare(`SELECT note_id, id, actor_id FROM note_blocks WHERE author != 'user'`)
+        .all() as Array<{ note_id: string; id: string; actor_id: string }>;
+      for (const b of botBlocks) {
+        if (!matchesForgottenBotActorId(b.actor_id, validBotId)) continue;
+        const count = Number(stripBlockStmt.run(b.note_id, b.id).changes);
+        if (count > 0) {
+          strippedCompiledBlocks += count;
+          affectedNoteIds.add(b.note_id);
+          let blkSet = strippedBlocksByNote.get(b.note_id);
+          if (!blkSet) {
+            blkSet = new Set<string>();
+            strippedBlocksByNote.set(b.note_id, blkSet);
+          }
+          blkSet.add(b.id);
+        }
+      }
+    }
 
     const strippedNoteIds = [...affectedNoteIds].sort();
     let deletedEmptyWikiNotes = 0;
+    const deletedWikiNoteSet = new Set<string>();
     for (const noteId of strippedNoteIds) {
-      if (rebuildSurvivingNoteAfterStripInTx(db, noteId, nowMs)) {
+      const combinedBlockIds = new Set<string>([
+        ...(strippedBlocksByNote.get(noteId) ?? []),
+        ...(allTaintedBlocksByNote.get(noteId) ?? []),
+      ]);
+      if (rebuildSurvivingNoteAfterStripInTx(db, noteId, nowMs, combinedBlockIds)) {
         deletedEmptyWikiNotes += 1;
+        deletedWikiNoteSet.add(noteId);
       }
+    }
+
+    // B2: Unconditionally scrub historical `note_revisions` for ALL tainted (note_id, block_id) even when
+    // the block was already deleted in a later rev or subsequently edited by a human into author='user'!
+    for (const [noteId, blkIds] of allTaintedBlocksByNote.entries()) {
+      if (deletedWikiNoteSet.has(noteId) || affectedNoteIds.has(noteId)) continue;
+      scrubStrippedBlocksFromNoteRevisionsInTx(db, noteId, blkIds);
+    }
+
+    // B2: Scrub all Bot-authored blocks & `bot:<botId>` actor identifiers from surviving `note_revisions`.
+    if (validBotId) {
+      scrubBotFromNoteRevisionsInTx(db, validBotId);
     }
 
     const noteIdsForEmbeddings = [...new Set([...ownedNoteIds, ...strippedNoteIds])];
@@ -305,6 +393,7 @@ export function purgeCompartmentNotes(
       deletedNotes: Number(noteDel.changes) + deletedEmptyWikiNotes,
       deletedBlocks: Number(blockDel.changes),
       deletedSections: Number(sectionDel.changes),
+      deletedRevisions,
       deletedFtsRows: Number(ftsDel.changes),
       unboundMounts: Number(mountDel.changes),
       strippedCompiledBlocks,
@@ -332,4 +421,128 @@ export function purgeCompartmentNotes(
 
   runStrictWalTruncateAndVacuum(db, `notes:${validCompartment}`, { skipVacuum: opts?.skipVacuum });
   return result;
+}
+
+/**
+ * Post-send accidental secret scrub for `note_revisions` within an active SQLite transaction.
+ * Scrubs `title`, `tags_json`, `blocks_json` (recomputing each scrubbed block's `contentHash`),
+ * and `change_summary` so 0 plaintext bytes survive across history snapshots.
+ */
+export function scrubNoteRevisionsInTx(
+  db: DatabaseSync,
+  compartmentId: string,
+  spaceId: string,
+  scrub: (s: string) => string,
+): number {
+  if (!db.prepare(`SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'note_revisions'`).get()) {
+    return 0;
+  }
+  const rows = db
+    .prepare(
+      `SELECT note_id, revision, title, tags_json, blocks_json, change_summary
+       FROM note_revisions
+       WHERE compartment_id = ? OR space_id = ?`,
+    )
+    .all(compartmentId, spaceId) as Array<{
+    note_id: string;
+    revision: number;
+    title: string;
+    tags_json: string;
+    blocks_json: string;
+    change_summary: string;
+  }>;
+
+  const updateStmt = db.prepare(
+    `UPDATE note_revisions
+     SET title = ?, tags_json = ?, blocks_json = ?, change_summary = ?
+     WHERE note_id = ? AND revision = ?`,
+  );
+  let scrubbedCount = 0;
+
+  for (const row of rows) {
+    let dirty = false;
+    const nextTitle = scrub(row.title);
+    if (nextTitle !== row.title) dirty = true;
+
+    const nextSummary = scrub(row.change_summary);
+    if (nextSummary !== row.change_summary) dirty = true;
+
+    let nextTagsJson = row.tags_json;
+    try {
+      const parsedTags = JSON.parse(row.tags_json) as unknown;
+      if (Array.isArray(parsedTags)) {
+        let tagsChanged = false;
+        const scrubbedTags: string[] = [];
+        for (const item of parsedTags) {
+          if (typeof item !== "string") continue;
+          const next = scrub(item);
+          if (next !== item) tagsChanged = true;
+          const trimmed = next.trim().slice(0, 64);
+          if (trimmed.length > 0 && !scrubbedTags.includes(trimmed)) scrubbedTags.push(trimmed);
+        }
+        if (tagsChanged) {
+          nextTagsJson = JSON.stringify(scrubbedTags.slice(0, 32));
+          dirty = true;
+        }
+      }
+    } catch {
+      const scrubbedRaw = scrub(row.tags_json);
+      if (scrubbedRaw !== row.tags_json) {
+        nextTagsJson = scrubbedRaw;
+        dirty = true;
+      }
+    }
+
+    let nextBlocksJson = row.blocks_json;
+    try {
+      const parsedBlocks = JSON.parse(row.blocks_json) as unknown;
+      if (Array.isArray(parsedBlocks)) {
+        let blocksChanged = false;
+        const nextBlocks = parsedBlocks.map((entry) => {
+          if (!entry || typeof entry !== "object") return entry;
+          const blk = entry as Record<string, unknown>;
+          const content = typeof blk.content === "string" ? blk.content : "";
+          const scrubbedContent = scrub(content);
+          const sourceRef = typeof blk.sourceRef === "string" ? blk.sourceRef : undefined;
+          const scrubbedSourceRef =
+            sourceRef !== undefined ? (scrub(sourceRef).trim().slice(0, 512) || undefined) : undefined;
+          const kind = typeof blk.kind === "string" ? (blk.kind as NoteBlockKind) : "paragraph";
+          const headingLevel = typeof blk.headingLevel === "number" ? blk.headingLevel : null;
+          const nextHash = computeBlockContentHash(kind, headingLevel, scrubbedContent);
+          if (
+            scrubbedContent !== content ||
+            scrubbedSourceRef !== sourceRef ||
+            nextHash !== blk.contentHash
+          ) {
+            blocksChanged = true;
+            const updated: Record<string, unknown> = {
+              ...blk,
+              content: scrubbedContent,
+              contentHash: nextHash,
+            };
+            if (scrubbedSourceRef !== undefined) updated.sourceRef = scrubbedSourceRef;
+            else delete updated.sourceRef;
+            return updated;
+          }
+          return blk;
+        });
+        if (blocksChanged) {
+          nextBlocksJson = JSON.stringify(nextBlocks);
+          dirty = true;
+        }
+      }
+    } catch {
+      const scrubbedRaw = scrub(row.blocks_json);
+      if (scrubbedRaw !== row.blocks_json) {
+        nextBlocksJson = scrubbedRaw;
+        dirty = true;
+      }
+    }
+
+    if (dirty) {
+      updateStmt.run(nextTitle, nextTagsJson, nextBlocksJson, nextSummary, row.note_id, row.revision);
+      scrubbedCount += 1;
+    }
+  }
+  return scrubbedCount;
 }

@@ -35,6 +35,12 @@ import {
   type NoteDocument,
   type NoteSummary,
 } from "./types.ts";
+import {
+  capturePreWriteBaselineRevisionIfMissingInTx,
+  copyBlockTaintToRevisionTaintInTx,
+  recordNoteRevisionSnapshotInTx,
+  type NoteRevisionWriteMeta,
+} from "./revisions.ts";
 import { syncNoteWikiLinksInTx } from "./wiki-links.ts";
 
 export interface MountTargetSpec {
@@ -61,6 +67,7 @@ export interface PersistNoteStateParams {
   canonicalSlug?: string | null;
   aliases?: readonly string[];
   wikiStatus?: WikiPageStatus;
+  revisionMeta?: NoteRevisionWriteMeta;
 }
 
 export function normalizeNoteAliases(aliases?: readonly string[]): string[] {
@@ -281,7 +288,9 @@ export function writeNoteProjectionInTx(
     );
   }
 
-  // B2 CASCADE GUARD: prune ONLY taint entries whose block_id was removed from this note.
+  // B2 CASCADE GUARD: persist taint provenance into revision-level table BEFORE pruning removed live blocks,
+  // so deleting or overwriting a tainted block never orphans its compartment provenance in historical `note_revisions`.
+  copyBlockTaintToRevisionTaintInTx(db, params.noteId);
   const retained = new Set(blocksWithSections.map((b) => b.id));
   const tracked = db.prepare(`SELECT DISTINCT block_id FROM note_block_source_compartments WHERE note_id = ?`).all(params.noteId) as unknown as Array<{ block_id: string }>;
   const prune = db.prepare(`DELETE FROM note_block_source_compartments WHERE note_id = ? AND block_id = ?`);
@@ -316,6 +325,7 @@ export function persistNoteStateHelperInTx(db: DatabaseSync, params: PersistNote
       params.wikiStatus ?? "active", params.createdAtMs, params.updatedAtMs,
     );
   } else {
+    capturePreWriteBaselineRevisionIfMissingInTx(db, params.id);
     const existing = db.prepare(`SELECT ownership_mode, canonical_slug, aliases_json, wiki_status FROM notes WHERE id = ?`).get(params.id) as
       | { ownership_mode: NoteOwnershipMode; canonical_slug: string | null; aliases_json: string; wiki_status: WikiPageStatus }
       | undefined;
@@ -343,6 +353,7 @@ export function persistNoteStateHelperInTx(db: DatabaseSync, params: PersistNote
 
   const loaded = loadNoteDocumentFromDb(db, params.id);
   if (!loaded) throw new NoteNotFoundError(params.id);
+  recordNoteRevisionSnapshotInTx(db, loaded, params.revisionMeta);
   return loaded;
 }
 
