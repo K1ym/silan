@@ -244,6 +244,7 @@ export const SeamsReplayTaskSpecSchema = z
     temporalSlice: z.string().trim().min(1).max(80).default("general"),
     targetRef: z.string().trim().min(1).max(128).optional(),
     prompt: z.string().trim().min(1).max(32_000),
+    instruction: z.string().trim().min(1).max(2000).optional(),
     timeZone: z.string().trim().min(1).max(64).optional(),
     validAtMs: NonNegativeEpochMsSchema.optional(),
     expectedDraftMustInclude: z.array(z.string().min(1).max(500)).max(32).default([]),
@@ -290,10 +291,19 @@ export const SeamsPairedTaskComparisonSchema = z
   .strict();
 export type SeamsPairedTaskComparison = z.infer<typeof SeamsPairedTaskComparisonSchema>;
 
+export const SeamsDegradedModelRefSchema = z
+  .object({
+    provider: z.string().trim().min(1).max(64),
+    modelId: z.string().trim().min(1).max(160),
+  })
+  .strict();
+export type SeamsDegradedModelRef = z.infer<typeof SeamsDegradedModelRefSchema>;
+
 export const SeamsVerifiedModelRefSchema = z
   .object({
     provider: z.string().trim().min(1).max(64),
     modelId: z.string().trim().min(1).max(160),
+    verifiedAtMs: NonNegativeEpochMsSchema.optional(),
   })
   .strict();
 export type SeamsVerifiedModelRef = z.infer<typeof SeamsVerifiedModelRefSchema>;
@@ -313,7 +323,7 @@ export const SeamsReuseScopeSchema = z
     allowedProfiles: z.array(z.string().trim().min(1).max(80)).max(16).default([]),
     allowedTargetRefs: z.array(z.string().trim().min(1).max(128)).max(32).default([]),
     verifiedModels: z.array(SeamsVerifiedModelRefSchema).max(16).default([]),
-    degradedModels: z.array(SeamsVerifiedModelRefSchema).max(16).default([]),
+    degradedModels: z.array(SeamsDegradedModelRefSchema).max(16).default([]),
   })
   .strict();
 export type SeamsReuseScope = z.infer<typeof SeamsReuseScopeSchema>;
@@ -423,6 +433,37 @@ export const SeamsActiveRevisionSchema = z
   .strict();
 export type SeamsActiveRevision = z.infer<typeof SeamsActiveRevisionSchema>;
 
+export const SEAMS_EXTERNAL_EXECUTOR_KINDS = [
+  "s2",
+  "acp",
+  "codex",
+  "claude_cli",
+  "pi",
+] as const;
+export const SeamsExecutorKindSchema = z.enum(SEAMS_EXTERNAL_EXECUTOR_KINDS);
+export type SeamsExecutorKind = z.infer<typeof SeamsExecutorKindSchema>;
+
+export const SeamsExecutorTrajectorySourceSchema = z
+  .object({
+    executorKind: SeamsExecutorKindSchema,
+    sessionRef: z
+      .string()
+      .trim()
+      .min(1)
+      .max(128)
+      .regex(
+        /^[a-zA-Z0-9][a-zA-Z0-9._:-]{0,127}$/,
+        "sessionRef must be an opaque identifier without host paths or whitespace",
+      )
+      .refine((s) => !s.includes("/") && !s.includes("\\") && !s.includes(".."), {
+        message: "sessionRef must not contain filesystem path separators or traversal",
+      })
+      .optional(),
+    toolCallSummary: z.array(z.string().trim().min(1).max(200)).max(16).default([]),
+  })
+  .strict();
+export type SeamsExecutorTrajectorySource = z.infer<typeof SeamsExecutorTrajectorySourceSchema>;
+
 export const SeamsFailureTrajectoryEvidenceSchema = z
   .object({
     originTaskIds: z.array(IdSchema).min(1).max(32),
@@ -433,6 +474,7 @@ export const SeamsFailureTrajectoryEvidenceSchema = z
     adjacentSafetyHint: z.string().trim().min(1).max(4_000).optional(),
     contributorBotIds: z.array(IdSchema).max(32).default([]),
     supportingMemoryIds: z.array(IdSchema).max(32).default([]),
+    executorSource: SeamsExecutorTrajectorySourceSchema.optional(),
   })
   .strict();
 export type SeamsFailureTrajectoryEvidence = z.infer<typeof SeamsFailureTrajectoryEvidenceSchema>;
@@ -568,3 +610,15 @@ export const SeamsRevisionHealthVerdictSchema = z
   })
   .strict();
 export type SeamsRevisionHealthVerdict = z.infer<typeof SeamsRevisionHealthVerdictSchema>;
+
+export const SeamsModelCompatibilityReportSchema = z
+  .object({
+    provider: z.string().trim().min(1).max(64).nullable(),
+    modelId: z.string().trim().min(1).max(160).nullable(),
+    verifiedTargetIds: z.array(z.string().trim().min(1).max(200)).max(256),
+    unverifiedTargetIds: z.array(z.string().trim().min(1).max(200)).max(256),
+    degradedExcludedTargetIds: z.array(z.string().trim().min(1).max(200)).max(256),
+    needsVerification: z.boolean(),
+  })
+  .strict();
+export type SeamsModelCompatibilityReport = z.infer<typeof SeamsModelCompatibilityReportSchema>;

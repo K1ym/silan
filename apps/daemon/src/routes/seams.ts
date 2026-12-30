@@ -21,7 +21,10 @@ import {
 } from "../../../../packages/ports/src/index.ts";
 import { isSpaceCompartmentShredded } from "../runtime/basis.ts";
 import { listSharedSpaceCompartmentIds } from "../security/shared-space-policy.ts";
-import { runSeamsThreeTaskDraftReplay } from "../services/seams-paired-replay-runner.ts";
+import {
+  SeamsReplayProviderUnavailableError,
+  runSeamsThreeTaskDraftReplay,
+} from "../services/seams-paired-replay-runner.ts";
 import {
   collectStringsFromUnknownPayload,
   draftAndSubmitSeamsProposal,
@@ -30,7 +33,7 @@ import {
 import { buildCompartmentShredded410Body } from "../stores/cursor-monotonic.ts";
 import type { DaemonVariables, RouteSafeDaemonDeps } from "../types.ts";
 import { isIsolatedCompartmentId, isUnrestrictedHuman, parseJsonBody, readRawJsonBody, resolveAuthorizedSpaceId } from "./helpers.ts";
-import { collectBotCompartments, validatePlaybookBots } from "./playbooks.ts";
+import { validatePlaybookBots } from "./playbooks.ts";
 
 const ProbeScopeBodySchema = z
   .object({
@@ -110,6 +113,7 @@ const VerifyModelSwitchBodySchema = z
     modelId: z.string().trim().min(1).max(160),
     targetIds: z.array(z.string().trim().min(1).max(200)).max(16).optional(),
     tasks: z.array(SeamsReplayTaskSpecSchema).min(1).max(32),
+    onIncompatible: z.enum(["isolate_model", "rollback"]).optional(),
     maxCostUsd: z.number().finite().positive().max(50).nullable().optional(),
     cooldownMs: z.number().int().min(1000).max(7 * 86_400_000).optional(),
     armTimeoutMs: z.number().int().min(5_000).max(180_000).optional(),
@@ -159,6 +163,14 @@ const RestoreRetiredBodySchema = z
     revision: z.number().int().min(1).optional(),
     resetOverrideCounters: z.boolean().default(true),
     maxActiveCharsCeiling: z.number().int().min(64).max(64_000).optional(),
+  })
+  .strict();
+
+const ClearDegradedModelBodySchema = z
+  .object({
+    provider: z.string().trim().min(1).max(64),
+    modelId: z.string().trim().min(1).max(160),
+    revision: z.number().int().min(1).optional(),
   })
   .strict();
 
@@ -234,10 +246,29 @@ function resolveActiveSeamsSpace(
       }) as unknown as Record<string, unknown>,
     };
   }
-  if (space.lifecycleState !== "active") {
+  if (space.lifecycleState !== "active" || space.status === "dropped") {
     return { ok: false, status: 409, body: { error: `SpaceArchived: '${space.id}'` } };
   }
   return { ok: true, space };
+}
+
+function verifyPostAwaitSeamsLiveness(
+  deps: RouteSafeDaemonDeps,
+  auth: DaemonVariables["auth"],
+  spaceId: string,
+  expectedCompartmentId: string,
+  contributorBotIds: readonly string[],
+): { ok: true; space: Space } | { ok: false; status: 401 | 403 | 404 | 409 | 410; body: Record<string, unknown> } {
+  const liveRes = resolveActiveSeamsSpace(deps, auth, spaceId);
+  if (!liveRes.ok) return liveRes;
+  if (liveRes.space.compartmentId !== expectedCompartmentId) {
+    return { ok: false, status: 409, body: { error: "SpaceCompartmentChanged" } };
+  }
+  const botCheck = validatePlaybookBots(deps, liveRes.space, contributorBotIds);
+  if (!botCheck.ok) {
+    return { ok: false, status: botCheck.status, body: { error: botCheck.error } };
+  }
+  return { ok: true, space: liveRes.space };
 }
 
 function validateThreeTaskReplaySuite(
@@ -289,6 +320,25 @@ export function registerSeamsRoutes(app: Hono<{ Variables: DaemonVariables }>, d
     if (!res.ok) return c.json(res.body, res.status);
     const parsed = await parseJsonBody(c.req.raw, ProbeScopeBodySchema);
     if (!parsed.ok) return c.json({ error: parsed.error }, 400);
+    const probeSecretTexts = [
+      parsed.data.attribution.playbookSlug,
+      parsed.data.attribution.clauseKey,
+    ].filter((s): s is string => typeof s === "string" && s.length > 0);
+    if (hasDetectedSecretInSeamsTexts(deps, auth, res.space, probeSecretTexts)) {
+      return c.json(
+        {
+          error: "SecretDetectedInSeamsProbe",
+          issues: [
+            {
+              index: -1,
+              code: "secret_detected_in_probe",
+              message: "Probe attribution contains Vault credentials or secret patterns and cannot be persisted.",
+            },
+          ],
+        },
+        422,
+      );
+    }
     const probe = getSeamsStore().probeScope({
       spaceId: res.space.id,
       compartmentId: res.space.compartmentId,
@@ -472,15 +522,22 @@ export function registerSeamsRoutes(app: Hono<{ Variables: DaemonVariables }>, d
       );
     }
 
+    const preBotCheck = validatePlaybookBots(deps, res.space, proposal.contributorBotIds);
+    if (!preBotCheck.ok) return c.json({ error: preBotCheck.error }, preBotCheck.status);
+
     const taskTexts: string[] = [];
     for (const t of parsed.data.tasks) {
-      taskTexts.push(t.prompt, ...t.expectedDraftMustInclude, ...t.expectedDraftMustExclude);
+      taskTexts.push(
+        t.prompt,
+        ...(t.instruction ? [t.instruction] : []),
+        ...t.expectedDraftMustInclude,
+        ...t.expectedDraftMustExclude,
+      );
     }
     if (hasDetectedSecretInSeamsTexts(deps, auth, res.space, taskTexts)) {
       return c.json({ error: "SecretDetectedInReplayTask" }, 422);
     }
 
-    const botCmps = collectBotCompartments(deps, proposal.contributorBotIds);
     let report;
     try {
       report = await runSeamsThreeTaskDraftReplay({
@@ -489,7 +546,7 @@ export function registerSeamsRoutes(app: Hono<{ Variables: DaemonVariables }>, d
         space: res.space,
         proposalId: proposal.id,
         contributorBotIds: proposal.contributorBotIds,
-        botCompartments: botCmps,
+        botCompartments: preBotCheck.botCompartments,
         originTaskIds: proposal.originTaskIds,
         candidatePatches: proposal.patches,
         supersedesTargetIds: proposal.supersedesTargetIds,
@@ -503,11 +560,24 @@ export function registerSeamsRoutes(app: Hono<{ Variables: DaemonVariables }>, d
       if (err instanceof UnverifiedModelPricingError || err instanceof UnrepresentableSpendCapError) {
         return c.json({ error: err.message, code: err.code }, 402);
       }
+      if (err instanceof SeamsReplayProviderUnavailableError) {
+        return c.json({ error: err.message, code: err.code }, 503);
+      }
       throw err;
     }
 
     if (deps.daemonShutdownSignal?.aborted) {
       return c.json({ error: "DaemonShuttingDown", code: "DaemonShuttingDown" }, 503);
+    }
+    const postReplayCheck = verifyPostAwaitSeamsLiveness(
+      deps,
+      auth,
+      res.space.id,
+      res.space.compartmentId,
+      proposal.contributorBotIds,
+    );
+    if (!postReplayCheck.ok) {
+      return c.json(postReplayCheck.body, postReplayCheck.status);
     }
 
     try {
@@ -594,7 +664,12 @@ export function registerSeamsRoutes(app: Hono<{ Variables: DaemonVariables }>, d
 
     const taskTexts: string[] = [];
     for (const t of parsed.data.tasks) {
-      taskTexts.push(t.prompt, ...t.expectedDraftMustInclude, ...t.expectedDraftMustExclude);
+      taskTexts.push(
+        t.prompt,
+        ...(t.instruction ? [t.instruction] : []),
+        ...t.expectedDraftMustInclude,
+        ...t.expectedDraftMustExclude,
+      );
     }
     if (hasDetectedSecretInSeamsTexts(deps, auth, res.space, taskTexts)) {
       return c.json({ error: "SecretDetectedInReplayTask" }, 422);
@@ -605,12 +680,22 @@ export function registerSeamsRoutes(app: Hono<{ Variables: DaemonVariables }>, d
       .listActiveRevisions(res.space.id)
       .filter((r) => !parsed.data.targetIds || parsed.data.targetIds.includes(r.targetId));
     if (actives.length === 0) {
-      return c.json({ compatible: true, verifiedTargetIds: [], rolledBackTargets: [], replayReport: null });
+      return c.json({
+        compatible: true,
+        mode: "verified",
+        verifiedTargetIds: [],
+        degradedIsolatedTargetIds: [],
+        rolledBackTargets: [],
+        staleSkippedTargetIds: [],
+        replayReport: null,
+      });
     }
 
     const activeTargetIds = actives.map((r) => r.targetId);
+    const expectedRevisions = new Map<string, number>(actives.map((r) => [r.targetId, r.revision]));
     const allContribBots = [...new Set(actives.flatMap((r) => r.contributorBotIds))];
-    const botCmps = collectBotCompartments(deps, allContribBots);
+    const preBotCheck = validatePlaybookBots(deps, res.space, allContribBots);
+    if (!preBotCheck.ok) return c.json({ error: preBotCheck.error }, preBotCheck.status);
     const originTasks = parsed.data.tasks.filter((t) => t.role === "origin_failed").map((t) => t.taskId);
     let report;
     try {
@@ -619,7 +704,7 @@ export function registerSeamsRoutes(app: Hono<{ Variables: DaemonVariables }>, d
         auth,
         space: res.space,
         contributorBotIds: allContribBots,
-        botCompartments: botCmps,
+        botCompartments: preBotCheck.botCompartments,
         originTaskIds: originTasks.length > 0 ? originTasks : ["model_switch_origin"],
         candidatePatches: actives.map((r) => r.patch),
         excludeTargetIdsFromBaseline: activeTargetIds,
@@ -633,10 +718,23 @@ export function registerSeamsRoutes(app: Hono<{ Variables: DaemonVariables }>, d
       if (err instanceof UnverifiedModelPricingError || err instanceof UnrepresentableSpendCapError) {
         return c.json({ error: err.message, code: err.code }, 402);
       }
+      if (err instanceof SeamsReplayProviderUnavailableError) {
+        return c.json({ error: err.message, code: err.code }, 503);
+      }
       throw err;
     }
     if (deps.daemonShutdownSignal?.aborted) {
       return c.json({ error: "DaemonShuttingDown", code: "DaemonShuttingDown" }, 503);
+    }
+    const postVerifyCheck = verifyPostAwaitSeamsLiveness(
+      deps,
+      auth,
+      res.space.id,
+      res.space.compartmentId,
+      allContribBots,
+    );
+    if (!postVerifyCheck.ok) {
+      return c.json(postVerifyCheck.body, postVerifyCheck.status);
     }
     const strictCmps = new Set<string>(listSharedSpaceCompartmentIds(deps));
     const outcome = store.reconcileModelSwitchReplay({
@@ -645,7 +743,9 @@ export function registerSeamsRoutes(app: Hono<{ Variables: DaemonVariables }>, d
       provider: parsed.data.provider,
       modelId: parsed.data.modelId,
       targetIds: activeTargetIds,
+      expectedRevisions,
       report,
+      onIncompatible: parsed.data.onIncompatible,
       cooldownMs: parsed.data.cooldownMs,
       strictCompartmentIds: strictCmps,
     });
@@ -734,13 +834,83 @@ export function registerSeamsRoutes(app: Hono<{ Variables: DaemonVariables }>, d
       }
       maxActiveCharsCeiling = parsedNum;
     }
+    const rawQProvider = c.req.query("provider");
+    const rawQModelId = c.req.query("modelId");
+    let targetProvider: string | null = null;
+    let targetModelId: string | null = null;
+    if (rawQProvider !== undefined || rawQModelId !== undefined) {
+      const qProvider = rawQProvider?.trim() ?? "";
+      const qModelId = rawQModelId?.trim() ?? "";
+      if (!qProvider || !qModelId) {
+        return c.json(
+          { error: "InvalidQueryParam: provider and modelId must both be non-empty when specified" },
+          400,
+        );
+      }
+      if (qProvider.length > 64 || qModelId.length > 160) {
+        return c.json({ error: "InvalidQueryParam: provider/modelId length out of bounds" }, 400);
+      }
+      targetProvider = qProvider;
+      targetModelId = qModelId;
+    } else {
+      const runtimeSettings = deps.getRuntimeModelSettings();
+      const rtProv = runtimeSettings.defaultProvider?.trim() || "";
+      const rtMod = runtimeSettings.defaultModelId?.trim() || "";
+      const defProv = deps.defaultModel?.provider?.trim() || "";
+      const defMod = deps.defaultModel?.modelId?.trim() || "";
+      if (rtProv && rtMod) {
+        targetProvider = rtProv;
+        targetModelId = rtMod;
+      } else if (defProv && defMod) {
+        targetProvider = defProv;
+        targetModelId = defMod;
+      }
+    }
+
     const basePolicy = deps.s2AssetRegistry?.getSnapshot().policy;
     const report = getSeamsStore().getSpaceGovernanceReport({
       spaceId: res.space.id,
       maxActiveCharsCeiling,
       basePolicy,
+      targetModel: { provider: targetProvider, modelId: targetModelId },
     });
     return c.json(report);
+  });
+
+  app.post("/api/spaces/:spaceId/seams/revisions/:targetId/clear-degraded", async (c) => {
+    const auth = c.get("auth");
+    const res = resolveActiveSeamsSpace(deps, auth, c.req.param("spaceId"));
+    if (!res.ok) return c.json(res.body, res.status);
+    const targetId = safeDecodeTargetIdParam(c.req.param("targetId"));
+    if (!targetId || !isValidSeamsTargetId(targetId)) {
+      return c.json({ error: `InvalidSeamsTargetId: '${c.req.param("targetId")}'`, code: "InvalidSeamsTargetId" }, 400);
+    }
+    const parsed = await parseJsonBody(c.req.raw, ClearDegradedModelBodySchema);
+    if (!parsed.ok) return c.json({ error: parsed.error }, 400);
+    try {
+      const outcome = getSeamsStore().clearDegradedModel({
+        spaceId: res.space.id,
+        targetId,
+        provider: parsed.data.provider,
+        modelId: parsed.data.modelId,
+        revision: parsed.data.revision,
+      });
+      return c.json({
+        targetId,
+        revision: outcome.revision.revision,
+        cleared: outcome.cleared,
+        degradedModels: outcome.revision.reuseScope.degradedModels,
+        activeRevision: outcome.revision,
+      });
+    } catch (err) {
+      if (err instanceof SeamsStoreError) {
+        return c.json(
+          { error: err.message, code: err.code },
+          err.code === "InvalidSeamsTargetId" ? 400 : 404,
+        );
+      }
+      return c.json({ error: err instanceof Error ? err.message : "SeamsClearDegradedFailed" }, 400);
+    }
   });
 
   app.post("/api/spaces/:spaceId/seams/revisions/:targetId/pin", async (c) => {

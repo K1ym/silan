@@ -574,6 +574,7 @@ export async function executeS2FiberResume(params: RunS2FiberResumeParams): Prom
               spaceId: liveSpace.id,
               compartmentId: liveSpace.compartmentId,
               appliedRevisions: rulesUpdate.effectiveS2RunConfig.appliedSeamsRevisions ?? [],
+              excludedDegradedTargetIds: rulesUpdate.effectiveS2RunConfig.excludedDegradedSeamsTargetIds ?? [],
               inputTokens: stepRes.usage?.inputTokens ?? 0,
               outputTokens: stepRes.usage?.outputTokens ?? 0,
             });

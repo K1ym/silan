@@ -39,6 +39,7 @@ import {
   type ToolSelectionResult,
 } from "../../../../packages/ports/src/model/index.ts";
 import { resolveTurnContextBudgets } from "../s2/turn-context-budget.ts";
+import { buildRuntimeS2RunConfig, type RuntimeS2RunConfig } from "../s2/space-instructions.ts";
 import { rebudgetFailoverStepRequest } from "./failover-rebudget.ts";
 import { OutputRedactor, type PreSendSecretScanner } from "../../../../packages/secrets/src/index.ts";
 import { resolveProviderApiKey } from "./tools.ts";
@@ -310,6 +311,19 @@ export interface SafeFailoverRunParams {
   effectiveCap: BotCapPreset;
   turnWeight: TurnWeight;
   toolSelection: ToolSelectionResult;
+  turnProfile?: string | null;
+  turnTargetRef?: string | null;
+  currentS2RunConfig?: RuntimeS2RunConfig;
+  rebuildCandidateTurnTools?: (
+    candidateConfig: RuntimeS2RunConfig,
+    candidateHarness: string,
+  ) => {
+    turnTools: ExecutorStepRequest["turnTools"];
+    toolSelection: ToolSelectionResult;
+    allowedTools: string[];
+    authorizedTools: string[];
+    initialMountedTools: string[];
+  };
   redactor?: OutputRedactor;
   scanner?: PreSendSecretScanner;
   validateRunBasis: () => { ok: true } | { ok: false; reason: string };
@@ -333,6 +347,7 @@ export interface SafeFailoverRunResult {
   handoffIds: string[];
   attemptId: string;
   failoverRebudget?: FailoverRebudgetDiagnostics;
+  effectiveS2RunConfig?: RuntimeS2RunConfig;
 }
 
 /**
@@ -475,7 +490,43 @@ export async function executeStepWithSafeFailover(params: SafeFailoverRunParams)
         }
       }
       params.setMutationHook?.(recordDispatched);
+      const failoverModelChanged =
+        idx > 0 &&
+        (cand.provider.trim().toLowerCase() !== params.primary.provider.trim().toLowerCase() ||
+          cand.modelId.trim().toLowerCase() !== params.primary.modelId.trim().toLowerCase());
+      const failoverHarnessChanged = idx > 0 && cand.harness !== params.primary.harness;
+      const candidateS2Config =
+        failoverModelChanged && space && deps.seamsStore
+          ? buildRuntimeS2RunConfig({
+              registry: deps.s2AssetRegistry,
+              dataDir: deps.dataDir,
+              space,
+              botId: bot?.id ?? null,
+              seamsStore: deps.seamsStore,
+              turnProfile: params.turnProfile,
+              turnTargetRef: params.turnTargetRef ?? null,
+              provider: cand.provider,
+              modelId: cand.modelId,
+              redactor: attemptRedactor,
+              scanner: params.scanner,
+            })
+          : null;
+      const configForTools = candidateS2Config ?? (failoverHarnessChanged ? params.currentS2RunConfig ?? null : null);
+      const rebuiltCandidateTools =
+        idx > 0 && configForTools && params.rebuildCandidateTurnTools
+          ? params.rebuildCandidateTurnTools(configForTools, cand.harness)
+          : null;
+      const effectiveToolSelection = rebuiltCandidateTools?.toolSelection ?? params.toolSelection;
+      const effectivePromptBundle = candidateS2Config ? candidateS2Config.promptBundle : runPromptBundle;
+      const effectivePolicy = candidateS2Config ? candidateS2Config.policy : params.baseStepReq.s2Policy;
+
       if (isExternal && params.s2Backend && params.s2Cap) {
+        const activeAuthorizedTools = rebuiltCandidateTools
+          ? rebuiltCandidateTools.authorizedTools
+          : params.baseStepReq.authorizedTools;
+        const activeAllowedTools = rebuiltCandidateTools
+          ? rebuiltCandidateTools.allowedTools
+          : params.baseStepReq.allowedTools;
         sockDir = createIsolatedTempDir("silan-step-mcp-");
         bridgeHandle = await startEphemeralMcpBridge({
           socketDir: sockDir.dir,
@@ -485,12 +536,12 @@ export async function executeStepWithSafeFailover(params: SafeFailoverRunParams)
           allowedRights: effectiveCap.allowedRights as Right[],
           allowFileWrite: effectiveCap.allowFileWrite && space !== null,
           allowedToolNames:
-            params.baseStepReq.authorizedTools !== undefined
-              ? params.baseStepReq.authorizedTools
-              : params.baseStepReq.allowedTools.length > 0
-                ? params.baseStepReq.allowedTools
+            activeAuthorizedTools !== undefined
+              ? activeAuthorizedTools
+              : activeAllowedTools.length > 0
+                ? activeAllowedTools
                 : undefined,
-          promptBundle: runPromptBundle,
+          promptBundle: effectivePromptBundle,
           kernel: deps.kernel,
           validateRunBasis: params.validateRunBasis,
           redactor: attemptRedactor,
@@ -532,22 +583,47 @@ export async function executeStepWithSafeFailover(params: SafeFailoverRunParams)
         provider: cand.provider,
         modelId: cand.modelId,
         requestedContextWindowTokens: params.baseStepReq.s2ContextWindowOverride,
-        policy: params.baseStepReq.s2Policy,
+        policy: effectivePolicy,
       });
+      const candidateStepBase: ExecutorStepRequest =
+        idx > 0 && (candidateS2Config || rebuiltCandidateTools)
+          ? {
+              ...params.baseStepReq,
+              ...(candidateS2Config
+                ? {
+                    staticSystemPrefix: candidateS2Config.promptBundle.systemPreamble || params.baseStepReq.staticSystemPrefix,
+                    s2PromptBundle: candidateS2Config.promptBundle,
+                    s2PromptBundleHash: candidateS2Config.promptBundleHash,
+                    s2Policy: candidateS2Config.policy,
+                    s2PolicyHash: candidateS2Config.policyHash,
+                    s2SpaceInstructions: candidateS2Config.spaceInstructions,
+                    s2WorkspaceSummary: candidateS2Config.workspaceSummary,
+                  }
+                : {}),
+              ...(rebuiltCandidateTools
+                ? {
+                    turnTools: rebuiltCandidateTools.turnTools,
+                    allowedTools: rebuiltCandidateTools.allowedTools,
+                    authorizedTools: rebuiltCandidateTools.authorizedTools,
+                    initialMountedTools: rebuiltCandidateTools.initialMountedTools,
+                  }
+                : {}),
+            }
+          : params.baseStepReq;
       const failoverRebudgeted =
         idx > 0
           ? rebudgetFailoverStepRequest({
               modelPort: deps.modelPort,
               primary: params.primary,
               candidate: cand,
-              baseStepReq: params.baseStepReq,
+              baseStepReq: candidateStepBase,
               effectiveDynamicContext,
-              toolSelection: params.toolSelection,
+              toolSelection: effectiveToolSelection,
               candidateBudgets,
             })
           : null;
       const stepReq: ExecutorStepRequest = {
-        ...params.baseStepReq,
+        ...candidateStepBase,
         s2ContextWindowOverride: candidateBudgets.requestCapApplied ? candidateBudgets.hardContextWindow : undefined,
         ...(failoverRebudgeted
           ? {
@@ -739,11 +815,11 @@ export async function executeStepWithSafeFailover(params: SafeFailoverRunParams)
           spaceId: space?.id ?? null,
           taskId: params.baseStepReq.taskId,
           turnWeight: params.turnWeight,
-          toolSelection: params.toolSelection,
+          toolSelection: effectiveToolSelection,
           nowMs: deps.nowMs(),
           modelPort: deps.modelPort,
-          s2ContextWindowOverride: params.baseStepReq.s2ContextWindowOverride,
-          s2Policy: params.baseStepReq.s2Policy,
+          s2ContextWindowOverride: stepReq.s2ContextWindowOverride,
+          s2Policy: effectivePolicy,
         });
 
       if (!adapter.recordsSpendDirectly && stepRes.usage.costUsd > 0) {
@@ -762,6 +838,7 @@ export async function executeStepWithSafeFailover(params: SafeFailoverRunParams)
         handoffIds,
         attemptId: attempt.attemptId,
         ...(failoverRebudgeted ? { failoverRebudget: failoverRebudgeted.diagnostics } : {}),
+        ...(candidateS2Config ? { effectiveS2RunConfig: candidateS2Config } : {}),
       };
     } catch (err) {
       if (brainSessionKey && existingBrainSlot && deps.brainExecutorSessions) {

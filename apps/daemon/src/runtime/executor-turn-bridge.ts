@@ -16,10 +16,10 @@ import {
   redactOutboundWireText, type ExecutorEvent, type ExecutorPort, type ExecutorStepRequest, type ExecutorStepResult,
 } from "../../../../packages/ports/src/executor/index.ts";
 import {
-  BudgetExceededError, classifyTurnWeight, resolveModelProfile, resolveRunModelProfile, selectLightweightToolsWithActivation,
-  selectTurnTools, UnverifiedModelPricingError, type ModelStreamEvent, type ModelStreamHandle,
-  type ModelTurnMessage, type ModelTurnResult, type ResolvedContextWindow, type ToolSelectionResult,
-  type TurnToolDefinition,
+  BudgetExceededError, classifyTurnWeight, estimateToolSchemaTokens, resolveModelProfile, resolveRunModelProfile,
+  selectLightweightToolsWithActivation, selectTurnTools, UnverifiedModelPricingError, type ModelStreamEvent,
+  type ModelStreamHandle, type ModelTurnMessage, type ModelTurnResult, type ResolvedContextWindow,
+  type ToolSelectionResult, type TurnToolDefinition,
 } from "../../../../packages/ports/src/model/index.ts";
 import type { OutboundLeakFirewall, OutputRedactor, PreSendSecretScanner } from "../../../../packages/secrets/src/index.ts";
 import {
@@ -209,6 +209,7 @@ export function selectStandaloneTurnTools(params: {
   isHuman?: boolean;
   prepared?: PreparedSpaceTurnSpeaker;
   bot?: Bot | null;
+  spaceBot?: SpaceBot | null;
   maxLightweightTokens?: number;
   promptBundle?: S2PromptBundle;
   enableExplicitDirectoryGrants?: boolean;
@@ -222,6 +223,7 @@ export function selectStandaloneTurnTools(params: {
   usingLegacyToolSet: boolean;
 } {
   const activeBot = params.prepared?.bot ?? params.bot ?? null;
+  const activeSpaceBot = params.prepared?.spaceBot ?? params.spaceBot ?? null;
   const whitelist = activeBot?.toolWhitelist ?? [];
   const hasExplicitLegacyOnlyWhitelist =
     whitelist.length > 0 && whitelist.every((name) => !S2_TOOL_NAME_SET.has(name) && !name.startsWith("mcp__"));
@@ -237,7 +239,7 @@ export function selectStandaloneTurnTools(params: {
     const effectiveAllTools = params.prepared
       ? filterToolsForPreparedSpeaker(SILAN_TURN_TOOLS, params.prepared)
       : activeBot
-        ? filterToolsForBot(SILAN_TURN_TOOLS, activeBot)
+        ? filterToolsForBot(SILAN_TURN_TOOLS, activeBot, activeSpaceBot)
         : [...SILAN_TURN_TOOLS];
     const toolSelection = selectTurnTools(effectiveAllTools, turnWeight, {
       maxLightweightTokens: params.maxLightweightTokens,
@@ -255,7 +257,6 @@ export function selectStandaloneTurnTools(params: {
     };
   }
 
-  const activeSpaceBot = params.prepared?.spaceBot ?? null;
   const isHumanCaller = params.isHuman !== false;
   const capPreset: BotCapPreset = activeBot
     ? attenuateBotCapPreset(activeBot.capPreset, activeSpaceBot?.capCeiling)
@@ -331,6 +332,7 @@ export interface BridgedTurnExecution {
   /** Wakes & detaches any active `handle.events` SSE observer without aborting the underlying run (`B1`). */
   detachObserver(): void;
   getStepResult(): ExecutorStepResult | null;
+  getEffectiveS2RunConfig(): RuntimeS2RunConfig;
   getFailoverMeta(): { executedHarness: string; handoffIds: string[] };
 }
 
@@ -366,6 +368,7 @@ export function startStandaloneExecutorTurn(params: {
   images?: readonly ImageContent[];
   thinkingEffort?: ThinkingEffort;
   turnWeight: TurnWeight;
+  turnProfile?: string | null;
   toolSelection: ToolSelectionResult;
   effectiveAllTools: readonly TurnToolDefinition[];
   usingLegacyToolSet: boolean;
@@ -417,9 +420,15 @@ export function startStandaloneExecutorTurn(params: {
       dataDir: deps.dataDir,
       space,
       botId: bot?.id ?? null,
+      seamsStore: deps.seamsStore,
+      turnProfile: params.turnProfile,
+      turnTargetRef: params.memoryCtx?.targetRef ?? null,
+      provider: params.provider,
+      modelId: params.modelId,
       redactor: effectiveRedactor,
       scanner: effectiveScanner,
     });
+  let effectiveS2RunConfig: RuntimeS2RunConfig = s2RunConfig;
   const capPreset: BotCapPreset = bot
     ? attenuateBotCapPreset(bot.capPreset, params.spaceBot?.capCeiling)
     : params.auth.isHuman
@@ -684,6 +693,7 @@ export function startStandaloneExecutorTurn(params: {
           spaceId: space?.id ?? null,
           isHuman: params.auth.isHuman,
           bot,
+          spaceBot: params.spaceBot,
           promptBundle: s2RunConfig.promptBundle,
         });
         stepReq.turnTools = fallbackTools.effectiveAllTools;
@@ -811,11 +821,111 @@ export function startStandaloneExecutorTurn(params: {
         stepReq.dynamicContext = stepReq.dynamicContext ? `${stepReq.dynamicContext}\n\n${omittedBlock}` : omittedBlock;
       }
     }
+    const rebuildCandidateTurnTools = (candidateCfg: RuntimeS2RunConfig, candidateHarness: string) => {
+      const rebuilt = selectStandaloneTurnTools({
+        executedHarness: candidateHarness,
+        explicitWeight: params.turnWeight,
+        spaceId: space?.id ?? null,
+        isHuman: params.auth.isHuman,
+        bot,
+        spaceBot: params.spaceBot,
+        maxLightweightTokens: candidateCfg.policy.routing.lightweightToolBudgetTokens,
+        promptBundle: candidateCfg.promptBundle,
+        enableExplicitDirectoryGrants,
+      });
+      const filterCap = (tools: readonly TurnToolDefinition[]) =>
+        effectiveCap.allowFileWrite ? [...tools] : tools.filter((t) => !t.requiresFileWrite);
+      if (rebuilt.usingLegacyToolSet) {
+        const legacyTools = filterCap(rebuilt.toolSelection.tools);
+        if (params.mutableAllowedToolNames) {
+          for (const t of legacyTools) params.mutableAllowedToolNames.add(t.name);
+        }
+        return {
+          turnTools: legacyTools,
+          toolSelection: {
+            ...rebuilt.toolSelection,
+            tools: legacyTools,
+            estimatedTokens: estimateToolSchemaTokens(legacyTools),
+          },
+          allowedTools: legacyTools.map((t) => t.name),
+          authorizedTools: [],
+          initialMountedTools: [],
+        };
+      }
+      const candExplicitMap = enableExplicitDirectoryGrants
+        ? new Map(
+            s2DescriptorsToTurnTools(
+              getS2ToolDescriptors({ enableExplicitDirectoryGrants: true }),
+              candidateCfg.promptBundle,
+            ).map((t) => [t.name, t]),
+          )
+        : null;
+      const projectedTools = filterCap(
+        candExplicitMap
+          ? rebuilt.toolSelection.tools.map((t) => candExplicitMap.get(t.name) ?? t)
+          : rebuilt.toolSelection.tools,
+      );
+      const extraNonS2Tools = params.usingLegacyToolSet
+        ? []
+        : filterCap(
+            params.effectiveAllTools.filter(
+              (t) => !S2_TOOL_NAME_SET.has(t.name) && t.name !== "activate_tools",
+            ),
+          );
+      const turnTools = [...projectedTools];
+      for (const ext of extraNonS2Tools) {
+        if (!turnTools.some((t) => t.name === ext.name)) turnTools.push(ext);
+      }
+      const blockedWriteToolNames = new Set(
+        params.effectiveAllTools.filter((t) => t.requiresFileWrite).map((t) => t.name),
+      );
+      const allowExtraName = (name: string) =>
+        !params.usingLegacyToolSet &&
+        !S2_TOOL_NAME_SET.has(name) &&
+        name !== "activate_tools" &&
+        (effectiveCap.allowFileWrite || !blockedWriteToolNames.has(name));
+      const extraAuthorized = (stepReq.authorizedTools ?? []).filter(allowExtraName);
+      const authorizedTools = [
+        ...new Set([
+          ...filterCap(rebuilt.effectiveAllTools).map((t) => t.name),
+          ...extraNonS2Tools.map((t) => t.name),
+          ...extraAuthorized,
+        ]),
+      ];
+      const extraInitialMounted = (stepReq.initialMountedTools ?? []).filter(allowExtraName);
+      const initialMountedTools = [
+        ...new Set([
+          ...projectedTools.filter((t) => t.name !== "activate_tools").map((t) => t.name),
+          ...extraInitialMounted,
+        ]),
+      ];
+      if (params.mutableAllowedToolNames) {
+        for (const name of authorizedTools) params.mutableAllowedToolNames.add(name);
+        if (projectedTools.some((t) => t.name === "activate_tools")) {
+          params.mutableAllowedToolNames.add("activate_tools");
+        }
+      }
+      return {
+        turnTools,
+        toolSelection: {
+          ...rebuilt.toolSelection,
+          tools: turnTools,
+          estimatedTokens: estimateToolSchemaTokens(turnTools),
+        },
+        allowedTools: turnTools.map((t) => t.name),
+        authorizedTools,
+        initialMountedTools,
+      };
+    };
+
     const outcome = await executeStepWithSafeFailover({
       deps, auth: params.auth, space, bot, compartmentId, sourceCompartmentIds,
       primary: { harness: activePrimaryHarness, provider: params.provider, modelId: params.modelId },
       fallbackCandidates: params.fallbackCandidates, baseStepReq: stepReq, s2Backend, s2Cap, effectiveCap,
-      turnWeight: params.turnWeight, toolSelection: params.toolSelection, redactor: effectiveRedactor,
+      turnWeight: params.turnWeight, toolSelection: params.toolSelection,
+      turnProfile: params.turnProfile, turnTargetRef: params.memoryCtx?.targetRef ?? null,
+      currentS2RunConfig: s2RunConfig, rebuildCandidateTurnTools,
+      redactor: effectiveRedactor,
       scanner: effectiveScanner, validateRunBasis: params.validateRunBasis,
       setMutationHook: (hook) => { activeOnBeforeMutation = hook; },
       onModelStreamEvent: (ev) => { if (ev.type !== "done" && ev.type !== "error") pushEvent(ev); },
@@ -827,6 +937,9 @@ export function startStandaloneExecutorTurn(params: {
       onBeforeProviderDispatch: params.onBeforeProviderDispatch,
       getEffectSummary: params.getEffectSummary,
     });
+    if (outcome.effectiveS2RunConfig) {
+      effectiveS2RunConfig = outcome.effectiveS2RunConfig;
+    }
     const persistDefaultOutcome = () => {
       const effectiveActiveWorkGoal = composeSafeDeliveredTurnUserPrompt({
         initialPrompt: params.prompt,
@@ -842,8 +955,8 @@ export function startStandaloneExecutorTurn(params: {
         runId, actorId: params.actorId, actorScope: effectiveActorScope, provider: outcome.stepResult.provider,
         modelId: outcome.stepResult.modelId, turnWeight: params.turnWeight, thinkingEffort: params.thinkingEffort,
         maxTokens: params.maxTokens, maxSpendUsdPerTurn: explicitTurnCapUsd, taskId: params.taskId ?? null,
-        staticSystemPrefix: stepReq.staticSystemPrefix, dynamicContext: params.dynamicContext, ...(params.attachmentDynamicSegment ? { attachmentDynamicSegment: params.attachmentDynamicSegment } : {}), ...(params.s2ContextWindowOverride !== undefined ? { s2ContextWindowOverride: params.s2ContextWindowOverride } : {}), memoryCtx: params.memoryCtx, userPrompt: effectiveActiveWorkGoal,
-        s2RunConfig, stepResult: outcome.stepResult, redactor: effectiveRedactor,
+        staticSystemPrefix: effectiveS2RunConfig.promptBundle.systemPreamble || stepReq.staticSystemPrefix, dynamicContext: params.dynamicContext, ...(params.attachmentDynamicSegment ? { attachmentDynamicSegment: params.attachmentDynamicSegment } : {}), ...(params.s2ContextWindowOverride !== undefined ? { s2ContextWindowOverride: params.s2ContextWindowOverride } : {}), memoryCtx: params.memoryCtx, userPrompt: effectiveActiveWorkGoal,
+        s2RunConfig: effectiveS2RunConfig, stepResult: outcome.stepResult, redactor: effectiveRedactor,
         validateRunBasis: params.validateRunBasis,
       });
       if (
@@ -973,6 +1086,7 @@ export function startStandaloneExecutorTurn(params: {
     },
     detachObserver,
     getStepResult: () => stepResult,
+    getEffectiveS2RunConfig: () => effectiveS2RunConfig,
     getFailoverMeta: () => ({ executedHarness: finalExecutedHarness, handoffIds: [...finalHandoffIds] }),
   };
 }

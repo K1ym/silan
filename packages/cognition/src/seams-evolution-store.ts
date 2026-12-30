@@ -5,6 +5,7 @@ import {
   SeamsActiveRevisionSchema,
   SeamsEvolutionProposalSchema,
   SeamsFailureAttributionInputSchema,
+  SeamsModelCompatibilityReportSchema,
   SeamsRevisionTelemetrySchema,
   SeamsScopeProbeResultSchema,
   SeamsTargetControlStateSchema,
@@ -16,6 +17,7 @@ import {
   type SeamsConflictReport,
   type SeamsEvolutionProposal,
   type SeamsFailureAttributionInput,
+  type SeamsModelCompatibilityReport,
   type SeamsRevisionHealthVerdict,
   type SeamsRevisionTelemetry,
   type SeamsScopeProbeResult,
@@ -38,8 +40,11 @@ import {
   DEFAULT_SEAMS_COOLDOWN_MS,
   DEFAULT_SEAMS_PROBE_LEASE_TTL_MS,
   DEFAULT_SEAMS_STAGNATION_UNFREEZE_THRESHOLD,
+  isSameSeamsModelRef,
+  isSeamsDegradedForModel,
+  isSeamsVerifiedForModel,
   isValidSeamsTargetId,
-  matchesSeamsReuseScope,
+  matchesSeamsNonModelScope,
   materializeSeamsPatchesInMemory,
   probeSeamsEditableScope,
   validateSeamsAtomicTargetPatches,
@@ -784,8 +789,35 @@ export class SeamsEvolutionStore {
           peersToSupersede.push(curSupActive);
         }
 
-        // P3-A: Fail-closed multi-component conflict & soft-injection budget ceiling gate
+        // L5 + P3-A: Re-validate atomic patch invariants (volatile timestamps, template placeholders, hard ceilings)
+        // against post-supersession effective basePolicy so legacy pre-upgrade proposals cannot bypass P4 gates!
         const liveActives = this.listActiveRevisions(params.spaceId);
+        const supSetForVal = new Set(proposal.supersedesTargetIds);
+        const candSetForVal = new Set(proposal.patches.map((p) => p.targetId));
+        const effectiveBasePolicyForVal = materializeSeamsPatchesInMemory({
+          basePolicy: params.basePolicy,
+          patches: liveActives
+            .filter((r) => !supSetForVal.has(r.targetId) && !candSetForVal.has(r.targetId))
+            .map((r) => r.patch),
+        }).policy;
+        const patchRecheck = validateSeamsAtomicTargetPatches({
+          rawPatches: proposal.patches,
+          probedEditableTargetIds:
+            proposal.probedEditableTargetIds.length > 0 ? proposal.probedEditableTargetIds : undefined,
+          authorizedUnfrozenTargetIds: unfrozenSet,
+          targetStates: stateMap,
+          basePolicy: effectiveBasePolicyForVal,
+          maxTargets: Math.max(1, proposal.patches.length),
+          nowMs: now,
+        });
+        if (!patchRecheck.ok) {
+          return {
+            ok: false,
+            kind: "gate_blocked",
+            blockedMessage: `Proposal '${proposal.id}' failed promotion patch re-validation: ${patchRecheck.issues.map((i) => `${i.code}(${i.message})`).join("; ")}`,
+          };
+        }
+
         const conflictReport = analyzeSeamsCandidateConflicts({
           candidatePatches: proposal.patches,
           candidateReuseScope: proposal.replayReport.reuseScope,
@@ -862,10 +894,24 @@ export class SeamsEvolutionStore {
             }
           }
 
+          const stampedReuseScope = {
+            ...proposal.replayReport.reuseScope,
+            verifiedModels: (proposal.replayReport.reuseScope.verifiedModels.length > 0
+              ? proposal.replayReport.reuseScope.verifiedModels
+              : [{ provider: proposal.replayReport.provider, modelId: proposal.replayReport.modelId }]
+            )
+              .map((m) => ({
+                provider: m.provider,
+                modelId: m.modelId,
+                verifiedAtMs: m.verifiedAtMs ?? proposal.replayReport!.evaluatedAtMs ?? now,
+              }))
+              .slice(-16),
+            degradedModels: proposal.replayReport.reuseScope.degradedModels.slice(-16),
+          };
           const rev = SeamsActiveRevisionSchema.parse({
             id: `seamsrev_${crypto.randomBytes(8).toString("hex")}`,
             spaceId: params.spaceId, compartmentId: proposal.compartmentId, targetId: patch.targetId, targetKind: patch.kind,
-            revision: nextRevNum, proposalId: proposal.id, status: "active", patch, reuseScope: proposal.replayReport.reuseScope,
+            revision: nextRevNum, proposalId: proposal.id, status: "active", patch, reuseScope: stampedReuseScope,
             contributorBotIds: proposal.contributorBotIds, supersededByProposalId: null, retirementReason: null, retiredAtMs: null,
             createdAtMs: now, updatedAtMs: now,
           });
@@ -1023,17 +1069,21 @@ export class SeamsEvolutionStore {
     if (curActive) {
       const dm = params.markDegradedModel;
       const nextDegraded =
-        dm &&
-        !curActive.reuseScope.degradedModels.some(
-          (m) => m.provider.toLowerCase() === dm.provider.toLowerCase() && m.modelId === dm.modelId,
-        )
-          ? [...curActive.reuseScope.degradedModels, { provider: dm.provider, modelId: dm.modelId }]
+        dm && !curActive.reuseScope.degradedModels.some((m) => isSameSeamsModelRef(m, dm))
+          ? [...curActive.reuseScope.degradedModels, { provider: dm.provider, modelId: dm.modelId }].slice(-16)
           : curActive.reuseScope.degradedModels;
+      const nextVerified = dm
+        ? curActive.reuseScope.verifiedModels.filter((m) => !isSameSeamsModelRef(m, dm))
+        : curActive.reuseScope.verifiedModels;
       this.updateRevisionInTx({
         ...curActive,
         status: "rolled_back",
         supersededByProposalId: null,
-        reuseScope: { ...curActive.reuseScope, degradedModels: nextDegraded },
+        reuseScope: {
+          ...curActive.reuseScope,
+          verifiedModels: nextVerified,
+          degradedModels: nextDegraded,
+        },
         updatedAtMs: params.now,
       });
     }
@@ -1170,8 +1220,13 @@ export class SeamsEvolutionStore {
 
   /**
    * Atomically reconciles cross-model 3-task replay results when switching `(provider, modelId)`:
-   * - Compatible (`breaks === 0` & all tasks pass): records `(provider, modelId)` in `verifiedModels`.
-   * - Incompatible: records `(provider, modelId)` in `degradedModels`, rolls back to clean `superseded` revision, and enters cooldown.
+   * - Compatible (`breaks === 0` & all tasks pass): records `(provider, modelId, verifiedAtMs)` in `verifiedModels`
+   *   and removes any stale degradation flag for that model.
+   * - Incompatible:
+   *   - `onIncompatible === "isolate_model"` (default when `cooldownMs` is omitted): records `(provider, modelId)` in
+   *     `degradedModels` while keeping the revision `active` for healthy verified models (non-destructive runtime isolation).
+   *   - `onIncompatible === "rollback"` (or when `cooldownMs` is supplied without `onIncompatible`): marks `degradedModels`,
+   *     rolls back to clean `superseded` revision, and enters cooldown.
    */
   reconcileModelSwitchReplay(params: {
     readonly spaceId: string;
@@ -1179,41 +1234,126 @@ export class SeamsEvolutionStore {
     readonly provider: string;
     readonly modelId: string;
     readonly targetIds?: readonly string[];
+    readonly expectedRevisions?: ReadonlyMap<string, number> | Readonly<Record<string, number>>;
     readonly report: SeamsThreeTaskReplayReport;
+    readonly onIncompatible?: "isolate_model" | "rollback";
     readonly cooldownMs?: number;
     readonly strictCompartmentIds?: ReadonlySet<string>;
   }): {
     readonly compatible: boolean;
+    readonly mode: "verified" | "isolate_model" | "rollback";
     readonly verifiedTargetIds: readonly string[];
+    readonly degradedIsolatedTargetIds: readonly string[];
     readonly rolledBackTargets: ReadonlyArray<{ readonly targetId: string; readonly fromRevision: number; readonly toRevision: number }>;
+    readonly staleSkippedTargetIds: readonly string[];
   } {
     const now = this.nowMs();
+    const targetRef = { provider: params.provider, modelId: params.modelId };
+    const readExpectedRev = (tid: string): number | undefined => {
+      if (!params.expectedRevisions) return undefined;
+      if (params.expectedRevisions instanceof Map) {
+        return params.expectedRevisions.get(tid);
+      }
+      return (params.expectedRevisions as Readonly<Record<string, number>>)[tid];
+    };
+    const expectedKeys: string[] = params.expectedRevisions
+      ? params.expectedRevisions instanceof Map
+        ? [...params.expectedRevisions.keys()]
+        : Object.keys(params.expectedRevisions)
+      : [];
+
     return this.runInTx(() => {
-      const actives = this.listActiveRevisions(params.spaceId).filter(
+      const liveFiltered = this.listActiveRevisions(params.spaceId).filter(
         (r) => !params.targetIds || params.targetIds.length === 0 || params.targetIds.includes(r.targetId),
       );
-      if (actives.length === 0) return { compatible: true, verifiedTargetIds: [], rolledBackTargets: [] };
+      const staleSkippedSet = new Set<string>();
+      const actives: SeamsActiveRevision[] = [];
+      for (const rev of liveFiltered) {
+        if (params.expectedRevisions !== undefined) {
+          const exp = readExpectedRev(rev.targetId);
+          if (exp === undefined || rev.revision !== exp) {
+            staleSkippedSet.add(rev.targetId);
+            continue;
+          }
+        }
+        actives.push(rev);
+      }
+      const liveActiveTidSet = new Set(liveFiltered.map((r) => r.targetId));
+      for (const expTid of expectedKeys) {
+        if (!liveActiveTidSet.has(expTid)) staleSkippedSet.add(expTid);
+      }
+      const staleSkippedTargetIds = [...staleSkippedSet];
+
+      if (actives.length === 0) {
+        const passedReport =
+          params.report.breaks === 0 && params.report.taskComparisons.every((tc) => tc.candidate.passed);
+        const emptyMode = passedReport
+          ? ("verified" as const)
+          : (params.onIncompatible ?? (params.cooldownMs !== undefined ? ("rollback" as const) : ("isolate_model" as const)));
+        return {
+          compatible: passedReport,
+          mode: emptyMode,
+          verifiedTargetIds: [],
+          degradedIsolatedTargetIds: [],
+          rolledBackTargets: [],
+          staleSkippedTargetIds,
+        };
+      }
 
       if (params.report.breaks === 0 && params.report.taskComparisons.every((tc) => tc.candidate.passed)) {
         const verifiedTargetIds: string[] = [];
         for (const rev of actives) {
-          const sameModel = (m: { provider: string; modelId: string }) =>
-            m.provider.toLowerCase() === params.provider.toLowerCase() && m.modelId === params.modelId;
-          const already = rev.reuseScope.verifiedModels.some(sameModel);
+          const filteredVerified = rev.reuseScope.verifiedModels.filter((m) => !isSameSeamsModelRef(m, targetRef));
           this.updateRevisionInTx({
             ...rev,
             reuseScope: {
               ...rev.reuseScope,
-              verifiedModels: already
-                ? rev.reuseScope.verifiedModels
-                : [...rev.reuseScope.verifiedModels, { provider: params.provider, modelId: params.modelId }],
-              degradedModels: rev.reuseScope.degradedModels.filter((m) => !sameModel(m)),
+              verifiedModels: [
+                ...filteredVerified,
+                { provider: params.provider, modelId: params.modelId, verifiedAtMs: now },
+              ].slice(-16),
+              degradedModels: rev.reuseScope.degradedModels.filter((m) => !isSameSeamsModelRef(m, targetRef)),
             },
             updatedAtMs: now,
           });
           verifiedTargetIds.push(rev.targetId);
         }
-        return { compatible: true, verifiedTargetIds, rolledBackTargets: [] };
+        return {
+          compatible: true,
+          mode: "verified" as const,
+          verifiedTargetIds,
+          degradedIsolatedTargetIds: [],
+          rolledBackTargets: [],
+          staleSkippedTargetIds,
+        };
+      }
+
+      const effectiveMode =
+        params.onIncompatible ?? (params.cooldownMs !== undefined ? "rollback" : "isolate_model");
+      if (effectiveMode === "isolate_model") {
+        const degradedIsolatedTargetIds: string[] = [];
+        for (const rev of actives) {
+          const filteredDegraded = rev.reuseScope.degradedModels.filter((m) => !isSameSeamsModelRef(m, targetRef));
+          const nextDegraded = [...filteredDegraded, { provider: params.provider, modelId: params.modelId }].slice(-16);
+          this.updateRevisionInTx({
+            ...rev,
+            reuseScope: {
+              ...rev.reuseScope,
+              verifiedModels: rev.reuseScope.verifiedModels.filter((m) => !isSameSeamsModelRef(m, targetRef)),
+              degradedModels: nextDegraded,
+            },
+            updatedAtMs: now,
+          });
+          degradedIsolatedTargetIds.push(rev.targetId);
+        }
+        return {
+          compatible: false,
+          mode: "isolate_model" as const,
+          verifiedTargetIds: [],
+          degradedIsolatedTargetIds,
+          rolledBackTargets: [],
+          staleSkippedTargetIds,
+        };
       }
 
       const rolledBackTargets: Array<{ targetId: string; fromRevision: number; toRevision: number }> = [];
@@ -1231,7 +1371,54 @@ export class SeamsEvolutionStore {
         rolledBackTargets.push({ targetId: rev.targetId, fromRevision: rb.previousRevision, toRevision: rb.activeRevision });
         rolledBackTargets.push(...rb.restoredSupersededTargets);
       }
-      return { compatible: false, verifiedTargetIds: [], rolledBackTargets };
+      return {
+        compatible: false,
+        mode: "rollback" as const,
+        verifiedTargetIds: [],
+        degradedIsolatedTargetIds: [],
+        rolledBackTargets,
+        staleSkippedTargetIds,
+      };
+    });
+  }
+
+  /**
+   * Sovereign human override clearing a `(provider, modelId)` degradation quarantine marker strictly from the
+   * currently `active` revision of `targetId` (consistent with `setRevisionPinned`).
+   */
+  clearDegradedModel(params: {
+    readonly spaceId: string;
+    readonly targetId: string;
+    readonly provider: string;
+    readonly modelId: string;
+    readonly revision?: number;
+  }): { readonly revision: SeamsActiveRevision; readonly cleared: boolean } {
+    if (!isValidSeamsTargetId(params.targetId)) {
+      throw new SeamsStoreError("InvalidSeamsTargetId", `Malformed or unsupported targetId '${params.targetId}'`);
+    }
+    const now = this.nowMs();
+    const targetModelRef = { provider: params.provider, modelId: params.modelId };
+    return this.runInTx(() => {
+      const active = this.getActiveRevisionForTarget(params.spaceId, params.targetId);
+      if (!active || (params.revision !== undefined && active.revision !== params.revision)) {
+        throw new SeamsStoreError(
+          "SeamsRevisionNotFound",
+          `Active revision '${params.targetId}${params.revision !== undefined ? `@r${params.revision}` : ""}' not found in Space '${params.spaceId}'`,
+        );
+      }
+      const nextDegraded = active.reuseScope.degradedModels.filter((m) => !isSameSeamsModelRef(m, targetModelRef));
+      const cleared = nextDegraded.length !== active.reuseScope.degradedModels.length;
+      const updated = cleared
+        ? this.updateRevisionInTx({
+            ...active,
+            reuseScope: {
+              ...active.reuseScope,
+              degradedModels: nextDegraded,
+            },
+            updatedAtMs: now,
+          })
+        : active;
+      return { revision: updated, cleared };
     });
   }
 
@@ -1335,11 +1522,21 @@ export class SeamsEvolutionStore {
     readonly modelId?: string | null;
   }): MaterializedSeamsOverlay & {
     readonly appliedRevisions: ReadonlyArray<{ readonly targetId: string; readonly revision: number }>;
+    readonly excludedDegradedTargetIds: readonly string[];
   } {
-    const scope = { profile: params.profile, targetRef: params.targetRef, provider: params.provider, modelId: params.modelId };
-    const matchingRevs = this.listActiveRevisions(params.spaceId).filter((rev) =>
-      matchesSeamsReuseScope(rev.reuseScope, scope),
-    );
+    const nonModelScope = { profile: params.profile, targetRef: params.targetRef };
+    const matchingRevs: SeamsActiveRevision[] = [];
+    const excludedDegradedTargetIds: string[] = [];
+
+    for (const rev of this.listActiveRevisions(params.spaceId)) {
+      if (!matchesSeamsNonModelScope(rev.reuseScope, nonModelScope)) continue;
+      if (isSeamsDegradedForModel(rev.reuseScope, params.provider, params.modelId)) {
+        excludedDegradedTargetIds.push(rev.targetId);
+        continue;
+      }
+      matchingRevs.push(rev);
+    }
+
     const overlay = materializeSeamsPatchesInMemory({
       basePromptBundle: params.basePromptBundle,
       basePolicy: params.basePolicy,
@@ -1349,7 +1546,20 @@ export class SeamsEvolutionStore {
     const appliedRevisions = matchingRevs
       .filter((rev) => appliedSet.has(rev.targetId))
       .map((rev) => ({ targetId: rev.targetId, revision: rev.revision }));
-    return { ...overlay, appliedRevisions };
+    return { ...overlay, appliedRevisions, excludedDegradedTargetIds };
+  }
+
+  /** Alias of `resolveApplicableOverlayForTurn` resolving the per-turn model-isolated SEAMS overlay. */
+  resolveEffectiveOverlay(params: {
+    readonly spaceId: string;
+    readonly basePromptBundle?: S2PromptBundle;
+    readonly basePolicy?: S2SoftHarnessPolicy;
+    readonly profile?: string | null;
+    readonly targetRef?: string | null;
+    readonly provider?: string | null;
+    readonly modelId?: string | null;
+  }): ReturnType<SeamsEvolutionStore["resolveApplicableOverlayForTurn"]> {
+    return this.resolveApplicableOverlayForTurn(params);
   }
 
   // ==========================================================================
@@ -1447,6 +1657,7 @@ export class SeamsEvolutionStore {
     readonly spaceId: string;
     readonly compartmentId: string;
     readonly appliedRevisions: ReadonlyArray<{ readonly targetId: string; readonly revision: number }>;
+    readonly excludedDegradedTargetIds?: readonly string[];
     readonly inputTokens: number;
     readonly outputTokens: number;
   }): void {
@@ -1457,6 +1668,7 @@ export class SeamsEvolutionStore {
     const safeIn = Math.max(0, Math.floor(Number.isFinite(params.inputTokens) ? params.inputTokens : 0));
     const safeOut = Math.max(0, Math.floor(Number.isFinite(params.outputTokens) ? params.outputTokens : 0));
     const appliedKeys = new Set(params.appliedRevisions.map((r) => `${r.targetId}\0${r.revision}`));
+    const degradedSkipSet = new Set(params.excludedDegradedTargetIds ?? []);
 
     this.runInTx(() => {
       for (const rev of actives) {
@@ -1489,7 +1701,7 @@ export class SeamsEvolutionStore {
                WHERE space_id = ? AND target_id = ? AND revision = ?`,
             )
             .run(now, safeIn, safeOut, nextConsecutiveOverrides, now, rev.spaceId, rev.targetId, rev.revision);
-        } else {
+        } else if (!degradedSkipSet.has(rev.targetId)) {
           this.db
             .prepare(
               `UPDATE seams_revision_telemetry
@@ -1861,12 +2073,13 @@ export class SeamsEvolutionStore {
     };
   }
 
-  /** Computes Space-wide active soft-harness budget occupancy, conflict matrix, telemetry, and aging verdicts. */
+  /** Computes Space-wide active soft-harness budget occupancy, conflict matrix, model compatibility, telemetry, and aging verdicts. */
   getSpaceGovernanceReport(params: {
     readonly spaceId: string;
     readonly agingPolicy?: Partial<SeamsAgingPolicy>;
     readonly maxActiveCharsCeiling?: number;
     readonly basePolicy?: S2SoftHarnessPolicy;
+    readonly targetModel?: { readonly provider?: string | null; readonly modelId?: string | null };
     readonly nowMs?: number;
   }): {
     readonly spaceId: string;
@@ -1877,6 +2090,7 @@ export class SeamsEvolutionStore {
       readonly maxActiveCharsCeiling: number;
       readonly utilizationRatio: number;
     };
+    readonly modelCompatibility: SeamsModelCompatibilityReport;
     readonly conflictMatrix: SeamsConflictReport;
     readonly activeRevisions: readonly SeamsActiveRevision[];
     readonly retiredRevisions: readonly SeamsActiveRevision[];
@@ -1902,6 +2116,34 @@ export class SeamsEvolutionStore {
       policy: params.agingPolicy,
       nowMs: now,
     });
+
+    const targetProvider = params.targetModel?.provider?.trim() || null;
+    const targetModelId = params.targetModel?.modelId?.trim() || null;
+    const verifiedTargetIds: string[] = [];
+    const unverifiedTargetIds: string[] = [];
+    const degradedExcludedTargetIds: string[] = [];
+    for (const rev of activeRevisions) {
+      if (!targetProvider || !targetModelId) {
+        unverifiedTargetIds.push(rev.targetId);
+        continue;
+      }
+      if (isSeamsDegradedForModel(rev.reuseScope, targetProvider, targetModelId)) {
+        degradedExcludedTargetIds.push(rev.targetId);
+      } else if (isSeamsVerifiedForModel(rev.reuseScope, targetProvider, targetModelId)) {
+        verifiedTargetIds.push(rev.targetId);
+      } else {
+        unverifiedTargetIds.push(rev.targetId);
+      }
+    }
+    const modelCompatibility = SeamsModelCompatibilityReportSchema.parse({
+      provider: targetProvider && targetModelId ? targetProvider : null,
+      modelId: targetProvider && targetModelId ? targetModelId : null,
+      verifiedTargetIds: verifiedTargetIds.slice(0, 256),
+      unverifiedTargetIds: unverifiedTargetIds.slice(0, 256),
+      degradedExcludedTargetIds: degradedExcludedTargetIds.slice(0, 256),
+      needsVerification: Boolean(targetProvider && targetModelId && unverifiedTargetIds.length > 0),
+    });
+
     return {
       spaceId: params.spaceId,
       evaluatedAtMs: now,
@@ -1911,6 +2153,7 @@ export class SeamsEvolutionStore {
         maxActiveCharsCeiling: ceiling,
         utilizationRatio: Number((totalActiveChars / ceiling).toFixed(4)),
       },
+      modelCompatibility,
       conflictMatrix,
       activeRevisions,
       retiredRevisions,

@@ -196,82 +196,91 @@ export async function ensureNonEmptySingleTurnResult(params: {
 
   const hadToolCalls = primaryResult.stopReason === "toolUse" || primaryResult.toolCalls.length > 0;
   let followUp: ModelTurnResult | null = null;
+  const extraKeyRedactor =
+    baseReq.apiKey && baseReq.apiKey.length >= 4
+      ? buildTurnRedactor(turnRedactor.executorRedactor, baseReq.apiKey)
+      : null;
+  const contRedactor = extraKeyRedactor ?? turnRedactor;
 
-  if (hadToolCalls && !signal.aborted) {
-    const basis = checkBasis();
-    if (!basis.ok) return basis;
-    try {
-      const retryReq = buildNoToolContinuationReq(
-        baseReq,
-        primaryResult.toolCalls.map((tc) => tc.name),
-        locale,
-        params.noToolContinuationTemplate,
-        params.promptFragments,
-      );
-      const authRed = turnRedactor.executorRedactor;
-      const outRed = params.outboundRedactor;
-      const scrubbedRetryReq: ModelTurnRequest = {
-        ...retryReq,
-        staticSystemPrefix: redactOutboundWireText(retryReq.staticSystemPrefix, authRed, outRed),
-        ...(retryReq.dynamicContext !== undefined
-          ? { dynamicContext: redactOutboundWireText(retryReq.dynamicContext, authRed, outRed) }
-          : {}),
-        userText: redactOutboundWireText(retryReq.userText, authRed, outRed),
-        ...(retryReq.history !== undefined
-          ? { history: redactModelHistoryForWire(retryReq.history, authRed, outRed) }
-          : {}),
-      };
-      const retryHandle = modelPort.streamTurn(scrubbedRetryReq);
-      if (params.emitTextDelta || params.emitThinkingDelta) {
-        for await (const ev of retryHandle.events) {
-          if (ev.type === "text_delta" || ev.type === "thinking_delta") {
-            const b = checkBasis();
-            if (!b.ok) return b;
-            if (ev.type === "text_delta" && params.emitTextDelta) {
-              const safe = turnRedactor.pushText(ev.delta);
-              if (safe) params.emitTextDelta(safe);
-            } else if (ev.type === "thinking_delta" && params.emitThinkingDelta) {
-              const safe = turnRedactor.pushThinking(ev.delta);
-              if (safe) params.emitThinkingDelta(safe);
+  try {
+    if (hadToolCalls && !signal.aborted) {
+      const basis = checkBasis();
+      if (!basis.ok) return basis;
+      try {
+        const retryReq = buildNoToolContinuationReq(
+          baseReq,
+          primaryResult.toolCalls.map((tc) => tc.name),
+          locale,
+          params.noToolContinuationTemplate,
+          params.promptFragments,
+        );
+        const authRed = contRedactor.executorRedactor;
+        const outRed = params.outboundRedactor;
+        const scrubbedRetryReq: ModelTurnRequest = {
+          ...retryReq,
+          staticSystemPrefix: redactOutboundWireText(retryReq.staticSystemPrefix, authRed, outRed),
+          ...(retryReq.dynamicContext !== undefined
+            ? { dynamicContext: redactOutboundWireText(retryReq.dynamicContext, authRed, outRed) }
+            : {}),
+          userText: redactOutboundWireText(retryReq.userText, authRed, outRed),
+          ...(retryReq.history !== undefined
+            ? { history: redactModelHistoryForWire(retryReq.history, authRed, outRed) }
+            : {}),
+        };
+        const retryHandle = modelPort.streamTurn(scrubbedRetryReq);
+        if (params.emitTextDelta || params.emitThinkingDelta) {
+          for await (const ev of retryHandle.events) {
+            if (ev.type === "text_delta" || ev.type === "thinking_delta") {
+              const b = checkBasis();
+              if (!b.ok) return b;
+              if (ev.type === "text_delta" && params.emitTextDelta) {
+                const safe = contRedactor.pushText(ev.delta);
+                if (safe) params.emitTextDelta(safe);
+              } else if (ev.type === "thinking_delta" && params.emitThinkingDelta) {
+                const safe = contRedactor.pushThinking(ev.delta);
+                if (safe) params.emitThinkingDelta(safe);
+              }
+            } else if (ev.type === "done") {
+              followUp = contRedactor.redactUnknown(ev.result);
             }
-          } else if (ev.type === "done") {
-            followUp = turnRedactor.redactUnknown(ev.result);
           }
+        } else {
+          followUp = contRedactor.redactUnknown(await retryHandle.result());
         }
-      } else {
-        followUp = turnRedactor.redactUnknown(await retryHandle.result());
+      } catch {
+        followUp = null;
       }
-    } catch {
-      followUp = null;
     }
-  }
 
-  // Drain any held-back continuation streaming buffers so failed/empty retries never leak trailing fragments after fallback.
-  const flushedThink = params.emitThinkingDelta ? turnRedactor.flushThinking() : "";
-  const flushedText = params.emitTextDelta ? turnRedactor.flushText() : "";
-  const hasFollowUpText = Boolean(followUp?.text.trim());
-  if (hasFollowUpText) {
-    if (flushedThink && params.emitThinkingDelta) params.emitThinkingDelta(flushedThink);
-    if (flushedText && params.emitTextDelta) params.emitTextDelta(flushedText);
-  }
+    // Drain any held-back continuation streaming buffers so failed/empty retries never leak trailing fragments after fallback.
+    const flushedThink = params.emitThinkingDelta ? contRedactor.flushThinking() : "";
+    const flushedText = params.emitTextDelta ? contRedactor.flushText() : "";
+    const hasFollowUpText = Boolean(followUp?.text.trim());
+    if (hasFollowUpText) {
+      if (flushedThink && params.emitThinkingDelta) params.emitThinkingDelta(flushedThink);
+      if (flushedText && params.emitTextDelta) params.emitTextDelta(flushedText);
+    }
 
-  const finalText = hasFollowUpText
-    ? followUp!.text
-    : buildEmptyModelReplyFallback(locale, primaryResult.stopReason, hadToolCalls);
-  if (!hasFollowUpText && params.emitTextDelta) {
-    params.emitTextDelta(finalText);
+    const finalText = hasFollowUpText
+      ? followUp!.text
+      : buildEmptyModelReplyFallback(locale, primaryResult.stopReason, hadToolCalls);
+    if (!hasFollowUpText && params.emitTextDelta) {
+      params.emitTextDelta(finalText);
+    }
+    return {
+      ok: true,
+      result: {
+        ...primaryResult,
+        text: finalText,
+        thinking: followUp?.thinking ? `${primaryResult.thinking}${followUp.thinking}` : primaryResult.thinking,
+        stopReason: followUp?.text.trim() ? followUp.stopReason : primaryResult.stopReason,
+        usage: followUp ? mergeUsage(primaryResult.usage, followUp.usage) : primaryResult.usage,
+        latencyMs: primaryResult.latencyMs + (followUp?.latencyMs ?? 0),
+      },
+    };
+  } finally {
+    extraKeyRedactor?.clear();
   }
-  return {
-    ok: true,
-    result: {
-      ...primaryResult,
-      text: finalText,
-      thinking: followUp?.thinking ? `${primaryResult.thinking}${followUp.thinking}` : primaryResult.thinking,
-      stopReason: followUp?.text.trim() ? followUp.stopReason : primaryResult.stopReason,
-      usage: followUp ? mergeUsage(primaryResult.usage, followUp.usage) : primaryResult.usage,
-      latencyMs: primaryResult.latencyMs + (followUp?.latencyMs ?? 0),
-    },
-  };
 }
 
 /** Isomorphic SSE response builder for `POST /api/quick-summon` (`stream: true`, `E0-S2`). */

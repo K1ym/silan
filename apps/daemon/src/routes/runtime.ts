@@ -457,11 +457,16 @@ export function registerRuntimeRoutes(app: Hono<{ Variables: DaemonVariables }>,
       deliveredQueuedMessages?: readonly S2DeliveredQueuedMessage[],
       suspendedFiberId?: string | null,
       turnUsage?: { readonly inputTokens?: number; readonly outputTokens?: number } | null,
+      effectiveTurnConfig?: typeof s2RunConfig,
+      settledModel?: { readonly provider?: string | null; readonly modelId?: string | null },
     ) => {
       const check = validateRunBasis(deps, runBasis);
       if (!check.ok) {
         return { ok: false as const, stalePayload: buildStaleRunBasisPayload(runBasis, check) };
       }
+      const committedProvider = canCallModel ? (settledModel?.provider ?? provider ?? null) : null;
+      const committedModelId = canCallModel ? (settledModel?.modelId ?? modelId ?? null) : null;
+      const activeSeamsCfg = effectiveTurnConfig ?? s2RunConfig;
       const safePrompt = turnRedactor.redactText(body.prompt);
       const writeFirewall = resolveSensitiveWriteFirewall(deps, auth, space);
       const composedUserTurn = composeSafeDeliveredTurnUserPrompt({
@@ -505,8 +510,8 @@ export function registerRuntimeRoutes(app: Hono<{ Variables: DaemonVariables }>,
         turnWeight,
         userPrompt: recordedUserPrompt,
         assistantReply: safeReply,
-        provider: canCallModel ? (provider ?? null) : null,
-        modelId: canCallModel ? (modelId ?? null) : null,
+        provider: committedProvider,
+        modelId: committedModelId,
         speaker: prepared.speaker,
         mode,
         citations: safeCitations,
@@ -533,7 +538,8 @@ export function registerRuntimeRoutes(app: Hono<{ Variables: DaemonVariables }>,
           deps.seamsStore.recordTurnTelemetry({
             spaceId: space.id,
             compartmentId: space.compartmentId,
-            appliedRevisions: s2RunConfig.appliedSeamsRevisions ?? [],
+            appliedRevisions: activeSeamsCfg.appliedSeamsRevisions ?? [],
+            excludedDegradedTargetIds: activeSeamsCfg.excludedDegradedSeamsTargetIds ?? [],
             inputTokens: turnUsage?.inputTokens ?? 0,
             outputTokens: turnUsage?.outputTokens ?? 0,
           });
@@ -553,7 +559,9 @@ export function registerRuntimeRoutes(app: Hono<{ Variables: DaemonVariables }>,
           auth,
           speakerKind: prepared.kind,
           allowBackgroundModelDistill: mode === "model",
-          ...(mode === "model" && provider && modelId ? { turnProvider: provider, turnModelId: modelId } : {}),
+          ...(mode === "model" && committedProvider && committedModelId
+            ? { turnProvider: committedProvider, turnModelId: committedModelId }
+            : {}),
           ...(prepared.memoryCtx.targetRef ? { trustedTargetRefs: [prepared.memoryCtx.targetRef] } : {}),
           ...(prepared.memoryCtx.timeZone ? { timeZone: prepared.memoryCtx.timeZone } : {}),
           runBasis,
@@ -736,7 +744,7 @@ export function registerRuntimeRoutes(app: Hono<{ Variables: DaemonVariables }>,
         ...(turnBudgets.s2ContextWindowOverride !== undefined ? { s2ContextWindowOverride: turnBudgets.s2ContextWindowOverride } : {}),
         ...(externalActiveConstraintsBlock ? { externalActiveConstraintsBlock } : {}),
         ...(parsedAttachments && parsedAttachments.images.length > 0 ? { images: parsedAttachments.images } : {}),
-        thinkingEffort: turnReq.thinkingEffort, turnWeight, toolSelection, effectiveAllTools, usingLegacyToolSet, mutableAllowedToolNames: allowedToolNames,
+        thinkingEffort: turnReq.thinkingEffort, turnWeight, turnProfile: body.profile, toolSelection, effectiveAllTools, usingLegacyToolSet, mutableAllowedToolNames: allowedToolNames,
         maxTokens: body.maxTokens, apiKey, redactor: turnRedactor.executorRedactor,
         scanner: scannerToUse,
         s2RunConfig, memoryCtx: prepared.memoryCtx, abortController: turnAbort.controller,
@@ -793,8 +801,19 @@ export function registerRuntimeRoutes(app: Hono<{ Variables: DaemonVariables }>,
                 };
                 let contDispatched = false;
                 let contSettled = false;
+                const liveDetachedCfg = bridged.getEffectiveS2RunConfig();
+                const detachedContApiKey =
+                  filteredResult.text.trim().length === 0 &&
+                  Boolean(stepResult.provider) &&
+                  stepResult.provider.toLowerCase() !== (turnReq.provider ?? "").toLowerCase()
+                    ? await resolveProviderApiKey(deps, stepResult.provider, space.id, auth)
+                    : turnReq.apiKey;
                 const contBaseReq = {
                   ...turnReq,
+                  provider: stepResult.provider || turnReq.provider,
+                  modelId: stepResult.modelId || turnReq.modelId,
+                  staticSystemPrefix: liveDetachedCfg.promptBundle.systemPreamble || turnReq.staticSystemPrefix,
+                  apiKey: detachedContApiKey,
                   runId: candidateRunId,
                   turnId,
                   onBeforeProviderDispatch: () => {
@@ -813,7 +832,7 @@ export function registerRuntimeRoutes(app: Hono<{ Variables: DaemonVariables }>,
                   turnRedactor,
                   outboundRedactor: deps.redactor,
                   locale: effectiveLocale,
-                  noToolContinuationTemplate: s2RunConfig.promptBundle.templates.noToolContinuation,
+                  noToolContinuationTemplate: liveDetachedCfg.promptBundle.templates.noToolContinuation,
                   checkBasis: checkSpaceBasis,
                   signal: turnAbort.controller.signal,
                 });
@@ -834,7 +853,15 @@ export function registerRuntimeRoutes(app: Hono<{ Variables: DaemonVariables }>,
                   if (settledAborted2) publishDetachedRunSettlement(deps, { space, attemptId });
                   throw new Error("S2Aborted: run aborted before commit");
                 }
-                const committed = commitTurnIfBasisValid("model", ensured.result.text, stepResult.s2DeliveredQueuedMessages, stepResult.suspendedFiberId, ensured.result.usage);
+                const committed = commitTurnIfBasisValid(
+                  "model",
+                  ensured.result.text,
+                  stepResult.s2DeliveredQueuedMessages,
+                  stepResult.suspendedFiberId,
+                  ensured.result.usage,
+                  liveDetachedCfg,
+                  { provider: stepResult.provider, modelId: stepResult.modelId },
+                );
                 if (!committed.ok) {
                   const basisNow = validateRunBasis(deps, runBasis);
                   settleStaleOrAbortedBeforeCommit(attemptId, !basisNow.ok ? basisNow.reason : "basis_invalid");
@@ -927,7 +954,16 @@ export function registerRuntimeRoutes(app: Hono<{ Variables: DaemonVariables }>,
           checkBasis: checkSpaceBasis,
           commit: (replyText, sseSafeResult) => {
             const sr = bridged.getStepResult();
-            const committed = commitTurnIfBasisValid("model", replyText, sr?.s2DeliveredQueuedMessages, sr?.suspendedFiberId, sseSafeResult?.usage ?? sr?.usage);
+            const liveSseCfg = bridged.getEffectiveS2RunConfig();
+            const committed = commitTurnIfBasisValid(
+              "model",
+              replyText,
+              sr?.s2DeliveredQueuedMessages,
+              sr?.suspendedFiberId,
+              sseSafeResult?.usage ?? sr?.usage,
+              liveSseCfg,
+              { provider: sr?.provider, modelId: sr?.modelId },
+            );
             return committed.ok ? { ok: true } : { ok: false, status: 409, payload: committed.stalePayload };
           },
           onInvalidate: () => turnAbort.controller.abort(),
@@ -936,44 +972,105 @@ export function registerRuntimeRoutes(app: Hono<{ Variables: DaemonVariables }>,
           onObserverDetach: detachOnDisconnect ? () => bridged.detachObserver() : undefined,
           skipCommitInSse: acceptedAttemptId !== null,
           formatError: formatTurnError,
-          onEmptyResult: (sr, emit) =>
-            ensureNonEmptySingleTurnResult({
-              primaryResult: sr, modelPort: deps.modelPort, baseReq: turnReq, turnRedactor, outboundRedactor: deps.redactor,
-              locale: effectiveLocale, noToolContinuationTemplate: s2RunConfig.promptBundle.templates.noToolContinuation,
-              checkBasis: checkSpaceBasis, signal: turnAbort.controller.signal,
-              emitTextDelta: emit.textDelta, emitThinkingDelta: emit.thinkingDelta,
-            }),
-          buildDonePayload: (safeResult) => ({
-            ...safeMeta,
-            ...attachS2Meta(),
-            mode: "model",
-            modelResult: safeResult,
-            replyText: safeResult.text,
-          }),
+          onEmptyResult: async (sr, emit) => {
+            const liveSseCfg = bridged.getEffectiveS2RunConfig();
+            const sseStep = bridged.getStepResult();
+            const contProv = sseStep?.provider || turnReq.provider;
+            const contMod = sseStep?.modelId || turnReq.modelId;
+            const contApiKey =
+              Boolean(contProv) && contProv.toLowerCase() !== (turnReq.provider ?? "").toLowerCase()
+                ? await resolveProviderApiKey(deps, contProv, space.id, auth)
+                : turnReq.apiKey;
+            return await ensureNonEmptySingleTurnResult({
+              primaryResult: sr,
+              modelPort: deps.modelPort,
+              baseReq: {
+                ...turnReq,
+                provider: contProv,
+                modelId: contMod,
+                staticSystemPrefix: liveSseCfg.promptBundle.systemPreamble || turnReq.staticSystemPrefix,
+                apiKey: contApiKey,
+              },
+              turnRedactor,
+              outboundRedactor: deps.redactor,
+              locale: effectiveLocale,
+              noToolContinuationTemplate: liveSseCfg.promptBundle.templates.noToolContinuation,
+              checkBasis: checkSpaceBasis,
+              signal: turnAbort.controller.signal,
+              emitTextDelta: emit.textDelta,
+              emitThinkingDelta: emit.thinkingDelta,
+            });
+          },
+          buildDonePayload: (safeResult) => {
+            const liveDoneCfg = bridged.getEffectiveS2RunConfig();
+            return {
+              ...safeMeta,
+              promptBundleHash: liveDoneCfg.promptBundleHash,
+              policyHash: liveDoneCfg.policyHash,
+              ...attachS2Meta(),
+              mode: "model",
+              modelResult: safeResult,
+              replyText: safeResult.text,
+            };
+          },
         });
       }
 
       const rawResult = await handle.result();
+      const liveFinalCfg = bridged.getEffectiveS2RunConfig();
+      const effectiveRunMeta = {
+        ...runMeta,
+        promptBundleHash: liveFinalCfg.promptBundleHash,
+        policyHash: liveFinalCfg.policyHash,
+      };
       if (acceptedAttemptId) {
-        const safeMeta = turnRedactor.redactUnknown(runMeta);
+        const safeMeta = turnRedactor.redactUnknown(effectiveRunMeta);
         releaseTurnResources();
         return c.json({ ...safeMeta, ...attachS2Meta(), mode: "model" as const, modelResult: rawResult, replyText: rawResult.text });
       }
       const rawSafeResult = turnRedactor.redactUnknown(rawResult);
       const filteredResult = { ...rawSafeResult, toolCalls: rawSafeResult.toolCalls.filter((tc) => allowedToolNames.has(tc.name)) };
+      const srFinal = bridged.getStepResult();
+      const finalProv = srFinal?.provider || turnReq.provider;
+      const finalMod = srFinal?.modelId || turnReq.modelId;
+      const finalContApiKey =
+        filteredResult.text.trim().length === 0 &&
+        Boolean(finalProv) &&
+        finalProv.toLowerCase() !== (turnReq.provider ?? "").toLowerCase()
+          ? await resolveProviderApiKey(deps, finalProv, space.id, auth)
+          : turnReq.apiKey;
       const ensured = await ensureNonEmptySingleTurnResult({
-        primaryResult: filteredResult, modelPort: deps.modelPort, baseReq: turnReq, turnRedactor, outboundRedactor: deps.redactor,
-        locale: effectiveLocale, noToolContinuationTemplate: s2RunConfig.promptBundle.templates.noToolContinuation,
-        checkBasis: checkSpaceBasis, signal: turnAbort.controller.signal,
+        primaryResult: filteredResult,
+        modelPort: deps.modelPort,
+        baseReq: {
+          ...turnReq,
+          provider: finalProv,
+          modelId: finalMod,
+          staticSystemPrefix: liveFinalCfg.promptBundle.systemPreamble || turnReq.staticSystemPrefix,
+          apiKey: finalContApiKey,
+        },
+        turnRedactor,
+        outboundRedactor: deps.redactor,
+        locale: effectiveLocale,
+        noToolContinuationTemplate: liveFinalCfg.promptBundle.templates.noToolContinuation,
+        checkBasis: checkSpaceBasis,
+        signal: turnAbort.controller.signal,
       });
       if (!ensured.ok) {
         releaseTurnResources();
         return c.json(ensured.payload, ensured.status as 409);
       }
       const safeResult = ensured.result;
-      const safeMeta = turnRedactor.redactUnknown(runMeta);
-      const srFinal = bridged.getStepResult();
-      const committed = commitTurnIfBasisValid("model", safeResult.text, srFinal?.s2DeliveredQueuedMessages, srFinal?.suspendedFiberId, safeResult.usage);
+      const safeMeta = turnRedactor.redactUnknown(effectiveRunMeta);
+      const committed = commitTurnIfBasisValid(
+        "model",
+        safeResult.text,
+        srFinal?.s2DeliveredQueuedMessages,
+        srFinal?.suspendedFiberId,
+        safeResult.usage,
+        liveFinalCfg,
+        { provider: srFinal?.provider, modelId: srFinal?.modelId },
+      );
       releaseTurnResources();
       if (!committed.ok) return c.json(committed.stalePayload, 409);
       const finalSafeResult =

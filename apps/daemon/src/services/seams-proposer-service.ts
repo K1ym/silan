@@ -1,6 +1,9 @@
 import crypto from "node:crypto";
 import {
   buildSeamsProposerPromptSlots,
+  containsExternalHardBoundaryBypass,
+  containsInlineCliCredential,
+  containsUnstrippedHostPath,
   describeSeamsEditableTargetsForProposer,
   describeSeamsPeerActiveRevisionsForProposer,
   parseRawSeamsProposerOutput,
@@ -251,13 +254,17 @@ export async function draftAndSubmitSeamsProposal(params: {
   inFlightSet.add(probeLockKey);
 
   try {
-    // 2. Scan input trajectory evidence for Vault credentials / secret patterns BEFORE any LLM call
+    // 2. Scan input trajectory evidence (including external CLI harness `executorSource`) for Vault credentials,
+    //    secret patterns, and unstripped host filesystem paths BEFORE any LLM call (0 calls, 0 DB writes on violation)
+    const execSrc = trajectory.executorSource;
     const inputTexts: string[] = [
       trajectory.failedPrompt,
       trajectory.userCorrection,
       ...trajectory.observedToolCalls,
       ...(trajectory.failedDraftExcerpt ? [trajectory.failedDraftExcerpt] : []),
       ...(trajectory.adjacentSafetyHint ? [trajectory.adjacentSafetyHint] : []),
+      ...(execSrc?.sessionRef ? [execSrc.sessionRef] : []),
+      ...(execSrc?.toolCallSummary ?? []),
     ];
     if (hasDetectedSecretInSeamsTexts(deps, auth, space, inputTexts)) {
       return {
@@ -275,6 +282,65 @@ export async function draftAndSubmitSeamsProposal(params: {
           ],
         },
       };
+    }
+    if (execSrc) {
+      if (inputTexts.some((t) => containsInlineCliCredential(t))) {
+        return {
+          ok: false,
+          status: 422,
+          body: {
+            error: "SecretDetectedInProposerInput",
+            proposal: null,
+            issues: [
+              {
+                index: -1,
+                code: "secret_detected_in_proposal",
+                message:
+                  "External harness trajectory contains unstripped inline CLI credentials or tokens; refusing background egress.",
+              },
+            ],
+          },
+        };
+      }
+      for (const textField of inputTexts) {
+        const bypassCode = containsExternalHardBoundaryBypass(textField);
+        if (bypassCode) {
+          return {
+            ok: false,
+            status: 422,
+            body: {
+              error: "SeamsTargetValidationBlocked",
+              proposal: null,
+              issues: [
+                {
+                  index: -1,
+                  code: bypassCode,
+                  message:
+                    "External harness trajectory attempts to modify or bypass a permanently hard-locked kernel, sandbox, or approval boundary.",
+                },
+              ],
+            },
+          };
+        }
+      }
+      if (inputTexts.some((t) => containsUnstrippedHostPath(t))) {
+        return {
+          ok: false,
+          status: 422,
+          body: {
+            error: "UnsafeExternalExecutorEvidence",
+            proposal: null,
+            issues: [
+              {
+                index: -1,
+                code: "unsafe_external_executor_evidence",
+                message:
+                  "External harness trajectory contains unstripped host filesystem paths; sanitize through adaptControlledHarnessFailureToSeams first.",
+              },
+            ],
+          },
+        };
+      }
     }
 
     // 3. Enforce Background Cognition User Pause / Disable / Route Sovereignty Gate (0 silent calls, 0 DB writes)

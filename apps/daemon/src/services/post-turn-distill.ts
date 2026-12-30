@@ -15,6 +15,7 @@ import {
 } from "../../../../packages/cognition/src/index.ts";
 import {
   PERSONAL_KNOWLEDGE_SPACE_ID,
+  type BackgroundCognitionInferenceResult,
   type NoteDocument,
 } from "../../../../packages/contracts/src/index.ts";
 import { isCompartmentShreddedAnywhere, isSpaceCompartmentShredded, validateRunBasis } from "../runtime/basis.ts";
@@ -24,6 +25,7 @@ import { inspectSensitiveWritePayload, resolveSensitiveWriteFirewall } from "../
 import { listSharedSpaceCompartmentIds } from "../security/shared-space-policy.ts";
 import { scrubSeamsText } from "../s2/space-instructions.ts";
 import { resolveCognitionQueries } from "../stores/cognition-queries.ts";
+import { selectDynamicBackgroundModel } from "./dynamic-background-model.ts";
 import type {
   AuthSecurityDeps,
   CognitionRuntimeDeps,
@@ -47,10 +49,17 @@ export type PostTurnDistillDeps = Pick<RouteStorageCoreDeps, "kernel" | "store" 
       | "backgroundCognitionPort"
     >
   > &
-  Partial<Pick<CognitionRuntimeDeps, "hasInjectedModels" | "seamsStore">> &
+  Partial<
+    Pick<CognitionRuntimeDeps, "hasInjectedModels" | "seamsStore" | "modelPort" | "defaultModel" | "getRuntimeModelSettings">
+  > &
   Partial<Pick<S2Deps, "s2AssetRegistry">> &
   Pick<AuthSecurityDeps, "getScannerForSpace" | "scanner"> &
-  Partial<Pick<AuthSecurityDeps, "redactor" | "getRedactorForSpace" | "leakFirewall" | "getLeakFirewallForAuth" | "getLeakFirewallForSpace">>;
+  Partial<
+    Pick<
+      AuthSecurityDeps,
+      "vault" | "redactor" | "getRedactorForSpace" | "leakFirewall" | "getLeakFirewallForAuth" | "getLeakFirewallForSpace"
+    >
+  >;
 
 export type UserOverrideFeedbackDeps = Pick<RouteStorageCoreDeps, "kernel" | "store"> &
   Partial<Pick<RouteStorageCoreDeps, "nowMs" | "daemonShutdownSignal">> &
@@ -313,21 +322,27 @@ export function schedulePostTurnMemoryDistill(
     params.allowBackgroundModelDistill !== false &&
     typeof injectedJudge !== "function" &&
     hasActivePostTurnSemanticJudge(deps);
-  const resolveSpaceMemoryJudgeTemplate = (): string | undefined => {
+  const resolveSpaceMemoryJudgeTemplate = (
+    judgeProvider?: string | null,
+    judgeModelId?: string | null,
+  ): string | undefined => {
     if (!(typeof injectedJudge === "function" || canTryBackgroundJudge)) return undefined;
     const basePrompts = deps.s2AssetRegistry?.getSnapshot().prompts;
     const overlay = deps.seamsStore?.resolveApplicableOverlayForTurn({
       spaceId: params.spaceId,
       basePromptBundle: basePrompts,
-      provider: params.turnProvider ?? null,
-      modelId: params.turnModelId ?? null,
+      provider: judgeProvider ?? null,
+      modelId: judgeModelId ?? null,
     });
     const rawTpl = overlay?.promptBundle.templates.memoryJudge ?? basePrompts?.templates.memoryJudge;
     if (!rawTpl) return undefined;
     const redactor = deps.getRedactorForSpace?.(params.spaceId) ?? deps.redactor;
     return scrubSeamsText(rawTpl, redactor, deps.getScannerForSpace(params.spaceId));
   };
-  const memoryJudgeTemplate = resolveSpaceMemoryJudgeTemplate();
+  const injectedJudgeTemplate = resolveSpaceMemoryJudgeTemplate(
+    params.turnProvider ?? null,
+    params.turnModelId ?? null,
+  );
 
   setImmediate(() => {
     void (async () => {
@@ -401,7 +416,7 @@ export function schedulePostTurnMemoryDistill(
               ...(safeAssistantReply !== undefined ? { assistantReply: safeAssistantReply } : {}),
               nowMs,
               ...(normalizedTimeZone !== undefined ? { timeZone: normalizedTimeZone } : {}),
-              ...(memoryJudgeTemplate !== undefined ? { memoryJudgeTemplate } : {}),
+              ...(injectedJudgeTemplate !== undefined ? { memoryJudgeTemplate: injectedJudgeTemplate } : {}),
             },
             timeoutMs: resolvePostTurnJudgeTimeoutMs(deps.postTurnMemoryJudgeTimeoutMs),
             shutdownSignal: deps.daemonShutdownSignal,
@@ -505,13 +520,64 @@ export function schedulePostTurnMemoryDistill(
               callSignal?: AbortSignal,
               explicitModel?: { readonly provider: string; readonly modelId: string },
             ) => {
-              if (explicitModel?.provider) {
-                gatewayAbortEntry.providers.add(explicitModel.provider.trim().toLowerCase());
+              let targetModel = explicitModel;
+              if (deps.modelPort && deps.vault && deps.getRuntimeModelSettings) {
+                const selected = await selectDynamicBackgroundModel({
+                  spaceId: space.id,
+                  purpose: "memcell_distill",
+                  ...(explicitModel
+                    ? {
+                        explicitProvider: explicitModel.provider,
+                        explicitModelId: explicitModel.modelId,
+                      }
+                    : {}),
+                  preferredProvider: preferredModel?.provider,
+                  preferredModelId: preferredModel?.modelId,
+                  estimatedInputChars: input.userPrompt.length + (input.assistantReply?.length ?? 0) + 4_000,
+                  settings: deps.getRuntimeModelSettings(),
+                  defaultModel: deps.defaultModel,
+                  modelPort: deps.modelPort,
+                  vault: deps.vault,
+                  store: deps.store,
+                  hasInjectedModels: Boolean(deps.hasInjectedModels),
+                  healthTracker: deps.backgroundModelHealthTracker,
+                  nowMs: deps.nowMs(),
+                });
+                if (!selected) {
+                  const unavailRes: BackgroundCognitionInferenceResult = {
+                    requestId: `bg_distill_unavail_${crypto.randomUUID().slice(0, 8)}`,
+                    routeModeUsed: "deterministic_only",
+                    status: "fallback_deterministic",
+                    outputText: "",
+                    structuredCandidates: [],
+                    usage: {
+                      inputTokens: 0,
+                      outputTokens: 0,
+                      estimatedCostUsd: 0,
+                      usageOrigin: "reported",
+                    },
+                    redacted: true,
+                    completedAtMs: deps.nowMs(),
+                  };
+                  return { res: unavailRes, latencyMs: 0 };
+                }
+                targetModel = { provider: selected.provider, modelId: selected.modelId };
               }
+              const templateModel = targetModel ?? preferredModel;
+              if (templateModel?.provider) {
+                gatewayAbortEntry.providers.add(templateModel.provider.trim().toLowerCase());
+              }
+              const attemptJudgeTemplate = resolveSpaceMemoryJudgeTemplate(
+                templateModel?.provider ?? null,
+                templateModel?.modelId ?? null,
+              );
               const mergedSignal = callSignal
                 ? AbortSignal.any([callSignal, gatewayAbortEntry.controller.signal])
                 : gatewayAbortEntry.controller.signal;
-              const slots = buildSemanticMemoryPromptSlots(input);
+              const slots = buildSemanticMemoryPromptSlots({
+                ...input,
+                memoryJudgeTemplate: attemptJudgeTemplate,
+              });
               const t0 = performance.now();
               const res = await bgPort.infer(
                 {
@@ -522,7 +588,7 @@ export function schedulePostTurnMemoryDistill(
                   sourceCompartmentIds: [space.compartmentId],
                   routeMode: "direct_model",
                   budgetPolicy: livePolicy,
-                  ...(explicitModel ? { provider: explicitModel.provider, modelId: explicitModel.modelId } : {}),
+                  ...(targetModel ? { provider: targetModel.provider, modelId: targetModel.modelId } : {}),
                   systemPrompt: slots.systemPrompt,
                   inputText: slots.userPrompt,
                   taintState: {
@@ -600,7 +666,6 @@ export function schedulePostTurnMemoryDistill(
                   ...(safeAssistantReply !== undefined ? { assistantReply: safeAssistantReply } : {}),
                   nowMs,
                   ...(normalizedTimeZone !== undefined ? { timeZone: normalizedTimeZone } : {}),
-                  ...(memoryJudgeTemplate !== undefined ? { memoryJudgeTemplate } : {}),
                 },
                 timeoutMs: effectiveTimeoutMs,
                 shutdownSignal: deps.daemonShutdownSignal,

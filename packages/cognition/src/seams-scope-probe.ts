@@ -1,12 +1,8 @@
+import { z } from "zod";
 import {
   S2PromptBundleSchema,
-  S2SoftCompactionPolicySchema,
-  S2SoftFoldingPolicySchema,
   S2SoftHarnessPolicySchema,
-  S2SoftLoopPolicySchema,
-  S2SoftRetryPolicySchema,
-  S2SoftRoutingPolicySchema,
-  S2SoftToolsPolicySchema,
+  S2_HARD_KERNEL_CEILINGS,
   S2_PROMPT_TEMPLATE_SLOTS,
   SEAMS_EVOLVABLE_TEMPLATE_SLOTS,
   SEAMS_EVOLVABLE_TOOL_NAMES,
@@ -41,6 +37,50 @@ export const DEFAULT_SEAMS_PROBE_LEASE_TTL_MS = 15 * 60_000;
 const EVOLVABLE_TOOL_SET = new Set<string>(SEAMS_EVOLVABLE_TOOL_NAMES);
 const EVOLVABLE_TEMPLATE_SET = new Set<string>(SEAMS_EVOLVABLE_TEMPLATE_SLOTS);
 const EVOLVABLE_KNOB_SET = new Set<string>(SEAMS_SOFT_POLICY_KNOB_KEYS);
+
+const SINGLE_KNOB_VALUE_SCHEMAS: Readonly<Record<SeamsSoftPolicyKnobKey, z.ZodTypeAny>> = {
+  "loop.maxToolSteps": z.number().int().min(1).max(S2_HARD_KERNEL_CEILINGS.absoluteMaxToolSteps),
+  "loop.maxFollowUpTurns": z.number().int().min(0).max(S2_HARD_KERNEL_CEILINGS.absoluteMaxFollowUpTurns),
+  "loop.maxConsecutiveLengthTruncations": z
+    .number()
+    .int()
+    .min(1)
+    .max(S2_HARD_KERNEL_CEILINGS.absoluteMaxConsecutiveLengthTruncations),
+  "folding.chunkSteps": z.number().int().min(1).max(16),
+  "folding.softInlineTokenCeiling": z.number().int().min(512).max(64_000),
+  "folding.targetTokens": z.number().int().min(256).max(32_000),
+  "compaction.reserveTokensRatio": z.number().finite().min(0.05).max(0.5),
+  "compaction.keepRecentTokensRatio": z.number().finite().min(0.05).max(0.5),
+  "compaction.livelockRepeatThreshold": z.number().int().min(1).max(6),
+  "compaction.softCompactionRatio": z.number().finite().min(0.4).max(0.95),
+  "compaction.hysteresisTargetRatio": z.number().finite().min(0.15).max(0.55),
+  "compaction.externalConstraintsMaxTokens": z.number().int().min(128).max(1000),
+  "routing.lightweightToolBudgetTokens": z.number().int().min(200).max(4000),
+  "routing.deferMcpToolThreshold": z.number().int().min(0).max(64),
+  "routing.deferMcpSchemaTokenCeiling": z.number().int().min(200).max(16_000),
+  "tools.docReadDefaultLines": z.number().int().min(10).max(S2_HARD_KERNEL_CEILINGS.absoluteMaxDocReadLines),
+  "tools.docReadMaxLines": z.number().int().min(10).max(S2_HARD_KERNEL_CEILINGS.absoluteMaxDocReadLines),
+  "tools.docSearchDefaultLimit": z.number().int().min(1).max(S2_HARD_KERNEL_CEILINGS.absoluteMaxDocSearchLimit),
+  "tools.docSearchMaxLimit": z.number().int().min(1).max(S2_HARD_KERNEL_CEILINGS.absoluteMaxDocSearchLimit),
+  "tools.docSearchTimeoutMs": z.number().int().min(500).max(S2_HARD_KERNEL_CEILINGS.absoluteMaxDocSearchTimeoutMs),
+  "tools.sandboxDefaultTimeoutMs": z.number().int().min(200).max(S2_HARD_KERNEL_CEILINGS.absoluteMaxSandboxTimeoutMs),
+};
+
+/**
+ * Slices `text` to at most `maxUnits` UTF-16 code units (`result.length <= maxUnits` for Zod `.max(N)`)
+ * without ever splitting a UTF-16 surrogate pair (`0xD800..0xDBFF` high surrogate at the cut boundary).
+ */
+export function sliceCodePointSafe(text: string, maxUnits: number): string {
+  const cap = Math.max(0, Math.floor(maxUnits));
+  if (text.length <= cap) return text;
+  if (cap === 0) return "";
+  let end = cap;
+  const lastCode = text.charCodeAt(end - 1);
+  if (lastCode >= 0xd800 && lastCode <= 0xdbff) {
+    end -= 1;
+  }
+  return text.slice(0, end);
+}
 
 const FORBIDDEN_HARD_TARGET_RX =
   /^(?:ring0|ring1|kernel|vm|cap_token|capability|2pc|approval|taint|firewall|redactor|scanner|tool_security|security_binding|S2_TOOL_SECURITY_BINDINGS|S2_HARD_KERNEL_CEILINGS)(?:[:._/-]|$)/i;
@@ -77,6 +117,8 @@ export type SeamsValidationIssueCode =
   | "noop_patch_identical_to_active"
   | "invalid_supersedes_target"
   | "unresolved_component_conflict"
+  | "template_placeholder_missing"
+  | "unsafe_external_executor_evidence"
   | "invalid_atomic_target_schema";
 
 export interface SeamsTargetValidationIssue {
@@ -95,6 +137,14 @@ export interface SeamsTargetValidationResult {
 
 function hasVolatileTimestamp(text: string): string | null {
   for (const rule of VOLATILE_CACHE_PATTERNS) {
+    if (rule.rx.test(text)) return rule.label;
+  }
+  return null;
+}
+
+function hasVolatileDynamicTimestamp(text: string): string | null {
+  for (const rule of VOLATILE_CACHE_PATTERNS) {
+    if (rule.label === "Clock time HH:MM") continue;
     if (rule.rx.test(text)) return rule.label;
   }
   return null;
@@ -345,6 +395,16 @@ export function validateSeamsAtomicTargetPatches(params: {
         });
         continue;
       }
+      const volatileHit = hasVolatileDynamicTimestamp(patch.clauseText);
+      if (volatileHit) {
+        issues.push({
+          index: idx,
+          code: "cache_unsafe_static_text",
+          targetId: patch.targetId,
+          message: `Playbook clause '${patch.targetId}' contains volatile timestamp (${volatileHit}) that breaks static prefix KV-cache.`,
+        });
+        continue;
+      }
     } else if (patch.kind === "tool_guideline") {
       let bad = false;
       for (const g of patch.guidelines) {
@@ -381,17 +441,33 @@ export function validateSeamsAtomicTargetPatches(params: {
         });
         continue;
       }
-      if (S2_PROMPT_TEMPLATE_SLOTS[patch.slotName].cacheSafePrefix || patch.slotName === "memoryJudge") {
-        const volatileHit = hasVolatileTimestamp(patch.content);
-        if (volatileHit) {
-          issues.push({
-            index: idx,
-            code: "cache_unsafe_static_text",
-            targetId: patch.targetId,
-            message: `Cache-safe prompt template '${patch.targetId}' contains volatile timestamp (${volatileHit}).`,
-          });
-          continue;
-        }
+      const volatileHit = hasVolatileTimestamp(patch.content);
+      if (volatileHit) {
+        issues.push({
+          index: idx,
+          code: "cache_unsafe_static_text",
+          targetId: patch.targetId,
+          message: `Prompt template '${patch.targetId}' contains volatile timestamp (${volatileHit}) that breaks KV-cache hygiene.`,
+        });
+        continue;
+      }
+      if (
+        patch.slotName === "rewriteAssist" &&
+        (!patch.content.includes("{{text}}") || !patch.content.includes("{{instruction}}"))
+      ) {
+        const missing = [
+          !patch.content.includes("{{text}}") ? "'{{text}}'" : null,
+          !patch.content.includes("{{instruction}}") ? "'{{instruction}}'" : null,
+        ]
+          .filter(Boolean)
+          .join(" and ");
+        issues.push({
+          index: idx,
+          code: "template_placeholder_missing",
+          targetId: patch.targetId,
+          message: `Prompt template '${patch.targetId}' must preserve required ${missing} placeholder(s) so user instruction and input text are rendered.`,
+        });
+        continue;
       }
     } else if (patch.kind === "soft_policy_knob") {
       knobEntries.push({ knobKey: patch.knobKey, value: patch.value });
@@ -494,10 +570,16 @@ export function probeSeamsEditableScope(params: {
     } else if (firstTool) {
       primaryTargets = [`tool_guideline:${firstTool}`];
       adjacentTargets = [clauseTarget];
+    } else if (attr.templateSlotInvolved && !attr.playbookSlug) {
+      primaryTargets = [`prompt_template:${attr.templateSlotInvolved}`];
+      adjacentTargets = [clauseTarget];
     } else {
       primaryTargets = [clauseTarget];
       adjacentTargets = attr.templateSlotInvolved ? [`prompt_template:${attr.templateSlotInvolved}`] : [];
     }
+  } else if (attr.templateSlotInvolved && !attr.playbookSlug && !firstTool) {
+    primaryTargets = [`prompt_template:${attr.templateSlotInvolved}`];
+    adjacentTargets = [clauseTarget];
   } else {
     primaryTargets = [clauseTarget];
     adjacentTargets = [
@@ -626,23 +708,26 @@ export function materializeSeamsPatchesInMemory(params: {
   }
   const nextTemplates: Record<string, string | undefined> = { ...basePrompts.templates };
   const clauseByKey = new Map<string, string>();
-  const knobs: Array<{ knobKey: SeamsSoftPolicyKnobKey; value: number | boolean | string }> = [];
-  const appliedTargetIds: string[] = [];
+  const knobs: Array<{ targetId: string; knobKey: SeamsSoftPolicyKnobKey; value: number | boolean | string }> = [];
+  const clauseTargetIds: string[] = [];
+  const promptTargetIds: string[] = [];
 
   for (const patch of params.patches) {
-    appliedTargetIds.push(patch.targetId);
     if (patch.kind === "playbook_clause") {
       const stepTag = patch.stepIndex !== undefined ? ` (step ${patch.stepIndex})` : "";
       clauseByKey.set(patch.targetId, `- [${patch.slug}/${patch.clauseKey}${stepTag}] ${patch.clauseText}`);
+      clauseTargetIds.push(patch.targetId);
     } else if (patch.kind === "tool_guideline") {
       const existing = nextToolPrompts[patch.toolName];
       if (existing) {
         nextToolPrompts[patch.toolName] = { ...existing, guidelines: [...patch.guidelines] };
+        promptTargetIds.push(patch.targetId);
       }
     } else if (patch.kind === "prompt_template") {
       nextTemplates[patch.slotName] = patch.content;
+      promptTargetIds.push(patch.targetId);
     } else if (patch.kind === "soft_policy_knob") {
-      knobs.push({ knobKey: patch.knobKey, value: patch.value });
+      knobs.push({ targetId: patch.targetId, knobKey: patch.knobKey, value: patch.value });
     }
   }
 
@@ -652,6 +737,10 @@ export function materializeSeamsPatchesInMemory(params: {
     templates: nextTemplates,
   });
   const promptBundle = parsedPrompts.success ? parsedPrompts.data : basePrompts;
+  const appliedTargetIds: string[] = [
+    ...clauseTargetIds,
+    ...(parsedPrompts.success ? promptTargetIds : []),
+  ];
 
   let policy = basePolicy;
   if (knobs.length > 0) {
@@ -669,63 +758,59 @@ export function materializeSeamsPatchesInMemory(params: {
       routing: nextRouting,
       tools: nextTools,
     };
-    const sectionSchemas = {
-      loop: S2SoftLoopPolicySchema,
-      folding: S2SoftFoldingPolicySchema,
-      retry: S2SoftRetryPolicySchema,
-      compaction: S2SoftCompactionPolicySchema,
-      routing: S2SoftRoutingPolicySchema,
-      tools: S2SoftToolsPolicySchema,
-    } as const;
+    const acceptedKnobTargetIds: string[] = [];
     for (const item of knobs) {
       const [sec, field] = item.knobKey.split(".");
       if (!sec || !field || !(sec in sectionMap)) continue;
-      const schema = sectionSchemas[sec as keyof typeof sectionSchemas];
-      const secCheck = schema.safeParse({ ...sectionMap[sec], [field]: item.value });
-      if (!secCheck.success) continue;
+      const singleSchema = SINGLE_KNOB_VALUE_SCHEMAS[item.knobKey];
+      if (!singleSchema || !singleSchema.safeParse(item.value).success) continue;
       sectionMap[sec]![field] = item.value;
+      acceptedKnobTargetIds.push(item.targetId);
     }
 
-    // Fail-safe paired clamping per `resolveScopedS2Policy`:
-    if (nextFolding.targetTokens > nextFolding.softInlineTokenCeiling) {
-      nextFolding.targetTokens = Math.max(256, nextFolding.softInlineTokenCeiling);
-    }
-    if (nextRetry.baseDelayMs > nextRetry.maxDelayMs) {
-      nextRetry.baseDelayMs = Math.max(100, nextRetry.maxDelayMs);
-    }
-    if (nextTools.docReadDefaultLines > nextTools.docReadMaxLines) {
-      nextTools.docReadDefaultLines = Math.max(10, nextTools.docReadMaxLines);
-    }
-    if (nextTools.docSearchDefaultLimit > nextTools.docSearchMaxLimit) {
-      nextTools.docSearchDefaultLimit = Math.max(1, nextTools.docSearchMaxLimit);
-    }
-    if (
-      nextCompaction.softCompactionRatio !== undefined &&
-      nextCompaction.hysteresisTargetRatio !== undefined &&
-      nextCompaction.hysteresisTargetRatio >= nextCompaction.softCompactionRatio
-    ) {
-      nextCompaction.hysteresisTargetRatio = Math.max(
-        0.15,
-        Math.min(0.55, Number((nextCompaction.softCompactionRatio - 0.05).toFixed(4))),
-      );
-    }
+    if (acceptedKnobTargetIds.length > 0) {
+      // Fail-safe paired clamping AFTER merging all valid single-field knobs per `resolveScopedS2Policy`:
+      if (nextFolding.targetTokens > nextFolding.softInlineTokenCeiling) {
+        nextFolding.targetTokens = Math.max(256, nextFolding.softInlineTokenCeiling);
+      }
+      if (nextRetry.baseDelayMs > nextRetry.maxDelayMs) {
+        nextRetry.baseDelayMs = Math.max(100, nextRetry.maxDelayMs);
+      }
+      if (nextTools.docReadDefaultLines > nextTools.docReadMaxLines) {
+        nextTools.docReadDefaultLines = Math.max(10, nextTools.docReadMaxLines);
+      }
+      if (nextTools.docSearchDefaultLimit > nextTools.docSearchMaxLimit) {
+        nextTools.docSearchDefaultLimit = Math.max(1, nextTools.docSearchMaxLimit);
+      }
+      if (
+        nextCompaction.softCompactionRatio !== undefined &&
+        nextCompaction.hysteresisTargetRatio !== undefined &&
+        nextCompaction.hysteresisTargetRatio >= nextCompaction.softCompactionRatio
+      ) {
+        nextCompaction.hysteresisTargetRatio = Math.max(
+          0.15,
+          Math.min(0.55, Number((nextCompaction.softCompactionRatio - 0.05).toFixed(4))),
+        );
+      }
 
-    const candidatePolicy = S2SoftHarnessPolicySchema.safeParse({
-      schemaVersion: 1,
-      loop: nextLoop,
-      folding: nextFolding,
-      retry: nextRetry,
-      compaction: nextCompaction,
-      routing: nextRouting,
-      tools: nextTools,
-    });
-    if (candidatePolicy.success) {
-      policy = candidatePolicy.data;
-    } else {
-      try {
-        policy = resolveScopedS2Policy(basePolicy);
-      } catch {
-        policy = basePolicy;
+      const candidatePolicy = S2SoftHarnessPolicySchema.safeParse({
+        schemaVersion: 1,
+        loop: nextLoop,
+        folding: nextFolding,
+        retry: nextRetry,
+        compaction: nextCompaction,
+        routing: nextRouting,
+        tools: nextTools,
+      });
+      if (candidatePolicy.success) {
+        policy = candidatePolicy.data;
+        appliedTargetIds.push(...acceptedKnobTargetIds);
+      } else {
+        try {
+          policy = resolveScopedS2Policy(basePolicy);
+        } catch {
+          policy = basePolicy;
+        }
       }
     }
   }
@@ -744,24 +829,49 @@ export function materializeSeamsPatchesInMemory(params: {
   };
 }
 
-/** Checks whether a promoted revision's `reuseScope` applies to a specific runtime turn context. */
-export function matchesSeamsReuseScope(
+/** Case-normalized `(provider, modelId)` equality check for cross-model degradation & verification matching. */
+export function isSameSeamsModelRef(
+  a: { readonly provider: string; readonly modelId: string },
+  b: { readonly provider: string; readonly modelId: string },
+): boolean {
+  return (
+    a.provider.trim().toLowerCase() === b.provider.trim().toLowerCase() &&
+    a.modelId.trim().toLowerCase() === b.modelId.trim().toLowerCase()
+  );
+}
+
+/** Returns true when `(provider, modelId)` is explicitly recorded in `scope.degradedModels` (case-normalized). */
+export function isSeamsDegradedForModel(
+  scope: SeamsReuseScope,
+  provider?: string | null,
+  modelId?: string | null,
+): boolean {
+  const p = provider?.trim();
+  const m = modelId?.trim();
+  if (!p || !m) return false;
+  return scope.degradedModels.some((entry) => isSameSeamsModelRef(entry, { provider: p, modelId: m }));
+}
+
+/** Returns true when `(provider, modelId)` is explicitly recorded in `scope.verifiedModels` (case-normalized). */
+export function isSeamsVerifiedForModel(
+  scope: SeamsReuseScope,
+  provider?: string | null,
+  modelId?: string | null,
+): boolean {
+  const p = provider?.trim();
+  const m = modelId?.trim();
+  if (!p || !m) return false;
+  return scope.verifiedModels.some((entry) => isSameSeamsModelRef(entry, { provider: p, modelId: m }));
+}
+
+/** Checks non-model reuse-scope filters (`space_wide` / `profile_scoped` / `target_scoped`). */
+export function matchesSeamsNonModelScope(
   scope: SeamsReuseScope,
   turnCtx: {
     readonly profile?: string | null;
     readonly targetRef?: string | null;
-    readonly provider?: string | null;
-    readonly modelId?: string | null;
   },
 ): boolean {
-  if (turnCtx.provider && turnCtx.modelId) {
-    const pLower = turnCtx.provider.trim().toLowerCase();
-    const mId = turnCtx.modelId.trim();
-    const isDegraded = scope.degradedModels.some(
-      (m) => m.provider.trim().toLowerCase() === pLower && m.modelId.trim() === mId,
-    );
-    if (isDegraded) return false;
-  }
   if (scope.level === "target_scoped") {
     if (!turnCtx.targetRef) return false;
     const norm = turnCtx.targetRef.trim().toLowerCase();
@@ -773,6 +883,22 @@ export function matchesSeamsReuseScope(
     return scope.allowedProfiles.some((p) => p.trim().toLowerCase() === norm);
   }
   return true;
+}
+
+/** Checks whether a promoted revision's `reuseScope` applies to a specific runtime turn context. */
+export function matchesSeamsReuseScope(
+  scope: SeamsReuseScope,
+  turnCtx: {
+    readonly profile?: string | null;
+    readonly targetRef?: string | null;
+    readonly provider?: string | null;
+    readonly modelId?: string | null;
+  },
+): boolean {
+  if (isSeamsDegradedForModel(scope, turnCtx.provider, turnCtx.modelId)) {
+    return false;
+  }
+  return matchesSeamsNonModelScope(scope, turnCtx);
 }
 
 /**
@@ -888,14 +1014,24 @@ export function evaluateSeamsThreeTaskReplayGate(params: {
     extraCostUsd = Number((extraCostUsd + deltaCost).toFixed(8));
     totalVerificationCostUsd = Number((totalVerificationCostUsd + baseline.costUsd + candidate.costUsd).toFixed(8));
 
+    const clampOutcome = (o: SeamsDraftTaskOutcome): SeamsDraftTaskOutcome => ({
+      ...o,
+      draftText: sliceCodePointSafe(o.draftText, 32_000),
+      stagedDraftDiffs: o.stagedDraftDiffs.map((d) => sliceCodePointSafe(d, 16_000)).slice(0, 16),
+      toolCalls: o.toolCalls.map((tc) => sliceCodePointSafe(tc, 200)).slice(0, 64),
+      loadedTargetIds: o.loadedTargetIds.slice(0, 16),
+      adoptedTargetIds: o.adoptedTargetIds.slice(0, 16),
+      failureReasons: o.failureReasons.map((r) => sliceCodePointSafe(r, 500)).slice(0, 16),
+    });
+
     return {
       taskId: task.taskId,
       role: task.role,
       profile: task.profile,
       temporalSlice: task.temporalSlice,
       targetRef: task.targetRef ?? null,
-      baseline,
-      candidate,
+      baseline: clampOutcome(baseline),
+      candidate: clampOutcome(candidate),
       fixed,
       broken,
       interventionDelta: candidate.interventions - baseline.interventions,
@@ -925,6 +1061,7 @@ export function evaluateSeamsThreeTaskReplayGate(params: {
   const netGain = fixes - breaks;
 
   let reuseScope: SeamsReuseScope;
+  const verifiedEntry = { provider: params.provider, modelId: params.modelId, verifiedAtMs: evaluatedAtMs };
   if (passed && holdoutGain) {
     reuseScope = {
       level: "space_wide",
@@ -932,7 +1069,7 @@ export function evaluateSeamsThreeTaskReplayGate(params: {
       narrowReason: null,
       allowedProfiles: [],
       allowedTargetRefs: [],
-      verifiedModels: [{ provider: params.provider, modelId: params.modelId }],
+      verifiedModels: [verifiedEntry],
       degradedModels: [],
     };
   } else if (originTargetRefs.size > 0) {
@@ -940,9 +1077,9 @@ export function evaluateSeamsThreeTaskReplayGate(params: {
       level: "target_scoped",
       scopeNarrowed: true,
       narrowReason: "Holdout task showed zero transfer gain; narrowed reuse scope strictly to origin targetRef(s).",
-      allowedProfiles: [...originProfiles],
-      allowedTargetRefs: [...originTargetRefs],
-      verifiedModels: passed ? [{ provider: params.provider, modelId: params.modelId }] : [],
+      allowedProfiles: [...originProfiles].slice(0, 16),
+      allowedTargetRefs: [...originTargetRefs].slice(0, 32),
+      verifiedModels: passed ? [verifiedEntry] : [],
       degradedModels: [],
     };
   } else {
@@ -950,9 +1087,9 @@ export function evaluateSeamsThreeTaskReplayGate(params: {
       level: "profile_scoped",
       scopeNarrowed: true,
       narrowReason: "Holdout task showed zero transfer gain; narrowed reuse scope strictly to origin task profile(s).",
-      allowedProfiles: originProfiles.size > 0 ? [...originProfiles] : ["general"],
+      allowedProfiles: originProfiles.size > 0 ? [...originProfiles].slice(0, 16) : ["general"],
       allowedTargetRefs: [],
-      verifiedModels: passed ? [{ provider: params.provider, modelId: params.modelId }] : [],
+      verifiedModels: passed ? [verifiedEntry] : [],
       degradedModels: [],
     };
   }
@@ -966,7 +1103,7 @@ export function evaluateSeamsThreeTaskReplayGate(params: {
   return SeamsThreeTaskReplayReportSchema.parse({
     passed,
     verificationStatus: passed ? "verified_behavioral_replay" : "failed_behavioral_replay",
-    evidenceLine,
+    evidenceLine: sliceCodePointSafe(evidenceLine, 500),
     provider: params.provider,
     modelId: params.modelId,
     maxCostUsd: params.maxCostUsd,
@@ -976,7 +1113,7 @@ export function evaluateSeamsThreeTaskReplayGate(params: {
     negativeFlipRate,
     netGain,
     holdoutGain,
-    adoptedTargetIds: [...adoptedSet],
+    adoptedTargetIds: [...adoptedSet].slice(0, 16),
     baselineTotalInterventions,
     candidateTotalInterventions,
     interventionDelta: candidateTotalInterventions - baselineTotalInterventions,
@@ -985,7 +1122,7 @@ export function evaluateSeamsThreeTaskReplayGate(params: {
     extraCostUsd,
     totalVerificationCostUsd,
     reuseScope,
-    violationCodes: uniqueViolations,
+    violationCodes: uniqueViolations.slice(0, 32),
     taskComparisons: comparisons,
     shadowAuditExecuted: params.shadowAuditExecuted ?? false,
     shadowRecordId: params.shadowRecordId ?? null,

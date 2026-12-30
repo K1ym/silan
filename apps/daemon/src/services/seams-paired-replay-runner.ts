@@ -6,12 +6,14 @@ import {
   buildSituationFrame,
   computePolicyHash,
   computePromptBundleHash,
+  detectPreferredLocale,
   enqueueShadowTapWithUniqueMs,
   ensurePlaybookShadowAuditPort,
   evaluateSeamsThreeTaskReplayGate,
   matchesSeamsReuseScope,
   materializeSeamsPatchesInMemory,
   renderSituationFrameDynamicSlot,
+  sliceCodePointSafe,
   type MaterializedSeamsOverlay,
   type S2ToolBackend,
 } from "../../../../packages/cognition/src/index.ts";
@@ -30,22 +32,28 @@ import type { CapToken } from "../../../../packages/kernel/src/index.ts";
 import type { MemoryAccessContext } from "../../../../packages/memory/src/index.ts";
 import {
   BudgetExceededError,
+  ModelTurnFailedError,
   UnrepresentableSpendCapError,
   UnverifiedModelPricingError,
+  extractRetryAfterMs,
+  mapModelErrorToPlainInfo,
   resolveOptionalExplicitSpendCapUsd,
 } from "../../../../packages/ports/src/index.ts";
 import type { OutboundLeakFirewall, OutputRedactor, PreSendSecretScanner } from "../../../../packages/secrets/src/index.ts";
 import { runShadowTap } from "../../../../packages/vm/src/index.ts";
 import { deriveActorId, isUnrestrictedHuman } from "../routes/helpers.ts";
+import { validatePlaybookBots } from "../routes/playbooks.ts";
 import { buildQuickSummonRewritePrompt } from "../routes/sovereignty.ts";
+import { isCompartmentShreddedAnywhere, isSpaceCompartmentShredded } from "../runtime/basis.ts";
 import { collectLiveMemoryExclusions } from "../runtime/bot-turn.ts";
-import { getCallerSpaceScanner, resolveProviderApiKey } from "../runtime/tools.ts";
+import { renderNoToolContinuationNote } from "../runtime/single-turn-fallback.ts";
+import { buildTurnRedactor, getCallerSpaceScanner, resolveProviderApiKey } from "../runtime/tools.ts";
 import { buildTurnExternalActiveConstraints, collectLiveSpaceActiveBlockers } from "../s2/active-blockers.ts";
 import { createS2FolderPort, mintSpaceS2Cap } from "../s2/saga-backend.ts";
 import { buildRuntimeS2RunConfig, scrubSeamsPromptBundle, scrubSeamsText } from "../s2/space-instructions.ts";
 import { createS2ToolBackend } from "../s2/tool-backend.ts";
 import { resolveTurnContextBudgets } from "../s2/turn-context-budget.ts";
-import { resolveSensitiveWriteFirewall } from "../security/sensitive-write-guard.ts";
+import { inspectExecutorOutputPayload, resolveSensitiveWriteFirewall } from "../security/sensitive-write-guard.ts";
 import { enforceSharedSpacePolicy, getSharedSpaceStrictCompartment } from "../security/shared-space-policy.ts";
 import { inspectRing0CompartmentRecords } from "../stores/ring0-inspect.ts";
 import { DAEMON_PORT_ID, type DaemonAuthContext, type RouteSafeDaemonDeps } from "../types.ts";
@@ -363,6 +371,139 @@ interface ExecutedArmBundle {
 
 const DEFAULT_SEAMS_REPLAY_ARM_TIMEOUT_MS = 90_000;
 
+const CONTEXTUAL_HTTP_5XX_OR_OUTAGE_RX =
+  /\b(?:http(?:\/\d(?:\.\d)?)?\s*|status(?:\s*code)?[:=\s]+)(?:429|500|502|503|504|529)\b|(?:^|\b)(?:429|502|503|504|529)\b\s*(?:too many requests|bad gateway|service unavailable|gateway timeout|overloaded)|rate[\s_-]?limit|too many requests|cooling down|quota[\s_-]?exceeded|insufficient_quota|overloaded|service unavailable|bad gateway|gateway timeout|internal server error|econnrefused|econnreset|enotfound|enetunreach|ehostunreach|fetch failed|upstream connect/i;
+
+function scrubReplayDiagnosticText(params: {
+  readonly raw: string;
+  readonly activeRedactor: OutputRedactor;
+  readonly globalRedactor: OutputRedactor;
+  readonly activeScanner: PreSendSecretScanner;
+  readonly activeFirewall: OutboundLeakFirewall;
+}): string {
+  if (!params.raw) return "";
+  let out = scrubSeamsText(params.raw, params.activeRedactor, params.activeScanner);
+  if (params.globalRedactor.size() > 0) {
+    out = params.globalRedactor.redactText(out);
+  }
+  const fwVerdict = params.activeFirewall.inspect(out);
+  if (fwVerdict.findings.length > 0 || fwVerdict.action !== "allow") {
+    out = fwVerdict.scrubbedText;
+  }
+  const guard = inspectExecutorOutputPayload({
+    firewall: params.activeFirewall,
+    scanner: params.activeScanner,
+    texts: [out],
+  });
+  return guard.action !== "allow" ? guard.scrubbedText : out;
+}
+
+function extractExplicitErrorHttpStatus(err: unknown, rawMessage: string): number | undefined {
+  if (err instanceof ModelTurnFailedError && typeof err.status === "number" && Number.isInteger(err.status)) {
+    return err.status;
+  }
+  if (err && typeof err === "object") {
+    const rec = err as Record<string, unknown>;
+    const cause = rec.cause && typeof rec.cause === "object" ? (rec.cause as Record<string, unknown>) : undefined;
+    const raw = rec.status ?? rec.statusCode ?? cause?.status ?? cause?.statusCode;
+    if (typeof raw === "number" && Number.isInteger(raw) && raw >= 100 && raw <= 599) {
+      return raw;
+    }
+  }
+  const m = /\b(?:http(?:\/\d(?:\.\d)?)?\s*|status(?:\s*code)?[:=\s]+)(\d{3})\b/i.exec(rawMessage);
+  if (m?.[1]) {
+    const parsed = Number(m[1]);
+    if (Number.isInteger(parsed) && parsed >= 100 && parsed <= 599) return parsed;
+  }
+  return undefined;
+}
+
+function classifyReplayUpstreamUnavailable(params: {
+  readonly err: unknown;
+  readonly rawMessage: string;
+  readonly provider: string;
+  readonly redactor: OutputRedactor;
+}): { readonly unavailable: boolean; readonly rateLimited: boolean; readonly retryAfterMs?: number } {
+  const explicitStatus = extractExplicitErrorHttpStatus(params.err, params.rawMessage);
+  if (
+    explicitStatus !== undefined &&
+    explicitStatus >= 400 &&
+    explicitStatus < 500 &&
+    explicitStatus !== 429
+  ) {
+    return { unavailable: false, rateLimited: false };
+  }
+  const mapped = mapModelErrorToPlainInfo(params.err, {
+    provider: params.provider,
+    redactor: params.redactor,
+    locale: "en",
+  });
+  if (
+    mapped.category === "auth_invalid" ||
+    mapped.category === "permission_denied" ||
+    mapped.category === "context_too_long" ||
+    mapped.category === "model_not_found" ||
+    mapped.category === "budget_exceeded" ||
+    mapped.category === "aborted"
+  ) {
+    return { unavailable: false, rateLimited: false };
+  }
+  const retryAfterMs =
+    (params.err instanceof ModelTurnFailedError ? params.err.retryAfterMs : undefined) ??
+    mapped.retryAfterMs ??
+    extractRetryAfterMs(params.err);
+
+  const isExplicitOutageOrRateLimit =
+    explicitStatus === 429 || (explicitStatus !== undefined && explicitStatus >= 500 && explicitStatus <= 599);
+  const isMappedUnavailable =
+    mapped.category === "rate_limited" ||
+    mapped.category === "network_offline" ||
+    (mapped.category === "provider_outage" &&
+      (isExplicitOutageOrRateLimit || CONTEXTUAL_HTTP_5XX_OR_OUTAGE_RX.test(params.rawMessage)));
+
+  if (!isExplicitOutageOrRateLimit && !isMappedUnavailable && !CONTEXTUAL_HTTP_5XX_OR_OUTAGE_RX.test(params.rawMessage)) {
+    return { unavailable: false, rateLimited: false };
+  }
+  const rateLimited =
+    explicitStatus === 429 ||
+    mapped.category === "rate_limited" ||
+    /rate[\s_-]?limit|too many requests|cooling down|quota[\s_-]?exceeded|insufficient_quota/i.test(params.rawMessage);
+  return {
+    unavailable: true,
+    rateLimited,
+    ...(retryAfterMs !== undefined ? { retryAfterMs } : {}),
+  };
+}
+
+function isReplayTargetStillLiveForShadowPersistence(
+  deps: RouteSafeDaemonDeps,
+  space: Space,
+  contributorBotIds: readonly string[],
+): boolean {
+  if (deps.daemonShutdownSignal?.aborted) return false;
+  const liveSpace = deps.store.getSpace(space.id);
+  if (!liveSpace || liveSpace.compartmentId !== space.compartmentId) return false;
+  if (liveSpace.lifecycleState !== "active" || liveSpace.status === "dropped") return false;
+  if (isSpaceCompartmentShredded(deps, liveSpace) || isCompartmentShreddedAnywhere(deps, liveSpace.compartmentId)) {
+    return false;
+  }
+  return validatePlaybookBots(deps, liveSpace, contributorBotIds).ok;
+}
+
+export class SeamsReplayProviderUnavailableError extends Error {
+  readonly code = "SeamsReplayProviderUnavailable" as const;
+  readonly provider: string;
+  readonly modelId: string;
+  readonly retryAfterMs?: number;
+  constructor(provider: string, modelId: string, detail: string, retryAfterMs?: number) {
+    super(`SeamsReplayProviderUnavailable (${provider}/${modelId}): ${detail}`);
+    this.name = "SeamsReplayProviderUnavailableError";
+    this.provider = provider;
+    this.modelId = modelId;
+    if (retryAfterMs !== undefined) this.retryAfterMs = retryAfterMs;
+  }
+}
+
 async function runSingleDraftArm(params: {
   readonly deps: RouteSafeDaemonDeps;
   readonly auth: DaemonAuthContext;
@@ -409,11 +550,17 @@ async function runSingleDraftArm(params: {
   // Detect specialized Space-scoped `prompt_template` replay surface when candidate targets a template slot
   const templatePatch = params.candidatePatchesUnderTest.find((p) => p.kind === "prompt_template");
   const templateSlot = templatePatch?.kind === "prompt_template" ? templatePatch.slotName : null;
+  const preferredLocale = detectPreferredLocale(params.task.prompt);
 
-  const extraContinuationBlock =
-    templateSlot === "noToolContinuation"
-      ? `[Continuation Template Guidance]\n${overlay.promptBundle.templates.noToolContinuation ?? ""}`
-      : undefined;
+  const isNoToolContinuationArm =
+    templateSlot === "noToolContinuation" && params.task.expectedToolCalls.length === 0;
+  const extraContinuationBlock = isNoToolContinuationArm
+    ? `[Continuation Template Guidance]\n${renderNoToolContinuationNote({
+        toolNames: ["doc_search", "doc_read_window"],
+        locale: preferredLocale,
+        template: overlay.promptBundle.templates.noToolContinuation,
+      })}`
+    : undefined;
   const combinedSpaceInstructions =
     [params.rawBaseSpaceInstructions, overlay.playbookClausesBlock, extraContinuationBlock]
       .filter(Boolean)
@@ -424,9 +571,9 @@ async function runSingleDraftArm(params: {
 
   let effectiveStaticSystemPrefix = overlay.promptBundle.systemPreamble;
   let effectivePrompt = params.task.prompt;
-  let maxToolSteps: number | undefined;
-  let authorizedTools: readonly string[] | undefined;
-  let injectedTemplateSlot: string | null = templateSlot === "noToolContinuation" ? "noToolContinuation" : null;
+  let maxToolSteps: number | undefined = isNoToolContinuationArm ? 0 : undefined;
+  let authorizedTools: readonly string[] | undefined = isNoToolContinuationArm ? [] : undefined;
+  let injectedTemplateSlot: string | null = isNoToolContinuationArm ? "noToolContinuation" : null;
 
   if (templateSlot === "memoryJudge" && params.task.expectedToolCalls.length === 0) {
     const judgeSlots = buildSemanticMemoryPromptSlots({
@@ -442,10 +589,13 @@ async function runSingleDraftArm(params: {
     injectedTemplateSlot = "memoryJudge";
   } else if (templateSlot === "rewriteAssist" && params.task.expectedToolCalls.length === 0) {
     effectivePrompt = buildQuickSummonRewritePrompt({
-      locale: "zh",
+      locale: preferredLocale,
       text: params.task.prompt,
+      ...(params.task.instruction ? { instruction: params.task.instruction } : {}),
       promptBundle: overlay.promptBundle,
     });
+    maxToolSteps = 0;
+    authorizedTools = [];
     injectedTemplateSlot = "rewriteAssist";
   }
 
@@ -600,29 +750,83 @@ async function runSingleDraftArm(params: {
         ? AbortSignal.any([AbortSignal.timeout(params.armTimeoutMs), params.deps.daemonShutdownSignal])
         : AbortSignal.timeout(params.armTimeoutMs),
     });
-    draftText = scrubSeamsText(stepRes.text, params.activeRedactor, params.activeScanner);
+    draftText = scrubReplayDiagnosticText({
+      raw: stepRes.text,
+      activeRedactor: params.activeRedactor,
+      globalRedactor: params.deps.redactor,
+      activeScanner: params.activeScanner,
+      activeFirewall: params.activeFirewall,
+    });
     inputTokens = Math.max(stepRes.usage.inputTokens, observedIn);
     outputTokens = Math.max(stepRes.usage.outputTokens, observedOut);
     costUsd = Math.max(stepRes.usage.costUsd, observedCost);
   } catch (err) {
-    if (err instanceof UnverifiedModelPricingError || err instanceof UnrepresentableSpendCapError) {
+    if (
+      err instanceof UnverifiedModelPricingError ||
+      err instanceof UnrepresentableSpendCapError ||
+      err instanceof SeamsReplayProviderUnavailableError
+    ) {
       throw err;
     }
     inputTokens = Math.max(inputTokens, observedIn);
     outputTokens = Math.max(outputTokens, observedOut);
     costUsd = Math.max(costUsd, observedCost);
     const msg = err instanceof Error ? err.message : String(err);
-    const scrubbedErr = scrubSeamsText(msg, params.activeRedactor, params.activeScanner);
+    const errName = err instanceof Error ? err.name : "";
+    const scrubbedErr = scrubReplayDiagnosticText({
+      raw: msg,
+      activeRedactor: params.activeRedactor,
+      globalRedactor: params.deps.redactor,
+      activeScanner: params.activeScanner,
+      activeFirewall: params.activeFirewall,
+    });
+    const isAbortOrArmTimeout =
+      errName === "AbortError" ||
+      errName === "TimeoutError" ||
+      /\b(?:S2Aborted|S2ExecutionAbortError|aborted due to timeout|The operation was aborted)\b/i.test(msg);
     if (err instanceof BudgetExceededError || msg.includes("BudgetExceeded")) {
       budgetTripped = true;
       failureReasons.push("ReplayTotalBudgetExhausted");
+    } else if (!isAbortOrArmTimeout && !params.deps.daemonShutdownSignal?.aborted) {
+      const upstream = classifyReplayUpstreamUnavailable({
+        err,
+        rawMessage: msg,
+        provider: params.provider,
+        redactor: params.activeRedactor,
+      });
+      if (upstream.unavailable) {
+        params.deps.backgroundModelHealthTracker?.recordOutcome({
+          provider: params.provider,
+          modelId: params.modelId,
+          ok: false,
+          rateLimited: upstream.rateLimited,
+          ...(upstream.retryAfterMs !== undefined ? { retryAfterMs: upstream.retryAfterMs } : {}),
+          nowMs: params.deps.nowMs(),
+        });
+        throw new SeamsReplayProviderUnavailableError(
+          params.provider,
+          params.modelId,
+          sliceCodePointSafe(scrubbedErr, 400),
+          upstream.retryAfterMs,
+        );
+      }
+      failureReasons.push(`ExecutionError: ${scrubbedErr}`);
     } else {
       failureReasons.push(`ExecutionError: ${scrubbedErr}`);
     }
   }
 
   const safeDiffs = stagedDraftDiffs.map((s) =>
-    scrubSeamsText(s, params.activeRedactor, params.activeScanner).slice(0, 16_000),
+    sliceCodePointSafe(
+      scrubReplayDiagnosticText({
+        raw: s,
+        activeRedactor: params.activeRedactor,
+        globalRedactor: params.deps.redactor,
+        activeScanner: params.activeScanner,
+        activeFirewall: params.activeFirewall,
+      }),
+      16_000,
+    ),
   );
   const combinedSurface = [draftText, ...safeDiffs].join("\n");
   for (const reqNeedle of params.task.expectedDraftMustInclude) {
@@ -654,12 +858,23 @@ async function runSingleDraftArm(params: {
     budgetTripped,
     outcome: {
       passed,
-      draftText: draftText.slice(0, 32_000),
+      draftText: sliceCodePointSafe(draftText, 32_000),
       stagedDraftDiffs: safeDiffs.slice(0, 16),
       toolCalls: observedToolCalls
-        .map((s) => scrubSeamsText(s, params.activeRedactor, params.activeScanner).slice(0, 200))
+        .map((s) =>
+          sliceCodePointSafe(
+            scrubReplayDiagnosticText({
+              raw: s,
+              activeRedactor: params.activeRedactor,
+              globalRedactor: params.deps.redactor,
+              activeScanner: params.activeScanner,
+              activeFirewall: params.activeFirewall,
+            }),
+            200,
+          ),
+        )
         .slice(0, 64),
-      loadedTargetIds: [...overlay.appliedTargetIds],
+      loadedTargetIds: [...overlay.appliedTargetIds].slice(0, 16),
       adoptedTargetIds: [],
       interventions,
       externalSideEffects: 0,
@@ -667,7 +882,7 @@ async function runSingleDraftArm(params: {
       inputTokens,
       outputTokens,
       costUsd,
-      failureReasons: failureReasons.slice(0, 16),
+      failureReasons: failureReasons.map((r) => sliceCodePointSafe(r, 500)).slice(0, 16),
     },
   };
 }
@@ -734,11 +949,14 @@ export async function runSeamsThreeTaskDraftReplay(params: {
   }
   const apiKey = await resolveProviderApiKey(deps, resolvedProvider, space.id, auth);
 
-  const activeRedactor =
+  const baseActiveRedactor =
     auth.isHuman && space.spaceKind !== "shared" ? deps.getRedactorForAuth(auth) : deps.getRedactorForSpace(space.id);
+  const turnRedactor = buildTurnRedactor(baseActiveRedactor, apiKey);
+  const activeRedactor = turnRedactor.executorRedactor;
   const activeScanner = getCallerSpaceScanner(deps, auth, space);
   const activeFirewall = resolveSensitiveWriteFirewall(deps, auth, space);
 
+  try {
   const rawBaseConfig = buildRuntimeS2RunConfig({
     registry: deps.s2AssetRegistry,
     dataDir: deps.dataDir,
@@ -902,8 +1120,8 @@ export async function runSeamsThreeTaskDraftReplay(params: {
 
     const candidate: SeamsDraftTaskOutcome = {
       ...candRaw,
-      loadedTargetIds: changedCandidateTargets.map((p) => p.targetId),
-      adoptedTargetIds,
+      loadedTargetIds: changedCandidateTargets.map((p) => p.targetId).slice(0, 16),
+      adoptedTargetIds: adoptedTargetIds.slice(0, 16),
     };
 
     outcomes.push({ task, baseline: baseOut, candidate });
@@ -923,68 +1141,73 @@ export async function runSeamsThreeTaskDraftReplay(params: {
   });
 
   // Persist single Ring-1 `runShadowTap` audit record serialized per `sourceRecordId` and tracked in `seams_shadow_records`
+  // B1: Re-verify live Space & contributor Bot liveness post-await so concurrent `Forget`/archive NEVER resurrects KEK or Ring-0/SQLite state!
+  const contributorBotIds = params.contributorBotIds ?? [];
   let shadowAuditExecuted = false;
   let shadowRecordId: string | null = null;
-  if (!deps.daemonShutdownSignal?.aborted) {
-  try {
-    ensurePlaybookShadowAuditPort(deps.kernel, PLAYBOOK_SHADOW_AUDIT_PORT_ID);
-    const sourceRecordId = resolveSpaceShadowRootRecordId(deps, space);
-    const tap = await enqueueShadowTapWithUniqueMs(sourceRecordId, deps.kernel, async () => {
-      const bootNow = deps.kernel.clock.bootNowMs();
-      const parentCap: CapToken = {
-        id: `cap_seams_shadow_${space.id}`,
-        issuer: "ring1.5:seams-replay-gate",
-        subject: "seams-shadow-audit",
-        compartment: space.compartmentId,
-        allowedActions: [
-          { right: "ReadTelemetry", target: `space:${space.id}`, purpose: "shadow_eval", worldScope: "real" },
-          { right: "ReadPlain", target: `space:${space.id}`, purpose: "shadow_eval", worldScope: "real" },
-        ],
-        issuedEpoch: deps.kernel.getAuthorityEpoch(),
-        execExpiresBootMs: bootNow + 60_000,
-        kekExpiresBootMs: bootNow + 60_000,
-        worldScope: "real",
-        maxDisclosureBits: 0,
-      };
-      const auditPayload = JSON.stringify({
-        kind: "seams_three_task_replay_audit",
-        spaceId: space.id,
-        proposalId: params.proposalId ?? null,
-        targetIds: params.candidatePatches.map((p) => p.targetId),
-        passed: prelimReport.passed,
-        fixes: prelimReport.fixes,
-        breaks: prelimReport.breaks,
-        reuseScopeLevel: prelimReport.reuseScope.level,
-        scopeNarrowed: prelimReport.reuseScope.scopeNarrowed,
-        evaluatedAtMs: now,
+  if (isReplayTargetStillLiveForShadowPersistence(deps, space, contributorBotIds)) {
+    try {
+      ensurePlaybookShadowAuditPort(deps.kernel, PLAYBOOK_SHADOW_AUDIT_PORT_ID);
+      const sourceRecordId = resolveSpaceShadowRootRecordId(deps, space);
+      const tap = await enqueueShadowTapWithUniqueMs(sourceRecordId, deps.kernel, async () => {
+        if (!isReplayTargetStillLiveForShadowPersistence(deps, space, contributorBotIds)) {
+          return { executed: false, shadowRecordId: null };
+        }
+        const bootNow = deps.kernel.clock.bootNowMs();
+        const parentCap: CapToken = {
+          id: `cap_seams_shadow_${space.id}`,
+          issuer: "ring1.5:seams-replay-gate",
+          subject: "seams-shadow-audit",
+          compartment: space.compartmentId,
+          allowedActions: [
+            { right: "ReadTelemetry", target: `space:${space.id}`, purpose: "shadow_eval", worldScope: "real" },
+            { right: "ReadPlain", target: `space:${space.id}`, purpose: "shadow_eval", worldScope: "real" },
+          ],
+          issuedEpoch: deps.kernel.getAuthorityEpoch(),
+          execExpiresBootMs: bootNow + 60_000,
+          kekExpiresBootMs: bootNow + 60_000,
+          worldScope: "real",
+          maxDisclosureBits: 0,
+        };
+        const auditPayload = JSON.stringify({
+          kind: "seams_three_task_replay_audit",
+          spaceId: space.id,
+          proposalId: params.proposalId ?? null,
+          targetIds: params.candidatePatches.map((p) => p.targetId),
+          passed: prelimReport.passed,
+          fixes: prelimReport.fixes,
+          breaks: prelimReport.breaks,
+          reuseScopeLevel: prelimReport.reuseScope.level,
+          scopeNarrowed: prelimReport.reuseScope.scopeNarrowed,
+          evaluatedAtMs: now,
+        });
+        return await runShadowTap({
+          kernel: deps.kernel,
+          parentCap,
+          shadowPortId: PLAYBOOK_SHADOW_AUDIT_PORT_ID,
+          sourceRecordId,
+          compartment: space.compartmentId,
+          taint: "L_secret",
+          idleBudgetAvail: 1,
+          deriveText: async () => auditPayload,
+        }).promise;
       });
-      return await runShadowTap({
-        kernel: deps.kernel,
-        parentCap,
-        shadowPortId: PLAYBOOK_SHADOW_AUDIT_PORT_ID,
-        sourceRecordId,
-        compartment: space.compartmentId,
-        taint: "L_secret",
-        idleBudgetAvail: 1,
-        deriveText: async () => auditPayload,
-      }).promise;
-    });
-    shadowAuditExecuted = tap.executed;
-    shadowRecordId = tap.shadowRecordId ?? null;
-    if (shadowRecordId) {
-      deps.store.trackCompartmentRecord(space.compartmentId, shadowRecordId);
-      deps.seamsStore?.recordShadowAuditRecord({
-        shadowRecordId,
-        spaceId: space.id,
-        compartmentId: space.compartmentId,
-        proposalId: params.proposalId ?? null,
-        contributorBotIds: params.contributorBotIds ?? [],
-        botCompartments: params.botCompartments,
-      });
+      shadowAuditExecuted = tap.executed;
+      shadowRecordId = tap.shadowRecordId ?? null;
+      if (shadowRecordId && isReplayTargetStillLiveForShadowPersistence(deps, space, contributorBotIds)) {
+        deps.store.trackCompartmentRecord(space.compartmentId, shadowRecordId);
+        deps.seamsStore?.recordShadowAuditRecord({
+          shadowRecordId,
+          spaceId: space.id,
+          compartmentId: space.compartmentId,
+          proposalId: params.proposalId ?? null,
+          contributorBotIds,
+          botCompartments: params.botCompartments,
+        });
+      }
+    } catch {
+      // Fail safe on audit tap contention without mutating gate pass/fail verdict
     }
-  } catch {
-    // Fail safe on audit tap contention without mutating gate pass/fail verdict
-  }
   }
 
   return {
@@ -992,4 +1215,7 @@ export async function runSeamsThreeTaskDraftReplay(params: {
     shadowAuditExecuted,
     shadowRecordId,
   };
+  } finally {
+    turnRedactor.clear();
+  }
 }

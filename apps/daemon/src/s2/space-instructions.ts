@@ -148,6 +148,7 @@ export interface RuntimeS2RunConfig {
   readonly workspaceSummary?: S2PromptWorkspaceSummary;
   readonly appliedSeamsTargetIds?: readonly string[];
   readonly appliedSeamsRevisions?: ReadonlyArray<{ readonly targetId: string; readonly revision: number }>;
+  readonly excludedDegradedSeamsTargetIds?: readonly string[];
   readonly turnProfile?: string | null;
 }
 
@@ -383,6 +384,7 @@ export function buildRuntimeS2RunConfig(params: {
       ? {
           appliedSeamsTargetIds: seamsOverlay.appliedTargetIds,
           appliedSeamsRevisions: seamsOverlay.appliedRevisions,
+          excludedDegradedSeamsTargetIds: seamsOverlay.excludedDegradedTargetIds,
         }
       : {}),
     ...(params.turnProfile ? { turnProfile: params.turnProfile } : {}),

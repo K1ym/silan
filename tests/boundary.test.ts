@@ -311,6 +311,14 @@ const REVIEWED_LOC_THRESHOLD = 1000;
 const COHESIVE_FILE_ALLOWLIST: Readonly<Record<string, string>> = {
   "packages/cognition/src/seams-evolution-store.ts":
     "Cohesive transactional SEAMS evolution, cross-target supersession, memory-retraction rollback, telemetry/aging governance, and 0-byte Forget store",
+  "packages/cognition/src/seams-scope-probe.ts":
+    "Cohesive pure Ring-1.5 SEAMS atomic target validation, scope probing, paired policy clamping, cross-model reuse-scope matching, and 3-task replay gate evaluator",
+  "apps/daemon/src/services/seams-paired-replay-runner.ts":
+    "Cohesive zero-side-effect 3-task draft-level paired replay harness, multi-kind template/knob/tool injection, and serialized Ring-0 shadow tap runner",
+  "apps/daemon/src/routes/seams.ts":
+    "Cohesive sovereign HTTP route surface for SEAMS probing, autonomous drafting, 3-task paired replay, cross-model verification, aging governance, and zero-SQL guards",
+  "apps/daemon/src/runtime/executor-turn-bridge.ts":
+    "Cohesive standalone turn-to-ExecutorPort bridge, capability-attenuated tool projection, cross-model failover tool/config rebuild, and S2 trajectory persistence",
   "apps/daemon/src/routes/runtime.ts":
     "Cohesive end-to-end Space runtime turn orchestration, RunBasis commit guard, SSE/detached settlement, and turn telemetry pipeline",
   "apps/daemon/src/s2/resume-runner.ts":

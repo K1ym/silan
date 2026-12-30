@@ -199,6 +199,12 @@ export function describeSeamsEditableTargetsForProposer(params: {
       const maxChars = S2_PROMPT_TEMPLATE_SLOTS[slotName]?.maxChars ?? 8_000;
       const curContent =
         active?.patch.kind === "prompt_template" ? active.patch.content : (bundle.templates[slotName] ?? "");
+      const placeholderHint =
+        slotName === "rewriteAssist"
+          ? "; MUST preserve {{instructionHeader}}, {{instruction}}, {{sourceHeader}}, and {{text}} placeholders"
+          : slotName === "noToolContinuation"
+            ? "; preserve {{toolNames}} placeholder for unavailable tools"
+            : "";
       out.push({
         targetId,
         targetKind: kind,
@@ -207,7 +213,7 @@ export function describeSeamsEditableTargetsForProposer(params: {
           kind: "prompt_template",
           targetId,
           slotName,
-          content: `<updated template text <= ${maxChars} chars>`,
+          content: `<updated template text <= ${maxChars} chars, zero volatile clock timestamps${placeholderHint}>`,
         }),
       });
     } else {
@@ -259,6 +265,7 @@ export function buildSeamsProposerPromptSlots(params: {
           .join("\n")
       : "";
 
+  const execSrc = params.trajectory.executorSource;
   const boundary = chooseCollisionSafeBoundary([
     targetBlock,
     peerBlock,
@@ -267,6 +274,9 @@ export function buildSeamsProposerPromptSlots(params: {
     params.trajectory.userCorrection,
     params.trajectory.adjacentSafetyHint ?? "",
     ...params.trajectory.observedToolCalls,
+    execSrc?.executorKind ?? "",
+    execSrc?.sessionRef ?? "",
+    ...(execSrc?.toolCallSummary ?? []),
   ]);
 
   const systemPrompt = [
@@ -298,6 +308,17 @@ export function buildSeamsProposerPromptSlots(params: {
     ...(peerBlock ? ["", "PEER_ACTIVE_REVISIONS_IN_SPACE:", peerBlock] : []),
     "",
     `<<<${boundary}_START>>>`,
+    ...(execSrc
+      ? [
+          `EXECUTOR_SOURCE: ${JSON.stringify({
+            executorKind: execSrc.executorKind,
+            ...(execSrc.sessionRef ? { sessionRef: execSrc.sessionRef } : {}),
+          })}`,
+          ...(execSrc.toolCallSummary.length > 0
+            ? [`EXTERNAL_HARNESS_TOOL_SUMMARY: ${JSON.stringify(execSrc.toolCallSummary)}`]
+            : []),
+        ]
+      : []),
     `FAILED_TASK_PROMPT:\n${params.trajectory.failedPrompt}`,
     ...(params.trajectory.failedDraftExcerpt
       ? [`\nFAILED_DRAFT_EXCERPT:\n${params.trajectory.failedDraftExcerpt}`]

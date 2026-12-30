@@ -231,6 +231,7 @@ export function registerBotDirectTurnRoutes(
       mode: "model" | "local_context_only",
       replyText: string,
       deliveredQueuedMessages?: readonly S2DeliveredQueuedMessage[],
+      winningModel?: { provider?: string; modelId?: string },
     ) => {
       const basis = checkBotTurnBasis();
       if (!basis.ok) return basis;
@@ -246,6 +247,8 @@ export function registerBotDirectTurnRoutes(
       }).userPrompt;
       const safeReply = turnRedactor.redactText(replyText);
       const safeCitations = turnRedactor.redactUnknown(memoryCitations);
+      const effectiveCommitProvider = canCallModel ? (winningModel?.provider ?? provider ?? null) : null;
+      const effectiveCommitModelId = canCallModel ? (winningModel?.modelId ?? modelId ?? null) : null;
       try {
         deps.store.bots.recordBotChatTurn({
           id: turnId,
@@ -255,8 +258,8 @@ export function registerBotDirectTurnRoutes(
           turnWeight,
           userPrompt: recordedUserPrompt,
           assistantReply: safeReply,
-          provider: canCallModel ? (provider ?? null) : null,
-          modelId: canCallModel ? (modelId ?? null) : null,
+          provider: effectiveCommitProvider,
+          modelId: effectiveCommitModelId,
           harness: speaker.harness,
           speaker,
           mode,
@@ -430,6 +433,7 @@ export function registerBotDirectTurnRoutes(
         toolSelection,
         effectiveAllTools,
         usingLegacyToolSet,
+        mutableAllowedToolNames: allowedToolNames,
         maxTokens: body.maxTokens,
         apiKey,
         redactor: turnRedactor.executorRedactor,
@@ -457,19 +461,35 @@ export function registerBotDirectTurnRoutes(
       };
       if (!body.stream) {
         const result = await handle.result();
+        const liveBotCfg = bridged.getEffectiveS2RunConfig();
+        const srBot = bridged.getStepResult();
+        const botContProv = srBot?.provider || botTurnReq.provider;
+        const botContMod = srBot?.modelId || botTurnReq.modelId;
         const rawSafeResult = turnRedactor.redactUnknown(result);
         const filteredResult = {
           ...rawSafeResult,
           toolCalls: rawSafeResult.toolCalls.filter((tc) => allowedToolNames.has(tc.name)),
         };
+        const botContApiKey =
+          filteredResult.text.trim().length === 0 &&
+          Boolean(botContProv) &&
+          botContProv.toLowerCase() !== (botTurnReq.provider ?? "").toLowerCase()
+            ? await resolveProviderApiKey(deps, botContProv, null, auth)
+            : botTurnReq.apiKey;
         const ensured = await ensureNonEmptySingleTurnResult({
           primaryResult: filteredResult,
           modelPort: deps.modelPort,
-          baseReq: botTurnReq,
+          baseReq: {
+            ...botTurnReq,
+            provider: botContProv,
+            modelId: botContMod,
+            staticSystemPrefix: liveBotCfg.promptBundle.systemPreamble || botTurnReq.staticSystemPrefix,
+            apiKey: botContApiKey,
+          },
           turnRedactor,
           outboundRedactor: deps.redactor,
           locale: effectiveLocale,
-          noToolContinuationTemplate: s2RunConfig.promptBundle.templates.noToolContinuation,
+          noToolContinuationTemplate: liveBotCfg.promptBundle.templates.noToolContinuation,
           checkBasis: checkBotTurnBasis,
           signal: turnAbort.controller.signal,
         });
@@ -479,7 +499,12 @@ export function registerBotDirectTurnRoutes(
           return c.json(ensured.payload, ensured.status as 409 | 410);
         }
         const safeResult = ensured.result;
-        const committed = commitBotTurnIfBasisValid("model", safeResult.text, bridged.getStepResult()?.s2DeliveredQueuedMessages);
+        const committed = commitBotTurnIfBasisValid(
+          "model",
+          safeResult.text,
+          srBot?.s2DeliveredQueuedMessages,
+          { provider: srBot?.provider, modelId: srBot?.modelId },
+        );
         turnAbort.cleanup();
         if (!committed.ok) {
           turnRedactor.clear();
@@ -487,6 +512,8 @@ export function registerBotDirectTurnRoutes(
         }
         const payload = turnRedactor.redactUnknown({
           ...runMeta,
+          promptBundleHash: liveBotCfg.promptBundleHash,
+          policyHash: liveBotCfg.policyHash,
           ...attachS2Meta(),
           mode: "model" as const,
           modelResult: safeResult,
@@ -504,30 +531,56 @@ export function registerBotDirectTurnRoutes(
         allowedToolNames,
         subscribeExecutorEvents: bridged.subscribeExecutorEvents,
         checkBasis: checkBotTurnBasis,
-        commit: (replyText) => commitBotTurnIfBasisValid("model", replyText, bridged.getStepResult()?.s2DeliveredQueuedMessages),
+        commit: (replyText) => {
+          const srSse = bridged.getStepResult();
+          return commitBotTurnIfBasisValid("model", replyText, srSse?.s2DeliveredQueuedMessages, {
+            provider: srSse?.provider,
+            modelId: srSse?.modelId,
+          });
+        },
         onInvalidate: () => turnAbort.controller.abort(),
         onFinally: () => turnAbort.cleanup(),
         formatError: formatBotTurnError,
-        onEmptyResult: (sr, emit) =>
-          ensureNonEmptySingleTurnResult({
+        onEmptyResult: async (sr, emit) => {
+          const liveBotCfg = bridged.getEffectiveS2RunConfig();
+          const srBot = bridged.getStepResult();
+          const botContProv = srBot?.provider || botTurnReq.provider;
+          const botContMod = srBot?.modelId || botTurnReq.modelId;
+          const botContApiKey =
+            Boolean(botContProv) && botContProv.toLowerCase() !== (botTurnReq.provider ?? "").toLowerCase()
+              ? await resolveProviderApiKey(deps, botContProv, null, auth)
+              : botTurnReq.apiKey;
+          return await ensureNonEmptySingleTurnResult({
             primaryResult: sr,
             modelPort: deps.modelPort,
-            baseReq: botTurnReq,
+            baseReq: {
+              ...botTurnReq,
+              provider: botContProv,
+              modelId: botContMod,
+              staticSystemPrefix: liveBotCfg.promptBundle.systemPreamble || botTurnReq.staticSystemPrefix,
+              apiKey: botContApiKey,
+            },
             turnRedactor,
             outboundRedactor: deps.redactor,
             locale: effectiveLocale,
-            noToolContinuationTemplate: s2RunConfig.promptBundle.templates.noToolContinuation,
+            noToolContinuationTemplate: liveBotCfg.promptBundle.templates.noToolContinuation,
             checkBasis: checkBotTurnBasis,
             signal: turnAbort.controller.signal,
             emitTextDelta: emit.textDelta,
             emitThinkingDelta: emit.thinkingDelta,
-          }),
-        buildDonePayload: (safeResult) => ({
-          ...safeMeta,
-          ...attachS2Meta(),
-          modelResult: safeResult,
-          replyText: safeResult.text,
-        }),
+          });
+        },
+        buildDonePayload: (safeResult) => {
+          const liveBotCfg = bridged.getEffectiveS2RunConfig();
+          return {
+            ...safeMeta,
+            promptBundleHash: liveBotCfg.promptBundleHash,
+            policyHash: liveBotCfg.policyHash,
+            ...attachS2Meta(),
+            modelResult: safeResult,
+            replyText: safeResult.text,
+          };
+        },
       });
     } catch (err) {
       turnAbort.cleanup();

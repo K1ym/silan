@@ -43,6 +43,7 @@ export * from "./seams-scope-probe.ts";
 export * from "./seams-governance.ts";
 export * from "./seams-store-schema.ts";
 export * from "./seams-evolution-store.ts";
+export * from "./seams-harness-adapter.ts";
 export * from "./seams-proposer.ts";
 export * from "./semantic-memory-judge.ts";
 export * from "./speaker-attribution.ts";
