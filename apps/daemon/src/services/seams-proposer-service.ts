@@ -2,6 +2,7 @@ import crypto from "node:crypto";
 import {
   buildSeamsProposerPromptSlots,
   describeSeamsEditableTargetsForProposer,
+  describeSeamsPeerActiveRevisionsForProposer,
   parseRawSeamsProposerOutput,
   validateSeamsProposerOutput,
   type SeamsProposerPromptSlots,
@@ -181,6 +182,7 @@ export async function draftAndSubmitSeamsProposal(params: {
   readonly preferredModelId?: string;
   readonly autoSubmit?: boolean;
   readonly timeoutMs?: number;
+  readonly maxActiveCharsCeiling?: number;
   readonly drafterOverride?: SeamsProposerDrafterOverride;
 }): Promise<DraftSeamsProposalOutcome> {
   const { deps, auth, space, probeId, trajectory } = params;
@@ -327,6 +329,7 @@ export async function draftAndSubmitSeamsProposal(params: {
     const basePrompts = deps.s2AssetRegistry?.getSnapshot().prompts;
     const basePolicy = deps.s2AssetRegistry?.getSnapshot().policy;
     const activeRevisions = seamsStore.listActiveRevisions(space.id);
+    const pinnedTargetIds = seamsStore.listPinnedActiveTargetIds(space.id);
     const effectiveOverlay = seamsStore.resolveApplicableOverlayForTurn({
       spaceId: space.id,
       basePromptBundle: basePrompts,
@@ -345,12 +348,18 @@ export async function draftAndSubmitSeamsProposal(params: {
       effectivePromptBundle: scrubbedBundle,
       effectivePolicy: effectiveOverlay.policy,
     });
+    const peerActiveRevisions = describeSeamsPeerActiveRevisionsForProposer({
+      editableTargetIds: preflight.editableTargetIds,
+      activeRevisions: scrubbedRevisions,
+      pinnedTargetIds,
+    });
     const slots = buildSeamsProposerPromptSlots({
       probeId,
       editableTargetIds: preflight.editableTargetIds,
       maxEditableTargets: preflight.maxTargets,
       attribution: preflight.lease.attribution,
       targetSnapshots,
+      peerActiveRevisions,
       trajectory,
     });
     if (hasDetectedSecretInSeamsTexts(deps, auth, space, [slots.systemPrompt, slots.inputText])) {
@@ -611,8 +620,11 @@ export async function draftAndSubmitSeamsProposal(params: {
           maxEditableTargets: preflight.maxTargets,
           targetStates: preflight.targetStates,
           activeRevisions,
+          pinnedTargetIds,
           effectivePromptBundle: effectiveOverlay.promptBundle,
           effectivePolicy: effectiveOverlay.policy,
+          rawBasePolicy: basePolicy,
+          maxActiveCharsCeiling: params.maxActiveCharsCeiling,
           nowMs: deps.nowMs(),
         }).ok;
 
@@ -802,6 +814,7 @@ export async function draftAndSubmitSeamsProposal(params: {
     if (rawParsed) {
       outputStrings.push(rawParsed.rationale);
       collectStringsFromUnknownPayload(rawParsed.rawPatches, outputStrings);
+      collectStringsFromUnknownPayload(rawParsed.rawSupersedesTargetIds, outputStrings);
     }
     const hasRedactedToken = outputStrings.some((s) => REDACTED_PLACEHOLDER_RX.test(s));
     if (hasRedactedToken || hasDetectedSecretInSeamsTexts(deps, auth, liveSpace, outputStrings)) {
@@ -824,6 +837,7 @@ export async function draftAndSubmitSeamsProposal(params: {
 
     // 9. Enforce Ring-1.5 structural, scope-probe, hard-lock, privilege-escalation, KV-cache, and non-noop validation
     const liveActiveRevisions = seamsStore.listActiveRevisions(liveSpace.id);
+    const livePinnedTargetIds = seamsStore.listPinnedActiveTargetIds(liveSpace.id);
     const liveTargetStates = seamsStore.getTargetStateMap(liveSpace.id);
     const liveOverlay = seamsStore.resolveApplicableOverlayForTurn({
       spaceId: liveSpace.id,
@@ -837,8 +851,11 @@ export async function draftAndSubmitSeamsProposal(params: {
       maxEditableTargets: preflight.maxTargets,
       targetStates: liveTargetStates,
       activeRevisions: liveActiveRevisions,
+      pinnedTargetIds: livePinnedTargetIds,
       effectivePromptBundle: liveOverlay.promptBundle,
       effectivePolicy: liveOverlay.policy,
+      rawBasePolicy: basePolicy,
+      maxActiveCharsCeiling: params.maxActiveCharsCeiling,
       nowMs: deps.nowMs(),
     });
     if (!validated.ok) {
@@ -864,12 +881,14 @@ export async function draftAndSubmitSeamsProposal(params: {
         authorityEpoch: deps.kernel.getAuthorityEpoch(),
         originTaskIds: trajectory.originTaskIds,
         rawPatches: validated.drafted.patches,
+        rawSupersedesTargetIds: validated.drafted.supersedesTargetIds,
         rationale: validated.drafted.rationale,
         contributorBotIds: trajectory.contributorBotIds,
         botCompartments: postAwaitBotCheck.botCompartments,
         supportingMemoryIds: trajectory.supportingMemoryIds,
         strictCompartmentIds: postAwaitStrictCmps,
         basePolicy,
+        maxActiveCharsCeiling: params.maxActiveCharsCeiling,
       });
       if (!submitted.ok) {
         return {

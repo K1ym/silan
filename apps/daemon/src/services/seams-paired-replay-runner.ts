@@ -686,6 +686,7 @@ export async function runSeamsThreeTaskDraftReplay(params: {
   readonly botCompartments?: ReadonlyMap<string, string>;
   readonly originTaskIds: readonly string[];
   readonly candidatePatches: readonly SeamsAtomicTargetPatch[];
+  readonly supersedesTargetIds?: readonly string[];
   readonly excludeTargetIdsFromBaseline?: readonly string[];
   readonly tasks: readonly SeamsReplayTaskSpec[];
   readonly provider?: string;
@@ -748,6 +749,7 @@ export async function runSeamsThreeTaskDraftReplay(params: {
 
   const allActiveRevisions = deps.seamsStore?.listActiveRevisions(space.id) ?? [];
   const excludeSet = new Set(params.excludeTargetIdsFromBaseline ?? []);
+  const supersedesSet = new Set(params.supersedesTargetIds ?? []);
   const candidateTargetIdSet = new Set(params.candidatePatches.map((p) => p.targetId));
 
   const permissionDigestSha256 = crypto
@@ -790,7 +792,9 @@ export async function runSeamsThreeTaskDraftReplay(params: {
       .filter((rev) => !excludeSet.has(rev.targetId))
       .map((rev) => rev.patch);
     const candidatePatchesForTask = [
-      ...baselinePatchesForTask.filter((p) => !candidateTargetIdSet.has(p.targetId)),
+      ...baselinePatchesForTask.filter(
+        (p) => !candidateTargetIdSet.has(p.targetId) && !supersedesSet.has(p.targetId),
+      ),
       ...params.candidatePatches,
     ];
 

@@ -40,6 +40,7 @@ export * from "./s2-prompt.ts";
 export * from "./s2-recovery.ts";
 export * from "./s2-steering.ts";
 export * from "./seams-scope-probe.ts";
+export * from "./seams-governance.ts";
 export * from "./seams-store-schema.ts";
 export * from "./seams-evolution-store.ts";
 export * from "./seams-proposer.ts";

@@ -147,6 +147,7 @@ export interface RuntimeS2RunConfig {
   readonly spaceInstructions?: string;
   readonly workspaceSummary?: S2PromptWorkspaceSummary;
   readonly appliedSeamsTargetIds?: readonly string[];
+  readonly appliedSeamsRevisions?: ReadonlyArray<{ readonly targetId: string; readonly revision: number }>;
   readonly turnProfile?: string | null;
 }
 
@@ -378,7 +379,12 @@ export function buildRuntimeS2RunConfig(params: {
     policyHash: computePolicyHash(effectivePolicy),
     ...(spaceInstructions ? { spaceInstructions } : {}),
     ...(frozenSpace.workspaceSummary ? { workspaceSummary: frozenSpace.workspaceSummary } : {}),
-    ...(seamsOverlay ? { appliedSeamsTargetIds: seamsOverlay.appliedTargetIds } : {}),
+    ...(seamsOverlay
+      ? {
+          appliedSeamsTargetIds: seamsOverlay.appliedTargetIds,
+          appliedSeamsRevisions: seamsOverlay.appliedRevisions,
+        }
+      : {}),
     ...(params.turnProfile ? { turnProfile: params.turnProfile } : {}),
   };
 }

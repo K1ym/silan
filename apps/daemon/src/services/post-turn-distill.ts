@@ -53,8 +53,9 @@ export type PostTurnDistillDeps = Pick<RouteStorageCoreDeps, "kernel" | "store" 
   Partial<Pick<AuthSecurityDeps, "redactor" | "getRedactorForSpace" | "leakFirewall" | "getLeakFirewallForAuth" | "getLeakFirewallForSpace">>;
 
 export type UserOverrideFeedbackDeps = Pick<RouteStorageCoreDeps, "kernel" | "store"> &
-  Partial<Pick<RouteStorageCoreDeps, "nowMs">> &
+  Partial<Pick<RouteStorageCoreDeps, "nowMs" | "daemonShutdownSignal">> &
   Pick<RouteMemoryWikiDeps, "memoryStore"> &
+  Partial<Pick<CognitionRuntimeDeps, "seamsStore">> &
   Pick<AuthSecurityDeps, "getScannerForSpace" | "scanner"> &
   Partial<Pick<AuthSecurityDeps, "leakFirewall" | "getLeakFirewallForAuth" | "getLeakFirewallForSpace">>;
 
@@ -750,6 +751,7 @@ export interface ScheduleUserOverrideFeedbackInput {
   readonly overrideContent?: string;
   readonly userReason?: string;
   readonly sourceRef?: string;
+  readonly skipSeamsOverride?: boolean;
 }
 
 /**
@@ -762,12 +764,15 @@ export function scheduleUserOverrideFeedback(
   params: ScheduleUserOverrideFeedbackInput,
 ): void {
   if (!params.auth.isHuman || !params.spaceId || params.spaceId === PERSONAL_KNOWLEDGE_SPACE_ID) return;
+  if (params.auth.spaceId !== undefined && params.auth.spaceId !== params.spaceId) return;
+  if (deps.daemonShutdownSignal?.aborted) return;
   const prevTrimmed = params.previousContent.trim();
   const nextTrimmed = (params.overrideContent ?? "").trim();
   if (!prevTrimmed && !nextTrimmed) return;
 
   setImmediate(() => {
     try {
+      if (deps.daemonShutdownSignal?.aborted) return;
       const space = deps.store.getSpace(params.spaceId);
       if (!space || space.lifecycleState !== "active" || space.status === "dropped") return;
       if (isSpaceCompartmentShredded(deps, space) || isCompartmentShreddedAnywhere(deps, space.compartmentId)) return;
@@ -793,6 +798,9 @@ export function scheduleUserOverrideFeedback(
         },
         { scanSecret },
       );
+      if (params.skipSeamsOverride !== true) {
+        deps.seamsStore?.recordUserOverride({ spaceId: space.id });
+      }
     } catch {
       // Non-blocking best-effort feedback: never disrupt save/undo or leave unhandled errors
     }
@@ -810,11 +818,13 @@ export function scheduleNoteOverrideFeedbackFromDiff(
   },
 ): void {
   if (!params.auth.isHuman || !params.priorNote || params.spaceId === PERSONAL_KNOWLEDGE_SPACE_ID) return;
+  if (params.auth.spaceId !== undefined && params.auth.spaceId !== params.spaceId) return;
+  if (deps.daemonShutdownSignal?.aborted) return;
   const updatedById = new Map(params.updatedNote.blocks.map((b) => [b.id, b]));
   let scheduled = 0;
+  let overrodeAnyAiBlock = false;
 
   for (const prevBlock of params.priorNote.blocks) {
-    if (scheduled >= 3) break;
     const prevText = prevBlock.content.trim();
     if (!prevText) continue;
     const nextBlock = updatedById.get(prevBlock.id);
@@ -822,6 +832,8 @@ export function scheduleNoteOverrideFeedbackFromDiff(
     if (nextBlock && prevText === nextText) continue;
 
     const overrodeAiBlock = prevBlock.author !== "user";
+    if (overrodeAiBlock) overrodeAnyAiBlock = true;
+    if (scheduled >= 3) continue;
     const carriesB2Cue = Boolean(nextText && isB2EligibleSegment(nextText, "user_prompt"));
     if (!overrodeAiBlock && !carriesB2Cue) continue;
 
@@ -833,7 +845,23 @@ export function scheduleNoteOverrideFeedbackFromDiff(
       previousContent: prevText,
       overrideContent: nextText || undefined,
       sourceRef: `note_override:${params.updatedNote.id}:${prevBlock.id}:rev${params.updatedNote.revision}`,
+      skipSeamsOverride: true,
     });
     scheduled += 1;
+  }
+
+  // H3: At most ONE SEAMS override signal per note save, and ONLY when an AI-authored block was actually overridden!
+  if (overrodeAnyAiBlock && deps.seamsStore) {
+    setImmediate(() => {
+      try {
+        if (deps.daemonShutdownSignal?.aborted) return;
+        const space = deps.store.getSpace(params.spaceId);
+        if (!space || space.lifecycleState !== "active" || space.status === "dropped") return;
+        if (isSpaceCompartmentShredded(deps, space) || isCompartmentShreddedAnywhere(deps, space.compartmentId)) return;
+        deps.seamsStore?.recordUserOverride({ spaceId: space.id });
+      } catch {
+        // Non-blocking best-effort SEAMS override accounting
+      }
+    });
   }
 }

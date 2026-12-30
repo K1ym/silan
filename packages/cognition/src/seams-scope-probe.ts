@@ -75,6 +75,8 @@ export type SeamsValidationIssueCode =
   | "secret_detected_in_proposal"
   | "invalid_proposer_json_output"
   | "noop_patch_identical_to_active"
+  | "invalid_supersedes_target"
+  | "unresolved_component_conflict"
   | "invalid_atomic_target_schema";
 
 export interface SeamsTargetValidationIssue {
@@ -125,8 +127,8 @@ export function extractTargetKindFromId(targetId: string): SeamsAtomicTargetKind
 export function buildPolicyOverrideFromKnobs(
   knobs: ReadonlyArray<{ readonly knobKey: SeamsSoftPolicyKnobKey; readonly value: number | boolean | string }>,
   basePolicy: S2SoftHarnessPolicy = DEFAULT_S2_SOFT_HARNESS_POLICY,
-): { readonly ok: true; readonly override: S2SoftHarnessPolicyOverride | undefined } | { readonly ok: false; readonly message: string } {
-  if (knobs.length === 0) return { ok: true, override: undefined };
+): { readonly ok: true; readonly override: S2SoftHarnessPolicyOverride | undefined; readonly policy: S2SoftHarnessPolicy } | { readonly ok: false; readonly message: string } {
+  if (knobs.length === 0) return { ok: true, override: undefined, policy: basePolicy };
   const raw: Record<string, Record<string, unknown>> = {};
   const mergedCandidate: Record<string, unknown> = {
     schemaVersion: 1,
@@ -166,7 +168,7 @@ export function buildPolicyOverrideFromKnobs(
       message: "compaction.hysteresisTargetRatio must be strictly less than compaction.softCompactionRatio",
     };
   }
-  return { ok: true, override: raw as S2SoftHarnessPolicyOverride };
+  return { ok: true, override: raw as S2SoftHarnessPolicyOverride, policy: parsedFull.data };
 }
 
 /**

@@ -568,6 +568,17 @@ export async function executeS2FiberResume(params: RunS2FiberResumeParams): Prom
       });
       if (validateResumeBasis().ok) {
         persistResumeDeliveredChatTurnPrompt({ deps, space, turnId: snapshot.turnId, resolved: resolvedDelivered });
+        if (!stepRes.suspendedFiberId && auth.isHuman === true && stepBot === null && deps.seamsStore) {
+          try {
+            deps.seamsStore.recordTurnTelemetry({
+              spaceId: liveSpace.id,
+              compartmentId: liveSpace.compartmentId,
+              appliedRevisions: rulesUpdate.effectiveS2RunConfig.appliedSeamsRevisions ?? [],
+              inputTokens: stepRes.usage?.inputTokens ?? 0,
+              outputTokens: stepRes.usage?.outputTokens ?? 0,
+            });
+          } catch { /* non-fatal SEAMS utility telemetry */ }
+        }
       }
       syncResumeDeliveredSidecar({
         deps, space, turnId: snapshot.turnId, conversationId: snapshot.conversationId,

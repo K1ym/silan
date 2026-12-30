@@ -376,6 +376,7 @@ export const SeamsEvolutionProposalSchema = z
     ]),
     originTaskIds: z.array(IdSchema).min(1).max(32),
     patches: z.array(SeamsAtomicTargetPatchSchema).min(1).max(3),
+    supersedesTargetIds: z.array(z.string().trim().min(1).max(200)).max(16).default([]),
     probedEditableTargetIds: z.array(z.string().trim().min(1).max(200)).max(8).default([]),
     authorizedUnfrozenTargetIds: z.array(z.string().trim().min(1).max(200)).max(8).default([]),
     baseRevisionByTarget: z.record(z.string().min(1).max(200), z.number().int().nonnegative()).default({}),
@@ -391,6 +392,15 @@ export const SeamsEvolutionProposalSchema = z
   .strict();
 export type SeamsEvolutionProposal = z.infer<typeof SeamsEvolutionProposalSchema>;
 
+export const SeamsRevisionLifecycleStatusSchema = z.enum([
+  "active",
+  "superseded",
+  "rolled_back",
+  "archived",
+  "retired",
+]);
+export type SeamsRevisionLifecycleStatus = z.infer<typeof SeamsRevisionLifecycleStatusSchema>;
+
 export const SeamsActiveRevisionSchema = z
   .object({
     id: IdSchema,
@@ -400,10 +410,13 @@ export const SeamsActiveRevisionSchema = z
     targetKind: SeamsAtomicTargetKindSchema,
     revision: z.number().int().min(1),
     proposalId: IdSchema,
-    status: z.enum(["active", "superseded", "rolled_back", "archived"]),
+    status: SeamsRevisionLifecycleStatusSchema,
     patch: SeamsAtomicTargetPatchSchema,
     reuseScope: SeamsReuseScopeSchema,
     contributorBotIds: z.array(IdSchema).max(32).default([]),
+    supersededByProposalId: IdSchema.nullable().default(null),
+    retirementReason: z.string().max(400).nullable().default(null),
+    retiredAtMs: NonNegativeEpochMsSchema.nullable().default(null),
     createdAtMs: NonNegativeEpochMsSchema,
     updatedAtMs: NonNegativeEpochMsSchema,
   })
@@ -428,6 +441,7 @@ export const SeamsDraftedProposalCandidateSchema = z
   .object({
     rationale: z.string().trim().min(1).max(1000),
     patches: z.array(SeamsAtomicTargetPatchSchema).min(1).max(3),
+    supersedesTargetIds: z.array(z.string().trim().min(1).max(200)).max(16).default([]),
   })
   .strict();
 export type SeamsDraftedProposalCandidate = z.infer<typeof SeamsDraftedProposalCandidateSchema>;
@@ -446,3 +460,111 @@ export const SeamsProposerResultSchema = z
   })
   .strict();
 export type SeamsProposerResult = z.infer<typeof SeamsProposerResultSchema>;
+
+export const DEFAULT_SEAMS_MAX_ACTIVE_SOFT_CHARS = 8_000;
+
+export const SeamsConflictSeveritySchema = z.enum(["hard_conflict", "scope_overlap", "budget_bloat"]);
+export type SeamsConflictSeverity = z.infer<typeof SeamsConflictSeveritySchema>;
+
+export const SeamsConflictResolutionSchema = z.enum(["supersede", "narrow_scope", "reject"]);
+export type SeamsConflictResolution = z.infer<typeof SeamsConflictResolutionSchema>;
+
+export const SeamsConflictItemSchema = z
+  .object({
+    severity: SeamsConflictSeveritySchema,
+    candidateTargetId: z.string().trim().min(1).max(200),
+    conflictingTargetId: z.string().trim().min(1).max(200).nullable().default(null),
+    conflictingRevision: z.number().int().min(1).nullable().default(null),
+    reason: z.string().trim().min(1).max(600),
+    suggestedResolution: SeamsConflictResolutionSchema,
+  })
+  .strict();
+export type SeamsConflictItem = z.infer<typeof SeamsConflictItemSchema>;
+
+export const SeamsConflictReportSchema = z
+  .object({
+    blocking: z.boolean(),
+    totalActiveCharsBefore: z.number().int().nonnegative(),
+    totalActiveCharsAfter: z.number().int().nonnegative(),
+    maxActiveCharsCeiling: z.number().int().positive(),
+    estimatedActiveTokensAfter: z.number().int().nonnegative(),
+    conflicts: z.array(SeamsConflictItemSchema).max(64),
+  })
+  .strict();
+export type SeamsConflictReport = z.infer<typeof SeamsConflictReportSchema>;
+
+export const SeamsRevisionTelemetrySchema = z
+  .object({
+    spaceId: SpaceIdSchema,
+    compartmentId: CompartmentIdSchema,
+    targetId: z.string().trim().min(1).max(200),
+    revision: z.number().int().min(1),
+    appliedTurns: z.number().int().nonnegative(),
+    consecutiveUnappliedTurns: z.number().int().nonnegative().default(0),
+    lastAppliedAtMs: NonNegativeEpochMsSchema.nullable().default(null),
+    totalInputTokens: z.number().int().nonnegative(),
+    totalOutputTokens: z.number().int().nonnegative(),
+    baselineInputTokensAvg: z.number().finite().nonnegative(),
+    baselineOutputTokensAvg: z.number().finite().nonnegative(),
+    userOverrideCount: z.number().int().nonnegative(),
+    consecutiveOverrideCount: z.number().int().nonnegative(),
+    positiveOutcomeCount: z.number().int().nonnegative(),
+    pinnedByHuman: z.boolean().default(false),
+    updatedAtMs: NonNegativeEpochMsSchema,
+  })
+  .strict();
+export type SeamsRevisionTelemetry = z.infer<typeof SeamsRevisionTelemetrySchema>;
+
+export const SeamsAgingPolicySchema = z
+  .object({
+    staleWindowMs: z.number().int().min(60_000).max(365 * 86_400_000).default(14 * 86_400_000),
+    maxConsecutiveUnappliedTurns: z.number().int().min(3).max(10_000).default(25),
+    maxConsecutiveOverrides: z.number().int().min(1).max(100).default(2),
+    maxOverrideRatio: z.number().finite().min(0.1).max(1).default(0.6),
+    minTurnsForOverrideRatio: z.number().int().min(2).max(1_000).default(3),
+    minTurnsForLowRoi: z.number().int().min(2).max(1_000).default(5),
+    maxTokenBloatRatio: z.number().finite().min(1.05).max(20).default(1.35),
+    minExtraTokensPerTurnForLowRoi: z.number().int().min(50).max(100_000).default(300),
+  })
+  .strict();
+export type SeamsAgingPolicy = z.infer<typeof SeamsAgingPolicySchema>;
+
+export const SeamsRevisionHealthStatusSchema = z.enum([
+  "healthy",
+  "watch",
+  "protected_anchor",
+  "retire_stale",
+  "retire_user_overridden",
+  "retire_low_roi",
+]);
+export type SeamsRevisionHealthStatus = z.infer<typeof SeamsRevisionHealthStatusSchema>;
+
+export const SeamsRevisionRetirementStatusSchema = z.enum([
+  "retire_stale",
+  "retire_user_overridden",
+  "retire_low_roi",
+]);
+export type SeamsRevisionRetirementStatus = z.infer<typeof SeamsRevisionRetirementStatusSchema>;
+
+export const SeamsRevisionHealthVerdictSchema = z
+  .object({
+    targetId: z.string().trim().min(1).max(200),
+    revision: z.number().int().min(1),
+    status: SeamsRevisionHealthStatusSchema,
+    pinnedByHuman: z.boolean(),
+    shouldRetire: z.boolean(),
+    advisoryRetirementStatus: SeamsRevisionRetirementStatusSchema.nullable().default(null),
+    appliedTurns: z.number().int().nonnegative(),
+    consecutiveUnappliedTurns: z.number().int().nonnegative(),
+    userOverrideCount: z.number().int().nonnegative(),
+    consecutiveOverrideCount: z.number().int().nonnegative(),
+    positiveOutcomeCount: z.number().int().nonnegative(),
+    overrideRatio: z.number().finite().min(0).max(1),
+    avgTotalTokensPerTurn: z.number().finite().nonnegative(),
+    baselineTotalTokensAvg: z.number().finite().nonnegative(),
+    avgTokenDeltaPerTurn: z.number().finite(),
+    injectedChars: z.number().int().nonnegative(),
+    reason: z.string().trim().min(1).max(600),
+  })
+  .strict();
+export type SeamsRevisionHealthVerdict = z.infer<typeof SeamsRevisionHealthVerdictSchema>;

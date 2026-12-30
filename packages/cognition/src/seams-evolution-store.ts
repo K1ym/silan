@@ -1,17 +1,23 @@
 import crypto from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
 import {
+  DEFAULT_SEAMS_MAX_ACTIVE_SOFT_CHARS,
   SeamsActiveRevisionSchema,
   SeamsEvolutionProposalSchema,
   SeamsFailureAttributionInputSchema,
+  SeamsRevisionTelemetrySchema,
   SeamsScopeProbeResultSchema,
   SeamsTargetControlStateSchema,
   SeamsThreeTaskReplayReportSchema,
   type S2PromptBundle,
   type S2SoftHarnessPolicy,
   type SeamsActiveRevision,
+  type SeamsAgingPolicy,
+  type SeamsConflictReport,
   type SeamsEvolutionProposal,
   type SeamsFailureAttributionInput,
+  type SeamsRevisionHealthVerdict,
+  type SeamsRevisionTelemetry,
   type SeamsScopeProbeResult,
   type SeamsTargetControlState,
   type SeamsThreeTaskReplayReport,
@@ -22,6 +28,12 @@ import {
   evaluateArtifactMemorySupportInDb,
   initDerivedArtifactProvenanceSchema,
 } from "./derived-artifact-provenance.ts";
+import {
+  analyzeActiveSeamsConflictMatrix,
+  analyzeSeamsCandidateConflicts,
+  evaluateSeamsAgingCandidates,
+  measureSeamsPatchInjectedChars,
+} from "./seams-governance.ts";
 import {
   DEFAULT_SEAMS_COOLDOWN_MS,
   DEFAULT_SEAMS_PROBE_LEASE_TTL_MS,
@@ -36,13 +48,16 @@ import {
 } from "./seams-scope-probe.ts";
 import {
   initSeamsDatabaseSchema,
+  isSupersededByStillActiveProposalInDb,
   makeTargetState,
   purgeSeamsCompartmentInTx,
   reconcileRetractedSeamsEvidenceInTx,
+  restoreCrossTargetSupersededRevisionsInTx,
   verifySeamsProbeAndSupportingMemoriesInDb,
   type PersistedScopeProbeLease,
   type ProposalRow,
   type RevisionRow,
+  type RevisionTelemetryRow,
   type ScopeProbeLeaseRow,
   type TargetStateRow,
 } from "./seams-store-schema.ts";
@@ -61,6 +76,16 @@ export class SeamsReplayGateBlockedError extends Error {
   constructor(message: string) {
     super(`SeamsReplayGateBlocked: ${message}`);
     this.name = "SeamsReplayGateBlockedError";
+  }
+}
+
+export class SeamsComponentConflictError extends Error {
+  readonly code = "SeamsComponentConflict";
+  readonly conflictReport: SeamsConflictReport;
+  constructor(message: string, conflictReport: SeamsConflictReport) {
+    super(`SeamsComponentConflict: ${message}`);
+    this.name = "SeamsComponentConflictError";
+    this.conflictReport = conflictReport;
   }
 }
 
@@ -298,14 +323,21 @@ export class SeamsEvolutionStore {
     readonly authorityEpoch?: number | null;
     readonly originTaskIds: readonly string[];
     readonly rawPatches: readonly unknown[];
+    readonly rawSupersedesTargetIds?: readonly unknown[];
     readonly rationale: string;
     readonly contributorBotIds?: readonly string[];
     readonly botCompartments?: ReadonlyMap<string, string>;
     readonly supportingMemoryIds?: readonly string[];
     readonly strictCompartmentIds?: ReadonlySet<string>;
     readonly basePolicy?: S2SoftHarnessPolicy;
+    readonly maxActiveCharsCeiling?: number;
   }):
-    | { readonly ok: true; readonly proposal: SeamsEvolutionProposal; readonly issues: readonly [] }
+    | {
+        readonly ok: true;
+        readonly proposal: SeamsEvolutionProposal;
+        readonly conflictReport: SeamsConflictReport;
+        readonly issues: readonly [];
+      }
     | { readonly ok: false; readonly proposal: null; readonly issues: readonly SeamsTargetValidationIssue[] } {
     return this.runInTx(() => {
       const now = this.nowMs();
@@ -327,26 +359,116 @@ export class SeamsEvolutionStore {
       }
       const supportingMemoryIds = [...precheck.dedupedSupportingMemoryIds];
 
-      // 3. Validate effective Space policy (incorporating already-active Space knob revisions!) + atomic target locks
-      const activeOverlay = this.resolveApplicableOverlayForTurn({
-        spaceId: params.spaceId,
+      // 3. Validate `supersedesTargetIds` FIRST (B1 pinned anchors, M7 >16 cap & cooldown, M6 knob base policy)
+      const cleanSupersedesTargetIds: string[] = [];
+      const seenSup = new Set<string>();
+      const supIssues: SeamsTargetValidationIssue[] = [];
+      const rawSupList = params.rawSupersedesTargetIds ?? [];
+
+      for (let i = 0; i < rawSupList.length; i += 1) {
+        const rawTid = rawSupList[i];
+        const tid = typeof rawTid === "string" ? rawTid.trim() : "";
+        if (!tid || !isValidSeamsTargetId(tid)) {
+          supIssues.push({
+            index: i,
+            code: "invalid_supersedes_target",
+            targetId: tid || undefined,
+            message: `supersedesTargetIds[${i}] ('${String(rawTid)}') is not a valid evolvable SEAMS targetId.`,
+          });
+          continue;
+        }
+        if (seenSup.has(tid)) continue;
+        const supSt = targetStates.get(tid);
+        if (supSt?.mode === "cooldown" && supSt.cooldownUntilMs !== null && now < supSt.cooldownUntilMs) {
+          supIssues.push({
+            index: i,
+            code: "invalid_supersedes_target",
+            targetId: tid,
+            message: `supersedesTargetIds[${i}] ('${tid}') is currently in cooldown quarantine until ${supSt.cooldownUntilMs}.`,
+          });
+          continue;
+        }
+        const activePeer = this.getActiveRevisionForTarget(params.spaceId, tid);
+        if (!activePeer) {
+          supIssues.push({
+            index: i,
+            code: "invalid_supersedes_target",
+            targetId: tid,
+            message: `supersedesTargetIds[${i}] ('${tid}') is not a currently active revision in Space '${params.spaceId}'.`,
+          });
+          continue;
+        }
+        if (this.isRevisionPinnedInTx(params.spaceId, tid, activePeer.revision)) {
+          supIssues.push({
+            index: i,
+            code: "invalid_supersedes_target",
+            targetId: tid,
+            message: `supersedesTargetIds[${i}] ('${tid}') is pinned by human as a protected anchor and cannot be superseded without explicit unpin.`,
+          });
+          continue;
+        }
+        seenSup.add(tid);
+        cleanSupersedesTargetIds.push(tid);
+      }
+      if (cleanSupersedesTargetIds.length > 16) {
+        supIssues.push({
+          index: 16,
+          code: "invalid_supersedes_target",
+          message: `supersedesTargetIds exceeds maximum of 16 targets (${cleanSupersedesTargetIds.length} > 16).`,
+        });
+      }
+      if (supIssues.length > 0) {
+        return { ok: false, proposal: null, issues: supIssues };
+      }
+
+      // 4. Materialize effective Space policy AFTER excluding superseded targets (M6) + validate atomic target locks
+      const remainingActives = this.listActiveRevisions(params.spaceId).filter((r) => !seenSup.has(r.targetId));
+      const baseOverlayWithoutSuperseded = materializeSeamsPatchesInMemory({
         basePolicy: params.basePolicy,
+        patches: remainingActives.map((r) => r.patch),
       });
       const validation = validateSeamsAtomicTargetPatches({
         rawPatches: params.rawPatches,
         probedEditableTargetIds: precheck.editableTargetIds,
         authorizedUnfrozenTargetIds: precheck.authorizedUnfrozen,
         targetStates,
-        basePolicy: activeOverlay.policy,
+        basePolicy: baseOverlayWithoutSuperseded.policy,
         maxTargets: precheck.maxTargets,
         nowMs: now,
       });
       if (!validation.ok) return { ok: false, proposal: null, issues: validation.issues };
 
+      const patchTargetSet = new Set(validation.patches.map((p) => p.targetId));
+      for (let i = 0; i < cleanSupersedesTargetIds.length; i += 1) {
+        const tid = cleanSupersedesTargetIds[i]!;
+        if (patchTargetSet.has(tid)) {
+          supIssues.push({
+            index: i,
+            code: "invalid_supersedes_target",
+            targetId: tid,
+            message: `supersedesTargetIds[${i}] ('${tid}') cannot reference a target already modified in patches.`,
+          });
+        }
+      }
+      if (supIssues.length > 0) {
+        return { ok: false, proposal: null, issues: supIssues };
+      }
+
       const baseRevisionByTarget: Record<string, number> = {};
       for (const p of validation.patches) {
         baseRevisionByTarget[p.targetId] = this.getActiveRevisionForTarget(params.spaceId, p.targetId)?.revision ?? 0;
       }
+      for (const supTid of cleanSupersedesTargetIds) {
+        baseRevisionByTarget[supTid] = this.getActiveRevisionForTarget(params.spaceId, supTid)?.revision ?? 0;
+      }
+
+      const conflictReport = analyzeSeamsCandidateConflicts({
+        candidatePatches: validation.patches,
+        activeRevisions: this.listActiveRevisions(params.spaceId),
+        supersedesTargetIds: cleanSupersedesTargetIds,
+        maxActiveCharsCeiling: params.maxActiveCharsCeiling,
+        basePolicy: params.basePolicy,
+      });
 
       const id = params.id ?? `seamsprop_${crypto.randomBytes(8).toString("hex")}`;
       const contributors = [...new Set(params.contributorBotIds ?? [])];
@@ -360,6 +482,7 @@ export class SeamsEvolutionStore {
         verificationStatus: "pending_behavioral_replay",
         originTaskIds: [...new Set(params.originTaskIds)],
         patches: validation.patches,
+        supersedesTargetIds: cleanSupersedesTargetIds,
         probedEditableTargetIds: [...(precheck.editableTargetIds ?? [])],
         authorizedUnfrozenTargetIds: [...precheck.authorizedUnfrozen],
         baseRevisionByTarget,
@@ -402,7 +525,7 @@ export class SeamsEvolutionStore {
           nowMs: now,
         });
       }
-      return { ok: true, proposal, issues: [] };
+      return { ok: true, proposal, conflictReport, issues: [] };
     });
   }
 
@@ -454,6 +577,29 @@ export class SeamsEvolutionStore {
       if (expectedBase !== undefined && curRev !== expectedBase) {
         throw new SeamsReplayGateBlockedError(
           `Target '${patch.targetId}' baseline drifted from r${expectedBase} to r${curRev}`,
+        );
+      }
+    }
+    for (const supTid of existing.supersedesTargetIds) {
+      const supSt = stateMap.get(supTid);
+      if (supSt?.mode === "cooldown" && supSt.cooldownUntilMs !== null && now < supSt.cooldownUntilMs) {
+        throw new SeamsReplayGateBlockedError(
+          `Superseded target '${supTid}' is currently in cooldown quarantine until ${supSt.cooldownUntilMs}`,
+        );
+      }
+      const curSupRev = this.getActiveRevisionForTarget(spaceId, supTid)?.revision ?? 0;
+      if (curSupRev === 0) {
+        throw new SeamsReplayGateBlockedError(`Superseded target '${supTid}' is no longer active in Space '${spaceId}'`);
+      }
+      if (this.isRevisionPinnedInTx(spaceId, supTid, curSupRev)) {
+        throw new SeamsReplayGateBlockedError(
+          `Superseded target '${supTid}' is pinned by human as a protected anchor and cannot be superseded`,
+        );
+      }
+      const expectedSupBase = existing.baseRevisionByTarget[supTid];
+      if (expectedSupBase !== undefined && curSupRev !== expectedSupBase) {
+        throw new SeamsReplayGateBlockedError(
+          `Superseded target '${supTid}' baseline drifted from r${expectedSupBase} to r${curSupRev}`,
         );
       }
     }
@@ -535,16 +681,30 @@ export class SeamsEvolutionStore {
     readonly proposalId: string;
     readonly botCompartments?: ReadonlyMap<string, string>;
     readonly strictCompartmentIds?: ReadonlySet<string>;
+    readonly maxActiveCharsCeiling?: number;
+    readonly basePolicy?: S2SoftHarnessPolicy;
   }): {
     readonly proposal: SeamsEvolutionProposal;
     readonly revisions: readonly SeamsActiveRevision[];
     readonly frozenStates: readonly SeamsTargetControlState[];
+    readonly supersededRevisions: readonly SeamsActiveRevision[];
+    readonly unlockedStates: readonly SeamsTargetControlState[];
+    readonly conflictReport: SeamsConflictReport;
   } {
     const now = this.nowMs();
     const outcome = this.runInTx(
       ():
-        | { ok: true; proposal: SeamsEvolutionProposal; revisions: SeamsActiveRevision[]; frozenStates: SeamsTargetControlState[] }
-        | { ok: false; blockedMessage: string } => {
+        | {
+            ok: true;
+            proposal: SeamsEvolutionProposal;
+            revisions: SeamsActiveRevision[];
+            frozenStates: SeamsTargetControlState[];
+            supersededRevisions: SeamsActiveRevision[];
+            unlockedStates: SeamsTargetControlState[];
+            conflictReport: SeamsConflictReport;
+          }
+        | { ok: false; kind: "gate_blocked"; blockedMessage: string }
+        | { ok: false; kind: "component_conflict"; blockedMessage: string; conflictReport: SeamsConflictReport } => {
         const proposal = this.getProposal(params.spaceId, params.proposalId);
         if (!proposal) throw new SeamsStoreError("SeamsProposalNotFound", params.proposalId);
         if (
@@ -556,6 +716,7 @@ export class SeamsEvolutionStore {
         ) {
           return {
             ok: false,
+            kind: "gate_blocked",
             blockedMessage: `Proposal '${proposal.id}' cannot be promoted without a passing 3-task draft-level behavioral replay (status=${proposal.status}, verification=${proposal.verificationStatus})`,
           };
         }
@@ -565,7 +726,7 @@ export class SeamsEvolutionStore {
         });
         if (propSupport.get(proposal.id)?.hasBrokenGroup) {
           this.saveProposalInTx({ ...proposal, status: "rejected", updatedAtMs: now, resolvedAtMs: now });
-          return { ok: false, blockedMessage: `Proposal '${proposal.id}' lost its supporting memory basis before promotion` };
+          return { ok: false, kind: "gate_blocked", blockedMessage: `Proposal '${proposal.id}' lost its supporting memory basis before promotion` };
         }
 
         const stateMap = this.getTargetStateMap(params.spaceId);
@@ -573,18 +734,116 @@ export class SeamsEvolutionStore {
         for (const patch of proposal.patches) {
           const st = stateMap.get(patch.targetId);
           if (st?.mode === "cooldown" && st.cooldownUntilMs !== null && now < st.cooldownUntilMs) {
-            return { ok: false, blockedMessage: `Target '${patch.targetId}' is currently in cooldown quarantine until ${st.cooldownUntilMs}` };
+            return { ok: false, kind: "gate_blocked", blockedMessage: `Target '${patch.targetId}' is currently in cooldown quarantine until ${st.cooldownUntilMs}` };
           }
           if (st?.mode === "frozen" && !unfrozenSet.has(patch.targetId)) {
-            return { ok: false, blockedMessage: `Target '${patch.targetId}' is frozen and cannot be overwritten by proposal '${proposal.id}'` };
+            return { ok: false, kind: "gate_blocked", blockedMessage: `Target '${patch.targetId}' is frozen and cannot be overwritten by proposal '${proposal.id}'` };
           }
           const curRev = this.getActiveRevisionForTarget(params.spaceId, patch.targetId)?.revision ?? 0;
           const expectedBase = proposal.baseRevisionByTarget[patch.targetId];
           if (expectedBase !== undefined && curRev !== expectedBase) {
             this.saveProposalInTx({ ...proposal, status: "superseded", updatedAtMs: now, resolvedAtMs: now });
-            return { ok: false, blockedMessage: `StaleProposalBaselineDrift: target '${patch.targetId}' moved from r${expectedBase} to r${curRev}` };
+            return { ok: false, kind: "gate_blocked", blockedMessage: `StaleProposalBaselineDrift: target '${patch.targetId}' moved from r${expectedBase} to r${curRev}` };
           }
         }
+
+        const peersToSupersede: SeamsActiveRevision[] = [];
+        for (const supTid of proposal.supersedesTargetIds) {
+          const supSt = stateMap.get(supTid);
+          if (supSt?.mode === "cooldown" && supSt.cooldownUntilMs !== null && now < supSt.cooldownUntilMs) {
+            return {
+              ok: false,
+              kind: "gate_blocked",
+              blockedMessage: `Superseded target '${supTid}' is currently in cooldown quarantine until ${supSt.cooldownUntilMs}`,
+            };
+          }
+          const curSupActive = this.getActiveRevisionForTarget(params.spaceId, supTid);
+          if (!curSupActive) {
+            return {
+              ok: false,
+              kind: "gate_blocked",
+              blockedMessage: `Superseded target '${supTid}' is no longer active in Space '${params.spaceId}'`,
+            };
+          }
+          if (this.isRevisionPinnedInTx(params.spaceId, supTid, curSupActive.revision)) {
+            return {
+              ok: false,
+              kind: "gate_blocked",
+              blockedMessage: `Superseded target '${supTid}' is pinned by human as a protected anchor and cannot be superseded`,
+            };
+          }
+          const expectedSupBase = proposal.baseRevisionByTarget[supTid];
+          if (expectedSupBase !== undefined && curSupActive.revision !== expectedSupBase) {
+            this.saveProposalInTx({ ...proposal, status: "superseded", updatedAtMs: now, resolvedAtMs: now });
+            return {
+              ok: false,
+              kind: "gate_blocked",
+              blockedMessage: `StaleProposalBaselineDrift: superseded target '${supTid}' moved from r${expectedSupBase} to r${curSupActive.revision}`,
+            };
+          }
+          peersToSupersede.push(curSupActive);
+        }
+
+        // P3-A: Fail-closed multi-component conflict & soft-injection budget ceiling gate
+        const liveActives = this.listActiveRevisions(params.spaceId);
+        const conflictReport = analyzeSeamsCandidateConflicts({
+          candidatePatches: proposal.patches,
+          candidateReuseScope: proposal.replayReport.reuseScope,
+          activeRevisions: liveActives,
+          supersedesTargetIds: proposal.supersedesTargetIds,
+          maxActiveCharsCeiling: params.maxActiveCharsCeiling,
+          basePolicy: params.basePolicy,
+        });
+        if (conflictReport.blocking) {
+          const reasons = conflictReport.conflicts
+            .filter((c) => c.severity === "hard_conflict" || c.severity === "budget_bloat")
+            .map((c) => `${c.severity}(${c.conflictingTargetId ?? c.candidateTargetId}): ${c.reason}`)
+            .join("; ");
+          return {
+            ok: false,
+            kind: "component_conflict",
+            conflictReport,
+            blockedMessage: reasons || "Unresolved component conflict or soft-injection budget bloat",
+          };
+        }
+
+        // 1. Atomically supersede declared peer revisions & unlock their target states back to `editable`
+        const supersededRevisions: SeamsActiveRevision[] = [];
+        const unlockedStates: SeamsTargetControlState[] = [];
+        for (const peerRev of peersToSupersede) {
+          const updatedPeer = this.updateRevisionInTx({
+            ...peerRev,
+            status: "superseded",
+            supersededByProposalId: proposal.id,
+            updatedAtMs: now,
+          });
+          supersededRevisions.push(updatedPeer);
+          unlockedStates.push(
+            this.upsertTargetStateInTx(
+              makeTargetState({
+                spaceId: params.spaceId,
+                compartmentId: peerRev.compartmentId,
+                targetId: peerRev.targetId,
+                targetKind: peerRev.targetKind,
+                mode: "editable",
+                activeRevision: 0,
+                stagnationCount: 0,
+                updatedAtMs: now,
+              }),
+            ),
+          );
+        }
+
+        // 2. Initialize baseline token averages from 3-task paired replay report
+        const comps = proposal.replayReport.taskComparisons;
+        const baselineInputAvg =
+          comps.length > 0
+            ? Number((comps.reduce((s, tc) => s + tc.baseline.inputTokens, 0) / comps.length).toFixed(2))
+            : 0;
+        const baselineOutputAvg =
+          comps.length > 0
+            ? Number((comps.reduce((s, tc) => s + tc.baseline.outputTokens, 0) / comps.length).toFixed(2))
+            : 0;
 
         const promotedRevs: SeamsActiveRevision[] = [];
         const frozenStates: SeamsTargetControlState[] = [];
@@ -599,7 +858,7 @@ export class SeamsEvolutionStore {
 
           for (const activeRow of this.listRevisionHistory(params.spaceId, patch.targetId)) {
             if (activeRow.status === "active") {
-              this.updateRevisionInTx({ ...activeRow, status: "superseded", updatedAtMs: now });
+              this.updateRevisionInTx({ ...activeRow, status: "superseded", supersededByProposalId: null, updatedAtMs: now });
             }
           }
 
@@ -607,12 +866,22 @@ export class SeamsEvolutionStore {
             id: `seamsrev_${crypto.randomBytes(8).toString("hex")}`,
             spaceId: params.spaceId, compartmentId: proposal.compartmentId, targetId: patch.targetId, targetKind: patch.kind,
             revision: nextRevNum, proposalId: proposal.id, status: "active", patch, reuseScope: proposal.replayReport.reuseScope,
-            contributorBotIds: proposal.contributorBotIds, createdAtMs: now, updatedAtMs: now,
+            contributorBotIds: proposal.contributorBotIds, supersededByProposalId: null, retirementReason: null, retiredAtMs: null,
+            createdAtMs: now, updatedAtMs: now,
           });
           this.db
             .prepare(`INSERT INTO seams_active_revisions(id, space_id, compartment_id, target_id, revision, proposal_id, status, revision_json, contributor_bot_ids_json, created_at_ms, updated_at_ms) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
             .run(rev.id, rev.spaceId, rev.compartmentId, rev.targetId, rev.revision, rev.proposalId, rev.status, JSON.stringify(rev), JSON.stringify(rev.contributorBotIds), rev.createdAtMs, rev.updatedAtMs);
           this.recordProvenanceInTx("revision", rev.id, rev.compartmentId, rev.contributorBotIds, params.botCompartments);
+          this.ensureTelemetryRowInTx({
+            spaceId: rev.spaceId,
+            compartmentId: rev.compartmentId,
+            targetId: rev.targetId,
+            revision: rev.revision,
+            baselineInputTokensAvg: baselineInputAvg,
+            baselineOutputTokensAvg: baselineOutputAvg,
+            nowMs: now,
+          });
 
           if (priorActive) {
             copyArtifactMemorySupportEdgesInDb(this.db, {
@@ -644,14 +913,32 @@ export class SeamsEvolutionStore {
           updatedAtMs: now,
           resolvedAtMs: now,
         });
-        return { ok: true, proposal: promotedProposal, revisions: promotedRevs, frozenStates };
+        return {
+          ok: true,
+          proposal: promotedProposal,
+          revisions: promotedRevs,
+          frozenStates,
+          supersededRevisions,
+          unlockedStates,
+          conflictReport,
+        };
       },
     );
 
     if (!outcome.ok) {
+      if (outcome.kind === "component_conflict") {
+        throw new SeamsComponentConflictError(outcome.blockedMessage, outcome.conflictReport);
+      }
       throw new SeamsReplayGateBlockedError(outcome.blockedMessage);
     }
-    return { proposal: outcome.proposal, revisions: outcome.revisions, frozenStates: outcome.frozenStates };
+    return {
+      proposal: outcome.proposal,
+      revisions: outcome.revisions,
+      frozenStates: outcome.frozenStates,
+      supersededRevisions: outcome.supersededRevisions,
+      unlockedStates: outcome.unlockedStates,
+      conflictReport: outcome.conflictReport,
+    };
   }
 
   private parseRevisionRow(row: RevisionRow): SeamsActiveRevision {
@@ -668,6 +955,13 @@ export class SeamsEvolutionStore {
   listActiveRevisions(spaceId: string): SeamsActiveRevision[] {
     const rows = this.db
       .prepare(`SELECT * FROM seams_active_revisions WHERE space_id = ? AND status = 'active' ORDER BY target_id ASC`)
+      .all(spaceId) as unknown as RevisionRow[];
+    return rows.map((r) => this.parseRevisionRow(r));
+  }
+
+  listRetiredRevisions(spaceId: string): SeamsActiveRevision[] {
+    const rows = this.db
+      .prepare(`SELECT * FROM seams_active_revisions WHERE space_id = ? AND status = 'retired' ORDER BY target_id ASC, revision DESC`)
       .all(spaceId) as unknown as RevisionRow[];
     return rows.map((r) => this.parseRevisionRow(r));
   }
@@ -696,6 +990,9 @@ export class SeamsEvolutionStore {
     readonly reason?: string;
     readonly markDegradedModel?: { readonly provider: string; readonly modelId: string };
     readonly allowMissingTargetNoop?: boolean;
+    readonly skipCrossTargetRestore?: boolean;
+    readonly maxActiveCharsCeiling?: number;
+    readonly basePolicy?: S2SoftHarnessPolicy;
     readonly strictCompartmentIds?: ReadonlySet<string>;
     readonly now: number;
   }): {
@@ -703,6 +1000,7 @@ export class SeamsEvolutionStore {
     readonly activeRevision: number;
     readonly restored: SeamsActiveRevision | null;
     readonly targetState: SeamsTargetControlState | null;
+    readonly restoredSupersededTargets: ReadonlyArray<{ readonly targetId: string; readonly fromRevision: number; readonly toRevision: number }>;
   } {
     if (!isValidSeamsTargetId(params.targetId)) {
       throw new SeamsStoreError("InvalidSeamsTargetId", `Malformed or unsupported targetId '${params.targetId}'`);
@@ -711,7 +1009,7 @@ export class SeamsEvolutionStore {
     const existingState = this.getTargetStateMap(params.spaceId).get(params.targetId) ?? null;
     if (history.length === 0 && !existingState) {
       if (params.allowMissingTargetNoop) {
-        return { previousRevision: 0, activeRevision: 0, restored: null, targetState: null };
+        return { previousRevision: 0, activeRevision: 0, restored: null, targetState: null, restoredSupersededTargets: [] };
       }
       throw new SeamsStoreError("SeamsTargetNotFound", `${params.targetId} has no revision or target state in Space '${params.spaceId}'`);
     }
@@ -734,6 +1032,7 @@ export class SeamsEvolutionStore {
       this.updateRevisionInTx({
         ...curActive,
         status: "rolled_back",
+        supersededByProposalId: null,
         reuseScope: { ...curActive.reuseScope, degradedModels: nextDegraded },
         updatedAtMs: params.now,
       });
@@ -745,22 +1044,68 @@ export class SeamsEvolutionStore {
     } else if (params.targetRevision !== undefined) {
       const cand = history.find((r) => r.revision === params.targetRevision) ?? null;
       if (!cand) throw new SeamsStoreError("SeamsRevisionNotFound", `${params.targetId}@r${params.targetRevision}`);
+      if (cand.status === "retired") {
+        throw new SeamsStoreError(
+          "SeamsRevisionRetired",
+          `Cannot rollback directly to retired '${params.targetId}@r${params.targetRevision}'; use POST /revisions/:targetId/restore-retired`,
+        );
+      }
       if (cand.status === "archived" || revSupport.get(cand.id)?.hasBrokenGroup) {
         throw new SeamsReplayGateBlockedError(
           `Cannot restore '${params.targetId}@r${params.targetRevision}': supporting memory basis has been retracted`,
         );
       }
+      if (isSupersededByStillActiveProposalInDb(this.db, params.spaceId, cand)) {
+        throw new SeamsReplayGateBlockedError(
+          `Cannot restore '${params.targetId}@r${params.targetRevision}': still superseded by active proposal '${cand.supersededByProposalId}'`,
+        );
+      }
+      const conflictReport = analyzeSeamsCandidateConflicts({
+        candidatePatches: [cand.patch],
+        candidateReuseScope: cand.reuseScope,
+        activeRevisions: this.listActiveRevisions(params.spaceId),
+        maxActiveCharsCeiling: params.maxActiveCharsCeiling,
+        basePolicy: params.basePolicy,
+      });
+      if (conflictReport.blocking) {
+        const reasons = conflictReport.conflicts
+          .filter((c) => c.severity === "hard_conflict" || c.severity === "budget_bloat")
+          .map((c) => `${c.severity}(${c.conflictingTargetId ?? c.candidateTargetId}): ${c.reason}`)
+          .join("; ");
+        throw new SeamsComponentConflictError(
+          reasons || `Restoring '${params.targetId}@r${cand.revision}' causes a component conflict or soft-injection budget bloat`,
+          conflictReport,
+        );
+      }
       fallback = cand;
     } else {
+      const remainingActives = this.listActiveRevisions(params.spaceId);
       fallback =
         history.find(
           (r) =>
             r.revision < previousRevision &&
             r.status === "superseded" &&
-            !revSupport.get(r.id)?.hasBrokenGroup,
+            !revSupport.get(r.id)?.hasBrokenGroup &&
+            !isSupersededByStillActiveProposalInDb(this.db, params.spaceId, r) &&
+            !analyzeSeamsCandidateConflicts({
+              candidatePatches: [r.patch],
+              candidateReuseScope: r.reuseScope,
+              activeRevisions: remainingActives,
+              maxActiveCharsCeiling: params.maxActiveCharsCeiling,
+              basePolicy: params.basePolicy,
+            }).blocking,
         ) ?? null;
     }
-    if (fallback) fallback = this.updateRevisionInTx({ ...fallback, status: "active", updatedAtMs: params.now });
+    if (fallback) {
+      fallback = this.updateRevisionInTx({
+        ...fallback,
+        status: "active",
+        supersededByProposalId: null,
+        retirementReason: null,
+        retiredAtMs: null,
+        updatedAtMs: params.now,
+      });
+    }
 
     const activeRevision = fallback?.revision ?? 0;
     const inCooldown = typeof params.enterCooldownMs === "number" && params.enterCooldownMs > 0;
@@ -778,7 +1123,25 @@ export class SeamsEvolutionStore {
         updatedAtMs: params.now,
       }),
     );
-    return { previousRevision, activeRevision, restored: fallback, targetState };
+
+    const restoredSupersededTargets =
+      curActive && !params.skipCrossTargetRestore
+        ? restoreCrossTargetSupersededRevisionsInTx({
+            db: this.db,
+            spaceId: params.spaceId,
+            deactivatedProposalIds: [curActive.proposalId],
+            strictCompartmentIds: params.strictCompartmentIds,
+            maxActiveCharsCeiling: params.maxActiveCharsCeiling,
+            basePolicy: params.basePolicy,
+            nowMs: params.now,
+            listActiveRevisions: (sid) => this.listActiveRevisions(sid),
+            getTargetStateMap: (sid) => this.getTargetStateMap(sid),
+            updateRevision: (r) => this.updateRevisionInTx(r),
+            upsertTargetState: (st) => this.upsertTargetStateInTx(st),
+          })
+        : [];
+
+    return { previousRevision, activeRevision, restored: fallback, targetState, restoredSupersededTargets };
   }
 
   rollbackTargetRevision(params: {
@@ -788,12 +1151,15 @@ export class SeamsEvolutionStore {
     readonly targetRevision?: number;
     readonly enterCooldownMs?: number;
     readonly reason?: string;
+    readonly maxActiveCharsCeiling?: number;
+    readonly basePolicy?: S2SoftHarnessPolicy;
     readonly strictCompartmentIds?: ReadonlySet<string>;
   }): {
     readonly previousRevision: number;
     readonly activeRevision: number;
     readonly restored: SeamsActiveRevision | null;
     readonly targetState: SeamsTargetControlState;
+    readonly restoredSupersededTargets: ReadonlyArray<{ readonly targetId: string; readonly fromRevision: number; readonly toRevision: number }>;
   } {
     const now = this.nowMs();
     return this.runInTx(() => {
@@ -863,6 +1229,7 @@ export class SeamsEvolutionStore {
           now,
         });
         rolledBackTargets.push({ targetId: rev.targetId, fromRevision: rb.previousRevision, toRevision: rb.activeRevision });
+        rolledBackTargets.push(...rb.restoredSupersededTargets);
       }
       return { compatible: false, verifiedTargetIds: [], rolledBackTargets };
     });
@@ -884,6 +1251,11 @@ export class SeamsEvolutionStore {
     }
     const now = this.nowMs();
     return this.runInTx(() => {
+      this.recordUserOverrideInTx({
+        spaceId: params.spaceId,
+        targetIds: params.targetIds,
+        now,
+      });
       const results: Array<{ targetId: string; fromRevision: number; toRevision: number }> = [];
       for (const targetId of params.targetIds) {
         if (params.keepCurrentActive && !params.restoreToBaseline) {
@@ -905,7 +1277,7 @@ export class SeamsEvolutionStore {
           spaceId: params.spaceId,
           compartmentId: params.compartmentId,
           targetId,
-          ...(params.restoreToBaseline ? { targetRevision: 0 } : {}),
+          ...(params.restoreToBaseline ? { targetRevision: 0, skipCrossTargetRestore: true } : {}),
           allowMissingTargetNoop: true,
           strictCompartmentIds: params.strictCompartmentIds,
           now,
@@ -921,6 +1293,7 @@ export class SeamsEvolutionStore {
           }),
         );
         results.push({ targetId, fromRevision: rb.previousRevision, toRevision: rb.activeRevision });
+        results.push(...rb.restoredSupersededTargets);
       }
       return results;
     });
@@ -945,6 +1318,7 @@ export class SeamsEvolutionStore {
         saveProposal: (p) => this.saveProposalInTx(p),
         listActiveRevisions: (sid) => this.listActiveRevisions(sid),
         listRevisionHistory: (sid, tid) => this.listRevisionHistory(sid, tid),
+        getTargetStateMap: (sid) => this.getTargetStateMap(sid),
         updateRevision: (r) => this.updateRevisionInTx(r),
         upsertTargetState: (st) => this.upsertTargetStateInTx(st),
       }),
@@ -959,12 +1333,590 @@ export class SeamsEvolutionStore {
     readonly targetRef?: string | null;
     readonly provider?: string | null;
     readonly modelId?: string | null;
-  }): MaterializedSeamsOverlay {
+  }): MaterializedSeamsOverlay & {
+    readonly appliedRevisions: ReadonlyArray<{ readonly targetId: string; readonly revision: number }>;
+  } {
     const scope = { profile: params.profile, targetRef: params.targetRef, provider: params.provider, modelId: params.modelId };
-    const applicablePatches = this.listActiveRevisions(params.spaceId)
-      .filter((rev) => matchesSeamsReuseScope(rev.reuseScope, scope))
-      .map((rev) => rev.patch);
-    return materializeSeamsPatchesInMemory({ basePromptBundle: params.basePromptBundle, basePolicy: params.basePolicy, patches: applicablePatches });
+    const matchingRevs = this.listActiveRevisions(params.spaceId).filter((rev) =>
+      matchesSeamsReuseScope(rev.reuseScope, scope),
+    );
+    const overlay = materializeSeamsPatchesInMemory({
+      basePromptBundle: params.basePromptBundle,
+      basePolicy: params.basePolicy,
+      patches: matchingRevs.map((rev) => rev.patch),
+    });
+    const appliedSet = new Set(overlay.appliedTargetIds);
+    const appliedRevisions = matchingRevs
+      .filter((rev) => appliedSet.has(rev.targetId))
+      .map((rev) => ({ targetId: rev.targetId, revision: rev.revision }));
+    return { ...overlay, appliedRevisions };
+  }
+
+  // ==========================================================================
+  // P3-B: Privacy-Safe Online Utility Telemetry, Anchor Pinning & Aging Governance
+  // ==========================================================================
+
+  private parseTelemetryRow(row: RevisionTelemetryRow): SeamsRevisionTelemetry {
+    return SeamsRevisionTelemetrySchema.parse({
+      spaceId: row.space_id,
+      compartmentId: row.compartment_id,
+      targetId: row.target_id,
+      revision: row.revision,
+      appliedTurns: row.applied_turns,
+      consecutiveUnappliedTurns: row.consecutive_unapplied_turns,
+      lastAppliedAtMs: row.last_applied_at_ms,
+      totalInputTokens: row.total_input_tokens,
+      totalOutputTokens: row.total_output_tokens,
+      baselineInputTokensAvg: row.baseline_input_tokens_avg,
+      baselineOutputTokensAvg: row.baseline_output_tokens_avg,
+      userOverrideCount: row.user_override_count,
+      consecutiveOverrideCount: row.consecutive_override_count,
+      positiveOutcomeCount: row.positive_outcome_count,
+      pinnedByHuman: row.pinned_by_human !== 0,
+      updatedAtMs: row.updated_at_ms,
+    });
+  }
+
+  private ensureTelemetryRowInTx(params: {
+    readonly spaceId: string;
+    readonly compartmentId: string;
+    readonly targetId: string;
+    readonly revision: number;
+    readonly baselineInputTokensAvg?: number;
+    readonly baselineOutputTokensAvg?: number;
+    readonly nowMs: number;
+  }): void {
+    this.db
+      .prepare(
+        `INSERT OR IGNORE INTO seams_revision_telemetry(
+           space_id, target_id, revision, compartment_id,
+           baseline_input_tokens_avg, baseline_output_tokens_avg, updated_at_ms
+         ) VALUES (?, ?, ?, ?, ?, ?, ?)`,
+      )
+      .run(
+        params.spaceId,
+        params.targetId,
+        params.revision,
+        params.compartmentId,
+        params.baselineInputTokensAvg ?? 0,
+        params.baselineOutputTokensAvg ?? 0,
+        params.nowMs,
+      );
+  }
+
+  private isRevisionPinnedInTx(spaceId: string, targetId: string, revision: number): boolean {
+    const row = this.db
+      .prepare(`SELECT pinned_by_human FROM seams_revision_telemetry WHERE space_id = ? AND target_id = ? AND revision = ?`)
+      .get(spaceId, targetId, revision) as { pinned_by_human: number } | undefined;
+    return Boolean(row && row.pinned_by_human !== 0);
+  }
+
+  /** Returns the set of currently `active` targetIds in `spaceId` whose active revision is pinned by human (`pinned_by_human = 1`). */
+  listPinnedActiveTargetIds(spaceId: string): Set<string> {
+    const out = new Set<string>();
+    for (const rev of this.listActiveRevisions(spaceId)) {
+      if (this.isRevisionPinnedInTx(spaceId, rev.targetId, rev.revision)) {
+        out.add(rev.targetId);
+      }
+    }
+    return out;
+  }
+
+  getRevisionTelemetry(spaceId: string, targetId: string, revision: number): SeamsRevisionTelemetry | null {
+    const row = this.db
+      .prepare(`SELECT * FROM seams_revision_telemetry WHERE space_id = ? AND target_id = ? AND revision = ?`)
+      .get(spaceId, targetId, revision) as RevisionTelemetryRow | undefined;
+    return row ? this.parseTelemetryRow(row) : null;
+  }
+
+  listRevisionTelemetry(spaceId: string): SeamsRevisionTelemetry[] {
+    const rows = this.db
+      .prepare(`SELECT * FROM seams_revision_telemetry WHERE space_id = ? ORDER BY target_id ASC, revision DESC`)
+      .all(spaceId) as unknown as RevisionTelemetryRow[];
+    return rows.map((r) => this.parseTelemetryRow(r));
+  }
+
+  private getTelemetryMapForSpace(spaceId: string): Map<string, SeamsRevisionTelemetry> {
+    return new Map(this.listRevisionTelemetry(spaceId).map((t) => [`${t.targetId}\0${t.revision}`, t]));
+  }
+
+  /**
+   * Atomically records numerical turn adoption & token observations (ZERO plaintext!) across active Space revisions.
+   */
+  recordTurnTelemetry(params: {
+    readonly spaceId: string;
+    readonly compartmentId: string;
+    readonly appliedRevisions: ReadonlyArray<{ readonly targetId: string; readonly revision: number }>;
+    readonly inputTokens: number;
+    readonly outputTokens: number;
+  }): void {
+    const actives = this.listActiveRevisions(params.spaceId);
+    if (actives.length === 0) return;
+
+    const now = this.nowMs();
+    const safeIn = Math.max(0, Math.floor(Number.isFinite(params.inputTokens) ? params.inputTokens : 0));
+    const safeOut = Math.max(0, Math.floor(Number.isFinite(params.outputTokens) ? params.outputTokens : 0));
+    const appliedKeys = new Set(params.appliedRevisions.map((r) => `${r.targetId}\0${r.revision}`));
+
+    this.runInTx(() => {
+      for (const rev of actives) {
+        this.ensureTelemetryRowInTx({
+          spaceId: rev.spaceId,
+          compartmentId: rev.compartmentId || params.compartmentId,
+          targetId: rev.targetId,
+          revision: rev.revision,
+          nowMs: now,
+        });
+        const key = `${rev.targetId}\0${rev.revision}`;
+        if (appliedKeys.has(key)) {
+          const existing = this.db
+            .prepare(`SELECT * FROM seams_revision_telemetry WHERE space_id = ? AND target_id = ? AND revision = ?`)
+            .get(rev.spaceId, rev.targetId, rev.revision) as RevisionTelemetryRow | undefined;
+          const prevTurnAcceptedCleanly = Boolean(existing && existing.applied_turns > 0 && existing.last_turn_overridden === 0);
+          const nextConsecutiveOverrides = prevTurnAcceptedCleanly ? 0 : (existing?.consecutive_override_count ?? 0);
+          this.db
+            .prepare(
+              `UPDATE seams_revision_telemetry
+               SET applied_turns = applied_turns + 1,
+                   consecutive_unapplied_turns = 0,
+                   last_applied_at_ms = ?,
+                   total_input_tokens = total_input_tokens + ?,
+                   total_output_tokens = total_output_tokens + ?,
+                   positive_outcome_count = positive_outcome_count + 1,
+                   consecutive_override_count = ?,
+                   last_turn_overridden = 0,
+                   updated_at_ms = ?
+               WHERE space_id = ? AND target_id = ? AND revision = ?`,
+            )
+            .run(now, safeIn, safeOut, nextConsecutiveOverrides, now, rev.spaceId, rev.targetId, rev.revision);
+        } else {
+          this.db
+            .prepare(
+              `UPDATE seams_revision_telemetry
+               SET consecutive_unapplied_turns = consecutive_unapplied_turns + 1,
+                   updated_at_ms = ?
+               WHERE space_id = ? AND target_id = ? AND revision = ?`,
+            )
+            .run(now, rev.spaceId, rev.targetId, rev.revision);
+        }
+      }
+    });
+  }
+
+  private recordUserOverrideInTx(params: {
+    readonly spaceId: string;
+    readonly targetIds?: readonly string[];
+    readonly now: number;
+  }): number {
+    const filterSet = params.targetIds && params.targetIds.length > 0 ? new Set(params.targetIds) : null;
+    const actives = this.listActiveRevisions(params.spaceId).filter((r) => !filterSet || filterSet.has(r.targetId));
+    let updated = 0;
+    for (const rev of actives) {
+      this.ensureTelemetryRowInTx({
+        spaceId: rev.spaceId,
+        compartmentId: rev.compartmentId,
+        targetId: rev.targetId,
+        revision: rev.revision,
+        nowMs: params.now,
+      });
+      const existing = this.db
+        .prepare(`SELECT * FROM seams_revision_telemetry WHERE space_id = ? AND target_id = ? AND revision = ?`)
+        .get(rev.spaceId, rev.targetId, rev.revision) as RevisionTelemetryRow | undefined;
+      if (
+        !filterSet &&
+        (!existing ||
+          existing.applied_turns === 0 ||
+          existing.consecutive_unapplied_turns > 0 ||
+          existing.last_turn_overridden !== 0)
+      ) {
+        // H3: Implicit Space-wide passive feedback ONLY charges revisions actually injected on the latest turn once per turn
+        continue;
+      }
+      const nextPositive =
+        existing && existing.last_turn_overridden === 0 && existing.positive_outcome_count > 0
+          ? existing.positive_outcome_count - 1
+          : (existing?.positive_outcome_count ?? 0);
+      this.db
+        .prepare(
+          `UPDATE seams_revision_telemetry
+           SET user_override_count = user_override_count + 1,
+               consecutive_override_count = consecutive_override_count + 1,
+               positive_outcome_count = ?,
+               last_turn_overridden = 1,
+               updated_at_ms = ?
+           WHERE space_id = ? AND target_id = ? AND revision = ?`,
+        )
+        .run(nextPositive, params.now, rev.spaceId, rev.targetId, rev.revision);
+      updated += 1;
+    }
+    return updated;
+  }
+
+  /** Atomically increments user-override counters on active revisions (or specific `targetIds`) in `spaceId`. */
+  recordUserOverride(params: {
+    readonly spaceId: string;
+    readonly targetIds?: readonly string[];
+  }): number {
+    const now = this.nowMs();
+    return this.runInTx(() => this.recordUserOverrideInTx({ ...params, now }));
+  }
+
+  /** Pins or unpins a currently active revision as a human-protected anchor (`protected_anchor`). */
+  setRevisionPinned(params: {
+    readonly spaceId: string;
+    readonly targetId: string;
+    readonly pinned: boolean;
+    readonly revision?: number;
+  }): SeamsRevisionTelemetry {
+    if (!isValidSeamsTargetId(params.targetId)) {
+      throw new SeamsStoreError("InvalidSeamsTargetId", `Malformed or unsupported targetId '${params.targetId}'`);
+    }
+    const now = this.nowMs();
+    return this.runInTx(() => {
+      const active = this.getActiveRevisionForTarget(params.spaceId, params.targetId);
+      if (!active || (params.revision !== undefined && active.revision !== params.revision)) {
+        throw new SeamsStoreError(
+          "SeamsRevisionNotFound",
+          `Active revision '${params.targetId}${params.revision !== undefined ? `@r${params.revision}` : ""}' not found in Space '${params.spaceId}'`,
+        );
+      }
+      this.ensureTelemetryRowInTx({
+        spaceId: active.spaceId,
+        compartmentId: active.compartmentId,
+        targetId: active.targetId,
+        revision: active.revision,
+        nowMs: now,
+      });
+      this.db
+        .prepare(
+          `UPDATE seams_revision_telemetry
+           SET pinned_by_human = ?, updated_at_ms = ?
+           WHERE space_id = ? AND target_id = ? AND revision = ?`,
+        )
+        .run(params.pinned ? 1 : 0, now, active.spaceId, active.targetId, active.revision);
+      return this.getRevisionTelemetry(active.spaceId, active.targetId, active.revision)!;
+    });
+  }
+
+  /**
+   * Evaluates and (when `dryRun !== true`) atomically retires stale, user-overridden, or low-Token-ROI
+   * non-pinned revisions (`status -> 'retired'`), unlocking their target states back to `editable`.
+   */
+  reconcileAging(params: {
+    readonly spaceId: string;
+    readonly dryRun?: boolean;
+    readonly policy?: Partial<SeamsAgingPolicy>;
+    readonly nowMs?: number;
+  }): {
+    readonly dryRun: boolean;
+    readonly evaluatedAtMs: number;
+    readonly verdicts: readonly SeamsRevisionHealthVerdict[];
+    readonly retiredRevisions: readonly SeamsActiveRevision[];
+    readonly unlockedStates: readonly SeamsTargetControlState[];
+  } {
+    const dryRun = params.dryRun === true;
+    const now = params.nowMs ?? this.nowMs();
+    return this.runInTx(() => {
+      const actives = this.listActiveRevisions(params.spaceId);
+      const telemetryMap = this.getTelemetryMapForSpace(params.spaceId);
+      const verdicts = evaluateSeamsAgingCandidates({
+        activeRevisions: actives,
+        telemetryByTargetRevision: telemetryMap,
+        policy: params.policy,
+        nowMs: now,
+      });
+      if (dryRun) {
+        return {
+          dryRun: true,
+          evaluatedAtMs: now,
+          verdicts,
+          retiredRevisions: [],
+          unlockedStates: [],
+        };
+      }
+
+      const activeByKey = new Map(actives.map((r) => [`${r.targetId}\0${r.revision}`, r]));
+      const retiredRevisions: SeamsActiveRevision[] = [];
+      const unlockedStates: SeamsTargetControlState[] = [];
+
+      for (const verdict of verdicts) {
+        if (!verdict.shouldRetire || verdict.pinnedByHuman) continue;
+        const rev = activeByKey.get(`${verdict.targetId}\0${verdict.revision}`);
+        if (!rev) continue;
+        const retired = this.updateRevisionInTx({
+          ...rev,
+          status: "retired",
+          supersededByProposalId: null,
+          retirementReason: `${verdict.status}: ${verdict.reason}`.slice(0, 400),
+          retiredAtMs: now,
+          updatedAtMs: now,
+        });
+        retiredRevisions.push(retired);
+        unlockedStates.push(
+          this.upsertTargetStateInTx(
+            makeTargetState({
+              spaceId: params.spaceId,
+              compartmentId: rev.compartmentId,
+              targetId: rev.targetId,
+              targetKind: rev.targetKind,
+              mode: "editable",
+              activeRevision: 0,
+              stagnationCount: 0,
+              updatedAtMs: now,
+            }),
+          ),
+        );
+      }
+
+      return {
+        dryRun: false,
+        evaluatedAtMs: now,
+        verdicts,
+        retiredRevisions,
+        unlockedStates,
+      };
+    });
+  }
+
+  /**
+   * Restores a `retired` revision back to `active` (`frozen`) after re-verifying:
+   * 1. Target is not already `active` or in active `cooldown`;
+   * 2. Supporting memory edges remain intact (archives & blocks if retracted);
+   * 3. Zero blocking `hard_conflict` or `budget_bloat` against currently `active` revisions (`409 SeamsComponentConflict`).
+   */
+  restoreRetiredRevision(params: {
+    readonly spaceId: string;
+    readonly targetId: string;
+    readonly revision?: number;
+    readonly resetOverrideCounters?: boolean;
+    readonly maxActiveCharsCeiling?: number;
+    readonly basePolicy?: S2SoftHarnessPolicy;
+    readonly strictCompartmentIds?: ReadonlySet<string>;
+  }): {
+    readonly revision: SeamsActiveRevision;
+    readonly targetState: SeamsTargetControlState;
+    readonly telemetry: SeamsRevisionTelemetry;
+    readonly conflictReport: SeamsConflictReport;
+  } {
+    if (!isValidSeamsTargetId(params.targetId)) {
+      throw new SeamsStoreError("InvalidSeamsTargetId", `Malformed or unsupported targetId '${params.targetId}'`);
+    }
+    const now = this.nowMs();
+    const outcome = this.runInTx(
+      ():
+        | {
+            ok: true;
+            revision: SeamsActiveRevision;
+            targetState: SeamsTargetControlState;
+            telemetry: SeamsRevisionTelemetry;
+            conflictReport: SeamsConflictReport;
+          }
+        | { ok: false; kind: "gate_blocked"; message: string }
+        | { ok: false; kind: "component_conflict"; message: string; conflictReport: SeamsConflictReport } => {
+        const history = this.listRevisionHistory(params.spaceId, params.targetId);
+        const cand =
+          params.revision !== undefined
+            ? (history.find((r) => r.revision === params.revision) ?? null)
+            : (history.find((r) => r.status === "retired") ??
+               history.find((r) => r.status === "archived" && r.retiredAtMs !== null) ??
+               null);
+        if (!cand) {
+          throw new SeamsStoreError(
+            "SeamsRevisionNotFound",
+            `Retired revision '${params.targetId}${params.revision !== undefined ? `@r${params.revision}` : ""}' not found in Space '${params.spaceId}'`,
+          );
+        }
+        if (cand.status === "archived") {
+          return {
+            ok: false,
+            kind: "gate_blocked",
+            message: `Cannot restore retired '${params.targetId}@r${cand.revision}': supporting memory basis has been retracted`,
+          };
+        }
+        if (cand.status !== "retired") {
+          throw new SeamsStoreError(
+            "SeamsRevisionNotRetired",
+            `Revision '${params.targetId}@r${cand.revision}' has status '${cand.status}' (expected 'retired')`,
+          );
+        }
+
+        const st = this.getTargetStateMap(params.spaceId).get(params.targetId);
+        if (st?.mode === "cooldown" && st.cooldownUntilMs !== null && now < st.cooldownUntilMs) {
+          return {
+            ok: false,
+            kind: "gate_blocked",
+            message: `Target '${params.targetId}' is currently in cooldown quarantine until ${st.cooldownUntilMs}`,
+          };
+        }
+        if (this.getActiveRevisionForTarget(params.spaceId, params.targetId) !== null) {
+          throw new SeamsStoreError(
+            "SeamsTargetAlreadyActive",
+            `Target '${params.targetId}' already has an active revision in Space '${params.spaceId}'`,
+          );
+        }
+
+        const revSupport = evaluateArtifactMemorySupportInDb(this.db, {
+          artifactKind: "seams_revision",
+          artifactIds: [cand.id],
+          artifactSpaceId: params.spaceId,
+          strictCompartmentIds: params.strictCompartmentIds,
+        });
+        if (revSupport.get(cand.id)?.hasBrokenGroup) {
+          this.updateRevisionInTx({
+            ...cand,
+            status: "archived",
+            updatedAtMs: now,
+          });
+          return {
+            ok: false,
+            kind: "gate_blocked",
+            message: `Cannot restore retired '${params.targetId}@r${cand.revision}': supporting memory basis has been retracted`,
+          };
+        }
+
+        const liveActives = this.listActiveRevisions(params.spaceId);
+        const conflictReport = analyzeSeamsCandidateConflicts({
+          candidatePatches: [cand.patch],
+          candidateReuseScope: cand.reuseScope,
+          activeRevisions: liveActives,
+          maxActiveCharsCeiling: params.maxActiveCharsCeiling,
+          basePolicy: params.basePolicy,
+        });
+        if (conflictReport.blocking) {
+          const reasons = conflictReport.conflicts
+            .filter((c) => c.severity === "hard_conflict" || c.severity === "budget_bloat")
+            .map((c) => `${c.severity}(${c.conflictingTargetId ?? c.candidateTargetId}): ${c.reason}`)
+            .join("; ");
+          return {
+            ok: false,
+            kind: "component_conflict",
+            conflictReport,
+            message: reasons || "Restoring retired revision causes a component conflict or soft-injection budget bloat",
+          };
+        }
+
+        const restoredRev = this.updateRevisionInTx({
+          ...cand,
+          status: "active",
+          supersededByProposalId: null,
+          retirementReason: null,
+          retiredAtMs: null,
+          updatedAtMs: now,
+        });
+        const targetState = this.upsertTargetStateInTx(
+          makeTargetState({
+            spaceId: params.spaceId,
+            compartmentId: restoredRev.compartmentId,
+            targetId: restoredRev.targetId,
+            targetKind: restoredRev.targetKind,
+            mode: "frozen",
+            activeRevision: restoredRev.revision,
+            frozenAtMs: now,
+            frozenByProposalId: restoredRev.proposalId,
+            updatedAtMs: now,
+          }),
+        );
+        this.ensureTelemetryRowInTx({
+          spaceId: restoredRev.spaceId,
+          compartmentId: restoredRev.compartmentId,
+          targetId: restoredRev.targetId,
+          revision: restoredRev.revision,
+          nowMs: now,
+        });
+        if (params.resetOverrideCounters !== false) {
+          // M9: Grant human-restored revisions a fresh aging/ROI observation window while preserving baseline averages & pin state
+          this.db
+            .prepare(
+              `UPDATE seams_revision_telemetry
+               SET applied_turns = 0,
+                   consecutive_unapplied_turns = 0,
+                   last_applied_at_ms = ?,
+                   total_input_tokens = 0,
+                   total_output_tokens = 0,
+                   user_override_count = 0,
+                   consecutive_override_count = 0,
+                   positive_outcome_count = 0,
+                   last_turn_overridden = 0,
+                   updated_at_ms = ?
+               WHERE space_id = ? AND target_id = ? AND revision = ?`,
+            )
+            .run(now, now, restoredRev.spaceId, restoredRev.targetId, restoredRev.revision);
+        }
+        const telemetry = this.getRevisionTelemetry(restoredRev.spaceId, restoredRev.targetId, restoredRev.revision)!;
+        return { ok: true, revision: restoredRev, targetState, telemetry, conflictReport };
+      },
+    );
+
+    if (!outcome.ok) {
+      if (outcome.kind === "component_conflict") {
+        throw new SeamsComponentConflictError(outcome.message, outcome.conflictReport);
+      }
+      throw new SeamsReplayGateBlockedError(outcome.message);
+    }
+    return {
+      revision: outcome.revision,
+      targetState: outcome.targetState,
+      telemetry: outcome.telemetry,
+      conflictReport: outcome.conflictReport,
+    };
+  }
+
+  /** Computes Space-wide active soft-harness budget occupancy, conflict matrix, telemetry, and aging verdicts. */
+  getSpaceGovernanceReport(params: {
+    readonly spaceId: string;
+    readonly agingPolicy?: Partial<SeamsAgingPolicy>;
+    readonly maxActiveCharsCeiling?: number;
+    readonly basePolicy?: S2SoftHarnessPolicy;
+    readonly nowMs?: number;
+  }): {
+    readonly spaceId: string;
+    readonly evaluatedAtMs: number;
+    readonly budget: {
+      readonly totalActiveChars: number;
+      readonly estimatedActiveTokens: number;
+      readonly maxActiveCharsCeiling: number;
+      readonly utilizationRatio: number;
+    };
+    readonly conflictMatrix: SeamsConflictReport;
+    readonly activeRevisions: readonly SeamsActiveRevision[];
+    readonly retiredRevisions: readonly SeamsActiveRevision[];
+    readonly telemetry: readonly SeamsRevisionTelemetry[];
+    readonly healthVerdicts: readonly SeamsRevisionHealthVerdict[];
+  } {
+    const now = params.nowMs ?? this.nowMs();
+    const ceiling = Math.max(64, Math.floor(params.maxActiveCharsCeiling ?? DEFAULT_SEAMS_MAX_ACTIVE_SOFT_CHARS));
+    const activeRevisions = this.listActiveRevisions(params.spaceId);
+    const retiredRevisions = this.listRetiredRevisions(params.spaceId);
+    const telemetry = this.listRevisionTelemetry(params.spaceId);
+    const telemetryMap = new Map(telemetry.map((t) => [`${t.targetId}\0${t.revision}`, t]));
+    const totalActiveChars = activeRevisions.reduce((s, r) => s + measureSeamsPatchInjectedChars(r.patch), 0);
+    const estimatedActiveTokens = Math.ceil(totalActiveChars / 3);
+    const conflictMatrix = analyzeActiveSeamsConflictMatrix({
+      activeRevisions,
+      maxActiveCharsCeiling: ceiling,
+      basePolicy: params.basePolicy,
+    });
+    const healthVerdicts = evaluateSeamsAgingCandidates({
+      activeRevisions,
+      telemetryByTargetRevision: telemetryMap,
+      policy: params.agingPolicy,
+      nowMs: now,
+    });
+    return {
+      spaceId: params.spaceId,
+      evaluatedAtMs: now,
+      budget: {
+        totalActiveChars,
+        estimatedActiveTokens,
+        maxActiveCharsCeiling: ceiling,
+        utilizationRatio: Number((totalActiveChars / ceiling).toFixed(4)),
+      },
+      conflictMatrix,
+      activeRevisions,
+      retiredRevisions,
+      telemetry,
+      healthVerdicts,
+    };
   }
 
   purgeCompartment(
