@@ -1,0 +1,1439 @@
+/* ============================================================================
+   SILAN — Path 1 Restrained Continuous Full-Bleed Velvet Cobalt Edition
+   100% Edge-to-Edge From Velázquez Hero -> Horizontal Full-Bleed Triptych ->
+   Quiet Sapphire Breath -> Full-Bleed Rembrandt 1633 Storm Closing
+   Zero White-Page Cuts · Zero Rounded Widget Cards · Zero Sci-Fi Excess
+   ============================================================================ */
+
+:root {
+  --sl-cobalt: #164ce0;
+  --sl-cobalt-royal: #123ec2;
+  --sl-sapphire: #0a1f68;
+  --sl-midnight: #07164c;
+  --sl-ink: #ffffff;
+  --sl-ink-soft: rgba(235, 243, 255, 0.8);
+  --sl-ink-faint: rgba(226, 238, 255, 0.56);
+  --sl-hairline: rgba(255, 255, 255, 0.2);
+  --sl-hairline-strong: rgba(255, 255, 255, 0.56);
+
+  --sl-display: 'Syne', 'Plus Jakarta Sans Variable', sans-serif;
+  --sl-serif: 'Cormorant Garamond Variable', 'Noto Serif SC Variable', 'Songti SC', serif;
+  --sl-sans: 'Plus Jakarta Sans Variable', 'PingFang SC', 'Hiragino Sans GB', 'Noto Sans CJK SC', -apple-system, sans-serif;
+  --sl-mono: 'JetBrains Mono Variable', ui-monospace, SFMono-Regular, monospace;
+
+  --sl-ease: cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html {
+  scroll-behavior: smooth;
+  background: var(--sl-midnight);
+  color: var(--sl-ink);
+  font-family: var(--sl-sans);
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
+}
+
+body {
+  margin: 0;
+  background: var(--sl-midnight);
+  color: var(--sl-ink);
+  overflow-x: clip;
+}
+
+::selection {
+  background: rgba(255, 255, 255, 0.22);
+  color: #ffffff;
+}
+
+a {
+  color: inherit;
+  text-decoration: none;
+}
+
+button {
+  font: inherit;
+  color: inherit;
+  background: none;
+  border: 0;
+  cursor: pointer;
+}
+
+a:focus-visible,
+button:focus-visible,
+input:focus-visible {
+  outline: 1.5px solid rgba(255, 255, 255, 0.9);
+  outline-offset: 4px;
+}
+
+.sl-sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
+
+.sl-hp {
+  position: absolute;
+  left: -9999px;
+  opacity: 0;
+  pointer-events: none;
+}
+
+.sl-root {
+  min-height: 100svh;
+  background: var(--sl-midnight);
+}
+
+.sl-container {
+  width: min(1320px, calc(100% - 104px));
+  margin: 0 auto;
+}
+
+.sl-line {
+  display: block;
+}
+
+/* ============================================================================
+   NAVIGATION — Consistently Pure White Over One Continuous Cobalt World
+   ============================================================================ */
+
+.sl-nav {
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  z-index: 40;
+  color: #ffffff;
+  transition: background-color 0.4s var(--sl-ease), border-color 0.4s var(--sl-ease);
+  border-bottom: 1px solid transparent;
+}
+
+.sl-nav.is-scrolled {
+  background: rgba(9, 28, 96, 0.42);
+  backdrop-filter: blur(18px) saturate(1.2);
+  -webkit-backdrop-filter: blur(18px) saturate(1.2);
+  border-bottom-color: rgba(255, 255, 255, 0.12);
+}
+
+.sl-nav-inner {
+  height: 68px;
+  padding: 0 52px;
+  display: grid;
+  grid-template-columns: 1fr auto 1fr;
+  align-items: center;
+  font-size: 12.5px;
+  letter-spacing: 0.14em;
+}
+
+.sl-nav-left {
+  display: flex;
+  align-items: center;
+  gap: 32px;
+}
+
+.sl-nav-link {
+  opacity: 0.9;
+  padding: 6px 0;
+  transition: opacity 0.25s ease;
+}
+
+.sl-nav-link:hover {
+  opacity: 1;
+}
+
+.sl-nav-brand {
+  display: inline-flex;
+  align-items: center;
+  gap: 9px;
+  font-family: var(--sl-display);
+  font-size: 16.5px;
+  font-weight: 600;
+  letter-spacing: 0.14em;
+  padding-left: 0.14em;
+}
+
+.sl-nav-logo {
+  filter: brightness(0) invert(1);
+}
+
+.sl-nav-right {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 28px;
+}
+
+.sl-nav-lang {
+  font-family: var(--sl-mono);
+  font-size: 11.5px;
+  letter-spacing: 0.12em;
+  opacity: 0.88;
+  padding: 6px 2px;
+}
+
+.sl-nav-webapp {
+  border-bottom: 1px solid rgba(255, 255, 255, 0.86);
+  padding-bottom: 3px;
+  transition: opacity 0.25s ease;
+}
+
+.sl-nav-webapp:hover {
+  opacity: 0.74;
+}
+
+.sl-nav-menu-btn {
+  display: none;
+  align-items: center;
+  justify-content: center;
+  width: 40px;
+  height: 40px;
+}
+
+.sl-mobile-drawer {
+  border-top: 1px solid rgba(255, 255, 255, 0.14);
+  background: rgba(8, 24, 82, 0.96);
+  backdrop-filter: blur(20px);
+  padding: 16px 24px 28px;
+}
+
+.sl-mobile-links {
+  display: flex;
+  flex-direction: column;
+}
+
+.sl-mobile-links a,
+.sl-mobile-links button {
+  text-align: left;
+  padding: 13px 0;
+  font-size: 15px;
+  letter-spacing: 0.08em;
+  color: rgba(255, 255, 255, 0.92);
+  border-bottom: 1px solid rgba(255, 255, 255, 0.12);
+}
+
+.sl-mobile-links a:last-child {
+  border-bottom: 0;
+}
+
+/* ============================================================================
+   ACT I · 100% FULL-BLEED VELÁZQUEZ HERO (LOCKED N1 + WHISPER PARALLAX)
+   ============================================================================ */
+
+.sl-hero {
+  --hero-p: 0;
+  --mx: 0;
+  --my: 0;
+  position: relative;
+  width: 100%;
+  height: 100svh;
+  min-height: 700px;
+  max-height: 1080px;
+  overflow: hidden;
+  background: #1750e2;
+  color: #ffffff;
+}
+
+.sl-hero-art-layer {
+  position: absolute;
+  inset: -2.5%;
+  transform: translate3d(
+      calc(var(--mx) * -7px),
+      calc(var(--my) * -5px + var(--hero-p) * 56px),
+      0
+    )
+    scale(calc(1.01 + var(--hero-p) * 0.05));
+  will-change: transform;
+}
+
+.sl-hero-art {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: center 10%;
+  display: block;
+}
+
+.sl-hero-top-sky {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 136px;
+  z-index: 2;
+  pointer-events: none;
+  background: linear-gradient(
+    to bottom,
+    rgba(22, 76, 218, 0.68) 0%,
+    rgba(24, 84, 232, 0.28) 54%,
+    rgba(24, 84, 232, 0) 100%
+  );
+}
+
+/* Melts bottom edge directly into Scene 1 Royal Cobalt — ZERO hard cut! */
+.sl-hero-bottom-melt {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  pointer-events: none;
+  background: linear-gradient(
+    to top,
+    #123ec2 0%,
+    rgba(20, 72, 218, 0.72) 14%,
+    rgba(24, 84, 232, 0.16) 36%,
+    rgba(24, 84, 232, 0) 56%
+  );
+}
+
+.sl-hero-center {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: clamp(46px, 5.8vh, 64px);
+  z-index: 4;
+  padding: 0 24px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  transform: translate3d(
+    calc(var(--mx) * 3px),
+    calc(var(--my) * 2px + var(--hero-p) * -36px),
+    0
+  );
+  opacity: calc(1 - var(--hero-p) * 0.65);
+  will-change: transform, opacity;
+}
+
+.sl-hero-wordmark {
+  margin: 0;
+  font-family: var(--sl-display);
+  font-size: clamp(60px, 8.05vw, 134px);
+  font-weight: 600;
+  line-height: 0.9;
+  letter-spacing: 0.1em;
+  padding-left: 0.1em;
+  color: #ffffff;
+  text-shadow: 0 10px 42px rgba(10, 38, 138, 0.34);
+}
+
+.sl-hero-category {
+  margin: 18px 0 0;
+  font-family: var(--sl-display);
+  font-size: clamp(11px, 0.85vw, 13.5px);
+  font-weight: 500;
+  letter-spacing: 0.44em;
+  padding-left: 0.44em;
+  color: rgba(244, 248, 255, 0.92);
+  text-shadow: 0 2px 16px rgba(10, 38, 138, 0.38);
+}
+
+.sl-hero-thesis {
+  margin: 12px 0 0;
+  font-family: var(--sl-serif);
+  font-size: clamp(16.5px, 1.5vw, 23px);
+  font-weight: 400;
+  letter-spacing: 0.18em;
+  padding-left: 0.18em;
+  color: #ffffff;
+  text-shadow: 0 3px 20px rgba(10, 38, 138, 0.4);
+}
+
+:lang(zh-CN) .sl-hero-thesis,
+:lang(zh-CN) .sl-scene-h2,
+:lang(zh-CN) .sl-sapphire-h2 {
+  font-family: 'Noto Serif SC Variable', 'Cormorant Garamond Variable', 'Songti SC', serif;
+  font-feature-settings: 'halt' 1, 'kern' 1;
+}
+
+.sl-hero-actions {
+  margin-top: 26px;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  align-items: center;
+  gap: 16px 42px;
+  font-size: 13px;
+  letter-spacing: 0.12em;
+  color: #ffffff;
+}
+
+.sl-hero-action {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.85);
+  padding: 6px 0 5px;
+  transition: opacity 0.25s ease;
+}
+
+.sl-hero-action:hover {
+  opacity: 0.76;
+}
+
+/* ============================================================================
+   ACT II · 100% FULL-BLEED 3-SCENE HORIZONTAL FILM TRIPTYCH (#reel)
+   ============================================================================ */
+
+.sl-film-section {
+  --reel-p: 0;
+  position: relative;
+  height: 270vh;
+  background: var(--sl-cobalt-royal);
+}
+
+.sl-film-sticky {
+  position: sticky;
+  top: 0;
+  width: 100%;
+  height: 100svh;
+  min-height: 680px;
+  overflow: hidden;
+  background: var(--sl-cobalt-royal);
+}
+
+.sl-film-viewport {
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+}
+
+.sl-film-track {
+  display: flex;
+  width: 300%;
+  height: 100%;
+  will-change: transform;
+}
+
+.sl-scene {
+  --scene-delta: 0;
+  position: relative;
+  flex: 0 0 calc(100% / 3);
+  width: calc(100% / 3);
+  height: 100%;
+  overflow: hidden;
+  display: flex;
+  align-items: center;
+}
+
+/* Scene 1 · Continuous Luminous Royal Cobalt Silk Space */
+.sl-scene-desk {
+  background: linear-gradient(180deg, #123ec2 0%, #1549d8 52%, #113cb8 100%);
+}
+
+.sl-scene-cobalt-field {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background: radial-gradient(
+    ellipse 70% 62% at 68% 46%,
+    rgba(96, 152, 255, 0.26) 0%,
+    rgba(22, 76, 224, 0) 70%
+  );
+  transform: translate3d(calc(var(--scene-delta) * -40px), 0, 0);
+}
+
+.sl-scene-inner {
+  position: relative;
+  z-index: 3;
+  width: min(1320px, calc(100% - 104px));
+  margin: 0 auto;
+  padding: 54px 0 64px;
+}
+
+.sl-scene-desk-grid {
+  display: grid;
+  grid-template-columns: 0.44fr 0.56fr;
+  gap: clamp(44px, 6vw, 96px);
+  align-items: center;
+}
+
+.sl-scene-copy {
+  transform: translate3d(calc(var(--scene-delta) * 34px), 0, 0);
+  will-change: transform;
+}
+
+.sl-scene-h2 {
+  margin: 0 0 24px;
+  font-family: var(--sl-serif);
+  font-size: clamp(34px, 3.4vw, 54px);
+  font-weight: 300;
+  line-height: 1.22;
+  letter-spacing: 0.02em;
+  color: #ffffff;
+  text-shadow: 0 4px 28px rgba(8, 22, 78, 0.32);
+  text-wrap: balance;
+}
+
+.sl-scene-body {
+  margin: 0;
+  font-size: 15px;
+  line-height: 1.96;
+  letter-spacing: 0.02em;
+  color: rgba(240, 246, 255, 0.88);
+  max-width: 44ch;
+  text-wrap: pretty;
+}
+
+.sl-hairline-action {
+  margin-top: 30px;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  letter-spacing: 0.1em;
+  color: #ffffff;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.78);
+  padding-bottom: 5px;
+  transition: opacity 0.25s ease;
+}
+
+.sl-hairline-action:hover {
+  opacity: 0.74;
+}
+
+/* Scene 1 · Translucent Vellum Ink Sheet (ZERO border-radius slop, ZERO heavy white card) */
+.sl-floating-manuscript {
+  border-top: 1px solid rgba(255, 255, 255, 0.34);
+  border-bottom: 1px solid rgba(255, 255, 255, 0.22);
+  background: rgba(10, 32, 114, 0.28);
+  backdrop-filter: blur(20px);
+  -webkit-backdrop-filter: blur(20px);
+  padding: clamp(26px, 3vw, 38px);
+  transform: translate3d(calc(var(--scene-delta) * -28px), 0, 0);
+  will-change: transform;
+}
+
+.sl-ms-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 16px;
+  padding-bottom: 18px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.16);
+  font-family: var(--sl-serif);
+  font-size: 21px;
+}
+
+.sl-ms-meta {
+  font-family: var(--sl-mono);
+  font-size: 11px;
+  letter-spacing: 0.08em;
+  color: var(--sl-ink-faint);
+}
+
+.sl-ms-human {
+  margin: 20px 0 6px;
+  padding: 16px 18px;
+  background: rgba(255, 255, 255, 0.1);
+  border: 1px solid rgba(255, 255, 255, 0.32);
+  transition: background-color 0.32s var(--sl-ease), border-color 0.32s var(--sl-ease);
+}
+
+.sl-ms-human.is-edited {
+  background: rgba(255, 255, 255, 0.16);
+  border-color: rgba(255, 255, 255, 0.68);
+}
+
+.sl-ms-lock {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-family: var(--sl-mono);
+  font-size: 10.5px;
+  letter-spacing: 0.08em;
+  color: rgba(235, 245, 255, 0.85);
+  margin-bottom: 8px;
+}
+
+.sl-ms-human p {
+  margin: 0;
+  font-size: 14.5px;
+  line-height: 1.65;
+  color: #ffffff;
+}
+
+.sl-ink-caret {
+  display: inline-block;
+  width: 1.5px;
+  height: 14px;
+  margin-left: 3px;
+  vertical-align: -2px;
+  background: #ffffff;
+  animation: sl-caret-blink 1.15s steps(1) infinite;
+}
+
+@keyframes sl-caret-blink {
+  0%, 55% { opacity: 1; }
+  56%, 100% { opacity: 0; }
+}
+
+.sl-ms-row {
+  padding: 16px 0;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.14);
+  transition: background-color 0.32s var(--sl-ease), padding 0.32s var(--sl-ease);
+}
+
+.sl-ms-row:last-child {
+  border-bottom: 0;
+  padding-bottom: 0;
+}
+
+.sl-ms-row.is-adapted {
+  background: rgba(255, 255, 255, 0.08);
+  padding-left: 14px;
+  padding-right: 14px;
+}
+
+.sl-ms-row-top {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 12px;
+}
+
+.sl-ms-row-top strong {
+  font-size: 14.5px;
+  font-weight: 500;
+  color: #ffffff;
+}
+
+.sl-ms-row-top span {
+  font-family: var(--sl-mono);
+  font-size: 11px;
+  color: var(--sl-ink-faint);
+}
+
+.sl-ms-row p {
+  margin: 5px 0 0;
+  font-size: 13px;
+  color: var(--sl-ink-soft);
+}
+
+/* Scene 2 & 3 · 100% Full-Bleed Velvet Cobalt Oil Paintings with Calm Horizontal Parallax */
+.sl-scene-art {
+  background: #1448dc;
+}
+
+.sl-scene-bg-wrap {
+  position: absolute;
+  inset: 0 -6%;
+  transform: translate3d(calc(var(--scene-delta) * -64px), 0, 0) scale(1.03);
+  will-change: transform;
+}
+
+.sl-scene-bg {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: center 46%;
+  display: block;
+}
+
+.sl-scene-bg-memory {
+  object-position: 62% 44%;
+}
+
+/* Subtle left-side cobalt sky gradient + soft bottom rail mist + feathered seams */
+.sl-scene-scrim-left {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  pointer-events: none;
+  background:
+    linear-gradient(to top, rgba(9, 28, 98, 0.52) 0%, rgba(9, 28, 98, 0) 18%),
+    linear-gradient(
+      90deg,
+      rgba(9, 28, 98, 0.82) 0%,
+      rgba(14, 46, 152, 0.44) 44%,
+      rgba(18, 62, 196, 0.08) 76%,
+      rgba(14, 44, 148, 0.34) 100%
+    );
+}
+
+.sl-scene-art-layout {
+  display: grid;
+  grid-template-columns: minmax(320px, 520px) 1fr;
+  align-items: center;
+}
+
+/* Bare Hairline Confirmation Slip directly in open sky */
+.sl-sky-slip {
+  margin-top: 36px;
+  padding-top: 22px;
+  border-top: 1px solid rgba(255, 255, 255, 0.36);
+}
+
+.sl-sky-slip-meta {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 8px 16px;
+  font-family: var(--sl-mono);
+  font-size: 11px;
+  letter-spacing: 0.06em;
+  color: var(--sl-ink-faint);
+}
+
+.sl-sky-slip-title {
+  margin: 12px 0 0;
+  font-size: 16px;
+  font-weight: 500;
+  color: #ffffff;
+}
+
+.sl-sky-actions {
+  margin-top: 18px;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 18px 26px;
+}
+
+.sl-sky-btn-primary {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 10px 22px;
+  background: #ffffff;
+  color: var(--sl-sapphire);
+  font-size: 13px;
+  font-weight: 500;
+  letter-spacing: 0.06em;
+  transition: opacity 0.22s ease;
+}
+
+.sl-sky-btn-primary:hover {
+  opacity: 0.86;
+}
+
+.sl-sky-btn-bare {
+  font-size: 13px;
+  letter-spacing: 0.08em;
+  color: rgba(255, 255, 255, 0.9);
+  border-bottom: 1px solid rgba(255, 255, 255, 0.65);
+  padding-bottom: 4px;
+  transition: opacity 0.22s ease;
+}
+
+.sl-sky-btn-bare:hover {
+  opacity: 0.72;
+}
+
+.sl-sky-receipt {
+  margin: 16px 0 0;
+  font-size: 12.5px;
+  line-height: 1.65;
+  color: rgba(235, 245, 255, 0.92);
+}
+
+/* Bare Hairline Cited Memory Lines directly in open sky */
+.sl-sky-memories {
+  margin-top: 34px;
+  border-top: 1px solid rgba(255, 255, 255, 0.34);
+}
+
+.sl-sky-mem-row {
+  padding: 16px 0;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.18);
+  transition: opacity 0.35s var(--sl-ease), filter 0.35s var(--sl-ease), transform 0.35s var(--sl-ease);
+}
+
+.sl-sky-mem-row.is-paused {
+  opacity: 0.45;
+}
+
+.sl-sky-mem-row.is-dissolving {
+  opacity: 0;
+  filter: blur(5px);
+  transform: translate3d(18px, 0, 0);
+}
+
+.sl-sky-mem-text {
+  margin: 0;
+  font-size: 14px;
+  line-height: 1.65;
+  color: #ffffff;
+}
+
+.sl-sky-mem-foot {
+  margin-top: 8px;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px 16px;
+  font-family: var(--sl-mono);
+  font-size: 10.5px;
+  color: var(--sl-ink-faint);
+}
+
+.sl-sky-mem-btns {
+  display: flex;
+  gap: 16px;
+  font-family: var(--sl-sans);
+  font-size: 12px;
+  color: #ffffff;
+}
+
+.sl-sky-mem-btns button {
+  border-bottom: 1px solid rgba(255, 255, 255, 0.52);
+  padding-bottom: 2px;
+  transition: opacity 0.2s ease;
+}
+
+.sl-sky-mem-btns button:hover {
+  opacity: 0.72;
+}
+
+.sl-sky-mem-empty {
+  padding: 20px 0;
+}
+
+.sl-sky-mem-empty p {
+  margin: 0;
+  font-size: 14px;
+  color: var(--sl-ink-soft);
+}
+
+/* Whisper-Quiet Bottom Film Navigation Rail */
+.sl-film-rail {
+  position: absolute;
+  left: 52px;
+  right: 52px;
+  bottom: 28px;
+  z-index: 8;
+  display: flex;
+  align-items: center;
+  gap: 28px;
+}
+
+.sl-film-chapters {
+  display: flex;
+  gap: 26px;
+}
+
+.sl-film-ch {
+  font-size: 12px;
+  letter-spacing: 0.16em;
+  color: rgba(255, 255, 255, 0.56);
+  padding-bottom: 4px;
+  border-bottom: 1px solid transparent;
+  transition: color 0.3s ease, border-color 0.3s ease;
+}
+
+.sl-film-ch:hover {
+  color: rgba(255, 255, 255, 0.88);
+}
+
+.sl-film-ch.is-active {
+  color: #ffffff;
+  border-bottom-color: #ffffff;
+}
+
+.sl-film-progress {
+  flex: 1;
+  height: 1px;
+  background: rgba(255, 255, 255, 0.22);
+  overflow: hidden;
+}
+
+.sl-film-progress-fill {
+  height: 100%;
+  width: 100%;
+  background: #ffffff;
+  transform-origin: left center;
+  transform: scaleX(calc(0.333 + var(--reel-p) * 0.667));
+  will-change: transform;
+}
+
+.sl-film-arrows {
+  display: flex;
+  gap: 14px;
+}
+
+.sl-film-arrow {
+  width: 34px;
+  height: 34px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(9, 28, 98, 0.32);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+  border: 1px solid rgba(255, 255, 255, 0.42);
+  color: #ffffff;
+  transition: opacity 0.22s ease, border-color 0.22s ease, background-color 0.22s ease;
+}
+
+.sl-film-arrow:hover:not(:disabled) {
+  border-color: #ffffff;
+  background: rgba(9, 28, 98, 0.56);
+}
+
+.sl-film-arrow:disabled {
+  opacity: 0.26;
+  cursor: default;
+}
+
+/* ============================================================================
+   ACT III · QUIET DEEP SAPPHIRE BREATH (#surfaces + subtle FAQ)
+   ============================================================================ */
+
+.sl-sapphire-band {
+  position: relative;
+  background: linear-gradient(180deg, #1038b4 0%, #0a1f68 48%, #07164c 100%);
+  padding: clamp(92px, 11vw, 148px) 0 clamp(76px, 9vw, 112px);
+  scroll-margin-top: 68px;
+}
+
+.sl-sapphire-head {
+  display: grid;
+  grid-template-columns: 0.5fr 0.5fr;
+  gap: 48px;
+  align-items: end;
+  padding-bottom: 48px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.18);
+}
+
+.sl-sapphire-h2 {
+  margin: 0;
+  font-family: var(--sl-serif);
+  font-size: clamp(34px, 3.2vw, 48px);
+  font-weight: 300;
+  line-height: 1.24;
+  letter-spacing: 0.02em;
+  color: #ffffff;
+}
+
+.sl-sapphire-lead {
+  margin: 0;
+  justify-self: end;
+  max-width: 44ch;
+  font-size: 14.5px;
+  line-height: 1.94;
+  letter-spacing: 0.02em;
+  color: rgba(240, 246, 255, 0.86);
+}
+
+.sl-sapphire-cols {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+}
+
+.sl-sapphire-col {
+  padding: 38px 36px 8px 0;
+  border-right: 1px solid rgba(255, 255, 255, 0.14);
+  display: flex;
+  flex-direction: column;
+}
+
+.sl-sapphire-col:not(:first-child) {
+  padding-left: 36px;
+}
+
+.sl-sapphire-col:last-child {
+  border-right: 0;
+  padding-right: 0;
+}
+
+.sl-sapphire-col h3 {
+  margin: 0 0 12px;
+  font-family: var(--sl-serif);
+  font-size: 23px;
+  font-weight: 500;
+  color: #ffffff;
+}
+
+.sl-sapphire-col p {
+  margin: 0 0 26px;
+  font-size: 14px;
+  line-height: 1.85;
+  color: var(--sl-ink-soft);
+  flex: 1;
+}
+
+.sl-sapphire-action {
+  align-self: flex-start;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  letter-spacing: 0.08em;
+  color: #ffffff;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.72);
+  padding-bottom: 5px;
+  transition: opacity 0.22s ease;
+}
+
+.sl-sapphire-action code {
+  font-family: var(--sl-mono);
+  font-size: 12px;
+  letter-spacing: 0.02em;
+}
+
+.sl-sapphire-action:hover {
+  opacity: 0.74;
+}
+
+/* Whisper-quiet collapsed FAQ lines */
+.sl-sapphire-faq {
+  margin-top: clamp(64px, 8vw, 96px);
+  border-top: 1px solid rgba(255, 255, 255, 0.18);
+}
+
+.sl-sfaq-item {
+  border-bottom: 1px solid rgba(255, 255, 255, 0.12);
+}
+
+.sl-sfaq-q {
+  width: 100%;
+  padding: 20px 0;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 20px;
+  text-align: left;
+  font-size: 14.5px;
+  color: rgba(255, 255, 255, 0.92);
+}
+
+.sl-sfaq-icon {
+  flex-shrink: 0;
+  color: rgba(255, 255, 255, 0.65);
+  transition: transform 0.3s var(--sl-ease);
+}
+
+.sl-sfaq-item.is-open .sl-sfaq-icon {
+  transform: rotate(45deg);
+}
+
+.sl-sfaq-panel {
+  display: grid;
+  grid-template-rows: 0fr;
+  transition: grid-template-rows 0.35s var(--sl-ease);
+}
+
+.sl-sfaq-item.is-open .sl-sfaq-panel {
+  grid-template-rows: 1fr;
+}
+
+.sl-sfaq-panel-inner {
+  overflow: hidden;
+}
+
+.sl-sfaq-a {
+  margin: 0 0 22px;
+  font-size: 14px;
+  line-height: 1.85;
+  color: var(--sl-ink-soft);
+  max-width: 68ch;
+}
+
+/* ============================================================================
+   ACT IV · 100% FULL-BLEED REMBRANDT 1633 VELVET COBALT STORM CLOSING
+   ============================================================================ */
+
+.sl-closing {
+  --closing-p: 1;
+  position: relative;
+  width: 100%;
+  min-height: 100svh;
+  max-height: 1080px;
+  overflow: hidden;
+  background: var(--sl-midnight);
+  color: #ffffff;
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+}
+
+.sl-closing-art-wrap {
+  position: absolute;
+  inset: -3%;
+  transform: scale(calc(1.06 - var(--closing-p) * 0.05))
+    translate3d(0, calc((1 - var(--closing-p)) * -32px), 0);
+  will-change: transform;
+}
+
+.sl-closing-art {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: center 44%;
+  display: block;
+}
+
+/* Seamless top melt out of Sapphire Band -> ZERO hard boundary line */
+.sl-closing-top-melt {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 180px;
+  z-index: 1;
+  pointer-events: none;
+  background: linear-gradient(to bottom, #07164c 0%, rgba(7, 22, 76, 0) 100%);
+}
+
+.sl-closing-veil {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  pointer-events: none;
+  background: linear-gradient(
+    to top,
+    rgba(5, 16, 62, 0.92) 0%,
+    rgba(8, 26, 94, 0.56) 36%,
+    rgba(10, 32, 114, 0.14) 68%,
+    rgba(10, 32, 114, 0.06) 100%
+  );
+}
+
+.sl-closing-inner {
+  position: relative;
+  z-index: 3;
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+  padding-top: clamp(180px, 28vh, 300px);
+}
+
+.sl-closing-altar {
+  width: min(760px, calc(100% - 48px));
+  margin: 0 auto;
+  padding-bottom: clamp(56px, 7vh, 84px);
+  text-align: center;
+}
+
+.sl-closing-motto {
+  margin: 0;
+  font-family: var(--sl-serif);
+  font-size: clamp(28px, 3.8vw, 54px);
+  font-weight: 400;
+  line-height: 1.2;
+  letter-spacing: 0.02em;
+  color: #ffffff;
+  text-shadow: 0 6px 32px rgba(4, 14, 54, 0.52);
+}
+
+:lang(zh-CN) .sl-closing-motto {
+  font-family: 'Noto Serif SC Variable', 'Cormorant Garamond Variable', 'Songti SC', serif;
+  font-feature-settings: 'halt' 1;
+}
+
+.sl-closing-sub {
+  margin: 12px 0 0;
+  font-family: var(--sl-serif);
+  font-style: italic;
+  font-size: clamp(16px, 1.45vw, 19px);
+  color: rgba(255, 255, 255, 0.88);
+  text-shadow: 0 2px 16px rgba(4, 14, 54, 0.45);
+}
+
+.sl-waitlist-form {
+  margin: 38px auto 0;
+  max-width: 520px;
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.84);
+  padding: 12px 0;
+}
+
+.sl-waitlist-input {
+  flex: 1;
+  min-width: 0;
+  background: transparent;
+  border: 0;
+  color: #ffffff;
+  font-size: 14.5px;
+  letter-spacing: 0.02em;
+  caret-color: #ffffff;
+}
+
+.sl-waitlist-input::placeholder {
+  color: rgba(255, 255, 255, 0.72);
+}
+
+.sl-waitlist-input:focus-visible {
+  outline: none;
+}
+
+.sl-waitlist-form:focus-within {
+  border-bottom-color: #ffffff;
+}
+
+.sl-waitlist-submit {
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  font-family: var(--sl-display);
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.14em;
+  color: #ffffff;
+  padding: 6px 0;
+  transition: opacity 0.25s ease;
+}
+
+.sl-waitlist-submit:hover {
+  opacity: 0.78;
+}
+
+.sl-waitlist-submit:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+
+.sl-waitlist-status {
+  margin: 16px auto 0;
+  max-width: 520px;
+  font-size: 13px;
+  line-height: 1.65;
+  color: rgba(235, 243, 255, 0.94);
+}
+
+.sl-waitlist-status.is-error {
+  color: #ffd5d5;
+}
+
+.sl-colophon {
+  padding: 22px 52px 26px;
+  border-top: 1px solid rgba(255, 255, 255, 0.2);
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 14px 28px;
+  font-family: var(--sl-mono);
+  font-size: 11px;
+  letter-spacing: 0.12em;
+  color: rgba(255, 255, 255, 0.78);
+}
+
+.sl-colophon-links {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 14px 28px;
+  color: #ffffff;
+}
+
+.sl-colophon-links a:hover,
+.sl-colophon-lang:hover {
+  opacity: 0.74;
+}
+
+.sl-colophon-lang {
+  font-family: var(--sl-mono);
+  font-size: 11px;
+  letter-spacing: 0.12em;
+  color: #ffffff;
+}
+
+/* ============================================================================
+   RESPONSIVE — Native Full-Bleed Horizontal Swipe on Mobile (390x844)
+   ============================================================================ */
+
+@media (max-width: 900px) {
+  .sl-container,
+  .sl-scene-inner {
+    width: calc(100% - 40px);
+  }
+
+  .sl-nav-inner {
+    padding: 0 22px;
+  }
+
+  .sl-film-section {
+    height: auto;
+  }
+
+  .sl-film-sticky {
+    position: relative;
+    height: auto;
+    min-height: 100svh;
+  }
+
+  .sl-film-viewport {
+    overflow-x: auto;
+    scroll-snap-type: x mandatory;
+    -webkit-overflow-scrolling: touch;
+    scrollbar-width: none;
+  }
+
+  .sl-film-viewport::-webkit-scrollbar {
+    display: none;
+  }
+
+  .sl-film-track {
+    transform: none !important;
+  }
+
+  .sl-scene {
+    min-height: 100svh;
+    scroll-snap-align: start;
+    align-items: flex-end;
+  }
+
+  .sl-scene-inner {
+    padding: 88px 0 92px;
+  }
+
+  .sl-scene-desk-grid,
+  .sl-scene-art-layout,
+  .sl-sapphire-head,
+  .sl-sapphire-cols {
+    grid-template-columns: 1fr;
+    gap: 32px;
+  }
+
+  .sl-scene-copy,
+  .sl-floating-manuscript,
+  .sl-scene-bg-wrap {
+    transform: none !important;
+  }
+
+  .sl-scene-scrim-left {
+    background: linear-gradient(
+      180deg,
+      rgba(9, 28, 98, 0.25) 0%,
+      rgba(9, 28, 98, 0.65) 55%,
+      rgba(8, 22, 78, 0.88) 100%
+    );
+  }
+
+  .sl-film-rail {
+    left: 20px;
+    right: 20px;
+    bottom: 22px;
+    gap: 16px;
+  }
+
+  .sl-film-arrows {
+    display: none;
+  }
+
+  .sl-sapphire-lead {
+    justify-self: start;
+  }
+
+  .sl-sapphire-col,
+  .sl-sapphire-col:not(:first-child) {
+    padding: 26px 0;
+    border-right: 0;
+    border-bottom: 1px solid rgba(255, 255, 255, 0.14);
+  }
+
+  .sl-sapphire-col:last-child {
+    border-bottom: 0;
+  }
+
+  .sl-colophon {
+    padding: 20px 24px 24px;
+  }
+}
+
+@media (max-width: 720px) {
+  .sl-nav-inner {
+    height: 60px;
+    padding: 0 20px;
+    grid-template-columns: auto 1fr auto;
+  }
+
+  .sl-nav-left,
+  .sl-nav-webapp {
+    display: none;
+  }
+
+  .sl-nav-brand {
+    grid-column: 1;
+    font-size: 15px;
+  }
+
+  .sl-nav-right {
+    grid-column: 3;
+    gap: 10px;
+  }
+
+  .sl-nav-menu-btn {
+    display: inline-flex;
+  }
+
+  .sl-hero-art {
+    object-position: center 14%;
+  }
+
+  .sl-hero-wordmark {
+    font-size: clamp(54px, 16.5vw, 76px);
+  }
+
+  .sl-hero-thesis {
+    font-size: 15.5px;
+    letter-spacing: 0.1em;
+  }
+
+  .sl-hero-actions {
+    margin-top: 22px;
+    gap: 12px 24px;
+    font-size: 12.5px;
+  }
+
+  .sl-waitlist-form {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 12px;
+    border-bottom: 0;
+    padding: 0;
+  }
+
+  .sl-waitlist-input {
+    border-bottom: 1px solid rgba(255, 255, 255, 0.8);
+    padding: 12px 0;
+  }
+
+  .sl-waitlist-submit {
+    justify-content: center;
+    padding: 12px 18px;
+    border: 1px solid rgba(255, 255, 255, 0.82);
+  }
+
+  .sl-colophon {
+    padding: 20px 20px 26px;
+    flex-direction: column;
+    align-items: flex-start;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html {
+    scroll-behavior: auto;
+  }
+
+  .sl-hero-art-layer,
+  .sl-hero-center,
+  .sl-scene-copy,
+  .sl-floating-manuscript,
+  .sl-scene-bg-wrap,
+  .sl-closing-art-wrap {
+    transform: none !important;
+    opacity: 1 !important;
+  }
+
+  .sl-ink-caret {
+    animation: none !important;
+  }
+}

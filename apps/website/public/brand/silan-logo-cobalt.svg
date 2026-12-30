@@ -1,0 +1,25 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024" role="img" aria-label="Silan Logo">
+  <defs>
+    <clipPath id="sl-sq">
+      <rect width="1024" height="1024" rx="225.28"/>
+    </clipPath>
+    <linearGradient id="sl-bg" x1="0.10" y1="0" x2="0.88" y2="1">
+      <stop offset="0%" stop-color="#366DC2"/>
+      <stop offset="52%" stop-color="#2F5FA8"/>
+      <stop offset="100%" stop-color="#1B3E7A"/>
+    </linearGradient>
+    <radialGradient id="sl-caustic" cx="0.68" cy="0.68" r="0.50">
+      <stop offset="0%" stop-color="#88CAFF" stop-opacity="0.36"/>
+      <stop offset="100%" stop-color="#1B3E7A" stop-opacity="0"/>
+    </radialGradient>
+  </defs>
+  <g clip-path="url(#sl-sq)">
+    <rect width="1024" height="1024" fill="url(#sl-bg)"/>
+    <rect width="1024" height="1024" fill="url(#sl-caustic)"/>
+    <path d="M303.9 896A169.92 169.92 0 0 1 347.96 768.09A115.2 115.2 0 0 0 377.44 677.35A169.92 169.92 0 0 1 690.23 567.93L823.75 780.81A135.98 135.98 0 0 0 760.02 896Z" fill="#D6EBFF" fill-opacity="0.60"/>
+    <path d="M896 345.6A115.2 115.2 0 0 1 848.29 335.26A169.92 169.92 0 0 0 647.57 598.92L808.77 791.69A135.98 135.98 0 0 1 896 760.02Z" fill="#FFFFFF" fill-opacity="0.94"/>
+    <path d="M303.9 896A169.92 169.92 0 0 1 347.96 768.09A115.2 115.2 0 0 0 377.44 677.35A169.92 169.92 0 0 1 690.23 567.93L823.75 780.81" fill="none" stroke="#FFFFFF" stroke-width="16" stroke-opacity="0.72"/>
+    <path d="M896 345.6A115.2 115.2 0 0 1 848.29 335.26A169.92 169.92 0 0 0 647.57 598.92L808.77 791.69" fill="none" stroke="#FFFFFF" stroke-width="16" stroke-opacity="0.95"/>
+    <rect x="10" y="10" width="1004" height="1004" rx="216" fill="none" stroke="#FFFFFF" stroke-opacity="0.22" stroke-width="14"/>
+  </g>
+</svg>
