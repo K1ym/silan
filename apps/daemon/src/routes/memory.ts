@@ -45,12 +45,15 @@ import {
   redactBySpaceScope,
 } from "../security/shared-space-policy.ts";
 import { searchMemoryWithLineageExpansion, upsertMemoryWithProvenance } from "../services/lineage.ts";
+import { reconcileDaemonMemoryRetraction } from "../services/memory-wiki.ts";
 import { resolveCognitionQueries } from "../stores/cognition-queries.ts";
 import type {
   AuthSecurityDeps,
+  CognitionRuntimeDeps,
   DaemonAuthContext,
   DaemonVariables,
   RouteMemoryWikiDeps,
+  RouteNotesDeps,
   RouteStorageCoreDeps,
 } from "../types.ts";
 
@@ -66,7 +69,10 @@ type MemoryRouteDeps = Pick<RouteStorageCoreDeps, "kernel" | "store" | "nowMs"> 
     | "getLeakFirewallForAuth"
     | "getLeakFirewallForSpace"
   > &
-  Pick<RouteMemoryWikiDeps, "memoryStore" | "cognitionQueries">;
+  Pick<RouteMemoryWikiDeps, "memoryStore" | "cognitionQueries"> &
+  Partial<Pick<RouteMemoryWikiDeps, "commitmentStore" | "synthesisStore" | "preferenceRecorder">> &
+  Partial<Pick<RouteNotesDeps, "noteStore">> &
+  Partial<Pick<CognitionRuntimeDeps, "playbookStore">>;
 import {
   deriveActorId,
   isReservedCompartmentId,
@@ -175,6 +181,7 @@ const AssembleWindowBodySchema = z
     disclosedCompartmentIds: z.array(CompartmentIdSchema).max(16).optional(),
     validAtMs: NonNegativeEpochMsSchema.optional(),
     asOfRecordedMs: NonNegativeEpochMsSchema.optional(),
+    targetRef: z.string().trim().min(2).max(48).optional(),
   })
   .strict();
 
@@ -196,6 +203,7 @@ const SearchMemoryBodySchema = z
     includeHistory: z.boolean().default(false),
     validAtMs: NonNegativeEpochMsSchema.optional(),
     asOfRecordedMs: NonNegativeEpochMsSchema.optional(),
+    targetRef: z.string().trim().min(2).max(48).optional(),
     expandLineage: z.boolean().default(false),
   })
   .strict();
@@ -227,12 +235,39 @@ export function registerMemoryRoutes(
   app: Hono<{ Variables: DaemonVariables }>,
   deps: MemoryRouteDeps,
 ): void {
-  app.get("/api/memory", (c) => {
-    const auth = c.get("auth");
+  const resolveQueryMemoryAccess = (c: {
+    get(key: "auth"): DaemonVariables["auth"];
+    req: { query(name: string): string | undefined };
+  }) => {
     const rawCallerMode = c.req.query("callerMode") || undefined;
     const callerMode = rawCallerMode ? MemoryCallerModeSchema.safeParse(rawCallerMode) : null;
-    if (callerMode && !callerMode.success) return c.json({ error: "InvalidCallerMode" }, 400);
+    if (callerMode && !callerMode.success) {
+      return { ok: false as const, status: 400 as const, error: "InvalidCallerMode" };
+    }
+    const rawValidAt = c.req.query("validAtMs");
+    let validAtMs: number | undefined;
+    if (rawValidAt !== undefined && rawValidAt.length > 0) {
+      if (!/^\d+$/.test(rawValidAt)) return { ok: false as const, status: 400 as const, error: "InvalidValidAtMs" };
+      const parsedValidAt = NonNegativeEpochMsSchema.safeParse(Number(rawValidAt));
+      if (!parsedValidAt.success) return { ok: false as const, status: 400 as const, error: "InvalidValidAtMs" };
+      validAtMs = parsedValidAt.data;
+    }
+    const rawTargetRef = c.req.query("targetRef");
+    const includeArchived = c.req.query("includeArchived") === "true";
+    const resolved = resolveMemoryReadAccess(deps, c.get("auth"), {
+      spaceId: c.req.query("spaceId") || undefined,
+      conversationId: c.req.query("conversationId") || null,
+      botId: c.req.query("botId") || null,
+      callerMode: callerMode?.data,
+      allowCrossSpace: c.req.query("allowCrossSpace") === "true",
+      includeArchived,
+      ...(validAtMs !== undefined ? { validAtMs } : {}),
+      ...(rawTargetRef !== undefined && rawTargetRef.length > 0 ? { targetRef: rawTargetRef } : {}),
+    });
+    return resolved.ok ? { ok: true as const, ctx: resolved.ctx, includeArchived } : resolved;
+  };
 
+  app.get("/api/memory", (c) => {
     let layers: MemoryLayer[] | undefined;
     const rawLayer = c.req.query("layer");
     if (rawLayer && rawLayer.trim().length > 0) {
@@ -277,16 +312,9 @@ export function registerMemoryRoutes(
       offset = n;
     }
 
-    const includeArchived = c.req.query("includeArchived") === "true";
-    const resolved = resolveMemoryReadAccess(deps, auth, {
-      spaceId: c.req.query("spaceId") || undefined,
-      conversationId: c.req.query("conversationId") || null,
-      botId: c.req.query("botId") || null,
-      callerMode: callerMode?.data,
-      allowCrossSpace: c.req.query("allowCrossSpace") === "true",
-      includeArchived,
-    });
+    const resolved = resolveQueryMemoryAccess(c);
     if (!resolved.ok) return c.json({ error: resolved.error }, resolved.status);
+    const { includeArchived } = resolved;
 
     try {
       const page = resolveCognitionQueries(deps).listVisibleMemoriesPaginated(resolved.ctx, deps.nowMs(), {
@@ -455,8 +483,15 @@ export function registerMemoryRoutes(
     if (!ownerCheck.ok) return c.json({ error: ownerCheck.error }, ownerCheck.status);
 
     try {
+      const lineageRevisions = cogQueries.listLineageRevisionsRaw(existing.lineageId);
       const deleted = cogQueries.deleteMemoryLineage(existing.id, deps.nowMs());
       if (!deleted) return c.json({ error: "MemoryNotFound" }, 404);
+      reconcileDaemonMemoryRetraction(deps, {
+        kind: "deleted",
+        compartmentId: deleted.compartmentId,
+        spaceId: deleted.spaceId,
+        retractedEntries: lineageRevisions,
+      });
       deps.store.emitEvent({
         type: "memory.deleted",
         spaceId: deleted.spaceId,
@@ -648,6 +683,7 @@ export function registerMemoryRoutes(
     const parsedW = rawW ? Number(rawW) : 128_000;
     const rawValidAt = c.req.query("validAtMs");
     const rawAsOf = c.req.query("asOfRecordedMs");
+    const rawTargetRef = c.req.query("targetRef");
     const parsed = AssembleWindowBodySchema.safeParse({
       contextWindowTokens: Number.isFinite(parsedW) ? Math.floor(parsedW) : 128_000,
       spaceId: c.req.query("spaceId") || undefined,
@@ -658,6 +694,7 @@ export function registerMemoryRoutes(
       includeArchived: c.req.query("includeArchived") === "true",
       ...(rawValidAt ? { validAtMs: Number(rawValidAt) } : {}),
       ...(rawAsOf ? { asOfRecordedMs: Number(rawAsOf) } : {}),
+      ...(rawTargetRef ? { targetRef: rawTargetRef } : {}),
     });
     if (!parsed.success) return c.json({ error: "InvalidWindowQuery" }, 400);
     const res = handleAssembleWindow(c.get("auth"), parsed.data);
@@ -694,6 +731,7 @@ export function registerMemoryRoutes(
           query: body.query, limit: body.limit, layers: body.layers, scopes: body.scopes,
           includeHistory: body.includeHistory, includeArchived: body.includeArchived,
           validAtMs: body.validAtMs, asOfRecordedMs: body.asOfRecordedMs,
+          ...(body.targetRef !== undefined ? { targetRef: body.targetRef } : {}),
         },
         resolved.ctx,
       );
@@ -795,6 +833,12 @@ export function registerMemoryRoutes(
         reason: body.reason,
         createdBy: deriveActorId(auth),
         blockAllProvenance: body.blockAllProvenance,
+      });
+      reconcileDaemonMemoryRetraction(deps, {
+        kind: "suppressed",
+        compartmentId: suppression.compartmentId,
+        spaceId: effectiveSpaceId,
+        suppression,
       });
       deps.store.emitEvent({
         type: "memory.suppressed",
@@ -912,25 +956,14 @@ export function registerMemoryRoutes(
   });
 
   app.get("/api/memory/:id", (c) => {
-    const callerModeParam = c.req.query("callerMode") || undefined;
-    const callerMode = callerModeParam ? MemoryCallerModeSchema.safeParse(callerModeParam) : null;
-    if (callerMode && !callerMode.success) return c.json({ error: "InvalidCallerMode" }, 400);
-    const includeArchived = c.req.query("includeArchived") === "true";
-    const resolved = resolveMemoryReadAccess(deps, c.get("auth"), {
-      spaceId: c.req.query("spaceId") || undefined,
-      conversationId: c.req.query("conversationId") || null,
-      botId: c.req.query("botId") || null,
-      callerMode: callerMode?.data,
-      allowCrossSpace: c.req.query("allowCrossSpace") === "true",
-      includeArchived,
-    });
+    const resolved = resolveQueryMemoryAccess(c);
     if (!resolved.ok) return c.json({ error: resolved.error }, resolved.status);
 
     try {
       const entry = deps.memoryStore.openMemory(c.req.param("id"), resolved.ctx, {
         includeExpired: c.req.query("includeExpired") === "true",
         includeHistory: c.req.query("includeHistory") === "true",
-        includeArchived,
+        includeArchived: resolved.includeArchived,
       });
       if (!entry) return c.json({ error: "MemoryNotFound" }, 404);
       return c.json({ entry });
@@ -941,25 +974,14 @@ export function registerMemoryRoutes(
   });
 
   app.get("/api/memory/:id/evidence", (c) => {
-    const callerModeParam = c.req.query("callerMode") || undefined;
-    const callerMode = callerModeParam ? MemoryCallerModeSchema.safeParse(callerModeParam) : null;
-    if (callerMode && !callerMode.success) return c.json({ error: "InvalidCallerMode" }, 400);
-    const includeArchived = c.req.query("includeArchived") === "true";
-    const resolved = resolveMemoryReadAccess(deps, c.get("auth"), {
-      spaceId: c.req.query("spaceId") || undefined,
-      conversationId: c.req.query("conversationId") || null,
-      botId: c.req.query("botId") || null,
-      callerMode: callerMode?.data,
-      allowCrossSpace: c.req.query("allowCrossSpace") === "true",
-      includeArchived,
-    });
+    const resolved = resolveQueryMemoryAccess(c);
     if (!resolved.ok) return c.json({ error: resolved.error }, resolved.status);
 
     try {
       const evidence = deps.memoryStore.readMemoryEvidence(c.req.param("id"), resolved.ctx, {
         includeExpired: c.req.query("includeExpired") === "true",
         includeHistory: c.req.query("includeHistory") === "true",
-        includeArchived,
+        includeArchived: resolved.includeArchived,
       });
       if (!evidence) return c.json({ error: "MemoryNotFound" }, 404);
       return c.json({ evidence });

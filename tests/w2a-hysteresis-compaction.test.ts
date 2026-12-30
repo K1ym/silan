@@ -10,6 +10,7 @@ import {
 import {
   buildExternalActiveConstraintsTailBlock,
   buildExternalActiveConstraintsTailBlockWithStats,
+  buildResumeContext,
   buildSituationFrame,
   computeHysteresisCompactionPlan,
   createLivingSynthesis,
@@ -18,9 +19,11 @@ import {
   mergeS2HarnessPolicy,
   renderSituationFrameDynamicSlot,
   resolveScopedS2Policy,
+  reviseSynthesis,
   runS2ExecutionLoop,
   S2_CHECKPOINT_MARKER,
   S2_EXTERNAL_CONSTRAINTS_MARKER,
+  SynthesisProtectedLineError,
   type S2HistoryMessage,
   type S2ToolBackend,
 } from "../packages/cognition/src/index.ts";
@@ -32,7 +35,12 @@ import {
   type Commitment, type Deliberation, type Mandate, type PlanRun, type PlanStep,
 } from "../packages/contracts/src/index.ts";
 import { Microkernel } from "../packages/kernel/src/index.ts";
-import type { L1CatalogItem, ProjectedMemoryEntry } from "../packages/memory/src/index.ts";
+import {
+  estimateMemoryTokens,
+  MemoryProjectionStore,
+  type L1CatalogItem,
+  type ProjectedMemoryEntry,
+} from "../packages/memory/src/index.ts";
 import { S2ExecutorAdapter } from "../packages/ports/src/executor/index.ts";
 import type { ExecutorStepRequest } from "../packages/ports/src/executor/types.ts";
 import { createModelPort } from "../packages/ports/src/model/index.ts";
@@ -570,4 +578,427 @@ test("W2A-4 (F-02.01): Deterministic activeBlockers -> SituationFrame (<= 1536 b
   assert.ok(turnConstraints.categories.constraints.some((s) => s.includes("禁止在草稿未确认前点击发送")));
   assert.ok(turnConstraints.text.includes("Current-Period Exceptions & Restoration:"));
   assert.ok(turnConstraints.text.includes("Overturn Premises:"));
+});
+
+test("W2A-5: L1 catalog & L0/L1 entries honor temporal:* structured signals without leaking tags/fields or misclassifying baselines", (t) => {
+  const store = new MemoryProjectionStore();
+  t.after(() => store.close());
+
+  const spaceId = "sp_temporal_signals";
+  const compartmentId = "cmp_temporal_signals";
+  const startMs = Date.UTC(2027, 3, 10, 9, 0, 0);
+  const validToEndMs = startMs + 4 * 3_600_000;
+  const expiresEndMs = startMs + 2 * 3_600_000;
+
+  // 1. Cue-word-free current-period exception whose temporal:* tag sits past the 3-tag line cap.
+  const l1CueFreeExc = store.upsertEntry({
+    spaceId,
+    compartmentId,
+    scope: "space",
+    layer: "L1",
+    title: "西门收货点",
+    content: "周四上午由西门 3 号月台签收货物",
+    evidenceQuote: "周四上午由西门 3 号月台签收货物",
+    provenance: "stated",
+    confidence: 0.92,
+    validFromMs: startMs,
+    validToMs: validToEndMs,
+    recordedAtMs: startMs - 60_000,
+    tags: ["ops", "logistics", "spring", "temporal:current_period_exception", "internal:audit_only"],
+  });
+
+  // 2. Cue-word-free current-period exception bounded by expiresAtMs.
+  const l1ExpiresExc = store.upsertEntry({
+    spaceId,
+    compartmentId,
+    scope: "space",
+    layer: "L1",
+    title: "场馆检票口",
+    content: "从北侧 B2 通道核验入场",
+    evidenceQuote: "从北侧 B2 通道核验入场",
+    provenance: "stated",
+    confidence: 0.9,
+    validFromMs: startMs,
+    expiresAtMs: expiresEndMs,
+    recordedAtMs: startMs - 60_000,
+    tags: ["venue", "entry", "day1", "temporal:current_period_exception"],
+  });
+
+  // 3. Counterexample: long-term baseline mentioning exception & overturn wording (also past 3-tag cap).
+  store.upsertEntry({
+    spaceId,
+    compartmentId,
+    scope: "space",
+    layer: "L1",
+    title: "常态用纸偏好",
+    content: "平时封面用哑光纸；仅本次例外申请由印厂另行确认，下期恢复默认；若工艺调整则改排期",
+    evidenceQuote: "平时封面用哑光纸",
+    provenance: "stated",
+    confidence: 0.95,
+    validFromMs: startMs - 86_400_000,
+    recordedAtMs: startMs - 86_400_000,
+    tags: ["editorial", "paper", "q1", "temporal:long_term_preference", "preference:baseline"],
+  });
+
+  // 4. Counterexample: baseline where explicit temporal:* must override a loose legacy "temporary" tag.
+  store.upsertEntry({
+    spaceId,
+    compartmentId,
+    scope: "space",
+    layer: "L1",
+    title: "常态对账方式",
+    content: "平时走月结流程，暂按常规对账节奏执行",
+    evidenceQuote: "平时走月结流程",
+    provenance: "stated",
+    confidence: 0.9,
+    validFromMs: startMs - 86_400_000,
+    recordedAtMs: startMs - 86_400_000,
+    tags: ["temporary", "temporal:long_term_preference"],
+  });
+
+  // 5. Counterexample: baseline carrying a standing prohibition alongside exception wording -> constraints only.
+  store.upsertEntry({
+    spaceId,
+    compartmentId,
+    scope: "space",
+    layer: "L1",
+    title: "审批红线基线",
+    content: "平时严禁私自审批本期例外或临时放宽质检",
+    evidenceQuote: "平时严禁私自审批本期例外或临时放宽质检",
+    provenance: "stated",
+    confidence: 0.95,
+    validFromMs: startMs - 86_400_000,
+    recordedAtMs: startMs - 86_400_000,
+    tags: ["temporal:long_term_preference", "preference:baseline"],
+  });
+
+  // 6. Counterexample: time-bounded draft_status mentioning "有效期至" & "no reply yet".
+  store.upsertEntry({
+    spaceId,
+    compartmentId,
+    scope: "space",
+    layer: "L1",
+    title: "印厂回信草稿",
+    content: "报价邮件仍是草稿，尚未发送，有效期至周五，no reply yet",
+    evidenceQuote: "报价邮件仍是草稿，尚未发送",
+    provenance: "stated",
+    confidence: 0.85,
+    validFromMs: startMs,
+    validToMs: validToEndMs,
+    recordedAtMs: startMs - 60_000,
+    tags: ["temporal:draft_status", "status:draft_unsent"],
+  });
+
+  // 7. Counterexample: general_fact mentioning "有效期至" and "若…则改".
+  store.upsertEntry({
+    spaceId,
+    compartmentId,
+    scope: "space",
+    layer: "L1",
+    title: "主合约条款说明",
+    content: "供应商主合约有效期至年底，若续约则改阶梯折扣",
+    evidenceQuote: "供应商主合约有效期至年底",
+    provenance: "stated",
+    confidence: 0.88,
+    validFromMs: startMs - 86_400_000,
+    recordedAtMs: startMs - 86_400_000,
+    tags: ["temporal:general_fact"],
+  });
+
+  // 8. Legacy untagged L1 record still works via natural-language fallback.
+  store.upsertEntry({
+    spaceId,
+    compartmentId,
+    scope: "space",
+    layer: "L1",
+    title: "旧记录卸货口",
+    content: "仅本次改走南门卸货",
+    evidenceQuote: "仅本次改走南门卸货",
+    provenance: "stated",
+    confidence: 0.85,
+    validFromMs: startMs,
+    validToMs: validToEndMs,
+    recordedAtMs: startMs - 60_000,
+    tags: [],
+  });
+
+  // Drive L1 via real MemoryProjectionStore.assembleL1 across exact [validFromMs, validToMs / expiresAtMs) edges.
+  const assembleAndBuild = (nowMs: number) => {
+    const l1 = store.assembleL1(128_000, { actorId: "human:tester", spaceId, asOfMs: nowMs });
+    const constraints = buildTurnExternalActiveConstraints({ spaceId, nowMs, l1Items: l1.items });
+    return { l1, constraints };
+  };
+
+  const validToEdges = [startMs - 1, startMs, validToEndMs - 1, validToEndMs].map((t) =>
+    assembleAndBuild(t).constraints.categories.currentPeriodExceptions.some((s) => s.includes("西门 3 号月台")),
+  );
+  assert.deepStrictEqual(validToEdges, [false, true, true, false]);
+
+  const expiresEdges = [startMs - 1, startMs, expiresEndMs - 1, expiresEndMs].map((t) =>
+    assembleAndBuild(t).constraints.categories.currentPeriodExceptions.some((s) => s.includes("北侧 B2 通道")),
+  );
+  assert.deepStrictEqual(expiresEdges, [false, true, true, false]);
+
+  // Verify pre-assembled l1.items also enforces start/end boundaries when evaluated against a shifted nowMs.
+  const { l1: activeL1, constraints: activeConstraints } = assembleAndBuild(startMs);
+  assert.deepStrictEqual(
+    [startMs - 1, startMs, validToEndMs - 1, validToEndMs].map((t) =>
+      buildTurnExternalActiveConstraints({ spaceId, nowMs: t, l1Items: activeL1.items })
+        .categories.currentPeriodExceptions.some((s) => s.includes("西门 3 号月台")),
+    ),
+    [false, true, true, false],
+  );
+  assert.deepStrictEqual(
+    [startMs - 1, startMs, expiresEndMs - 1, expiresEndMs].map((t) =>
+      buildTurnExternalActiveConstraints({ spaceId, nowMs: t, l1Items: activeL1.items })
+        .categories.currentPeriodExceptions.some((s) => s.includes("北侧 B2 通道")),
+    ),
+    [false, true, true, false],
+  );
+
+  // Verify counterexamples never get misclassified as exceptions or overturn premises.
+  assert.ok(activeL1.items.some((i) => i.title === "常态用纸偏好"));
+  assert.ok(activeL1.items.some((i) => i.title === "常态对账方式"));
+  assert.ok(activeL1.items.some((i) => i.title === "印厂回信草稿"));
+  assert.ok(activeL1.items.some((i) => i.title === "主合约条款说明"));
+
+  for (const excluded of ["常态用纸偏好", "常态对账方式", "审批红线基线", "印厂回信草稿", "主合约条款说明"]) {
+    assert.equal(
+      activeConstraints.categories.currentPeriodExceptions.some((s) => s.includes(excluded)),
+      false,
+      `Classified non-exception '${excluded}' must not enter currentPeriodExceptions`,
+    );
+    assert.equal(
+      activeConstraints.categories.overturnConditions.some((s) => s.includes(excluded)),
+      false,
+      `Classified non-overturn '${excluded}' must not enter overturnConditions`,
+    );
+  }
+  assert.equal(activeConstraints.categories.constraints.some((s) => s.includes("印厂回信草稿")), false);
+  assert.equal(activeConstraints.categories.constraints.some((s) => s.includes("主合约条款说明")), false);
+  assert.equal(activeConstraints.categories.constraints.some((s) => s.includes("常态用纸偏好")), false);
+  assert.equal(activeConstraints.categories.constraints.some((s) => s.includes("常态对账方式")), false);
+  assert.ok(activeConstraints.categories.constraints.some((s) => s.includes("审批红线基线")));
+  assert.ok(activeConstraints.categories.currentPeriodExceptions.some((s) => s.includes("南门卸货")));
+
+  // Verify zero leakage into HTTP/JSON contract, model text, or token budgets.
+  const expectedKeys = ["id", "lineageId", "revision", "scope", "spaceId", "title", "line", "estimatedTokens"];
+  for (const item of activeL1.items) {
+    assert.deepStrictEqual(Object.keys(item), expectedKeys);
+    assert.deepStrictEqual(Object.getOwnPropertyNames(item), expectedKeys);
+    const plain = {
+      id: item.id,
+      lineageId: item.lineageId,
+      revision: item.revision,
+      scope: item.scope,
+      spaceId: item.spaceId,
+      title: item.title,
+      line: item.line,
+      estimatedTokens: item.estimatedTokens,
+    };
+    assert.deepStrictEqual(item, plain);
+    assert.deepStrictEqual(JSON.parse(JSON.stringify(item)), plain);
+    assert.equal(item.estimatedTokens, estimateMemoryTokens(item.line));
+  }
+  assert.equal(activeL1.usedTokens, estimateMemoryTokens(activeL1.text));
+  const cueFreeWireJson = JSON.stringify(activeL1.items.find((i) => i.id === l1CueFreeExc.id));
+  assert.equal(cueFreeWireJson.includes("temporal:current_period_exception"), false);
+  assert.equal(cueFreeWireJson.includes("internal:audit_only"), false);
+  assert.equal(cueFreeWireJson.includes("temporalScope"), false);
+  assert.equal(cueFreeWireJson.includes("validFromMs"), false);
+  assert.equal(activeL1.text.includes("internal:audit_only"), false);
+  assert.equal(activeL1.text.includes("temporal:current_period_exception"), false);
+  assert.equal(activeConstraints.text.includes("internal:audit_only"), false);
+  assert.equal(activeConstraints.text.includes("temporal:current_period_exception"), false);
+  assert.ok(activeL1.items.some((i) => i.id === l1ExpiresExc.id));
+
+  // Verify l0Entries and l1Entries recognize temporal:* signals & enforce [validFromMs, min(validToMs, expiresAtMs)).
+  const l0CueFreeExc = makeMemoryEntry({
+    id: "mem_l0_struct_exc",
+    spaceId,
+    compartmentId,
+    layer: "L0",
+    title: "L0 签收窗",
+    content: "改为东区 5 号窗口签收",
+    validFromMs: startMs,
+    validToMs: validToEndMs,
+    tags: ["temporal:current_period_exception"],
+    recordedAtMs: startMs - 60_000,
+  });
+  const l0BaselineTrap = makeMemoryEntry({
+    id: "mem_l0_baseline_trap",
+    spaceId,
+    compartmentId,
+    layer: "L0",
+    title: "L0 常态偏好",
+    content: "平时用纸质回单，仅本次例外另行登记，下期恢复默认",
+    validFromMs: startMs - 86_400_000,
+    tags: ["temporal:long_term_preference", "preference:baseline"],
+    recordedAtMs: startMs - 86_400_000,
+  });
+  const l1EntryCueFreeExc = makeMemoryEntry({
+    id: "mem_l1_struct_exc",
+    spaceId,
+    compartmentId,
+    layer: "L1",
+    title: "L1 交接点",
+    content: "交接点在南楼 204 室",
+    validFromMs: startMs,
+    expiresAtMs: expiresEndMs,
+    tags: ["ops", "temporal:current_period_exception"],
+    recordedAtMs: startMs - 60_000,
+  });
+  const l1EntryBaselineTrap = makeMemoryEntry({
+    id: "mem_l1_baseline_trap",
+    spaceId,
+    compartmentId,
+    layer: "L1",
+    title: "L1 常态基线",
+    content: "日常按标准报价，有效期至年底，临时改用方案须先走评审",
+    validFromMs: startMs - 86_400_000,
+    tags: ["temporal:long_term_preference"],
+    recordedAtMs: startMs - 86_400_000,
+  });
+
+  assert.deepStrictEqual(
+    [startMs - 1, startMs, validToEndMs - 1, validToEndMs].map((t) =>
+      buildTurnExternalActiveConstraints({ spaceId, nowMs: t, l0Entries: [l0CueFreeExc, l0BaselineTrap] })
+        .categories.currentPeriodExceptions.some((s) => s.includes("东区 5 号窗口")),
+    ),
+    [false, true, true, false],
+  );
+  assert.deepStrictEqual(
+    [startMs - 1, startMs, expiresEndMs - 1, expiresEndMs].map((t) =>
+      buildTurnExternalActiveConstraints({ spaceId, nowMs: t, l1Entries: [l1EntryCueFreeExc, l1EntryBaselineTrap] })
+        .categories.currentPeriodExceptions.some((s) => s.includes("南楼 204 室")),
+    ),
+    [false, true, true, false],
+  );
+
+  const entriesRes = buildTurnExternalActiveConstraints({
+    spaceId,
+    nowMs: startMs,
+    l0Entries: [l0CueFreeExc, l0BaselineTrap],
+    l1Entries: [l1EntryCueFreeExc, l1EntryBaselineTrap],
+  });
+  assert.equal(entriesRes.categories.currentPeriodExceptions.some((s) => s.includes("L0 常态偏好")), false);
+  assert.equal(entriesRes.categories.currentPeriodExceptions.some((s) => s.includes("L1 常态基线")), false);
+  assert.equal(entriesRes.categories.overturnConditions.length, 0);
+});
+
+test("W2A-6: LivingSynthesis humanStated preserves edit protection & body text without promoting ordinary logs into tail Standing Constraints", () => {
+  const nowMs = Date.UTC(2027, 4, 1, 10, 0, 0);
+  const spaceId = "sp_syn_author_vs_constraint";
+  const compartmentId = "cmp_syn_author_vs_constraint";
+
+  const progressLogs = Array.from({ length: 8 }, (_, i) => ({
+    id: `ln_gap_log_${i + 1}`,
+    text: `第 ${i + 1} 轮进度记录：已核对华东仓第 ${i + 1} 批样本对账表与出库统计，待补齐华南仓回执。`,
+    evidenceQuote: `第 ${i + 1} 轮巡检记录`,
+    humanStated: true,
+  }));
+
+  const synthesis = createLivingSynthesis({
+    spaceId,
+    compartmentId,
+    nowMs,
+    sections: {
+      goalAndJudgment: [
+        { text: "本周完成春季目录定稿与排期同步", evidenceQuote: "周会纪要", humanStated: true },
+        { text: "所有对外报价必须附带库存核对日期，绝不口头承诺交期", evidenceQuote: "老板原话", humanStated: true },
+      ],
+      verifiedFacts: [
+        { text: "Q1 累计发货 420 单，平均履约周期 4.2 天", evidenceQuote: "统计报表", humanStated: true },
+      ],
+      openTensions: [
+        { text: "本期例外：5 月老客户首单免运费，下期恢复标准阶梯运费", evidenceQuote: "5月政策", humanStated: true },
+      ],
+      rejectedOptions: [
+        { text: "翻案前提：若退货率高于 5%，重新评估包装方案", evidenceQuote: "复盘纪要", humanStated: true },
+      ],
+      blockersAndNextStep: [
+        { text: "等待印厂确认打样纸张到货日期", evidenceQuote: "印厂邮件", humanStated: true },
+      ],
+      knownGaps: [
+        ...progressLogs,
+        { text: "严禁在未收到华南仓回执前对外确认最终运费", evidenceQuote: "风控提醒", humanStated: true },
+      ],
+    },
+  });
+
+  // 1. Dynamic context body (`buildResumeContext`) still carries all ordinary humanStated text verbatim.
+  const resume = buildResumeContext({ synthesis, l0Text: "" });
+  assert.ok(resume.text.includes("第 1 轮进度记录：已核对华东仓第 1 批样本对账表"));
+  assert.ok(resume.text.includes("第 8 轮进度记录：已核对华东仓第 8 批样本对账表"));
+  assert.ok(resume.text.includes("Q1 累计发货 420 单"));
+  assert.ok(resume.text.includes("本周完成春季目录定稿与排期同步"));
+  assert.ok(resume.text.includes("[userStated]"));
+
+  // 2. `humanStated` anti-mutation protection in `reviseSynthesis` remains fully intact.
+  const firstLog = synthesis.knownGaps[0]!;
+  assert.throws(
+    () =>
+      reviseSynthesis(synthesis, {
+        expectedBaseRevision: synthesis.revision,
+        operations: [{ op: "retire", section: "knownGaps", lineId: firstLog.id, expectedLineHash: firstLog.lineHash }],
+      }),
+    SynthesisProtectedLineError,
+  );
+  assert.throws(
+    () =>
+      reviseSynthesis(synthesis, {
+        expectedBaseRevision: synthesis.revision,
+        operations: [
+          {
+            op: "update",
+            section: "knownGaps",
+            lineId: firstLog.id,
+            expectedLineHash: firstLog.lineHash,
+            text: "已改写进度记录",
+          },
+        ],
+      }),
+    SynthesisProtectedLineError,
+  );
+
+  // 3. Tail active constraints keep real constraints/exceptions/overturns/blockers and exclude ordinary humanStated notes.
+  const tail = buildTurnExternalActiveConstraints({
+    spaceId,
+    nowMs,
+    synthesis,
+    mandates: [
+      {
+        id: "mnd_pricing",
+        spaceId,
+        title: "报价守则",
+        statement: "按真实库存出具报价",
+        constraints: ["报价单统一列明含税单价与有效期"],
+        status: "active",
+        authorityEpoch: 1,
+        createdAtMs: nowMs - 10_000,
+        updatedAtMs: nowMs - 5_000,
+      },
+    ],
+    maxTokens: 260,
+  });
+
+  // Ordinary humanStated notes never pollute Standing Constraints or squeeze out tail budget.
+  for (const ordinary of ["进度记录", "Q1 累计发货 420 单", "本周完成春季目录定稿"]) {
+    assert.equal(tail.text.includes(ordinary), false, `Ordinary note '${ordinary}' must not pollute tail block`);
+    assert.equal(tail.categories.constraints.some((s) => s.includes(ordinary)), false);
+  }
+  assert.equal(tail.categories.constraints.some((s) => s.includes("等待印厂确认打样")), false);
+  assert.ok(tail.categories.activeBlockers.some((s) => s.includes("等待印厂确认打样")));
+  assert.equal(tail.truncated, false, "Without ordinary-log pollution, real tail items must fit cleanly without truncation");
+
+  // Genuine constraints, valid exceptions, and overturn premises remain intact in the tail block.
+  assert.ok(tail.categories.currentPeriodExceptions.some((s) => s.includes("5 月老客户首单免运费")));
+  assert.ok(tail.categories.overturnConditions.some((s) => s.includes("退货率高于 5%")));
+  assert.ok(tail.categories.constraints.some((s) => s.includes("绝不口头承诺交期")));
+  assert.ok(tail.categories.constraints.some((s) => s.includes("严禁在未收到华南仓回执前对外确认最终运费")));
+  assert.ok(tail.categories.constraints.some((s) => s.includes("报价单统一列明含税单价与有效期")));
+  assert.ok(tail.text.includes("绝不口头承诺交期"));
+  assert.ok(tail.text.includes("严禁在未收到华南仓回执前对外确认最终运费"));
+  assert.ok(tail.text.includes("报价单统一列明含税单价与有效期"));
+  assert.ok(tail.text.includes("等待印厂确认打样"));
 });

@@ -43,7 +43,7 @@ export function classifyExecutorFailoverError(err: unknown): FailoverClassificat
   if (/\b402\b|quota[_ -]?exhausted|insufficient[_ -]?quota|billing[_ -]?hard[_ -]?limit/i.test(msg)) {
     return { eligible: true, reason: "quota_exhausted" };
   }
-  if (/\b503\b|\b529\b|overloaded|service[_ -]?unavailable/i.test(msg)) {
+  if (/\b502\b|\b503\b|\b504\b|\b529\b|bad[_ -]?gateway|gateway[_ -]?timeout|overloaded|service[_ -]?unavailable/i.test(msg)) {
     return { eligible: true, reason: "overloaded" };
   }
   if (/auth[_ -]?expired|token[_ -]?expired|oauth[_ -]?expired/i.test(msg)) {

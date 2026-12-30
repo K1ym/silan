@@ -335,10 +335,11 @@ export class BackgroundCognitionBudgetStore {
     readonly estimatedCostUsd: number;
     readonly isManualOnDemand?: boolean;
     readonly nowMs?: number;
+    readonly policyOverride?: BackgroundCognitionBudgetPolicy;
   }): BackgroundCognitionBudgetGateDecision {
     BackgroundCognitionTaskKindSchema.parse(input.taskKind);
     const now = input.nowMs ?? this.nowMs();
-    const policy = this.getPolicy();
+    const policy = input.policyOverride ?? this.getPolicy();
     const spend = this.getSpendSnapshot(now);
     const estCost = Math.max(0, Number.isFinite(input.estimatedCostUsd) ? input.estimatedCostUsd : 0);
     const exemptFromMeteredRatioCap =

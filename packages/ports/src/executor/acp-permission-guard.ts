@@ -1,7 +1,9 @@
 import fs from "node:fs";
 import path from "node:path";
 import type { ToolCallUpdate } from "@agentclientprotocol/sdk";
+import { getS2ToolDescriptor } from "../../../cognition/src/index.ts";
 import type { BotCapPreset } from "../../../contracts/src/index.ts";
+import type { Right } from "../../../kernel/src/index.ts";
 import { OutboundLeakFirewall } from "../../../secrets/src/index.ts";
 
 const PATTERN_ONLY_FIREWALL = new OutboundLeakFirewall();
@@ -128,20 +130,74 @@ function collectRawInputPaths(raw: unknown): { paths: string[]; hasFileUri: bool
   return { paths, hasFileUri, limitOrParseFailed };
 }
 
+function resolveAuthorizedSilanMcpToolName(
+  toolCall: ToolCallUpdate,
+  silanMcpToolNames: ReadonlySet<string>,
+): string | null {
+  if (silanMcpToolNames.size === 0 || toolCall.kind === "execute") return null;
+  const rawName = typeof toolCall.name === "string" ? toolCall.name.trim() : "";
+  if (!rawName) return null;
+  if (silanMcpToolNames.has(rawName)) return rawName;
+  const stripped = rawName.replace(/^(?:mcp__silan__|mcp_silan_|mcp:silan:|silan__|silan[/:])/, "");
+  if (stripped !== rawName && silanMcpToolNames.has(stripped)) return stripped;
+  return null;
+}
+
 /**
  * Evaluates an ACP `ToolCallUpdate` permission request against `capCeiling`, `mountedFolders`,
- * `toolCall.rawInput` (canonical paths + `OutboundLeakFirewall`), and explicit isolation for native host mutations (`C1-H3`).
+ * `toolCall.rawInput` (canonical paths + `OutboundLeakFirewall`), authorized Silan MCP bridge tools,
+ * and explicit isolation for native host mutations (`C1-H3`).
  */
 export function checkAcpPermissionAgainstCapCeiling(
   toolCall: ToolCallUpdate,
   cap: BotCapPreset,
   mountedFolders: readonly string[],
   sessionCwd?: string,
-  opts?: { leakFirewall?: OutboundLeakFirewall; isolatedExecution?: boolean },
+  opts?: {
+    leakFirewall?: OutboundLeakFirewall;
+    isolatedExecution?: boolean;
+    silanMcpToolNames?: ReadonlySet<string>;
+    spaceId?: string | null;
+  },
 ): { allowed: boolean; requiresStaging: boolean; reason?: string } {
   const kind = toolCall.kind ?? "other";
   const baseCwd = sessionCwd ?? mountedFolders[0] ?? "";
   const locs = (toolCall.locations ?? []).filter((l) => typeof l.path === "string" && l.path.trim().length > 0);
+  if (toolCall.rawInput !== undefined) {
+    let serializedRaw = "";
+    try {
+      serializedRaw = typeof toolCall.rawInput === "string" ? toolCall.rawInput : JSON.stringify(toolCall.rawInput);
+    } catch {
+      return { allowed: false, requiresStaging: false, reason: "InvalidRawInput" };
+    }
+    if (serializedRaw) {
+      const verdict = (opts?.leakFirewall ?? PATTERN_ONLY_FIREWALL).inspect(serializedRaw);
+      if (verdict.action !== "allow") {
+        return { allowed: false, requiresStaging: false, reason: "RawInputSecretLeakBlocked" };
+      }
+    }
+  }
+
+  // Authorized Silan MCP bridge tools are mediated by `ephemeral-mcp-bridge` + Ring-0/1.5 (`PathGuard`, Zod, 2PC, revocation).
+  // Match strictly by exact authorized bridge tool name with zero host `locations`, never by keyword heuristics.
+  if (opts?.silanMcpToolNames && locs.length === 0) {
+    const silanTool = resolveAuthorizedSilanMcpToolName(toolCall, opts.silanMcpToolNames);
+    if (silanTool) {
+      const desc = getS2ToolDescriptor(silanTool, { enableExplicitDirectoryGrants: false });
+      if (!desc) return { allowed: false, requiresStaging: false, reason: "CapCeilingDenied:SilanMcpTool" };
+      if (desc.requiresSpace && opts.spaceId === null) {
+        return { allowed: false, requiresStaging: false, reason: "SpaceRequiredForEffectClass" };
+      }
+      if (!(cap.allowedRights as readonly Right[]).includes(desc.requiredRight)) {
+        return { allowed: false, requiresStaging: false, reason: `CapCeilingDenied:${desc.requiredRight}` };
+      }
+      if (desc.requiresFileWrite && !cap.allowFileWrite) {
+        return { allowed: false, requiresStaging: false, reason: "CapCeilingDenied:allowFileWrite" };
+      }
+      return { allowed: true, requiresStaging: false };
+    }
+  }
+
   for (const loc of locs) {
     if (!baseCwd || !isPathInsideMounts(loc.path, baseCwd, mountedFolders)) {
       return { allowed: false, requiresStaging: false, reason: "UnmountedPathDenied" };
@@ -155,18 +211,6 @@ export function checkAcpPermissionAgainstCapCeiling(
     for (const p of rawPaths.paths) {
       if (!baseCwd || !isPathInsideMounts(p, baseCwd, mountedFolders)) {
         return { allowed: false, requiresStaging: false, reason: "UnmountedRawInputPathDenied" };
-      }
-    }
-    let serializedRaw = "";
-    try {
-      serializedRaw = typeof toolCall.rawInput === "string" ? toolCall.rawInput : JSON.stringify(toolCall.rawInput);
-    } catch {
-      return { allowed: false, requiresStaging: false, reason: "InvalidRawInput" };
-    }
-    if (serializedRaw) {
-      const verdict = (opts?.leakFirewall ?? PATTERN_ONLY_FIREWALL).inspect(serializedRaw);
-      if (verdict.action !== "allow") {
-        return { allowed: false, requiresStaging: false, reason: "RawInputSecretLeakBlocked" };
       }
     }
   }

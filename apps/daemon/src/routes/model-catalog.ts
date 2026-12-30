@@ -29,7 +29,8 @@ import type {
 
 type ModelCatalogRouteDeps = Pick<RouteStorageCoreDeps, "daemonHost" | "getDaemonPort" | "kernel"> &
   Pick<AuthSecurityDeps, "vault" | "getRedactorForAuth"> &
-  Pick<CognitionRuntimeDeps, "modelPort" | "getRuntimeModelSettings">;
+  Pick<CognitionRuntimeDeps, "modelPort" | "getRuntimeModelSettings"> &
+  Partial<Pick<CognitionRuntimeDeps, "defaultModel">>;
 
 function scrubCatalogError(
   deps: Pick<AuthSecurityDeps, "getRedactorForAuth">,
@@ -48,8 +49,10 @@ function scrubCatalogError(
 }
 
 /**
- * Registers built-in model capability catalog & gateway embedding auto-detection routes:
+ * Registers built-in model capability catalog, exact model profile query, & gateway embedding auto-detection routes:
  * - `GET /api/settings/model/catalog` (unrestricted human only)
+ * - `GET /api/settings/model/profile` (exact provider+model hard window, working context, pricing; zero secrets)
+ * - `GET /api/settings/model/profiles` (registered model profiles, optional exact provider filter; zero secrets)
  * - `POST /api/settings/model/detect-embeddings` (unrestricted human + SSRF gate + RAM-only credential lease + scrubbed errors)
  */
 export function registerModelCatalogRoutes(
@@ -57,6 +60,50 @@ export function registerModelCatalogRoutes(
   deps: ModelCatalogRouteDeps,
   ports: { catalogPort: ModelCatalogRoutePort },
 ): void {
+  app.get("/api/settings/model/profile", (c) => {
+    if (!isUnrestrictedHuman(c.get("auth"))) {
+      return c.json(
+        { error: "SovereignGateDenied: reading resolved model profile requires unrestricted human authority" },
+        403,
+      );
+    }
+    const rawProvider = c.req.query("provider")?.trim() || undefined;
+    const rawModelId = c.req.query("modelId")?.trim() || undefined;
+    if ((rawProvider !== undefined) !== (rawModelId !== undefined)) {
+      return c.json(
+        { error: "ValidationError: provider and modelId must both be provided (or both omitted for active default model)" },
+        400,
+      );
+    }
+    let provider = rawProvider;
+    let modelId = rawModelId;
+    if (!provider || !modelId) {
+      const settings = deps.getRuntimeModelSettings();
+      provider = settings.defaultProvider ?? deps.defaultModel?.provider ?? undefined;
+      modelId = settings.defaultModelId ?? deps.defaultModel?.modelId ?? undefined;
+      if (!provider || !modelId) {
+        return c.json(
+          { error: "ValidationError: no active default model configured; specify provider and modelId" },
+          400,
+        );
+      }
+    }
+    const profile = deps.modelPort.resolveModelProfile(provider, modelId);
+    return c.json({ profile });
+  });
+
+  app.get("/api/settings/model/profiles", (c) => {
+    if (!isUnrestrictedHuman(c.get("auth"))) {
+      return c.json(
+        { error: "SovereignGateDenied: listing resolved model profiles requires unrestricted human authority" },
+        403,
+      );
+    }
+    const provider = c.req.query("provider")?.trim() || undefined;
+    const profiles = deps.modelPort.listRegisteredModelProfiles(provider ? { provider } : undefined);
+    return c.json({ profiles });
+  });
+
   app.get("/api/settings/model/catalog", (c) => {
     if (!isUnrestrictedHuman(c.get("auth"))) {
       return c.json(

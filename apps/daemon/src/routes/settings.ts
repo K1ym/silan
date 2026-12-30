@@ -24,6 +24,7 @@ import {
   assertControlledGatewayIsolationPolicy,
   resolveSensitiveWriteFirewall,
 } from "../security/sensitive-write-guard.ts";
+import { abortPostTurnDistillForDisabledGateways } from "../services/memory-wiki.ts";
 import { collectBuiltinProviderIds } from "../stores/settings.ts";
 import type {
   AuthSecurityDeps,
@@ -31,12 +32,14 @@ import type {
   RouteConnectorsDeps,
   DaemonAuthContext,
   DaemonVariables,
+  RouteMemoryWikiDeps,
   RouteStorageCoreDeps,
 } from "../types.ts";
 
 type SettingsRouteDeps = Pick<RouteStorageCoreDeps, "kernel" | "store" | "daemonHost" | "getDaemonPort" | "nowMs"> &
   Pick<AuthSecurityDeps, "vault" | "getRedactorForAuth"> &
   Partial<Pick<AuthSecurityDeps, "leakFirewall" | "getLeakFirewallForAuth" | "getLeakFirewallForSpace">> &
+  Partial<Pick<RouteMemoryWikiDeps, "memoryStore">> &
   Pick<
     CognitionRuntimeDeps,
     "modelPort" | "defaultModel" | "initialDefaultModel" | "hasInjectedModels" | "getRuntimeModelSettings"
@@ -178,10 +181,31 @@ export function registerSettingsRoutes(
       defaultModelId: body.defaultModelId,
       defaultThinkingEffort: body.defaultThinkingEffort,
       customGateways: normalizedGateways,
+      ...(body.modelOverrides && Object.keys(body.modelOverrides).length > 0
+        ? { modelOverrides: body.modelOverrides }
+        : {}),
     };
 
+    const prevGateways = deps.store.readRuntimeModelSettings().customGateways;
     const saved = deps.store.writeRuntimeModelSettings(normalized);
     deps.modelPort.syncOpenAiCompatibleGateways(saved.customGateways);
+    deps.modelPort.syncModelMetadataOverrides(saved.modelOverrides);
+    const activeEnabledCustomProviders = new Set(
+      saved.customGateways.filter((g) => g.enabled).map((g) => g.providerId.trim().toLowerCase()),
+    );
+    const disabledCustomProviders = new Set(
+      prevGateways
+        .map((g) => g.providerId.trim().toLowerCase())
+        .filter((p) => !activeEnabledCustomProviders.has(p)),
+    );
+    for (const gw of saved.customGateways) {
+      if (!gw.enabled) disabledCustomProviders.add(gw.providerId.trim().toLowerCase());
+    }
+    if (disabledCustomProviders.size > 0 && deps.memoryStore) {
+      abortPostTurnDistillForDisabledGateways(deps.memoryStore, (prov) =>
+        disabledCustomProviders.has(prov.trim().toLowerCase()),
+      );
+    }
     deps.defaultModel =
       saved.defaultProvider && saved.defaultModelId
         ? { provider: saved.defaultProvider, modelId: saved.defaultModelId }
@@ -197,6 +221,7 @@ export function registerSettingsRoutes(
         defaultModelId: saved.defaultModelId,
         customGatewayCount: saved.customGateways.length,
         enabledGatewayProviders: saved.customGateways.filter((g) => g.enabled).map((g) => g.providerId),
+        modelOverrideCount: Object.keys(saved.modelOverrides ?? {}).length,
       },
     });
 

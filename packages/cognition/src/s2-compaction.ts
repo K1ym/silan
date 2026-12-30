@@ -26,6 +26,17 @@ export interface S2CompactionManifest {
 
 export interface S2CompactionSummarizer {
   readonly contextWindow?: number;
+  /** Optional direct proactive-compaction soft ceiling (not re-discounted by `softCompactionRatio`). */
+  readonly workingContextTargetTokens?: number;
+  /** Actual model hard context window ceiling (used when validating pinned media preservation). */
+  readonly hardContextWindow?: number;
+  /**
+   * Structural runtime origin predicate identifying the current turn's non-evictable message
+   * (e.g. initial user prompt carrying attached images). Must NEVER guess from user text.
+   */
+  readonly isPinnedCurrentTurnMessage?: (msg: S2HistoryMessage) => boolean;
+  /** Additional non-text token overhead (e.g. attached image tokens) carried by the pinned message. */
+  readonly pinnedMessageExtraTokens?: number;
   readonly hasRemainingBudget?: () => boolean;
   readonly summarizeCompaction?: (input: {
     systemPrompt: string;
@@ -35,6 +46,56 @@ export interface S2CompactionSummarizer {
 }
 
 export const S2_CHECKPOINT_MARKER = "[S2 Working Checkpoint]";
+
+const S2_RUNTIME_CHECKPOINT_ORIGIN = Symbol("silan.s2.runtimeCheckpointOrigin");
+type RuntimeCheckpointTaggedMessage = S2HistoryMessage & {
+  [S2_RUNTIME_CHECKPOINT_ORIGIN]?: true;
+};
+
+/** Marks a runtime-synthesized L2 checkpoint message with a non-forgeable module-private Symbol. */
+function markRuntimeS2CheckpointMessage(msg: S2HistoryMessage): S2HistoryMessage {
+  return { ...msg, [S2_RUNTIME_CHECKPOINT_ORIGIN]: true } as S2HistoryMessage;
+}
+
+/**
+ * Returns true ONLY for genuine runtime-synthesized S2 working checkpoints created in this process
+ * (never spoofable via user text, prior history text, or deserialized JSON payloads).
+ */
+export function isRuntimeS2CheckpointMessage(msg: S2HistoryMessage): boolean {
+  return (
+    msg.role === "user" &&
+    (msg as RuntimeCheckpointTaggedMessage)[S2_RUNTIME_CHECKPOINT_ORIGIN] === true
+  );
+}
+
+/** Strips the internal runtime checkpoint Symbol before returning `s2History` outside the S2 runtime. */
+export function stripRuntimeS2CheckpointOrigin(msg: S2HistoryMessage): S2HistoryMessage {
+  if (!(S2_RUNTIME_CHECKPOINT_ORIGIN in msg)) return msg;
+  const copy: RuntimeCheckpointTaggedMessage = { ...(msg as RuntimeCheckpointTaggedMessage) };
+  delete copy[S2_RUNTIME_CHECKPOINT_ORIGIN];
+  return copy;
+}
+
+/**
+ * Fail-closed diagnosable abort error raised when preserving the current turn's attached media
+ * and original user prompt cannot fit within the model's hard context window.
+ */
+export class S2PinnedMediaOverflowError extends Error {
+  readonly code = "S2PinnedMediaOverflow" as const;
+  readonly hardContextWindow: number;
+  readonly requiredTokens: number;
+  readonly reason: string;
+
+  constructor(params: { hardContextWindow: number; requiredTokens: number; reason: string }) {
+    super(
+      `S2PinnedMediaOverflow: ${params.reason} (required≈${params.requiredTokens} tokens, hardContextWindow=${params.hardContextWindow})`,
+    );
+    this.name = "S2PinnedMediaOverflowError";
+    this.hardContextWindow = params.hardContextWindow;
+    this.requiredTokens = params.requiredTokens;
+    this.reason = params.reason;
+  }
+}
 
 export function estimateS2MessageTokens(msg: S2HistoryMessage): number {
   let tokens = estimateS2MixedTokens(msg.content);
@@ -143,7 +204,15 @@ function collectToolCallTargets(
     if (turnVal) { manifest.evictedReadTargets.add(`history_turn:${turnVal}`); }
   } else if (call.name === "doc_search") {
     if (typeof args.query === "string" && args.query.trim()) {
-      manifest.evictedReadTargets.add(`search:${args.query.trim()}`);
+      const validSuffix =
+        typeof args.validAtIso === "string" && args.validAtIso.trim()
+          ? `@validAt=${args.validAtIso.trim()}`
+          : "";
+      const targetSuffix =
+        typeof args.targetRef === "string" && args.targetRef.trim()
+          ? `@target=${args.targetRef.trim().toLowerCase()}`
+          : "";
+      manifest.evictedReadTargets.add(`search:${args.query.trim()}${validSuffix}${targetSuffix}`);
     }
   } else if (call.name === "recall_evidence") {
     if (typeof args.resultId === "string" && args.resultId.trim()) {
@@ -194,7 +263,7 @@ export function extractCompactionManifest(
       for (const hit of m.content.matchAll(/\b((?:tr|vr)_[a-zA-Z0-9_-]{4,64})\b/g)) {
         if (hit[1]) vaultRefs.add(hit[1]);
       }
-    } else if (m.role === "user" && m.content.includes(S2_CHECKPOINT_MARKER)) {
+    } else if (isRuntimeS2CheckpointMessage(m)) {
       for (const [tag, targetSet] of [
         ["read-files", readFiles],
         ["modified-files", modifiedFiles],
@@ -231,10 +300,10 @@ function formatManifestXml(m: S2CompactionManifest): string {
 }
 
 function buildDeterministicCheckpointSummary(compacted: readonly S2HistoryMessage[]): string {
-  const userMsgs = compacted.filter((m) => m.role === "user" && !m.content.includes(S2_CHECKPOINT_MARKER));
+  const userMsgs = compacted.filter((m) => m.role === "user" && !isRuntimeS2CheckpointMessage(m));
   const firstUser = userMsgs[0];
   const latestUser = userMsgs.length > 1 ? userMsgs[userMsgs.length - 1] : undefined;
-  const priorCheckpoint = compacted.find((m) => m.role === "user" && m.content.includes(S2_CHECKPOINT_MARKER));
+  const priorCheckpoint = compacted.find((m) => isRuntimeS2CheckpointMessage(m));
   const lines: string[] = ["Deterministic checkpoint (zero-LLM fallback):"];
   if (firstUser) {
     lines.push(`- Original goal: ${firstUser.content.slice(0, 600)}`);
@@ -338,15 +407,24 @@ export async function runL2ConversationCompaction(params: {
   const { history, folder, policy, promptBundle, recovery, livelockGuard } = params;
   const basePromptTokens = params.basePromptTokens ?? 0;
   const externalConstraintsTokens = params.externalConstraintsTokens ?? 0;
+  const isPinned = recovery?.isPinnedCurrentTurnMessage;
+  const hasPinnedInHistory = Boolean(isPinned && history.some((m) => isPinned(m)));
+  const pinnedExtraTokens = hasPinnedInHistory
+    ? Math.max(0, Math.floor(recovery?.pinnedMessageExtraTokens ?? 0))
+    : 0;
   const historyTokensBeforeL1 = estimateS2HistoryTokens(history);
 
   folder.maybeFoldAtBoundary({ completedSteps: params.completedSteps, history, forceBoundary: true, nowMs: params.nowMs() });
   const ctxWindow = recovery?.contextWindow ?? 128_000;
+  const hardWindow = Math.max(ctxWindow, recovery?.hardContextWindow ?? ctxWindow);
   const plan = computeHysteresisCompactionPlan({
     contextWindow: ctxWindow,
+    ...(recovery?.workingContextTargetTokens !== undefined
+      ? { workingContextTargetTokens: recovery.workingContextTargetTokens }
+      : {}),
     basePromptTokens,
     externalConstraintsTokens,
-    currentHistoryTokens: estimateS2HistoryTokens(history),
+    currentHistoryTokens: estimateS2HistoryTokens(history) + pinnedExtraTokens,
     policy,
   });
   const nonSystemHistoryTokens = estimateS2HistoryTokens(history.filter((m) => m.role !== "system"));
@@ -364,7 +442,7 @@ export async function runL2ConversationCompaction(params: {
     );
     while (
       cutIndex < history.length &&
-      estimateS2HistoryTokens(history.slice(cutIndex).filter((m) => m.role !== "system")) > recentBudget
+      estimateS2HistoryTokens(history.slice(cutIndex).filter((m) => m.role !== "system")) + pinnedExtraTokens > recentBudget
     ) {
       const next = advanceOneAtomicBoundary(history, cutIndex);
       if (next <= cutIndex) break;
@@ -372,18 +450,81 @@ export async function runL2ConversationCompaction(params: {
       cutIndex = next;
     }
   }
+  const totalTokensWithPinnedNow =
+    basePromptTokens + externalConstraintsTokens + estimateS2HistoryTokens(history) + pinnedExtraTokens;
   if (cutIndex <= 0) {
+    if (params.emergencyOverflow && hasPinnedInHistory) {
+      throw new S2PinnedMediaOverflowError({
+        hardContextWindow: hardWindow,
+        requiredTokens: totalTokensWithPinnedNow,
+        reason: "Cannot compact further without dropping current-turn attached image(s) and original prompt",
+      });
+    }
     return { compacted: false, livelockTripped: false, repeatedTargets: [] };
   }
 
-  const compactedSlice = history.slice(0, cutIndex);
-  const recentSlice = history.slice(cutIndex);
-  const preservedSystemDeltas = compactedSlice.filter((m) => m.role === "system");
-  const nonSystemCompacted = compactedSlice.filter((m) => m.role !== "system");
-  if (nonSystemCompacted.length === 0) {
+  const sliceForCut = (idx: number) => {
+    const compactedSlice = history.slice(0, idx);
+    const recentSlice = history.slice(idx);
+    const preservedSystemDeltas = compactedSlice.filter((m) => m.role === "system");
+    const nonSystemCompacted = compactedSlice.filter((m) => m.role !== "system");
+    const pinnedInRecent = isPinned ? recentSlice.some((m) => isPinned(m)) : false;
+    const pinnedEvicted = isPinned && !pinnedInRecent ? nonSystemCompacted.find((m) => isPinned(m)) : undefined;
+    const evictableCompacted = pinnedEvicted
+      ? nonSystemCompacted.filter((m) => m !== pinnedEvicted)
+      : nonSystemCompacted;
+    return { compactedSlice, recentSlice, preservedSystemDeltas, nonSystemCompacted, pinnedEvicted, evictableCompacted };
+  };
+
+  let sliced = sliceForCut(cutIndex);
+  // If retaining a pinned current-turn image message + recentSlice would exceed hardWindow,
+  // advance cutIndex along atomic tool-paired boundaries to compact more of recentSlice first.
+  if (hasPinnedInHistory && hardWindow > 0) {
+    const estRetainedTotal = (s: ReturnType<typeof sliceForCut>): number =>
+      basePromptTokens +
+      externalConstraintsTokens +
+      plan.estimatedCheckpointTokens +
+      estimateS2HistoryTokens([
+        ...s.preservedSystemDeltas,
+        ...(s.pinnedEvicted ? [s.pinnedEvicted] : []),
+        ...s.recentSlice,
+      ]) +
+      pinnedExtraTokens;
+    while (sliced.recentSlice.length > 0 && estRetainedTotal(sliced) > hardWindow) {
+      const next = advanceOneAtomicBoundary(history, cutIndex);
+      if (next <= cutIndex) break;
+      cutIndex = next;
+      sliced = sliceForCut(cutIndex);
+    }
+  }
+
+  const { recentSlice, preservedSystemDeltas, pinnedEvicted, evictableCompacted } = sliced;
+  const hasOnlyCheckpointsToEvict =
+    evictableCompacted.length > 0 && evictableCompacted.every((m) => isRuntimeS2CheckpointMessage(m));
+  if (evictableCompacted.length === 0 || (params.emergencyOverflow && hasPinnedInHistory && hasOnlyCheckpointsToEvict)) {
+    if (params.emergencyOverflow && hasPinnedInHistory) {
+      throw new S2PinnedMediaOverflowError({
+        hardContextWindow: hardWindow,
+        requiredTokens: totalTokensWithPinnedNow,
+        reason: "Cannot free additional context without dropping current-turn attached image(s) and original prompt",
+      });
+    }
+    if (hasPinnedInHistory && hardWindow > 0 && totalTokensWithPinnedNow > hardWindow) {
+      throw new S2PinnedMediaOverflowError({
+        hardContextWindow: hardWindow,
+        requiredTokens: totalTokensWithPinnedNow,
+        reason: "Current-turn attached image(s) and original prompt exceed the model hard context window",
+      });
+    }
     return { compacted: false, livelockTripped: false, repeatedTargets: [] };
   }
-  if (!params.emergencyOverflow && (nonSystemCompacted.length < 2 || estimateS2HistoryTokens(nonSystemCompacted) < 512)) {
+  const mustCompactForHardWindow =
+    hasPinnedInHistory && hardWindow > 0 && totalTokensWithPinnedNow > hardWindow;
+  if (
+    !params.emergencyOverflow &&
+    !mustCompactForHardWindow &&
+    (evictableCompacted.length < 2 || estimateS2HistoryTokens(evictableCompacted) < 512)
+  ) {
     return { compacted: false, livelockTripped: false, repeatedTargets: [] };
   }
 
@@ -398,10 +539,35 @@ export async function runL2ConversationCompaction(params: {
     return { compacted: false, livelockTripped: true, repeatedTargets: livelockCheck.repeatedTargets };
   }
 
-  const manifest = extractCompactionManifest(nonSystemCompacted, folder);
-  const hasPriorCheckpoint = nonSystemCompacted.some((m) => m.role === "user" && m.content.includes(S2_CHECKPOINT_MARKER));
+  const manifest = extractCompactionManifest(evictableCompacted, folder);
+  const manifestXml = formatManifestXml(manifest);
+  const buildCheckpointContent = (body: string): string =>
+    `${S2_CHECKPOINT_MARKER}\n${body}\n\n${manifestXml}\n\n${S2_COMPACTION_HISTORY_RECOVERY_HINT}`;
+  const retainedPrefixAfterCheckpoint: S2HistoryMessage[] = [
+    ...preservedSystemDeltas,
+    ...(pinnedEvicted ? [pinnedEvicted] : []),
+    ...recentSlice,
+  ];
+  if (hasPinnedInHistory && hardWindow > 0) {
+    const minCheckpointTokens = estimateS2MessageTokens({ role: "user", content: buildCheckpointContent("") });
+    const minPossibleTotalAfter =
+      basePromptTokens +
+      externalConstraintsTokens +
+      minCheckpointTokens +
+      estimateS2HistoryTokens(retainedPrefixAfterCheckpoint) +
+      pinnedExtraTokens;
+    if (minPossibleTotalAfter > hardWindow) {
+      throw new S2PinnedMediaOverflowError({
+        hardContextWindow: hardWindow,
+        requiredTokens: minPossibleTotalAfter,
+        reason:
+          "Current-turn attached image(s) and original prompt cannot fit inside the model hard context window even after compacting all other history",
+      });
+    }
+  }
+  const hasPriorCheckpoint = evictableCompacted.some((m) => isRuntimeS2CheckpointMessage(m));
   const instruction = hasPriorCheckpoint ? promptBundle.compaction.updatePrompt : promptBundle.compaction.initialPrompt;
-  const serialized = nonSystemCompacted
+  const serialized = evictableCompacted
     .map((m) => `[${m.role}${m.toolName ? `:${m.toolName}` : ""}] ${m.content.slice(0, 2000)}`)
     .join("\n")
     .slice(0, 24_000);
@@ -422,21 +588,19 @@ export async function runL2ConversationCompaction(params: {
       if (
         params.signal.aborted ||
         err instanceof S2ExecutionAbortError ||
+        err instanceof S2PinnedMediaOverflowError ||
         (err instanceof Error &&
           (err.name === "AbortError" ||
-            /^(StaleRunBasis|S2Aborted|CompartmentShredded|SecretLeakBlocked|FiberCancelled)/.test(err.message)))
+            /^(StaleRunBasis|S2Aborted|S2PinnedMediaOverflow|CompartmentShredded|SecretLeakBlocked|FiberCancelled)/.test(err.message)))
       ) {
         throw err;
       }
       summaryBody = null;
     }
   }
-  let finalBody = summaryBody ?? buildDeterministicCheckpointSummary(nonSystemCompacted);
-  const manifestXml = formatManifestXml(manifest);
-  const buildCheckpointContent = (body: string): string =>
-    `${S2_CHECKPOINT_MARKER}\n${body}\n\n${manifestXml}\n\n${S2_COMPACTION_HISTORY_RECOVERY_HINT}`;
+  let finalBody = summaryBody ?? buildDeterministicCheckpointSummary(evictableCompacted);
   if (plan.mode === "hysteresis" && plan.hysteresisTargetTotalTokens !== null) {
-    const retainedTokens = estimateS2HistoryTokens([...preservedSystemDeltas, ...recentSlice]);
+    const retainedTokens = estimateS2HistoryTokens(retainedPrefixAfterCheckpoint) + pinnedExtraTokens;
     const shellTokens = estimateS2MessageTokens({ role: "user", content: buildCheckpointContent("") });
     const maxBodyTokens =
       plan.hysteresisTargetTotalTokens -
@@ -460,39 +624,50 @@ export async function runL2ConversationCompaction(params: {
   }
   const contribBotIds = new Set<string>();
   const contribCmpIds = new Set<string>();
-  for (const m of nonSystemCompacted) {
+  for (const m of evictableCompacted) {
     if (m.producerBotId) contribBotIds.add(m.producerBotId);
     if (m.producerCompartmentId) contribCmpIds.add(m.producerCompartmentId);
     if (m.contributingBotIds) for (const b of m.contributingBotIds) contribBotIds.add(b);
     if (m.contributingCompartmentIds) for (const c of m.contributingCompartmentIds) contribCmpIds.add(c);
   }
-  const allCurrentTurn = nonSystemCompacted.length > 0 && nonSystemCompacted.every((m) => m.isCurrentTurn !== false);
-  const checkpointMsg: S2HistoryMessage = {
+  const allCurrentTurn = evictableCompacted.length > 0 && evictableCompacted.every((m) => m.isCurrentTurn !== false);
+  const checkpointMsg: S2HistoryMessage = markRuntimeS2CheckpointMessage({
     role: "user",
     content: buildCheckpointContent(finalBody),
     timestampMs: params.nowMs(),
     isCurrentTurn: allCurrentTurn,
     ...(contribBotIds.size > 0 ? { contributingBotIds: [...contribBotIds] } : {}),
     ...(contribCmpIds.size > 0 ? { contributingCompartmentIds: [...contribCmpIds] } : {}),
-  };
+  });
 
-  history.splice(0, history.length, checkpointMsg, ...preservedSystemDeltas, ...recentSlice);
+  const nextHistory: S2HistoryMessage[] = [checkpointMsg, ...retainedPrefixAfterCheckpoint];
+  const totalAfterTokens =
+    basePromptTokens + externalConstraintsTokens + estimateS2HistoryTokens(nextHistory) + pinnedExtraTokens;
+  if (hasPinnedInHistory && hardWindow > 0 && totalAfterTokens > hardWindow) {
+    throw new S2PinnedMediaOverflowError({
+      hardContextWindow: hardWindow,
+      requiredTokens: totalAfterTokens,
+      reason: "Current-turn attached image(s) and original prompt cannot fit inside the model hard context window even after compacting all other history",
+    });
+  }
+
+  history.splice(0, history.length, ...nextHistory);
   livelockGuard.recordEvictedTargets(manifest.evictedReadTargets);
   const preDiagPlan = {
     ...plan,
-    currentHistoryTokens: historyTokensBeforeL1,
-    totalTokensBefore: historyTokensBeforeL1 + basePromptTokens + externalConstraintsTokens,
-    occupancyBefore: ctxWindow > 0 ? (historyTokensBeforeL1 + basePromptTokens + externalConstraintsTokens) / ctxWindow : 0,
+    currentHistoryTokens: historyTokensBeforeL1 + pinnedExtraTokens,
+    totalTokensBefore: historyTokensBeforeL1 + pinnedExtraTokens + basePromptTokens + externalConstraintsTokens,
+    occupancyBefore: ctxWindow > 0 ? (historyTokensBeforeL1 + pinnedExtraTokens + basePromptTokens + externalConstraintsTokens) / ctxWindow : 0,
   };
   const diagnostics = evaluateHysteresisCompactionOutcome({
     plan: preDiagPlan,
-    historyTokensAfter: estimateS2HistoryTokens(history),
-    compactedMessageCount: nonSystemCompacted.length,
+    historyTokensAfter: estimateS2HistoryTokens(history) + pinnedExtraTokens,
+    compactedMessageCount: evictableCompacted.length,
   });
   const detail =
     diagnostics.mode === "hysteresis"
-      ? `Compacted ${nonSystemCompacted.length} earlier message(s) via hysteresis (${(diagnostics.occupancyBefore * 100).toFixed(1)}% -> ${(diagnostics.occupancyAfter * 100).toFixed(1)}%, trigger=${diagnostics.triggerThresholdTokens}t, target<=${Math.round((diagnostics.hysteresisTargetRatio ?? 0.35) * 100)}%, read=${manifest.readFiles.length}, modified=${manifest.modifiedFiles.length}, vaultRefs=${manifest.vaultRefs.length})`
-      : `Compacted ${nonSystemCompacted.length} earlier message(s) into structured checkpoint (read=${manifest.readFiles.length}, modified=${manifest.modifiedFiles.length}, vaultRefs=${manifest.vaultRefs.length})`;
+      ? `Compacted ${evictableCompacted.length} earlier message(s) via hysteresis (${(diagnostics.occupancyBefore * 100).toFixed(1)}% -> ${(diagnostics.occupancyAfter * 100).toFixed(1)}%, trigger=${diagnostics.triggerThresholdTokens}t, target<=${Math.round((diagnostics.hysteresisTargetRatio ?? 0.35) * 100)}%, read=${manifest.readFiles.length}, modified=${manifest.modifiedFiles.length}, vaultRefs=${manifest.vaultRefs.length})`
+      : `Compacted ${evictableCompacted.length} earlier message(s) into structured checkpoint (read=${manifest.readFiles.length}, modified=${manifest.modifiedFiles.length}, vaultRefs=${manifest.vaultRefs.length})`;
   params.onLifecycleEvent?.({
     type: "s2_status",
     kind: "compaction",

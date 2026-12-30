@@ -12,6 +12,7 @@ import {
   purgeCompartmentIngestWatermarksInTx,
   purgeCompartmentWikiBatchesInTx,
   purgeCompartmentWorkspaceGrantsInTx,
+  SeamsEvolutionStore,
   TensionCardStore,
   TrustCellStore,
   WorkspaceGrantStore,
@@ -150,6 +151,7 @@ export interface DaemonCognitionStores {
   deliberationSearchStore: DeliberationSearchStore;
   planStore: PlanStore;
   playbookStore: PlaybookV2Store;
+  seamsStore: SeamsEvolutionStore;
   trustCellStore: TrustCellStore;
   workspaceGrantStore: WorkspaceGrantStore;
   close(): void;
@@ -172,6 +174,7 @@ export function initializeCognitionStores(params: {
   let deliberationSearchStore: DeliberationSearchStore | null = null;
   let planStore: PlanStore | null = null;
   let playbookStore: PlaybookV2Store | null = null;
+  let seamsStore: SeamsEvolutionStore | null = null;
   let trustCellStore: TrustCellStore | null = null;
 
   const memoryStore = new MemoryProjectionStore({
@@ -205,7 +208,8 @@ export function initializeCognitionStores(params: {
       purgeCountersRef.planRuns = pRes?.deletedRuns ?? 0;
       purgeCountersRef.planSteps = pRes?.deletedSteps ?? 0;
       const pbRes = playbookStore?.purgeCompartment(cmpId, { botId: owningBot?.id, inExistingTx: true });
-      purgeCountersRef.playbookEntityIds = pbRes?.deletedEntityIds ?? [];
+      const seamsRes = seamsStore?.purgeCompartment(cmpId, { botId: owningBot?.id, inExistingTx: true });
+      purgeCountersRef.playbookEntityIds = [...(pbRes?.deletedEntityIds ?? []), ...(seamsRes?.deletedEntityIds ?? [])];
       purgeCountersRef.capabilityCells = trustCellStore?.purgeCompartment(cmpId, { botId: owningBot?.id, inExistingTx: true }) ?? 0;
       const wgRes = purgeCompartmentWorkspaceGrantsInTx(db, cmpId, { spaceId: store.getSpaceByCompartment(cmpId)?.id });
       purgeCountersRef.workspaceGrants = wgRes.deletedGrants;
@@ -231,6 +235,7 @@ export function initializeCognitionStores(params: {
   deliberationSearchStore = new DeliberationSearchStore({ db: cognitionDb });
   planStore = new PlanStore({ db: cognitionDb, nowMs });
   playbookStore = new PlaybookV2Store({ db: cognitionDb, nowMs });
+  seamsStore = new SeamsEvolutionStore({ db: cognitionDb, nowMs });
   trustCellStore = new TrustCellStore({ db: cognitionDb, nowMs });
   const workspaceGrantStore = new WorkspaceGrantStore({
     db: cognitionDb,
@@ -263,6 +268,7 @@ export function initializeCognitionStores(params: {
     deliberationSearchStore,
     planStore,
     playbookStore,
+    seamsStore,
     trustCellStore,
     workspaceGrantStore,
     close() {
@@ -715,12 +721,18 @@ export function initializeBackgroundCognitionServices(params: {
       }
       return { allowed: true };
     },
-    evaluateBudget: ({ taskKind, estimatedCostUsd, isManualOnDemand, nowMs: evalNow }) => {
+    evaluateBudget: ({ policy, taskKind, estimatedCostUsd, isManualOnDemand, nowMs: evalNow }) => {
+      const useActiveTurnDefaultPolicy =
+        taskKind === "memcell_distill" &&
+        !backgroundCognitionBudgetStore.hasCustomPolicy() &&
+        policy.enabled === true &&
+        !policy.paused;
       const decision = backgroundCognitionBudgetStore.evaluateBudgetGate({
         taskKind,
         estimatedCostUsd,
         isManualOnDemand: isManualOnDemand === true,
         nowMs: evalNow,
+        ...(useActiveTurnDefaultPolicy ? { policyOverride: policy } : {}),
       });
       return decision.allowed
         ? { allowed: true }

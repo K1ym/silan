@@ -3,18 +3,29 @@ import type {
   DaemonEvent,
   DaemonEventType,
   SpendBudgetConfig,
+  SpendBudgetConfigInput,
   SpendRecord,
   UsageOrigin,
 } from "../../../../packages/contracts/src/index.ts";
-import { IdSchema, SpaceIdSchema, SpendBudgetConfigSchema, SpendRecordSchema } from "../../../../packages/contracts/src/index.ts";
+import {
+  DEFAULT_REFERENCE_DAILY_BUDGET_USD,
+  IdSchema,
+  SpaceIdSchema,
+  SpendBudgetConfigSchema,
+  SpendRecordSchema,
+  UNBOUNDED_SPEND_BUDGET_USD,
+} from "../../../../packages/contracts/src/index.ts";
+import { isSpendRecordUnpriced, resolveModelProfile } from "../../../../packages/ports/src/model/index.ts";
 import type { SpendRow } from "./mappers.ts";
-import { ensureDetachedSpendSchema, mapSpendRow, toUtcDay } from "./mappers.ts";
+import { ensureDetachedSpendSchema, ensureSpendRecordMetaSchema, mapSpendRow, toUtcDay } from "./mappers.ts";
 
-export { ensureDetachedSpendSchema };
+export { ensureDetachedSpendSchema, ensureSpendRecordMetaSchema };
 
 export interface DetachedSpendOptions {
   /** Gated A3-2a-1 detached spend flag; defaults to `false` (zero new-column SQL or schema changes). */
   enableDetachedRuns?: boolean;
+  /** Optional record-time pricing resolver used ONLY when caller omitted `rec.pricingStatus`. */
+  resolvePricingStatus?: (provider: string, modelId: string) => "known" | "unknown";
 }
 
 export interface RunSpendSummary {
@@ -49,23 +60,55 @@ export interface LedgerHelpers {
 }
 
 export function readSpendBudget(db: DatabaseSync): SpendBudgetConfig {
-  const daily = Number(
-    (db.prepare(`SELECT value FROM daemon_meta WHERE key = 'daily_limit_usd'`).get() as { value: string }).value,
-  );
-  const perTask = Number(
-    (db.prepare(`SELECT value FROM daemon_meta WHERE key = 'per_task_limit_usd'`).get() as { value: string }).value,
-  );
-  return { dailyLimitUsd: daily, perTaskLimitUsd: perTask };
+  const rows = db
+    .prepare(
+      `SELECT key, value FROM daemon_meta
+        WHERE key IN ('spend_budget_enabled', 'daily_limit_usd', 'per_task_limit_usd', 'daily_cap_usd', 'per_task_cap_usd', 'allow_unpriced_usage')`,
+    )
+    .all() as Array<{ key: string; value: string }>;
+  const meta = new Map(rows.map((r) => [r.key, r.value]));
+  const enabledRaw = meta.get("spend_budget_enabled");
+  const enabled = enabledRaw === undefined ? true : enabledRaw === "true";
+  const dailyRaw = Number(meta.get("daily_limit_usd"));
+  const dailyLimitUsd = Number.isFinite(dailyRaw) && dailyRaw > 0 ? dailyRaw : DEFAULT_REFERENCE_DAILY_BUDGET_USD;
+  const perTaskRaw = Number(meta.get("per_task_limit_usd"));
+  const perTaskLimitUsd = Number.isFinite(perTaskRaw) && perTaskRaw >= 0 ? perTaskRaw : 0;
+  const dailyCapRaw = meta.get("daily_cap_usd");
+  const dailyCapUsd = !enabled
+    ? null
+    : dailyCapRaw === undefined
+      ? (dailyLimitUsd > 0 ? dailyLimitUsd : null)
+      : dailyCapRaw === "null"
+        ? null
+        : Number(dailyCapRaw);
+  const perTaskCapRaw = meta.get("per_task_cap_usd");
+  const perTaskCapUsd = !enabled
+    ? null
+    : perTaskCapRaw === undefined
+      ? (perTaskLimitUsd > 0 ? perTaskLimitUsd : null)
+      : perTaskCapRaw === "null"
+        ? null
+        : Number(perTaskCapRaw);
+  const allowUnpricedUsage = meta.get("allow_unpriced_usage") === "true";
+  return {
+    enabled,
+    dailyLimitUsd,
+    perTaskLimitUsd,
+    allowUnpricedUsage,
+    dailyCapUsd: dailyCapUsd !== null && Number.isFinite(dailyCapUsd) && dailyCapUsd > 0 ? dailyCapUsd : null,
+    perTaskCapUsd: perTaskCapUsd !== null && Number.isFinite(perTaskCapUsd) && perTaskCapUsd > 0 ? perTaskCapUsd : null,
+  };
 }
 
-export function writeSpendBudget(db: DatabaseSync, raw: SpendBudgetConfig): SpendBudgetConfig {
+export function writeSpendBudget(db: DatabaseSync, raw: SpendBudgetConfigInput): SpendBudgetConfig {
   const parsed = SpendBudgetConfigSchema.parse(raw);
-  db.prepare(`INSERT OR REPLACE INTO daemon_meta(key, value) VALUES ('daily_limit_usd', ?)`).run(
-    String(parsed.dailyLimitUsd),
-  );
-  db.prepare(`INSERT OR REPLACE INTO daemon_meta(key, value) VALUES ('per_task_limit_usd', ?)`).run(
-    String(parsed.perTaskLimitUsd),
-  );
+  const upsert = db.prepare(`INSERT OR REPLACE INTO daemon_meta(key, value) VALUES (?, ?)`);
+  upsert.run("spend_budget_enabled", parsed.enabled ? "true" : "false");
+  upsert.run("daily_limit_usd", String(parsed.dailyLimitUsd));
+  upsert.run("per_task_limit_usd", String(parsed.perTaskLimitUsd));
+  upsert.run("daily_cap_usd", parsed.dailyCapUsd === null ? "null" : String(parsed.dailyCapUsd));
+  upsert.run("per_task_cap_usd", parsed.perTaskCapUsd === null ? "null" : String(parsed.perTaskCapUsd));
+  upsert.run("allow_unpriced_usage", parsed.allowUnpricedUsage ? "true" : "false");
   return parsed;
 }
 
@@ -73,31 +116,64 @@ export function insertSpendRecord(
   helpers: LedgerHelpers,
   raw: SpendRecord,
   authorityEpoch: number,
-  opts?: { enforceBudget?: boolean; suppressEvent?: boolean; idempotent?: boolean; enableDetachedRuns?: boolean },
+  opts?: {
+    enforceBudget?: boolean;
+    suppressEvent?: boolean;
+    idempotent?: boolean;
+    enableDetachedRuns?: boolean;
+    resolvePricingStatus?: (provider: string, modelId: string) => "known" | "unknown";
+  },
   options?: DetachedSpendOptions,
 ): SpendRecord {
-  const rec = SpendRecordSchema.parse(raw);
+  const parsed = SpendRecordSchema.parse(raw);
+  const pricingResolver = options?.resolvePricingStatus ?? opts?.resolvePricingStatus;
+  const recordTimePricingStatus: SpendRecord["pricingStatus"] =
+    parsed.pricingStatus !== undefined
+      ? parsed.pricingStatus
+      : parsed.usageOrigin === "unavailable"
+        ? undefined
+        : parsed.costUsd > 0
+          ? "known"
+          : pricingResolver
+            ? pricingResolver(parsed.provider, parsed.model)
+            : resolveModelProfile({ provider: parsed.provider, modelId: parsed.model }).pricing.status;
+  const rec: SpendRecord =
+    recordTimePricingStatus !== undefined && parsed.pricingStatus === undefined
+      ? { ...parsed, pricingStatus: recordTimePricingStatus }
+      : parsed;
   const utcDay = toUtcDay(rec.recordedAtMs);
   const enableDetachedRuns = (options?.enableDetachedRuns ?? opts?.enableDetachedRuns) === true;
+  ensureSpendRecordMetaSchema(helpers.db);
 
   return helpers.runInTx(() => {
     if (opts?.enforceBudget !== false) {
       const budget = readSpendBudget(helpers.db);
-      const dailyRow = helpers.db
-        .prepare(`SELECT COALESCE(SUM(cost_usd), 0) AS s FROM spend_records WHERE utc_day = ?`)
-        .get(utcDay) as { s: number };
-      if (dailyRow.s + rec.costUsd > budget.dailyLimitUsd) {
-        throw new Error(
-          `DailySpendCapExceeded: spent=${dailyRow.s.toFixed(6)} add=${rec.costUsd.toFixed(6)} limit=${budget.dailyLimitUsd.toFixed(6)}`,
-        );
+      const enabled = budget.enabled !== false;
+      const activeDailyCap = enabled
+        ? (budget.dailyCapUsd !== undefined ? budget.dailyCapUsd : budget.dailyLimitUsd)
+        : null;
+      const activeTaskCap = enabled
+        ? (budget.perTaskCapUsd !== undefined
+            ? budget.perTaskCapUsd
+            : (budget.perTaskLimitUsd > 0 ? budget.perTaskLimitUsd : null))
+        : null;
+      if (activeDailyCap !== null) {
+        const dailyRow = helpers.db
+          .prepare(`SELECT COALESCE(SUM(cost_usd), 0) AS s FROM spend_records WHERE utc_day = ?`)
+          .get(utcDay) as { s: number };
+        if (dailyRow.s + rec.costUsd > activeDailyCap) {
+          throw new Error(
+            `DailySpendCapExceeded: spent=${dailyRow.s.toFixed(6)} add=${rec.costUsd.toFixed(6)} limit=${activeDailyCap.toFixed(6)}`,
+          );
+        }
       }
-      if (rec.taskId) {
+      if (rec.taskId && activeTaskCap !== null) {
         const taskRow = helpers.db
           .prepare(`SELECT COALESCE(SUM(cost_usd), 0) AS s FROM spend_records WHERE task_id = ?`)
           .get(rec.taskId) as { s: number };
-        if (taskRow.s + rec.costUsd > budget.perTaskLimitUsd) {
+        if (taskRow.s + rec.costUsd > activeTaskCap) {
           throw new Error(
-            `TaskSpendCapExceeded: spent=${taskRow.s.toFixed(6)} add=${rec.costUsd.toFixed(6)} limit=${budget.perTaskLimitUsd.toFixed(6)}`,
+            `TaskSpendCapExceeded: spent=${taskRow.s.toFixed(6)} add=${rec.costUsd.toFixed(6)} limit=${activeTaskCap.toFixed(6)}`,
           );
         }
       }
@@ -163,7 +239,17 @@ export function insertSpendRecord(
             utcDay,
             rec.recordedAtMs,
           );
-    if (opts?.suppressEvent || (opts?.idempotent && Number(runRes.changes) === 0)) {
+    const ignoredDuplicate = Boolean(opts?.idempotent && Number(runRes.changes) === 0);
+    if (!ignoredDuplicate && (rec.usageOrigin !== undefined || rec.pricingStatus !== undefined)) {
+      helpers.db
+        .prepare(
+          opts?.idempotent
+            ? `INSERT OR IGNORE INTO spend_record_meta(spend_id, usage_origin, pricing_status) VALUES (?, ?, ?)`
+            : `INSERT OR REPLACE INTO spend_record_meta(spend_id, usage_origin, pricing_status) VALUES (?, ?, ?)`,
+        )
+        .run(rec.id, rec.usageOrigin ?? null, rec.pricingStatus ?? null);
+    }
+    if (opts?.suppressEvent || ignoredDuplicate) {
       return { result: rec, events: [] };
     }
     const ev = helpers.insertEventInTx({
@@ -177,6 +263,7 @@ export function insertSpendRecord(
         costUsd: rec.costUsd,
         cachedRatio: rec.cachedRatio,
         ...(enableDetachedRuns && rec.usageOrigin ? { usageOrigin: rec.usageOrigin } : {}),
+        ...(rec.pricingStatus ? { pricingStatus: rec.pricingStatus } : {}),
       },
     });
     return { result: rec, events: [ev] };
@@ -233,9 +320,11 @@ export function queryRunSpendSummary(
   const cleanTurnId =
     options.turnId !== undefined && options.turnId !== null ? IdSchema.parse(options.turnId) : null;
 
+  ensureSpendRecordMetaSchema(db);
   type RunSpendRow = {
     cost_usd: number;
     usage_origin: string | null;
+    pricing_status: string | null;
     input_tokens: number;
     output_tokens: number;
     cache_read_tokens: number;
@@ -248,16 +337,20 @@ export function queryRunSpendSummary(
       cleanTurnId !== null
         ? db
             .prepare(
-              `SELECT cost_usd, usage_origin, input_tokens, output_tokens, cache_read_tokens, cache_write_tokens
-                 FROM spend_records
-                WHERE space_id IS NULL AND (run_id = ? OR turn_id = ?)`,
+              `SELECT sr.cost_usd, COALESCE(sr.usage_origin, m.usage_origin) AS usage_origin, m.pricing_status AS pricing_status,
+                      sr.input_tokens, sr.output_tokens, sr.cache_read_tokens, sr.cache_write_tokens
+                 FROM spend_records sr
+                 LEFT JOIN spend_record_meta m ON m.spend_id = sr.id
+                WHERE sr.space_id IS NULL AND (sr.run_id = ? OR sr.turn_id = ?)`,
             )
             .all(cleanRunId, cleanTurnId)
         : db
             .prepare(
-              `SELECT cost_usd, usage_origin, input_tokens, output_tokens, cache_read_tokens, cache_write_tokens
-                 FROM spend_records
-                WHERE space_id IS NULL AND run_id = ?`,
+              `SELECT sr.cost_usd, COALESCE(sr.usage_origin, m.usage_origin) AS usage_origin, m.pricing_status AS pricing_status,
+                      sr.input_tokens, sr.output_tokens, sr.cache_read_tokens, sr.cache_write_tokens
+                 FROM spend_records sr
+                 LEFT JOIN spend_record_meta m ON m.spend_id = sr.id
+                WHERE sr.space_id IS NULL AND sr.run_id = ?`,
             )
             .all(cleanRunId)
     ) as unknown as RunSpendRow[];
@@ -266,16 +359,20 @@ export function queryRunSpendSummary(
       cleanTurnId !== null
         ? db
             .prepare(
-              `SELECT cost_usd, usage_origin, input_tokens, output_tokens, cache_read_tokens, cache_write_tokens
-                 FROM spend_records
-                WHERE space_id = ? AND (run_id = ? OR turn_id = ?)`,
+              `SELECT sr.cost_usd, COALESCE(sr.usage_origin, m.usage_origin) AS usage_origin, m.pricing_status AS pricing_status,
+                      sr.input_tokens, sr.output_tokens, sr.cache_read_tokens, sr.cache_write_tokens
+                 FROM spend_records sr
+                 LEFT JOIN spend_record_meta m ON m.spend_id = sr.id
+                WHERE sr.space_id = ? AND (sr.run_id = ? OR sr.turn_id = ?)`,
             )
             .all(cleanSpaceId, cleanRunId, cleanTurnId)
         : db
             .prepare(
-              `SELECT cost_usd, usage_origin, input_tokens, output_tokens, cache_read_tokens, cache_write_tokens
-                 FROM spend_records
-                WHERE space_id = ? AND run_id = ?`,
+              `SELECT sr.cost_usd, COALESCE(sr.usage_origin, m.usage_origin) AS usage_origin, m.pricing_status AS pricing_status,
+                      sr.input_tokens, sr.output_tokens, sr.cache_read_tokens, sr.cache_write_tokens
+                 FROM spend_records sr
+                 LEFT JOIN spend_record_meta m ON m.spend_id = sr.id
+                WHERE sr.space_id = ? AND sr.run_id = ?`,
             )
             .all(cleanSpaceId, cleanRunId)
     ) as unknown as RunSpendRow[];
@@ -335,51 +432,85 @@ export function queryRunSpendSummary(
 export function querySpendSummary(
   db: DatabaseSync,
   nowMs: () => number,
-  opts?: { spaceId?: string | null; utcDay?: string; scopedDaily?: boolean; excludeIsolatedRuns?: boolean },
+  opts?: {
+    spaceId?: string | null;
+    utcDay?: string;
+    scopedDaily?: boolean;
+    excludeIsolatedRuns?: boolean;
+    resolvePricingStatus?: (provider: string, modelId: string) => "known" | "unknown";
+  },
 ): {
   utcDay: string;
   budget: SpendBudgetConfig;
   dailySpentUsd: number;
   remainingDailyUsd: number;
   totalSpentUsd: number;
+  unpricedRecordCount: number;
+  hasUnpricedUsage: boolean;
+  costKnown: boolean;
   records: SpendRecord[];
 } {
+  ensureSpendRecordMetaSchema(db);
   const utcDay = opts?.utcDay ?? toUtcDay(nowMs());
   const budget = readSpendBudget(db);
   const excludeIsolatedRuns = opts?.excludeIsolatedRuns === true;
-  const isoClause = excludeIsolatedRuns ? ` AND (task_id IS NULL OR task_id NOT LIKE 'isolated_run:%')` : "";
+  const isoClause = excludeIsolatedRuns ? ` AND (sr.task_id IS NULL OR sr.task_id NOT LIKE 'isolated_run:%')` : "";
   const dailySpentUsd = opts?.scopedDaily
     ? queryDailySpendUsd(db, utcDay, { spaceId: opts.spaceId, excludeIsolatedRuns })
     : queryDailySpendUsd(db, utcDay, { excludeIsolatedRuns });
 
   let totalRow: { s: number };
   let rows: SpendRow[];
+  const baseSelect = `SELECT sr.*, m.usage_origin AS meta_usage_origin, m.pricing_status AS meta_pricing_status
+                        FROM spend_records sr
+                        LEFT JOIN spend_record_meta m ON m.spend_id = sr.id`;
   if (opts?.spaceId === undefined) {
-    const where = excludeIsolatedRuns ? `WHERE (task_id IS NULL OR task_id NOT LIKE 'isolated_run:%')` : "";
-    totalRow = db.prepare(`SELECT COALESCE(SUM(cost_usd), 0) AS s FROM spend_records ${where}`).get() as { s: number };
-    rows = db.prepare(`SELECT * FROM spend_records ${where} ORDER BY recorded_at_ms ASC`).all() as unknown as SpendRow[];
+    const where = excludeIsolatedRuns ? `WHERE (sr.task_id IS NULL OR sr.task_id NOT LIKE 'isolated_run:%')` : "";
+    totalRow = db.prepare(`SELECT COALESCE(SUM(sr.cost_usd), 0) AS s FROM spend_records sr ${where}`).get() as { s: number };
+    rows = db.prepare(`${baseSelect} ${where} ORDER BY sr.recorded_at_ms ASC`).all() as unknown as SpendRow[];
   } else if (opts.spaceId === null) {
     totalRow = db
-      .prepare(`SELECT COALESCE(SUM(cost_usd), 0) AS s FROM spend_records WHERE space_id IS NULL${isoClause}`)
+      .prepare(`SELECT COALESCE(SUM(sr.cost_usd), 0) AS s FROM spend_records sr WHERE sr.space_id IS NULL${isoClause}`)
       .get() as { s: number };
     rows = db
-      .prepare(`SELECT * FROM spend_records WHERE space_id IS NULL${isoClause} ORDER BY recorded_at_ms ASC`)
+      .prepare(`${baseSelect} WHERE sr.space_id IS NULL${isoClause} ORDER BY sr.recorded_at_ms ASC`)
       .all() as unknown as SpendRow[];
   } else {
     totalRow = db
-      .prepare(`SELECT COALESCE(SUM(cost_usd), 0) AS s FROM spend_records WHERE space_id = ?${isoClause}`)
+      .prepare(`SELECT COALESCE(SUM(sr.cost_usd), 0) AS s FROM spend_records sr WHERE sr.space_id = ?${isoClause}`)
       .get(opts.spaceId) as { s: number };
     rows = db
-      .prepare(`SELECT * FROM spend_records WHERE space_id = ?${isoClause} ORDER BY recorded_at_ms ASC`)
+      .prepare(`${baseSelect} WHERE sr.space_id = ?${isoClause} ORDER BY sr.recorded_at_ms ASC`)
       .all(opts.spaceId) as unknown as SpendRow[];
   }
+
+  const activeDailyCap =
+    budget.enabled !== false
+      ? (budget.dailyCapUsd !== undefined ? budget.dailyCapUsd : budget.dailyLimitUsd)
+      : null;
+  const remainingDailyUsd =
+    activeDailyCap !== null ? Math.max(0, activeDailyCap - dailySpentUsd) : UNBOUNDED_SPEND_BUDGET_USD;
+  const records = rows.map(mapSpendRow);
+  const pricingResolver =
+    opts?.resolvePricingStatus ??
+    ((provider: string, modelId: string) => resolveModelProfile({ provider, modelId }).pricing.status);
+  let unpricedRecordCount = 0;
+  for (const rec of records) {
+    if (isSpendRecordUnpriced(rec, pricingResolver)) {
+      unpricedRecordCount += 1;
+    }
+  }
+  const hasUnpricedUsage = unpricedRecordCount > 0;
 
   return {
     utcDay,
     budget,
     dailySpentUsd,
-    remainingDailyUsd: Math.max(0, budget.dailyLimitUsd - dailySpentUsd),
+    remainingDailyUsd,
     totalSpentUsd: totalRow.s,
-    records: rows.map(mapSpendRow),
+    unpricedRecordCount,
+    hasUnpricedUsage,
+    costKnown: !hasUnpricedUsage,
+    records,
   };
 }

@@ -431,11 +431,45 @@ export async function collectSituationFrame(
   });
 }
 
+function resolveValidSituationTimeZone(rawTimeZone?: string): string {
+  const candidate = rawTimeZone?.trim();
+  if (candidate) {
+    try {
+      new Intl.DateTimeFormat("en-US", { timeZone: candidate }).format(0);
+      return candidate;
+    } catch {
+      // Fall back to UTC on invalid/unrecognized timezone names
+    }
+  }
+  return "UTC";
+}
+
+function formatSituationNowLine(generatedAtMs: number, rawTimeZone?: string): string {
+  const tz = resolveValidSituationTimeZone(rawTimeZone);
+  const parts = new Intl.DateTimeFormat("en-CA", {
+    timeZone: tz,
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+    second: "2-digit",
+    hourCycle: "h23",
+    weekday: "long",
+  }).formatToParts(new Date(generatedAtMs));
+  const get = (type: Intl.DateTimeFormatPartTypes) => parts.find((p) => p.type === type)?.value ?? "";
+  return `Now: ${get("year")}-${get("month")}-${get("day")} ${get("hour")}:${get("minute")}:${get("second")} (${get("weekday")}, ${tz})`;
+}
+
 /**
  * Formats SituationFrame for injection strictly into the dynamic turn context slot
  * (never into the static prompt prefix, preserving provider prompt-cache hits).
  */
-export function renderSituationFrameDynamicSlot(frame: SituationFrame, buildDurationMs = 0): SituationFrameDynamicSlot {
+export function renderSituationFrameDynamicSlot(
+  frame: SituationFrame,
+  buildDurationMs = 0,
+  opts?: { readonly timeZone?: string },
+): SituationFrameDynamicSlot {
   const validated = SituationFrameSchema.parse(frame);
   const lines: string[] = [`[SituationFrame space=${validated.spaceId}]`];
   if (validated.flipAlerts && validated.flipAlerts.length > 0) {
@@ -454,6 +488,7 @@ export function renderSituationFrameDynamicSlot(frame: SituationFrame, buildDura
       .join("; ");
     lines.push(`Commitments: ${list}`);
   }
+  lines.push(formatSituationNowLine(validated.generatedAtMs, opts?.timeZone));
   if (validated.recentFileChanges.length > 0) {
     const list = validated.recentFileChanges.map((f) => `${f.kind}:${f.path}`).join(", ");
     lines.push(`Files: ${list}`);

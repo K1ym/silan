@@ -1,11 +1,6 @@
 import assert from "node:assert/strict";
-import fs from "node:fs";
-import os from "node:os";
-import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import test from "node:test";
-import { createModels, fauxAssistantMessage, fauxProvider, fauxText } from "@earendil-works/pi-ai";
-import { createDaemon } from "../apps/daemon/src/index.ts";
 import {
   classifyB2TemporalScope,
   distillUserOverrideFeedback,
@@ -240,7 +235,9 @@ test("W2B-CJK-2: Guardrail #2 hard maxClusterSize=8 forced split + Guardrail #3 
 //    + User Override Feedback + Gateway Embedding Auto-Resolve & Honest lexical_only
 // ============================================================================
 
-test("W2B-B2-1: Cross-wording ('一般用'), assistantReply draft status, temporal scope separation, and user override feedback work across models", async (t) => {
+// End-to-end cross-model winter-issue daemon continuity (including static prefix isolation,
+// tail constraints, real draft records, and space isolation) is covered by tests/decision-continuity.test.ts.
+test("W2B-B2-1: Cross-wording ('一般用'), assistantReply draft status, temporal scope separation, and user override feedback distillation", () => {
   const prompt = "冬季刊封面一般用哑光纸，因为上一期在灯下反光。这期例外改用亮光纸，下期恢复哑光纸。";
   const reply = "冬季刊给印厂的回信仍是草稿，尚未发送。";
   const plan = planB2PostTurnDistillation({ userPrompt: prompt, assistantReply: reply, nowMs: T0 });
@@ -301,68 +298,6 @@ test("W2B-B2-1: Cross-wording ('一般用'), assistantReply draft status, tempor
     );
   } finally {
     memStore.close();
-  }
-
-  // End-to-end daemon test: Turn 1 on model A with "一般用" + assistantReply draft -> Turn 2 on model B in fresh conversation
-  const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), "silan-w2b-b2-e2e-"));
-  const fauxA = fauxProvider({ api: "openai-responses", provider: "faux-model-a" });
-  const fauxB = fauxProvider({ api: "openai-responses", provider: "faux-model-b" });
-  const models = createModels();
-  models.setProvider(fauxA.provider);
-  models.setProvider(fauxB.provider);
-
-  let modelBInitialContext = "";
-  fauxA.setResponses([() => fauxAssistantMessage([fauxText(reply)])]);
-  fauxB.setResponses([
-    (ctx) => {
-      modelBInitialContext = JSON.stringify(ctx.messages);
-      return fauxAssistantMessage([fauxText("已找回冬季刊全部纸张偏好、本期例外与草稿未发送状态。")]);
-    },
-  ]);
-
-  const daemon = await createDaemon({
-    dataDir, port: 0, models, disableExternalHarnesses: true, watchS2Assets: false,
-    defaultModel: { provider: fauxA.provider.id, modelId: fauxA.models[0]!.id },
-  });
-  t.after(async () => {
-    await daemon.close();
-    fs.rmSync(dataDir, { recursive: true, force: true });
-  });
-
-  const post = async (route: string, body: unknown) => {
-    const res = await fetch(`${daemon.url}${route}`, {
-      method: "POST",
-      headers: { authorization: `Bearer ${daemon.authToken}`, "content-type": "application/json" },
-      body: JSON.stringify(body),
-    });
-    const json = await res.json();
-    assert.ok(res.ok, JSON.stringify(json));
-    return json;
-  };
-
-  const { space } = (await post("/api/spaces", { name: "刊物编辑室" })) as { space: { id: string } };
-  await post("/api/runtime/turn", { spaceId: space.id, conversationId: "conv_issue_a", prompt, explicitWeight: "heavyweight" });
-
-  const deadline = Date.now() + 2500;
-  let memText = "";
-  while (Date.now() < deadline) {
-    const res = await fetch(`${daemon.url}/api/memory?spaceId=${encodeURIComponent(space.id)}`, {
-      headers: { authorization: `Bearer ${daemon.authToken}` },
-    });
-    memText = await res.text();
-    if (memText.includes("哑光纸") && memText.includes("尚未发送")) break;
-    await new Promise((r) => setTimeout(r, 20));
-  }
-  assert.ok(memText.includes("哑光纸"), "Cross-wording '一般用' must distill baseline preference");
-  assert.ok(memText.includes("这期例外"), "Current-period exception must distill separately");
-  assert.ok(memText.includes("尚未发送"), "assistantReply draft/unsent status must distill into memory");
-
-  await post("/api/runtime/turn", {
-    spaceId: space.id, conversationId: "conv_issue_b", provider: fauxB.provider.id,
-    modelId: fauxB.models[0]!.id, prompt: "继续处理冬季刊封面和给印厂的回信。", explicitWeight: "heavyweight",
-  });
-  for (const marker of ["哑光纸", "灯下反光", "这期例外", "下期恢复", "尚未发送"]) {
-    assert.ok(modelBInitialContext.includes(marker), `Cross-model fresh conversation must surface '${marker}'`);
   }
 });
 

@@ -1,7 +1,11 @@
 import crypto from "node:crypto";
+import path from "node:path";
 import {
+  buildS2SystemPromptSections,
   computeWorkspaceGrantProposalDigest, computeWorkspaceGrantRevokeProposalDigest,
-  validateWorkspaceGrantTerm, type S2HistoryMessage,
+  DEFAULT_S2_PROMPT_FRAGMENTS,
+  validateWorkspaceGrantTerm, type ComposedDeliveredUserMessage, type S2HistoryMessage,
+  type S2PromptWorkspaceSummary, type SituationFileChange,
 } from "../../../../packages/cognition/src/index.ts";
 import {
   BatchCoEditManifestSchema,
@@ -19,13 +23,21 @@ import {
   type WorkspaceGrantScopeCandidate, type WorkspaceGrantTerm, type WorkspaceGrantTermOverridePreset,
 } from "../../../../packages/contracts/src/index.ts";
 import type { Microkernel } from "../../../../packages/kernel/src/index.ts";
+import { redactOutboundWireText } from "../../../../packages/ports/src/executor/index.ts";
+import {
+  scrubSecretPatterns, type OutboundLeakFirewall, type OutputRedactor, type PreSendSecretScanner,
+} from "../../../../packages/secrets/src/index.ts";
 import { buildStructured409Body } from "../stores/cursor-monotonic.ts";
 import { captureRunBasis } from "../runtime/basis.ts";
 import { inspectExecutorOutputPayload, resolveSensitiveWriteFirewall } from "../security/sensitive-write-guard.ts";
-import { schedulePostTurnMemoryDistill } from "../services/memory-wiki.ts";
+import { hasActivePostTurnSemanticJudge, schedulePostTurnMemoryDistill } from "../services/memory-wiki.ts";
 import type { DaemonAuthContext, RouteSafeDaemonDeps } from "../types.ts";
 import { createS2FolderPort } from "./saga-backend.ts";
-import { deleteS2ResumeSnapshot, loadS2ResumeSnapshot } from "./trajectory-store.ts";
+import type { RuntimeS2RunConfig } from "./space-instructions.ts";
+import {
+  deleteS2ResumeSnapshot, encodeMountedFileFingerprintVersion, loadS2ResumeMountedFilesBaseline,
+  loadS2ResumeSnapshot, prepareMountedFileComparisonFromBaseline, scanSpaceMountedFilesBaseline,
+} from "./trajectory-store.ts";
 
 export {
   buildPyramidSummary,
@@ -125,7 +137,7 @@ export function prepareApprovalNoteForContinuation(params: {
     approvalNoteApplied: true,
     trailingContextMessage: {
       role: "user",
-      content: `[批准附言]\n用户在确认本次操作时补充说明：${safeText}\n请在继续完成后续步骤时严格遵照该说明。`,
+      content: DEFAULT_S2_PROMPT_FRAGMENTS.resumeContinuation.approvalNoteMessage.replace("{{noteText}}", safeText),
       timestampMs: params.nowMs ?? Date.now(),
       isCurrentTurn: true,
     },
@@ -152,6 +164,128 @@ export interface ManualEditDeltaHintResult {
   readonly changes: ManualEditDeltaEntry[];
   readonly promptText: string;
   readonly trailingMessage: S2HistoryMessage | null;
+  readonly situationFileChanges?: readonly SituationFileChange[];
+}
+
+export function scrubResumeTextWithFirewall(params: {
+  readonly text: string;
+  readonly authorizedRedactor?: OutputRedactor;
+  readonly outboundRedactor?: OutputRedactor;
+  readonly scanner?: PreSendSecretScanner;
+  readonly firewall?: OutboundLeakFirewall | null;
+}): string {
+  if (!params.text) return "";
+  const step1 = redactOutboundWireText(params.text, params.authorizedRedactor, params.outboundRedactor);
+  const step2 = params.scanner ? scrubSecretPatterns(step1, params.scanner) : step1;
+  if (!step2) return "";
+  const guard = inspectExecutorOutputPayload({ firewall: params.firewall, scanner: params.scanner, texts: [step2] });
+  return guard.action === "allow" ? step2 : guard.scrubbedText;
+}
+
+const ORDERED_CORE_SYSTEM_SECTIONS = ["preamble", "tools", "rules", "model"] as const;
+
+export interface ResolvedResumeSpaceRulesUpdate {
+  readonly changed: boolean;
+  readonly spaceInstructions: string | undefined;
+  readonly workspaceSummary: S2ResumeSnapshot["workspaceSummary"] | S2PromptWorkspaceSummary | undefined;
+  readonly staticSystemSections: Readonly<Record<string, string>> | undefined;
+  readonly effectiveS2RunConfig: RuntimeS2RunConfig;
+  readonly trailingMessage: S2HistoryMessage | null;
+  cleanHistorySystemSections(history: readonly S2HistoryMessage[]): S2HistoryMessage[];
+}
+
+export function resolveResumeSpaceRulesUpdate(params: {
+  readonly snapshot: S2ResumeSnapshot;
+  readonly s2RunConfig: RuntimeS2RunConfig;
+  readonly isRevokeContinuation: boolean;
+  readonly scrub: (text: string) => string;
+  readonly nowMs: number;
+}): ResolvedResumeSpaceRulesUpdate {
+  const { snapshot, s2RunConfig, isRevokeContinuation, scrub, nowMs } = params;
+  const liveSpaceInstructions = s2RunConfig.spaceInstructions ? scrub(s2RunConfig.spaceInstructions).trim() || undefined : undefined;
+  const liveWorkspaceSummary: S2PromptWorkspaceSummary | undefined = s2RunConfig.workspaceSummary
+    ? {
+        ...(s2RunConfig.workspaceSummary.spaceName !== undefined ? { spaceName: scrub(s2RunConfig.workspaceSummary.spaceName) } : {}),
+        ...(s2RunConfig.workspaceSummary.mountedFolderCount !== undefined ? { mountedFolderCount: s2RunConfig.workspaceSummary.mountedFolderCount } : {}),
+        ...(s2RunConfig.workspaceSummary.capabilitiesSummary !== undefined ? { capabilitiesSummary: [...s2RunConfig.workspaceSummary.capabilitiesSummary] } : {}),
+      }
+    : undefined;
+  const liveWorkspaceSection =
+    buildS2SystemPromptSections({ promptBundle: s2RunConfig.promptBundle, mountedTools: [], workspaceSummary: liveWorkspaceSummary }).workspace ?? "";
+  const prevSpaceInstructions = (snapshot.spaceInstructions ?? snapshot.staticSystemSections?.space_instructions)?.trim() || undefined;
+  const spaceInstructionsChanged = prevSpaceInstructions !== liveSpaceInstructions;
+  const workspaceSummaryChanged =
+    snapshot.workspaceSummary !== undefined
+      ? (snapshot.workspaceSummary.spaceName ?? "") !== (liveWorkspaceSummary?.spaceName ?? "") ||
+        (snapshot.workspaceSummary.mountedFolderCount ?? 0) !== (liveWorkspaceSummary?.mountedFolderCount ?? 0) ||
+        JSON.stringify(snapshot.workspaceSummary.capabilitiesSummary ?? []) !== JSON.stringify(liveWorkspaceSummary?.capabilitiesSummary ?? [])
+      : snapshot.staticSystemSections?.workspace !== undefined
+        ? snapshot.staticSystemSections.workspace !== liveWorkspaceSection
+        : false;
+  const changed = spaceInstructionsChanged || workspaceSummaryChanged;
+  if (!changed) {
+    return {
+      changed: false,
+      spaceInstructions: snapshot.spaceInstructions,
+      workspaceSummary: snapshot.workspaceSummary,
+      staticSystemSections: isRevokeContinuation ? undefined : snapshot.staticSystemSections,
+      effectiveS2RunConfig: s2RunConfig,
+      trailingMessage: null,
+      cleanHistorySystemSections: (history) => [...history],
+    };
+  }
+  let staticSystemSections: Readonly<Record<string, string>> | undefined;
+  if (!isRevokeContinuation && snapshot.staticSystemSections) {
+    const nextSec: Record<string, string> = {};
+    for (const k of ORDERED_CORE_SYSTEM_SECTIONS) {
+      if (snapshot.staticSystemSections[k]) nextSec[k] = snapshot.staticSystemSections[k]!;
+    }
+    const wsVal = workspaceSummaryChanged ? liveWorkspaceSection : (snapshot.staticSystemSections.workspace ?? "");
+    if (wsVal) nextSec.workspace = wsVal;
+    if (liveSpaceInstructions) nextSec.space_instructions = liveSpaceInstructions;
+    for (const [k, v] of Object.entries(snapshot.staticSystemSections)) {
+      if (!(k in nextSec) && k !== "workspace" && k !== "space_instructions" && v) nextSec[k] = v;
+    }
+    staticSystemSections = nextSec;
+  }
+  const updateParts = [
+    "[Paused-Period Rule & Workspace Updates]",
+    "While paused awaiting confirmation, active Space rules or workspace settings changed. Follow ONLY the updated rules below; modified or removed pre-pause Space rules are no longer in effect:",
+  ];
+  if (workspaceSummaryChanged && liveWorkspaceSection) updateParts.push(liveWorkspaceSection);
+  if (spaceInstructionsChanged) {
+    updateParts.push(
+      liveSpaceInstructions ??
+        "Active Space instructions: (cleared during pause — prior Space description, customInstructions, and instruction files are no longer active).",
+    );
+  }
+  const safeUpdateText = scrub(updateParts.join("\n\n")).trim();
+  const { spaceInstructions: _dropInstr, workspaceSummary: _dropWs, ...baseRunCfg } = s2RunConfig;
+  return {
+    changed: true,
+    spaceInstructions: liveSpaceInstructions,
+    workspaceSummary: liveWorkspaceSummary,
+    staticSystemSections,
+    effectiveS2RunConfig: {
+      ...baseRunCfg,
+      ...(liveSpaceInstructions ? { spaceInstructions: liveSpaceInstructions } : {}),
+      ...(liveWorkspaceSummary ? { workspaceSummary: liveWorkspaceSummary } : {}),
+    },
+    trailingMessage: safeUpdateText ? { role: "user", content: safeUpdateText, timestampMs: nowMs, isCurrentTurn: true } : null,
+    cleanHistorySystemSections(history) {
+      return history.map((m) => {
+        if (m.role !== "system" || !m.sections) return m;
+        if (!(spaceInstructionsChanged && "space_instructions" in m.sections) && !(workspaceSummaryChanged && "workspace" in m.sections)) {
+          return m;
+        }
+        const nextSections = { ...m.sections };
+        if (spaceInstructionsChanged) delete nextSections.space_instructions;
+        if (workspaceSummaryChanged) delete nextSections.workspace;
+        const { sections: _old, ...rest } = m;
+        return Object.keys(nextSections).length > 0 ? { ...rest, sections: nextSections } : rest;
+      });
+    },
+  };
 }
 
 export function buildManualEditDeltaHint(params: {
@@ -172,12 +306,13 @@ export function buildManualEditDeltaHint(params: {
       if (!base.noteId || seenNotes.has(base.noteId)) continue;
       seenNotes.add(base.noteId);
       const cur = params.getCurrentNote(base.noteId);
-      const label = safe(cur?.title || base.title || base.noteId) || base.noteId;
+      const targetId = safe(base.noteId) || base.noteId;
+      const label = safe(cur?.title || base.title || base.noteId) || targetId;
       if (!cur) {
-        changes.push({ kind: "note", targetId: base.noteId, label, change: "deleted", beforeVersion: `v${base.preSuspendRevision}`, afterVersion: "deleted" });
+        changes.push({ kind: "note", targetId, label, change: "deleted", beforeVersion: `v${base.preSuspendRevision}`, afterVersion: "deleted" });
       } else if (cur.revision > base.preSuspendRevision) {
         changes.push({
-          kind: "note", targetId: base.noteId, label, change: "modified",
+          kind: "note", targetId, label, change: "modified",
           beforeVersion: `v${base.preSuspendRevision}`, afterVersion: `v${cur.revision}`,
           ...(cur.updatedAtMs !== undefined ? { updatedAtMs: cur.updatedAtMs } : {}),
         });
@@ -191,16 +326,17 @@ export function buildManualEditDeltaHint(params: {
       seenFiles.add(base.path);
       const cur = params.getCurrentFile(base.path);
       if (!cur) continue;
-      const label = safe(base.label || base.path) || base.path;
+      const targetId = safe(base.path) || "redacted-path";
+      const label = safe(base.label || base.path) || targetId;
       const beforeHash = base.preSuspendSha256 ? base.preSuspendSha256.slice(0, 8) : "absent";
       const afterHash = cur.sha256 ? cur.sha256.slice(0, 8) : "absent";
       const ts = cur.updatedAtMs !== undefined ? { updatedAtMs: cur.updatedAtMs } : {};
       if (base.preSuspendExisted && !cur.existed) {
-        changes.push({ kind: "file", targetId: base.path, label, change: "deleted", beforeVersion: beforeHash, afterVersion: "deleted", ...ts });
+        changes.push({ kind: "file", targetId, label, change: "deleted", beforeVersion: beforeHash, afterVersion: "deleted", ...ts });
       } else if (!base.preSuspendExisted && cur.existed) {
-        changes.push({ kind: "file", targetId: base.path, label, change: "created", beforeVersion: "absent", afterVersion: afterHash, ...ts });
+        changes.push({ kind: "file", targetId, label, change: "created", beforeVersion: "absent", afterVersion: afterHash, ...ts });
       } else if (base.preSuspendExisted && cur.existed && cur.sha256 !== base.preSuspendSha256) {
-        changes.push({ kind: "file", targetId: base.path, label, change: "modified", beforeVersion: beforeHash, afterVersion: afterHash, ...ts });
+        changes.push({ kind: "file", targetId, label, change: "modified", beforeVersion: beforeHash, afterVersion: afterHash, ...ts });
       }
     }
   }
@@ -224,24 +360,33 @@ export function buildManualEditDeltaHint(params: {
   };
 }
 
-/** Appends approval note and/or manual-edit delta strictly at the TAIL of `history`, preserving `staticSystemPrefix` verbatim. */
+/** Appends rule/workspace update, approval note, and/or manual-edit delta strictly at the TAIL of `history`. */
 export function appendResumeDeltaContextToHistory(params: {
   readonly history: readonly S2HistoryMessage[];
   readonly staticSystemPrefix: string;
+  readonly rulesUpdateMessage?: S2HistoryMessage | null;
   readonly approvalNote?: PreparedApprovalNote | null;
   readonly manualEditDelta?: ManualEditDeltaHintResult | null;
   readonly nowMs?: number;
-}): { readonly history: S2HistoryMessage[]; readonly staticSystemPrefix: string; readonly approvalNoteApplied: boolean; readonly manualEditDeltaApplied: boolean } {
+}): {
+  readonly history: S2HistoryMessage[];
+  readonly staticSystemPrefix: string;
+  readonly approvalNoteApplied: boolean;
+  readonly manualEditDeltaApplied: boolean;
+  readonly rulesUpdateApplied: boolean;
+} {
   const parts: string[] = [];
+  const rulesUpdateApplied = Boolean(params.rulesUpdateMessage?.content);
   const approvalNoteApplied = Boolean(params.approvalNote?.approvalNoteApplied && params.approvalNote.trailingContextMessage);
   const manualEditDeltaApplied = Boolean(params.manualEditDelta?.hasChanges && params.manualEditDelta.trailingMessage);
+  if (rulesUpdateApplied) parts.push(params.rulesUpdateMessage!.content);
   if (approvalNoteApplied) parts.push(params.approvalNote!.trailingContextMessage!.content);
   if (manualEditDeltaApplied) parts.push(params.manualEditDelta!.trailingMessage!.content);
   const nextHistory = [...params.history];
   if (parts.length > 0) {
     nextHistory.push({ role: "user", content: parts.join("\n\n"), timestampMs: params.nowMs ?? Date.now(), isCurrentTurn: true });
   }
-  return { history: nextHistory, staticSystemPrefix: params.staticSystemPrefix, approvalNoteApplied, manualEditDeltaApplied };
+  return { history: nextHistory, staticSystemPrefix: params.staticSystemPrefix, approvalNoteApplied, manualEditDeltaApplied, rulesUpdateApplied };
 }
 
 // --- 4. C-3 In-Place Term Override Server Verification Helper ---
@@ -598,25 +743,17 @@ export function validateInPlaceGrantPreResume(params: {
   });
   if (!resolved.ok) {
     if (resolved.code === "GrantOverrideTermExpired") {
-      return {
-        ok: false,
-        httpStatus: 409,
-        body: { error: `GrantProposalExpired: ${resolved.message}`, code: resolved.code },
-      };
+      return { ok: false, httpStatus: 409, body: { error: `GrantProposalExpired: ${resolved.message}`, code: resolved.code } };
     }
-    if (resolved.code === "GrantProposalDigestMismatch") {
-      return { ok: false, httpStatus: 409, body: { error: resolved.message, code: resolved.code } };
-    }
-    return { ok: false, httpStatus: 400, body: { error: resolved.message, code: resolved.code } };
+    const status = resolved.code === "GrantProposalDigestMismatch" ? 409 : 400;
+    return { ok: false, httpStatus: status, body: { error: resolved.message, code: resolved.code } };
   }
-  if (resolved.action !== "none") {
-    if (authorizationMode !== "explicit_default_b" || !ownerGrantEligible) {
-      return {
-        ok: false,
-        httpStatus: 403,
-        body: { error: "SovereignGateDenied: resolving a workspace grant requires verified owner authority in explicit_default_b mode" },
-      };
-    }
+  if (resolved.action !== "none" && (authorizationMode !== "explicit_default_b" || !ownerGrantEligible)) {
+    return {
+      ok: false,
+      httpStatus: 403,
+      body: { error: "SovereignGateDenied: resolving a workspace grant requires verified owner authority in explicit_default_b mode" },
+    };
   }
   return { ok: true, resolved };
 }
@@ -628,14 +765,36 @@ export function triggerResumePostTurnDistill(params: {
   readonly snapshot: S2ResumeSnapshot;
   readonly assistantReply: string;
   readonly isBot: boolean;
+  readonly baseUserPrompt?: string;
+  readonly deliveredQueuedMessages?: readonly ComposedDeliveredUserMessage[];
+  readonly hadAnyMidTurnIntervention?: boolean;
+  readonly trustedTargetRefs?: readonly string[];
+  readonly timeZone?: string;
 }): void {
   const { deps, auth, space, snapshot, assistantReply, isBot } = params;
-  if (!assistantReply.trim()) return;
+  if (!assistantReply.trim() || isBot || !auth.ok || !auth.isHuman) return;
   try {
+    const delivered = params.deliveredQueuedMessages ?? [];
+    // Fail-safe in default offline mode (no semantic judge): if ANY `/steer` or `/follow-up`
+    // intervention occurred across Phase A or resumed continuations, NEVER heuristically distill
+    // the uncorrected pre-intervention prompt.
+    if (
+      params.hadAnyMidTurnIntervention === true &&
+      !hasActivePostTurnSemanticJudge(deps) &&
+      delivered.length === 0
+    ) {
+      return;
+    }
     const turn = deps.store.getChatTurnById(space.id, snapshot.turnId);
-    const firstUserMsg = snapshot.history.find((m) => m.role === "user")?.content ?? "";
-    const userPrompt = (turn?.userPrompt || firstUserMsg).trim();
-    if (!userPrompt) return;
+    const rawFirstUser = snapshot.history.find((m) => m.role === "user" && m.isCurrentTurn !== false)?.content
+      ?? snapshot.history.find((m) => m.role === "user")?.content
+      ?? "";
+    const strippedFirstUser =
+      snapshot.dynamicContext && rawFirstUser.startsWith(`${snapshot.dynamicContext}\n\n`)
+        ? rawFirstUser.slice(snapshot.dynamicContext.length + 2)
+        : rawFirstUser;
+    const userPrompt = (params.baseUserPrompt ?? turn?.userPrompt ?? strippedFirstUser).trim();
+    if (!userPrompt && delivered.length === 0) return;
     const runBasis = captureRunBasis(deps, space);
     schedulePostTurnMemoryDistill(deps, {
       spaceId: space.id,
@@ -643,9 +802,15 @@ export function triggerResumePostTurnDistill(params: {
       conversationId: snapshot.conversationId,
       turnId: snapshot.turnId,
       userPrompt,
+      ...(delivered.length > 0 ? { deliveredQueuedMessages: delivered } : {}),
       assistantReply,
       auth,
-      speakerKind: isBot ? "bot" : "silan",
+      speakerKind: "silan",
+      ...(snapshot.provider && snapshot.modelId
+        ? { turnProvider: snapshot.provider, turnModelId: snapshot.modelId }
+        : {}),
+      ...(params.trustedTargetRefs ? { trustedTargetRefs: params.trustedTargetRefs } : {}),
+      ...(params.timeZone ? { timeZone: params.timeZone } : {}),
       runBasis,
     });
   } catch { /* best-effort post-resume distill */ }
@@ -657,6 +822,7 @@ export function collectResumeManualEditDelta(params: {
   readonly fiber: S2SuspendedFiberState;
   readonly snapshot: S2ResumeSnapshot;
   readonly approved: boolean;
+  readonly resumeStatus?: string;
   readonly phase1CommittedNoteIds?: ReadonlySet<string>;
   readonly redact?: (text: string) => string;
   readonly nowMs: number;
@@ -664,81 +830,110 @@ export function collectResumeManualEditDelta(params: {
   const { deps, space, fiber, snapshot, approved, phase1CommittedNoteIds, redact, nowMs } = params;
   const noteBaselines: ManualEditNoteBaseline[] = [];
   const seenNoteIds = new Set<string>();
-  const fileBaselines: ManualEditFileBaseline[] = [];
   const manifest = fiber.batchId
     ? (() => {
         try {
           const raw = deps.envelopeStore.loadCompartmentArtifact<unknown>(space.compartmentId, "sessions", `batch_${fiber.batchId}`);
           const parsed = BatchCoEditManifestSchema.safeParse(raw);
           return parsed.success ? parsed.data : undefined;
-        } catch {
-          return undefined;
-        }
+        } catch { return undefined; }
       })()
     : undefined;
 
+  // Exclude the exact file versions legitimately written by Phase 1 of this approved batch itself.
+  const phase1CommittedShaByPath = new Map<string, string>();
+  if (approved && manifest && (manifest.status === "committed" || params.resumeStatus === "committed")) {
+    for (const f of manifest.files) {
+      if (f.commitState !== "confirmed") continue;
+      const eff = deps.kernel.getEffect(f.preassignedEffectId);
+      const postHash =
+        typeof eff?.post_hash === "string" && /^[0-9a-f]{64}$/.test(eff.post_hash)
+          ? eff.post_hash
+          : crypto.createHash("sha256").update(f.newContent, "utf8").digest("hex");
+      phase1CommittedShaByPath.set(f.canonicalPath, postHash);
+      if (f.path && path.isAbsolute(f.path)) phase1CommittedShaByPath.set(path.resolve(f.path), postHash);
+    }
+  }
   if (!approved && manifest) {
     for (const n of manifest.notes) {
       seenNoteIds.add(n.noteId);
       noteBaselines.push({ noteId: n.noteId, title: n.title, preSuspendRevision: n.baseRevision });
     }
-    for (const f of manifest.files) {
-      fileBaselines.push({
-        path: f.path,
-        preSuspendExisted: f.expectedPreState.existed,
-        preSuspendSha256: f.expectedPreState.sha256,
-      });
-    }
   }
+
+  const preSuspendBaseline = loadS2ResumeMountedFilesBaseline({
+    dataDir: deps.dataDir, kernel: deps.kernel, snapshot,
+    expectedSpaceId: space.id, expectedCompartmentId: space.compartmentId,
+  });
+  const liveScan = space.mountedFolders.length > 0
+    ? scanSpaceMountedFilesBaseline({ dataDir: deps.dataDir, secretsDir: deps.kekManager.secretsDir, mountedFolders: space.mountedFolders })
+    : undefined;
+  const { fileBaselines, liveByPath } = prepareMountedFileComparisonFromBaseline({
+    preSuspendBaseline, liveScan, phase1CommittedShaByPath,
+    rejectedManifestFiles: !approved && manifest ? manifest.files : undefined,
+    snapshotCreatedAtMs: snapshot.createdAtMs,
+  });
 
   try {
     for (const note of deps.noteStore.listNotes({ spaceId: space.id })) {
-      if (seenNoteIds.has(note.id)) continue;
-      if (note.updatedAtMs <= snapshot.createdAtMs) continue;
+      if (seenNoteIds.has(note.id) || note.updatedAtMs <= snapshot.createdAtMs) continue;
       const hasUserBlockEdit = note.blocks.some((b) => b.author === "user" && b.attribution.updatedAtMs > snapshot.createdAtMs);
       if (phase1CommittedNoteIds?.has(note.id) && !hasUserBlockEdit) continue;
       seenNoteIds.add(note.id);
-      noteBaselines.push({
-        noteId: note.id,
-        title: note.title,
-        preSuspendRevision: Math.max(0, note.revision - 1),
-      });
+      noteBaselines.push({ noteId: note.id, title: note.title, preSuspendRevision: Math.max(0, note.revision - 1) });
     }
   } catch { /* best-effort note delta scan */ }
 
   let folderPort: ReturnType<typeof createS2FolderPort> | null = null;
-  if (fileBaselines.length > 0 && space.mountedFolders.length > 0) {
+  const getFolderPort = () => {
+    if (folderPort !== null || space.mountedFolders.length === 0) return folderPort;
     try { folderPort = createS2FolderPort(deps, space); } catch { folderPort = null; }
-  }
+    return folderPort;
+  };
 
-  return buildManualEditDeltaHint({
+  const hint = buildManualEditDeltaHint({
     notes: noteBaselines,
     files: fileBaselines,
     getCurrentNote: (noteId) => {
       try {
         const cur = deps.noteStore.getNote(noteId);
-        if (!cur || cur.spaceId !== space.id) return null;
-        return { title: cur.title, revision: cur.revision, updatedAtMs: cur.updatedAtMs };
-      } catch {
-        return null;
-      }
+        return cur && cur.spaceId === space.id ? { title: cur.title, revision: cur.revision, updatedAtMs: cur.updatedAtMs } : null;
+      } catch { return null; }
     },
-    getCurrentFile: folderPort
+    getCurrentFile: fileBaselines.length > 0 && space.mountedFolders.length > 0
       ? (filePath) => {
+          const hit = liveByPath.get(filePath);
+          if (hit) return { existed: true, sha256: encodeMountedFileFingerprintVersion(hit), updatedAtMs: hit.mtimeMs };
+          if (liveScan) {
+            const inLiveMount = liveScan.mountedRoots.some((r) => filePath.startsWith(r.endsWith(path.sep) ? r : `${r}${path.sep}`));
+            if (!inLiveMount) return null;
+            if (!liveScan.truncated) return { existed: false, sha256: null, updatedAtMs: nowMs };
+          }
+          const port = getFolderPort();
+          if (!port) return null;
           try {
-            const read = folderPort!.readFile(filePath);
-            return { existed: true, sha256: read.sha256 };
+            const read = port.readFile(filePath);
+            return { existed: true, sha256: read.sha256, updatedAtMs: nowMs };
           } catch (err) {
             const msg = err instanceof Error ? err.message : "";
             const code = (err as NodeJS.ErrnoException | null)?.code;
-            if (msg.includes("FileNotFound") || code === "ENOENT") return { existed: false, sha256: null };
-            return null;
+            return msg.includes("FileNotFound") || code === "ENOENT" ? { existed: false, sha256: null, updatedAtMs: nowMs } : null;
           }
         }
       : undefined,
     redact,
     nowMs,
   });
+
+  const safeText = (t: string) => (redact ? redact(t) : t).trim();
+  const situationFileChanges: SituationFileChange[] = hint.changes
+    .filter((c) => c.kind === "file")
+    .map((c) => ({
+      path: safeText(c.label) || "edited-file",
+      kind: c.change === "created" ? ("added" as const) : c.change === "deleted" ? ("deleted" as const) : ("modified" as const),
+      atMs: Math.max(nowMs, (c.updatedAtMs ?? nowMs) + 1),
+    }));
+  return situationFileChanges.length > 0 ? { ...hint, situationFileChanges } : hint;
 }
 
 /**

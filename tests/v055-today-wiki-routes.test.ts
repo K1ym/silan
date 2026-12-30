@@ -17,7 +17,7 @@ import { registerTodayAndMountRoutes } from "../apps/daemon/src/routes/today.ts"
 import { registerMemoryV2Routes, registerWikiRoutes } from "../apps/daemon/src/routes/wiki.ts";
 import { DaemonStore } from "../apps/daemon/src/stores/daemon-store.ts";
 import type { DaemonAuthContext, DaemonRouterDeps, DaemonVariables } from "../apps/daemon/src/types.ts";
-import { CommitmentStore, MarginNoteStore } from "../packages/cognition/src/index.ts";
+import { CommitmentStore, MarginNoteStore, type PostTurnMemoryJudge } from "../packages/cognition/src/index.ts";
 import {
   distillMemCells,
   initMemoryDistillerSchema,
@@ -1815,12 +1815,91 @@ test("M2-W2: post-turn non-blocking MemCell distill hook (JSON & SSE), RT-R3-NB1
     () => fauxAssistantMessage([fauxText("好的，已帮你审阅第 1 章节奏。")]),
   ]);
 
+  const m2w2SemanticJudge: PostTurnMemoryJudge = async (input) => {
+    const raw = input.userPrompt.trim();
+    if (!raw || raw.includes("无需记录") || isLowEntropyChitchat(raw)) {
+      return { facts: [] };
+    }
+    // Semicolon commitment burst (R2-NB2)
+    if (raw.includes("；") && !raw.includes("\n") && raw.startsWith("我来跟进")) {
+      const parts = raw
+        .split("；")
+        .map((s) => s.trim())
+        .filter(Boolean)
+        .slice(0, 10);
+      return {
+        facts: [],
+        commitments: parts.map((evidenceQuote) => ({
+          evidenceQuote,
+          direction: "owed_by_me" as const,
+        })),
+      };
+    }
+
+    const lines = raw
+      .split("\n")
+      .map((l) => l.trim())
+      .filter((l) => l.length > 0 && l !== "Background reference note line.");
+    const segments: string[] = [];
+    for (const line of lines) {
+      if (line.includes("。") && line.length <= 400) {
+        const parts = line.match(/[^。]+。?/g) ?? [line];
+        for (const p of parts) {
+          const trimmed = p.trim();
+          if (trimmed) segments.push(trimmed);
+        }
+      } else {
+        segments.push(line);
+      }
+    }
+
+    const facts: Array<{
+      sourceRole: "user_prompt";
+      evidenceQuote: string;
+      temporalScope: "general_fact" | "long_term_preference";
+    }> = [];
+    const commitments: Array<{
+      evidenceQuote: string;
+      direction: "owed_by_me" | "owed_to_me";
+    }> = [];
+
+    for (const seg of segments) {
+      if (/[?？]$/.test(seg) || /^Review\s+/i.test(seg) || isLowEntropyChitchat(seg)) {
+        continue;
+      }
+      let quote = seg;
+      if (quote.length > 1_500) {
+        const prefIdx = quote.lastIndexOf("I prefer ");
+        quote = prefIdx >= 0 ? quote.slice(prefIdx) : quote.slice(-600);
+      }
+      const isOwedByMe = /(?:我来跟进|周五前提交)/.test(quote);
+      const isOwedToMe = /(?:对方跟进|等(?:工厂|客户))/.test(quote);
+      const hasFactSignal =
+        /(?:报价|元|USD|出豆|预算|含水率|锁定|I prefer)/i.test(quote);
+
+      if (hasFactSignal && facts.length < 8) {
+        facts.push({
+          sourceRole: "user_prompt",
+          evidenceQuote: quote,
+          temporalScope: /I prefer/i.test(quote) ? "long_term_preference" : "general_fact",
+        });
+      }
+      if (isOwedByMe && commitments.length < 8) {
+        commitments.push({ evidenceQuote: quote, direction: "owed_by_me" });
+      } else if (isOwedToMe && commitments.length < 8) {
+        commitments.push({ evidenceQuote: quote, direction: "owed_to_me" });
+      }
+    }
+    return commitments.length > 0 ? { facts, commitments } : { facts };
+  };
+
   const daemon = await createDaemon({
     host: "127.0.0.1",
     port: 0,
     dataDir: tmpDir,
     authToken,
     models,
+    postTurnMemoryJudge: m2w2SemanticJudge,
     defaultModel: { provider: faux.provider.id, modelId: faux.models[0]!.id },
     disableExternalHarnesses: true,
     watchS2Assets: false,
@@ -1967,6 +2046,7 @@ test("M2-W2: post-turn non-blocking MemCell distill hook (JSON & SSE), RT-R3-NB1
       store: daemon.store,
       memoryStore: daemon.memoryStore,
       commitmentStore: daemon.commitmentStore,
+      postTurnMemoryJudge: m2w2SemanticJudge,
       kernel: daemon.kernel,
       scanner: daemon.scanner,
       getScannerForSpace: () => daemon.scanner,
@@ -2050,6 +2130,7 @@ test("M2-W2: post-turn non-blocking MemCell distill hook (JSON & SSE), RT-R3-NB1
     port: 0,
     dataDir: hardTmpDir,
     authToken,
+    postTurnMemoryJudge: m2w2SemanticJudge,
     disableExternalHarnesses: true,
     watchS2Assets: false,
     authenticator: (req) => {
@@ -2097,6 +2178,7 @@ test("M2-W2: post-turn non-blocking MemCell distill hook (JSON & SSE), RT-R3-NB1
       store: hardDaemon.store,
       memoryStore: hardDaemon.memoryStore,
       commitmentStore: hardDaemon.commitmentStore,
+      postTurnMemoryJudge: m2w2SemanticJudge,
       kernel: hardDaemon.kernel,
       scanner: hardDaemon.scanner,
       getScannerForSpace: () => hardDaemon.scanner,
@@ -2640,6 +2722,7 @@ test("M2-W2: post-turn non-blocking MemCell distill hook (JSON & SSE), RT-R3-NB1
       port: 0,
       dataDir: closeTmpDir,
       authToken,
+      postTurnMemoryJudge: m2w2SemanticJudge,
       disableExternalHarnesses: true,
       watchS2Assets: false,
     });

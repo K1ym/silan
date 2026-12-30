@@ -710,6 +710,40 @@ test("IME-M5-3: SSE assist runs all 4 tasks via injected ModelPort, enforces 30m
       assert.ok(d && d.event === "done" && d.fullText.includes(task));
     }
 
+    // 4b. voice_polish runs bounded read-only memory lookup to assist homophone & personal noun accuracy
+    let voiceLookupQueries: string[] = [];
+    faux.setResponses([fauxAssistantMessage([fauxText("下午四点半和林岚确认冬季刊哑光纸打样")])]);
+    const vpEvents = [];
+    for await (const ev of streamImeAssist({
+      auth,
+      request: {
+        task: "voice_polish",
+        inputText: "嗯下午四点吧不对四点半和林兰确认冬季刊打样",
+        appPackage: "com.tencent.mm",
+      },
+      modelPort,
+      modelRoute: { provider: "user-configured-provider", modelId: "user-fast-model" },
+      memoryLookup: {
+        search: ({ query }) => {
+          voiceLookupQueries.push(query);
+          return [
+            {
+              title: "冬季刊印厂联系人",
+              content: "林岚负责冬季刊哑光纸打样排期",
+              citation: { memoryId: "mem_linlan", scope: "global", excerpt: "林岚负责冬季刊哑光纸打样排期" },
+            },
+          ];
+        },
+      },
+    })) {
+      vpEvents.push(ev);
+    }
+    assert.equal(voiceLookupQueries.length, 1);
+    const vpDone = vpEvents.find((e) => e.event === "done");
+    assert.ok(vpDone && vpDone.event === "done");
+    assert.equal(vpDone.citations.length, 1);
+    assert.equal(vpDone.citations[0]?.memoryId, "mem_linlan");
+
     // 5. AbortSignal cancels streaming immediately
     const slowFaux = fauxProvider({
       provider: "user-configured-provider",

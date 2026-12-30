@@ -4,6 +4,12 @@ import path from "node:path";
 import readline from "node:readline";
 import { zeroBuffer, type OutputRedactor, type PreSendSecretScanner } from "../../../secrets/src/index.ts";
 import type { CompartmentEnvelopeStore } from "../effects/envelope-store.ts";
+import { resolveModelProfile } from "../model/context-window.ts";
+import {
+  resolveOptionalExplicitSpendCapUsd,
+  UnrepresentableSpendCapError,
+  UnverifiedModelPricingError,
+} from "../model/spend-tracker.ts";
 import {
   buildNativeSessionHistoryWatermark,
   formatExternalActiveWorkTailBlock,
@@ -20,12 +26,14 @@ import {
   createExecutorStreamRedactors,
   createIsolatedExecHome,
   emitRedactedExecutorEvent,
+  extractCustomGatewayMetadata,
   killAndWaitChildBounded,
   killChildBounded,
   parseStructuredPayload,
   prepareIsolatedCwd,
   probeExecutableAvailable,
   redactOutboundWireText,
+  resolveEffectiveStepCostCapUsd,
   resolveStepApiKeyBuffer,
   sha256Text,
   type ExecutorCapabilities,
@@ -107,9 +115,73 @@ function restoreClaudeSessionFiles(claudeDir: string, files: Record<string, stri
   }
 }
 
+const CLAUDE_CLI_MIN_DECIMALS = 4;
+const CLAUDE_CLI_MAX_DECIMALS = 12;
+
+function toPlainFixedDecimalFloor(value: number, minDecimals: number, maxDecimals: number): string | null {
+  const raw = value.toString().toLowerCase();
+  const [mantissa, expPart] = raw.split("e");
+  const exp = expPart !== undefined ? Number(expPart) : 0;
+  const [mInt, mFrac = ""] = mantissa!.split(".");
+  const digits = `${mInt}${mFrac}`;
+  const dotPos = mInt!.length + exp;
+
+  let intStr: string;
+  let fracStr: string;
+  if (dotPos <= 0) {
+    intStr = "0";
+    fracStr = `${"0".repeat(-dotPos)}${digits}`;
+  } else if (dotPos >= digits.length) {
+    intStr = `${digits}${"0".repeat(dotPos - digits.length)}`;
+    fracStr = "";
+  } else {
+    intStr = digits.slice(0, dotPos);
+    fracStr = digits.slice(dotPos);
+  }
+  intStr = intStr.replace(/^0+(?=\d)/, "") || "0";
+
+  let scaled = BigInt(`${intStr}${fracStr.slice(0, maxDecimals).padEnd(maxDecimals, "0")}`);
+  if (scaled <= 0n) return null;
+
+  const formatScaled = (n: bigint): string => {
+    const padded = n.toString().padStart(maxDecimals + 1, "0");
+    const whole = padded.slice(0, padded.length - maxDecimals);
+    const fracFull = padded.slice(padded.length - maxDecimals);
+    const trimmed = fracFull.replace(/0+$/, "");
+    const frac = trimmed.length < minDecimals ? trimmed.padEnd(minDecimals, "0") : trimmed;
+    return `${whole}.${frac}`;
+  };
+
+  let formatted = formatScaled(scaled);
+  while (scaled > 0n && Number(formatted) > value) {
+    scaled -= 1n;
+    if (scaled <= 0n) return null;
+    formatted = formatScaled(scaled);
+  }
+  const parsed = Number(formatted);
+  return Number.isFinite(parsed) && parsed > 0 && parsed <= value ? formatted : null;
+}
+
+/**
+ * Formats an optional explicit USD cap as a plain non-scientific decimal string (`0 < Number(out) <= maxCostUsd`).
+ * Never amplifies by rounding up, never emits zero (`0.000000`), and never silently drops invalid or sub-quantum caps.
+ */
+export function formatClaudeCliMaxBudgetUsd(maxCostUsd?: number | null): string | null {
+  const cap = resolveOptionalExplicitSpendCapUsd(maxCostUsd, "maxCostUsd");
+  if (cap === null) return null;
+  const formatted = toPlainFixedDecimalFloor(cap, CLAUDE_CLI_MIN_DECIMALS, CLAUDE_CLI_MAX_DECIMALS);
+  if (!formatted) {
+    throw new UnrepresentableSpendCapError({
+      requestedUsd: cap,
+      minimumRepresentableUsd: 10 ** -CLAUDE_CLI_MAX_DECIMALS,
+    });
+  }
+  return formatted;
+}
+
 /** Builds mandatory zero-SDK isolation flags for `claude` CLI (zero built-in tools, zero ambient config/session). */
 export function buildClaudeCliArgs(
-  maxCostUsd: number,
+  maxCostUsd?: number | null,
   opts?: {
     modelId?: string;
     mcpConfigPath?: string;
@@ -119,7 +191,7 @@ export function buildClaudeCliArgs(
     allowSessionPersistence?: boolean;
   },
 ): string[] {
-  const clamped = Math.max(0.01, Math.min(100, Number.isFinite(maxCostUsd) ? maxCostUsd : 0.5));
+  const explicitBudget = formatClaudeCliMaxBudgetUsd(maxCostUsd);
   const args = [
     "-p",
     "--output-format", "stream-json",
@@ -131,7 +203,7 @@ export function buildClaudeCliArgs(
     ...(opts?.allowSessionPersistence === true ? [] : ["--no-session-persistence"]),
     "--strict-mcp-config",
     "--setting-sources", "",
-    "--max-budget-usd", clamped.toFixed(4),
+    ...(explicitBudget !== null ? ["--max-budget-usd", explicitBudget] : []),
   ];
   if (opts?.resumeSessionId) args.push("--resume", opts.resumeSessionId);
   if (opts?.modelId) args.push("--model", opts.modelId);
@@ -151,6 +223,7 @@ export function buildClaudeCliArgs(
 export class ClaudeCliExecutorAdapter implements ExecutorPort {
   readonly recordsSpendDirectly = false;
   readonly capabilities: ExecutorCapabilities;
+  readonly usesDefaultHostBinary: boolean;
 
   private readonly binaryPath: string;
   private readonly mcpConfigPath?: string;
@@ -160,6 +233,7 @@ export class ClaudeCliExecutorAdapter implements ExecutorPort {
   private readonly nowMs: () => number;
 
   constructor(opts: ClaudeCliExecutorAdapterOptions = {}) {
+    this.usesDefaultHostBinary = opts.binaryPath === undefined || opts.binaryPath.trim() === "claude";
     this.binaryPath = opts.binaryPath ?? "claude";
     this.mcpConfigPath = opts.mcpConfigPath;
     this.envelopeStore = opts.envelopeStore;
@@ -257,6 +331,28 @@ export class ClaudeCliExecutorAdapter implements ExecutorPort {
     const activeScanner = req.scanner ?? this.scanner;
     req = sanitizeExternalExecutorStepRequest(req, activeScanner, activeRedactor);
     if (req.signal.aborted) throw new Error("ExecutorAborted: signal already aborted before claude CLI");
+    const effectiveMaxCost = resolveEffectiveStepCostCapUsd(req.maxCostUsd, req.capCeiling.maxSpendUsdPerTurn);
+    if (effectiveMaxCost !== null) {
+      const profile = resolveModelProfile({
+        provider: req.provider,
+        modelId: req.modelId,
+        isCustomGatewayProvider: Boolean(req.customGateway),
+        gatewayMetadata: extractCustomGatewayMetadata(req.provider, req.modelId, req.customGateway),
+      });
+      const nativeAnthropicCliPriced =
+        !req.customGateway &&
+        req.provider.trim().toLowerCase() === "anthropic" &&
+        /^claude-(?:3|4|(?:sonnet|opus|haiku)-[34])(?:[-.]|$)/i.test(req.modelId.trim());
+      if (profile.pricing.status === "unknown" && !nativeAnthropicCliPriced) {
+        throw new UnverifiedModelPricingError({
+          scope: "task",
+          spentUsd: 0,
+          limitUsd: effectiveMaxCost,
+          provider: req.provider,
+          modelId: req.modelId,
+        });
+      }
+    }
     const sessionTarget = resolveNativeSessionStorageTarget(req);
     const canPersistSession = Boolean(this.envelopeStore && sessionTarget);
     const resumeSession = this.loadVerifiedResumeSession(req, sessionTarget);
@@ -308,7 +404,7 @@ export class ClaudeCliExecutorAdapter implements ExecutorPort {
         roBinds.push({ hostPath: effectiveMcpConfig, sandboxPath: effectiveMcpConfig });
       }
 
-      const cliArgs = buildClaudeCliArgs(Math.min(req.maxCostUsd, req.capCeiling.maxSpendUsdPerTurn), {
+      const cliArgs = buildClaudeCliArgs(effectiveMaxCost, {
         modelId: req.modelId,
         mcpConfigPath: effectiveMcpConfig,
         appendSystemPrompt: req.staticSystemPrefix || undefined,

@@ -6,6 +6,7 @@ import {
   Sha256HexSchema,
   SpaceIdSchema,
 } from "./common.ts";
+import { EXPLICIT_TURN_SPEND_CAP_MAX_USD, EXPLICIT_TURN_SPEND_CAP_MIN_USD } from "./v04-bots.ts";
 
 // ============================================================================
 // v0.4 Wave D2 Contracts — Email/Calendar Connectors & Multi-Machine E2EE Nodes
@@ -267,7 +268,13 @@ export type ExecutionNodeStatus = z.infer<typeof ExecutionNodeStatusSchema>;
 export const NodeCapCeilingSchema = z
   .object({
     maxEffectClass: z.enum(["pure_read", "reversible"]).default("reversible"),
-    maxCostUsdPerTask: z.number().finite().positive().max(100).default(2),
+    maxCostUsdPerTask: z
+      .number()
+      .finite()
+      .min(EXPLICIT_TURN_SPEND_CAP_MIN_USD)
+      .max(EXPLICIT_TURN_SPEND_CAP_MAX_USD)
+      .nullable()
+      .default(null),
     maxRuntimeMs: z.number().int().min(1_000).max(600_000).default(60_000),
   })
   .strict();

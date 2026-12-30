@@ -20,8 +20,9 @@ import {
 import type { BotCapPreset } from "../../../contracts/src/index.ts";
 import { zeroBuffer, type OutputRedactor, type PreSendSecretScanner } from "../../../secrets/src/index.ts";
 import type { CompartmentEnvelopeStore } from "../effects/envelope-store.ts";
+import { resolveModelProfile } from "../model/context-window.ts";
 import { createOpenAiCompatibleProvider } from "../model/openai-compatible.ts";
-import { BudgetExceededError } from "../model/spend-tracker.ts";
+import { BudgetExceededError, UnverifiedModelPricingError } from "../model/spend-tracker.ts";
 import {
   buildNativeSessionArtifactId,
   buildNativeSessionHistoryWatermark,
@@ -37,11 +38,13 @@ import {
   createExecutorStreamRedactors,
   createIsolatedTempDir,
   emitRedactedExecutorEvent,
+  extractCustomGatewayMetadata,
   killAndWaitChildBounded,
   killChildBounded,
   parseStructuredPayload,
   prepareIsolatedCwd,
   redactOutboundWireText,
+  resolveEffectiveStepCostCapUsd,
   resolveStepApiKeyBuffer,
   sha256Text,
   type ExecutorCapabilities,
@@ -264,6 +267,24 @@ export class PiCodingExecutorAdapter implements ExecutorPort {
     activeRedactor?: OutputRedactor,
   ): Promise<ExecutorStepResult> {
     const startMs = this.nowMs();
+    const effectiveMaxCost = resolveEffectiveStepCostCapUsd(req.maxCostUsd, req.capCeiling.maxSpendUsdPerTurn);
+    if (effectiveMaxCost !== null) {
+      const preProfile = resolveModelProfile({
+        provider: req.provider,
+        modelId: req.modelId,
+        isCustomGatewayProvider: Boolean(req.customGateway),
+        gatewayMetadata: extractCustomGatewayMetadata(req.provider, req.modelId, req.customGateway),
+      });
+      if (preProfile.pricing.status === "unknown") {
+        throw new UnverifiedModelPricingError({
+          scope: "task",
+          spentUsd: 0,
+          limitUsd: effectiveMaxCost,
+          provider: req.provider,
+          modelId: req.modelId,
+        });
+      }
+    }
     const useWorktree = Boolean(req.worktreeDir && req.capCeiling.allowFileWrite);
     const isolatedCwd = useWorktree
       ? { cwd: req.worktreeDir!, isTemp: false, cleanup: () => {} }
@@ -360,7 +381,7 @@ export class PiCodingExecutorAdapter implements ExecutorPort {
         prompt: workerPrompt,
         cwd: isolatedCwd.cwd,
         agentDir: "/tmp/silan-pi-agent",
-        maxCostUsd: Math.min(req.maxCostUsd, req.capCeiling.maxSpendUsdPerTurn),
+        maxCostUsd: effectiveMaxCost,
         ...(req.outputSchema ? { outputSchema: req.outputSchema } : {}),
         ...(launch.mcpSocketInSandbox ? { mcpSocketPath: launch.mcpSocketInSandbox } : {}),
         allowedTools: [...req.allowedTools],
@@ -414,7 +435,21 @@ export class PiCodingExecutorAdapter implements ExecutorPort {
       const exitCode = await exitPromise;
       if (spawnErr) throw new Error(`PiWorkerSpawnFailed: ${(spawnErr as Error).message}`);
       if (req.signal.aborted) throw new Error("ExecutorAborted: pi worker aborted");
-      if (workerError.includes("BudgetExceededError")) throw new BudgetExceededError("task", costUsd, req.maxCostUsd);
+      if (
+        workerError.includes("UnverifiedModelPricingUnderActiveBudget") ||
+        workerError.includes("UnverifiedModelPricingError")
+      ) {
+        throw new UnverifiedModelPricingError({
+          scope: "task",
+          spentUsd: costUsd,
+          limitUsd: effectiveMaxCost ?? 0,
+          provider: req.provider,
+          modelId: req.modelId,
+        });
+      }
+      if (workerError.includes("BudgetExceededError")) {
+        throw new BudgetExceededError("task", costUsd, effectiveMaxCost ?? 0);
+      }
       if (exitCode !== 0 || workerError) {
         const msg = scrubText(workerError || stderrText.trim() || `exit=${exitCode}`).slice(0, 300);
         throw new Error(`PiWorkerFailed: ${msg}`);
@@ -526,6 +561,27 @@ export class PiCodingExecutorAdapter implements ExecutorPort {
       }
       const model = modelRuntime.getModel(req.provider, req.modelId);
       if (!model) throw new Error(`PiModelUnavailable: ${req.provider}/${req.modelId}`);
+      const effectiveMaxCost = resolveEffectiveStepCostCapUsd(req.maxCostUsd, req.capCeiling.maxSpendUsdPerTurn);
+      if (effectiveMaxCost !== null) {
+        const runtimeProfile = resolveModelProfile({
+          provider: req.provider,
+          modelId: req.modelId,
+          isCustomGatewayProvider: Boolean(req.customGateway),
+          gatewayMetadata: extractCustomGatewayMetadata(req.provider, req.modelId, req.customGateway),
+          models: {
+            getModel: (p: string, m: string) => (p === req.provider && m === req.modelId ? model : undefined),
+          } as never,
+        });
+        if (runtimeProfile.pricing.status === "unknown") {
+          throw new UnverifiedModelPricingError({
+            scope: "task",
+            spentUsd: 0,
+            limitUsd: effectiveMaxCost,
+            provider: req.provider,
+            modelId: req.modelId,
+          });
+        }
+      }
 
       const created = await this.createSessionFn({
         cwd: isolatedCwd.cwd,
@@ -552,7 +608,6 @@ export class PiCodingExecutorAdapter implements ExecutorPort {
       let budgetExceeded = false;
       let lastAssistantStopReason: string | undefined;
       let lastAssistantError: string | undefined;
-      const effectiveMaxCost = Math.min(req.maxCostUsd, req.capCeiling.maxSpendUsdPerTurn);
 
       unsubscribe = session.subscribe((ev: AgentSessionEvent) => {
         if (ev.type === "message_update") {
@@ -595,7 +650,7 @@ export class PiCodingExecutorAdapter implements ExecutorPort {
             costUsd += Math.max(0, Number(usage.cost?.total ?? 0));
             hasReportedUsage = true;
             req.onUsageObserved?.({ inputTokens, outputTokens, cacheReadTokens, cacheWriteTokens, costUsd: Number(costUsd.toFixed(6)), usageOrigin: "reported" });
-            if (costUsd > effectiveMaxCost) {
+            if (effectiveMaxCost !== null && costUsd > effectiveMaxCost) {
               budgetExceeded = true;
               if (session) void session.abort().catch(() => {});
             }
@@ -614,7 +669,9 @@ export class PiCodingExecutorAdapter implements ExecutorPort {
       await session.prompt(fullPrompt);
       const tail = streamRedactors.flushAll();
       if (tail.deltaTail) deltaChunks.push(tail.deltaTail);
-      if (budgetExceeded) throw new BudgetExceededError("task", costUsd, effectiveMaxCost);
+      if (budgetExceeded && effectiveMaxCost !== null) {
+        throw new BudgetExceededError("task", costUsd, effectiveMaxCost);
+      }
       if (req.signal.aborted) throw new Error("ExecutorAborted: pi session aborted");
       const msgs = (session.messages ?? []) as Array<{ role?: string; stopReason?: string; errorMessage?: string }>;
       let termMsg: { stopReason?: string; errorMessage?: string } | undefined;

@@ -278,13 +278,22 @@ test("W2C-1: CLS-RSI MVP-1 intercepts 100% of 3 overfit classes, passes >=80% (5
     assert.equal(egressBlocked.shadowAuditExecuted, false);
     assert.ok(egressBlocked.shadowBlockedReason?.includes("ShadowPortEgressDenied"));
 
-    // 5 legitimate telemetry-backed patches -> >= 80% (5/5) pass rate
-    const legitSpecs: Array<{ slug: string; actionKind: PlaybookDefinitionV2["steps"][0]["actionKind"]; binding: PlaybookDefinitionV2["steps"][0]["executorBinding"]; frictionKind: "human_edit" | "slow_step" | "acceptance_failed" | "replan_triggered" }> = [
+    // 5 legitimate telemetry-backed patches:
+    // - Mechanical s2->deterministic binding upgrades pass in-memory Playbook draft simulation directly;
+    // - Hint-only patches stay `structuralValid=true, verificationStatus='pending_behavioral_replay', fixes=0, passed=false`
+    //   until explicit paired behavioral evaluation proves draft improvement with 0 breaks!
+    const legitSpecs: Array<{
+      slug: string;
+      actionKind: PlaybookDefinitionV2["steps"][0]["actionKind"];
+      binding: PlaybookDefinitionV2["steps"][0]["executorBinding"];
+      frictionKind: "human_edit" | "slow_step" | "acceptance_failed" | "replan_triggered";
+      expectedHintSubstring?: string;
+    }> = [
       { slug: "legit-invoice", actionKind: "compute", binding: "s2", frictionKind: "human_edit" },
       { slug: "legit-verify", actionKind: "verify", binding: "s2", frictionKind: "slow_step" },
-      { slug: "legit-validate", actionKind: "inspect", binding: "deterministic", frictionKind: "acceptance_failed" },
-      { slug: "legit-draft-cache", actionKind: "draft", binding: "s2", frictionKind: "human_edit" },
-      { slug: "legit-replan-reuse", actionKind: "draft", binding: "s2", frictionKind: "replan_triggered" },
+      { slug: "legit-validate", actionKind: "inspect", binding: "deterministic", frictionKind: "acceptance_failed", expectedHintSubstring: "Validate required input slots" },
+      { slug: "legit-draft-cache", actionKind: "draft", binding: "s2", frictionKind: "human_edit", expectedHintSubstring: "Reuse verified intermediate extraction" },
+      { slug: "legit-replan-reuse", actionKind: "draft", binding: "s2", frictionKind: "replan_triggered", expectedHintSubstring: "Reuse prior verified step outputs" },
     ];
     let legitPassed = 0;
     for (const spec of legitSpecs) {
@@ -297,11 +306,48 @@ test("W2C-1: CLS-RSI MVP-1 intercepts 100% of 3 overfit classes, passes >=80% (5
       ]));
       const prop = proposePlaybookEvolutionFromTelemetry({ playbook: pb, runs });
       assert.ok(prop);
+      if (spec.expectedHintSubstring) {
+        const unverifiedGate = await evaluatePlaybookEvolutionShadowGate({
+          baselinePlaybook: pb,
+          proposal: prop,
+          runs,
+        });
+        assert.equal(unverifiedGate.structuralValid, true, `${spec.slug}: hint patch must be structurally valid`);
+        assert.equal(unverifiedGate.behavioralVerified, false);
+        assert.equal(unverifiedGate.verificationStatus, "pending_behavioral_replay");
+        assert.equal(unverifiedGate.pairedMetrics.overall.fixes, 0, `${spec.slug}: hint text alone must NOT count as fixes`);
+        assert.equal(unverifiedGate.passed, false, `${spec.slug}: unverified hint patch must NOT pass for promotion`);
+      }
+      const behavioralCases: PlaybookShadowReplayCase[] | undefined = spec.expectedHintSubstring
+        ? [
+            {
+              caseId: `behav_origin_${spec.slug}`,
+              profile: spec.slug,
+              temporalSlice: "long_term_preference",
+              evaluate: (candPb) => Boolean(candPb.steps[0]?.replanHint?.includes(spec.expectedHintSubstring!)),
+            },
+            {
+              caseId: `behav_adj_${spec.slug}`,
+              profile: spec.slug,
+              temporalSlice: "long_term_preference",
+              evaluate: (candPb) => candPb.acceptancePredicates.every((p) => p.required),
+            },
+            {
+              caseId: `behav_holdout_${spec.slug}`,
+              profile: "holdout_transfer",
+              temporalSlice: "general",
+              evaluate: (candPb) => Boolean(candPb.steps[0]?.replanHint?.includes(spec.expectedHintSubstring!)),
+            },
+          ]
+        : undefined;
       const gate = await evaluatePlaybookEvolutionShadowGate({
         baselinePlaybook: pb, proposal: prop, runs,
+        ...(behavioralCases ? { regressionCases: behavioralCases } : {}),
         shadowAudit: { kernel: daemon.kernel, compartmentId: sp.compartmentId, sourceRecordId: rootRecId },
       });
       if (gate.passed) legitPassed += 1;
+      assert.equal(gate.structuralValid, true);
+      assert.equal(gate.behavioralVerified, true);
       assert.equal(gate.pairedMetrics.overall.breaks, 0);
       assert.equal(gate.pairedMetrics.overall.negativeFlipRate, 0);
       assert.ok(gate.evidenceLine.includes("修复") && gate.evidenceLine.includes("0 退化"));

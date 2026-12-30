@@ -13,3 +13,4 @@ ballast.bin
 .silan/
 .silan-tmp-*
 .silan-conflict-*
+.wrangler/

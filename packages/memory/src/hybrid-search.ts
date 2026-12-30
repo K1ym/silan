@@ -131,12 +131,30 @@ function runVectorRoute(
     INNER JOIN memory_entries e ON e.id = m.entity_id
     WHERE m.entity_kind = 'memory' AND ${whereSql}${modelClause}
   `;
-  const rows = db
+  let rows = db
     .prepare(sql)
     .all(...visParams, ...(modelId ? [modelId] : [])) as unknown as VectorCandidateRow[];
 
   if (rows.length === 0) {
     return { hits: [], resolvedModelId: null };
+  }
+
+  // Never mix cosine similarities across two distinct embedding model spaces when caller omits modelId.
+  if (!modelId) {
+    const distinctModels = new Set<string>();
+    for (const r of rows) distinctModels.add(r.model_id);
+    if (distinctModels.size > 1) {
+      const exactDimModels = new Set<string>();
+      for (const r of rows) {
+        if (r.dims === queryVector.length) exactDimModels.add(r.model_id);
+      }
+      if (exactDimModels.size === 1) {
+        const chosenModel = [...exactDimModels][0]!;
+        rows = rows.filter((r) => r.model_id === chosenModel);
+      } else {
+        return { hits: [], resolvedModelId: null };
+      }
+    }
   }
 
   const preparedByDims = new Map<number, { int8: Int8Array; normSqrt: number }>();
@@ -356,6 +374,7 @@ export function executeHybridMemorySearchWithEntries(
     scopes: parsed.scopes,
     includeArchived,
     validAtMs,
+    ...(parsed.targetRef !== undefined ? { targetRef: parsed.targetRef } : {}),
   });
   const compiledSuppressions = loadCompiledSuppressions(db);
   const strictCmps = ctx.strictCompartmentId ? new Set([ctx.strictCompartmentId]) : new Set<string>();
@@ -382,6 +401,7 @@ export function executeHybridMemorySearchWithEntries(
       scopes: parsed.scopes,
       includeArchived,
       validAtMs,
+      ...(parsed.targetRef !== undefined ? { targetRef: parsed.targetRef } : {}),
     },
     ctx,
     asOfMs,

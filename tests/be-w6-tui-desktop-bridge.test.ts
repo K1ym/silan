@@ -175,11 +175,13 @@ test("BE-W6-B-2: runTuiCommand drives real daemon end-to-end (commands, SSE tool
 
     faux.setResponses([
       () => fauxAssistantMessage([fauxToolCall("doc_catalog", {}, { id: "tc_cat" })], { stopReason: "toolUse" }),
+      () => fauxAssistantMessage([fauxToolCall("activate_tools", { toolNames: ["files_patch_batch"] }, { id: "tc_act_ok" })], { stopReason: "toolUse" }),
       () => fauxAssistantMessage([fauxToolCall("files_patch_batch", {
         summary: "Write approved.txt",
         files: [{ path: "approved.txt", newContent: "Approved via TUI\n", expectedPreState: { existed: false, sha256: null } }],
       }, { id: "tc_ok" })], { stopReason: "toolUse" }),
       () => fauxAssistantMessage([fauxText("Done writing approved.txt.")]),
+      () => fauxAssistantMessage([fauxToolCall("activate_tools", { toolNames: ["files_patch_batch"] }, { id: "tc_act_rej" })], { stopReason: "toolUse" }),
       () => fauxAssistantMessage([fauxToolCall("files_patch_batch", {
         summary: "Write rejected.txt",
         files: [{ path: "rejected.txt", newContent: "Should never write\n", expectedPreState: { existed: false, sha256: null } }],

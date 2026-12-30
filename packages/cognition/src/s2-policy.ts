@@ -7,101 +7,32 @@ import {
   type S2SoftHarnessPolicy,
   type S2SoftHarnessPolicyOverride,
 } from "../../contracts/src/index.ts";
+import { GENERATED_DEFAULT_S2_PROMPT_BUNDLE } from "./s2-default-prompts.generated.ts";
 
-/** Canonical static preamble — byte-identical to `config/s2/prompts/system-preamble.md` & `STATIC_SILAN_SYSTEM_PREFIX`. */
-export const DEFAULT_S2_SYSTEM_PREAMBLE = [
-  "You are Silan, a local-first personal Agent OS governing context and execution.",
-  "Follow verified Living Synthesis constraints, honor human-stated rules and negations verbatim, and cite memory evidence quotes.",
-  "Never echo raw credentials or secrets. Surface invalidated assumptions when counter-evidence triggers a deliberation flip.",
-].join("\n");
+function deepFreeze<T>(value: T): T {
+  if (value && typeof value === "object" && !Object.isFrozen(value)) {
+    Object.freeze(value);
+    for (const child of Object.values(value as Record<string, unknown>)) {
+      deepFreeze(child);
+    }
+  }
+  return value;
+}
 
-export const DEFAULT_S2_SOFT_HARNESS_POLICY: S2SoftHarnessPolicy = Object.freeze(
+export const DEFAULT_S2_SOFT_HARNESS_POLICY: S2SoftHarnessPolicy = deepFreeze(
   S2SoftHarnessPolicySchema.parse({}),
 );
 
-export const DEFAULT_S2_PROMPT_BUNDLE: S2PromptBundle = Object.freeze(
-  S2PromptBundleSchema.parse({
-    schemaVersion: 1,
-    systemPreamble: DEFAULT_S2_SYSTEM_PREAMBLE,
-    toolPrompts: {
-      doc_catalog: {
-        snippet:
-          "Inspect mounted workspace files, Dynamic Note outlines, and available connector summaries before guessing paths.",
-        guidelines: ["Check doc_catalog or doc_search before assuming file paths or note IDs."],
-      },
-      doc_read_window: {
-        snippet:
-          "Read bounded line windows of mounted files (returns sha256 and existed state), Dynamic Note sections (returns baseRevision), or lossless conversation history turns (targetKind: history_turn with turnId).",
-        guidelines: [
-          "Always inspect a file or note with doc_read_window before proposing edits so sha256 and baseRevision stay exact.",
-          "After locating a hit with doc_search(sources: [\"history\"]), inspect the bounded turn text and paired trace excerpts via doc_read_window(targetKind: \"history_turn\", turnId).",
-        ],
-      },
-      doc_search: {
-        snippet:
-          "Search across mounted workspace files, Dynamic Notes, Space memory projections, and (opt-in sources: [\"history\"]) lossless conversation history & encrypted S2 tool traces without spawning a host shell.",
-        guidelines: [
-          "Prefer doc_search to locate specific terms, figures, or quotes across large workspaces before opening full windows.",
-          "Include \"history\" in doc_search sources when searching for exact error messages, buried tool outputs, or verbatim quotes from earlier sessions not captured in distilled memory.",
-        ],
-      },
-      recall_evidence: {
-        snippet: "Losslessly read back paginated chunks of any previously folded tool result by resultId.",
-        guidelines: [
-          "When a tool output has been folded into a compact stub, call recall_evidence with the exact resultId to inspect details.",
-        ],
-      },
-      activate_tools: {
-        snippet:
-          "Activate additional authorized Space or workspace tools on demand when the user request requires capabilities not yet mounted.",
-        guidelines: [
-          "If a task requires a listed deferred capability, call activate_tools with the exact tool names first.",
-        ],
-      },
-      sandbox_compute: {
-        snippet:
-          "Run isolated zero-network Node or Python computations for exact arithmetic, tables, CSV reconciliation, or structured validation.",
-        guidelines: [
-          "Use sandbox_compute for non-trivial arithmetic, totals, percentages, ledger checks, or data transformations instead of mental math.",
-        ],
-      },
-      note_patch_blocks: {
-        snippet:
-          "Apply structured block updates to a Dynamic Note with baseRevision concurrency protection and human-block safeguards.",
-        guidelines: ["Pass the exact baseRevision read from doc_read_window when updating a Dynamic Note."],
-      },
-      files_patch_batch: {
-        snippet:
-          "Stage or commit an atomic co-edit across mounted files and Dynamic Notes with expectedPreState verification, unified diff preview, and one-click undo.",
-        guidelines: [
-          "Keep files_patch_batch atomic and supply exact expectedPreState (existed and sha256) for every target file.",
-        ],
-      },
-      verify_recipe: {
-        snippet:
-          "Run a Space-configured verification recipe inside the isolated sandbox and return deterministic pass/fail evidence.",
-        guidelines: [
-          "Run verify_recipe after material edits whenever a relevant Space verification recipe is configured.",
-        ],
-      },
-      request_confirmation: {
-        snippet: "Pause cleanly and request human confirmation before an irreversible or high-impact step.",
-        guidelines: [
-          "Call request_confirmation before irreversible actions or when human judgment is explicitly required.",
-        ],
-      },
-    },
-    compaction: {
-      systemPrompt:
-        "You summarize multi-step workspace conversations faithfully into concise working checkpoints without dropping constraints, current-period exceptions, overturn premises, facts, or references.",
-      initialPrompt:
-        "Summarize the earlier multi-step conversation into Goal & User Constraints (preserving rules, negations, current-period exceptions with restoration terms, and overturn premises), Completed Progress & Verified Facts (including exact numbers and draft/delivery status), Open Decisions & Remaining Next Steps, and Critical Working Context. For verbatim quotes, exact figures, prior decision rationales, or draft status from compacted turns, call doc_search(sources: [\"history\"]) and doc_read_window(targetKind: \"history_turn\", turnId). Never fabricate results or include raw secrets.",
-      updatePrompt:
-        "Update the existing checkpoint summary with newly completed steps while preserving all still-relevant goals, constraints, current-period exceptions, overturn premises, verified facts, draft/delivery status, and file/note/evidence references. Use doc_search(sources: [\"history\"]) and doc_read_window(targetKind: \"history_turn\", turnId) whenever verbatim history recovery is needed.",
-    },
-    templates: {},
-  }),
+/**
+ * Default offline S2 prompt bundle — generated verbatim from `config/s2/prompts/`
+ * via `node scripts/generate-s2-prompts.ts` (zero FS I/O in Ring-1.5).
+ */
+export const DEFAULT_S2_PROMPT_BUNDLE: S2PromptBundle = deepFreeze(
+  S2PromptBundleSchema.parse(GENERATED_DEFAULT_S2_PROMPT_BUNDLE),
 );
+
+/** Canonical static preamble — byte-identical to `config/s2/prompts/system-preamble.md` & `STATIC_SILAN_SYSTEM_PREFIX`. */
+export const DEFAULT_S2_SYSTEM_PREAMBLE: string = DEFAULT_S2_PROMPT_BUNDLE.systemPreamble;
 
 export function canonicalPolicyJson(value: unknown): string {
   if (value === null || typeof value !== "object") return JSON.stringify(value);

@@ -175,7 +175,7 @@ export const BackgroundCognitionInferenceRequestSchema = z
     systemPrompt: z.string().trim().min(1).max(32_000),
     inputText: z.string().trim().min(1).max(256_000),
     taintState: S2TaintStateSchema,
-    maxOutputTokens: z.number().int().min(64).max(32_768).default(2_048),
+    maxOutputTokens: z.number().int().min(64).max(1_000_000).optional(),
     timeoutMs: z.number().int().min(1_000).max(300_000).default(60_000),
     requestedAtMs: NonNegativeEpochMsSchema,
   })
@@ -250,6 +250,11 @@ export interface BackgroundCognitionInferencePort {
   readonly mode: BackgroundCognitionRouteMode;
   infer(
     request: BackgroundCognitionInferenceRequest,
-    opts?: { readonly signal?: AbortSignal; readonly isManualOnDemand?: boolean },
+    opts?: {
+      readonly signal?: AbortSignal;
+      readonly isManualOnDemand?: boolean;
+      readonly preferredModel?: { readonly provider: string; readonly modelId: string };
+      readonly excludeModels?: ReadonlyArray<{ readonly provider: string; readonly modelId: string }>;
+    },
   ): Promise<BackgroundCognitionInferenceResult>;
 }

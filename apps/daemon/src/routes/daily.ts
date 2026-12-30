@@ -295,7 +295,7 @@ export function registerDailyRoutes(
         spaceId: space.id,
         entityId: commitment.id,
         authorityEpoch: deps.kernel.getAuthorityEpoch(),
-        payload: { title: commitment.title, status: commitment.status, posture: commitment.posture, dueAtMs: commitment.dueAtMs ?? null },
+        payload: { title: commitment.title, status: commitment.status, posture: commitment.posture, dueAtMs: commitment.dueAtMs ?? null, actorId: deriveActorId(auth) },
       });
       return c.json({ commitment }, 201);
     } catch (err) {
@@ -458,7 +458,7 @@ export function registerDailyRoutes(
         spaceId: current.spaceId,
         entityId: current.id,
         authorityEpoch: deps.kernel.getAuthorityEpoch(),
-        payload: { title: current.title, status: current.status, posture: current.posture, revision: current.revision },
+        payload: { title: current.title, status: current.status, posture: current.posture, revision: current.revision, actorId: deriveActorId(auth) },
       });
       return c.json({ commitment: current });
     } catch (err) {
@@ -613,7 +613,7 @@ export function registerDailyRoutes(
         spaceId: marginNote.spaceId,
         entityId: marginNote.id,
         authorityEpoch: deps.kernel.getAuthorityEpoch(),
-        payload: { status: marginNote.status, ignoreCount: marginNote.ignoreCount },
+        payload: { status: marginNote.status, ignoreCount: marginNote.ignoreCount, action, actorId: deriveActorId(auth) },
       });
       return c.json({ marginNote });
     } catch (err) {

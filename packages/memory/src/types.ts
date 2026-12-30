@@ -202,6 +202,10 @@ export interface MemoryAccessContext {
   validAtMs?: number;
   /** Bitemporal transaction-time query timestamp T (when set, selects historical revisions active at T). */
   asOfRecordedMs?: number;
+  /** Optional concrete object/item identifier; unlocks `target_ref:<id>` entries matching this object while keeping other objects isolated. */
+  targetRef?: string | null;
+  /** Optional verified caller IANA timeZone (e.g. 'America/New_York') for calendar-date memory resolution. */
+  timeZone?: string | null;
   /** Caller governance role: All-Knowing Silan Brain or disclosure-governed Bot. */
   callerMode?: MemoryCallerMode;
   /** Formalized forgetting: archived entries are excluded by default unless explicitly woken/queried. */
@@ -327,6 +331,25 @@ export interface AssembledL0Result {
   text: string;
 }
 
+export type MemoryTemporalScope =
+  | "long_term_preference"
+  | "current_period_exception"
+  | "draft_status"
+  | "general_fact";
+
+export interface MemoryStructuredSignals {
+  readonly temporalScope: MemoryTemporalScope | null;
+  readonly hasExceptionTag: boolean;
+  readonly hasOverturnTag: boolean;
+  readonly hasConstraintTag: boolean;
+  readonly pinned: boolean;
+  readonly validFromMs: number;
+  readonly validToMs: number | null;
+  readonly expiresAtMs: number | null;
+  readonly targetRef: string | null;
+  readonly isActive: boolean;
+}
+
 export interface L1CatalogItem {
   id: string;
   lineageId: string;
@@ -356,6 +379,7 @@ export interface SearchMemoryParams {
   includeArchived?: boolean;
   validAtMs?: number;
   asOfRecordedMs?: number;
+  targetRef?: string | null;
   expandLineage?: boolean;
 }
 

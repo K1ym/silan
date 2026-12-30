@@ -22,6 +22,12 @@ const TAIL_FENCE_FOOTER = [
 
 export interface HysteresisCompactionPlanInput {
   readonly contextWindow: number;
+  /**
+   * Optional direct soft-compaction ceiling (e.g. configured workingContextWindow, pricing-tier ceiling,
+   * or unknown-window conservative working target). Applied directly without multiplying a second time by
+   * `softCompactionRatio`, while still bounded by the hard-window output/safety reserve (`legacyThresholdTokens`).
+   */
+  readonly workingContextTargetTokens?: number;
   readonly basePromptTokens: number;
   readonly currentHistoryTokens: number;
   readonly policy: S2SoftHarnessPolicy;
@@ -129,6 +135,11 @@ export function computeHysteresisCompactionPlan(
   const occupancyBefore = ctxWindow > 0 ? totalTokensBefore / ctxWindow : 0;
   const compPolicy = input.policy.compaction;
 
+  const workingCeiling =
+    input.workingContextTargetTokens !== undefined
+      ? safeNonNegInt(input.workingContextTargetTokens)
+      : 0;
+  const hasWorkingCeiling = workingCeiling > 0;
   const legacyReserveTokens =
     ctxWindow > 0
       ? Math.min(compPolicy.reserveTokensCap, Math.max(512, Math.floor(ctxWindow * compPolicy.reserveTokensRatio)))
@@ -141,6 +152,9 @@ export function computeHysteresisCompactionPlan(
 
   const softRatio = compPolicy.softCompactionRatio;
   if (softRatio === undefined) {
+    const legacyEffectiveTrigger = hasWorkingCeiling
+      ? Math.min(legacyThresholdTokens, Math.max(512, workingCeiling))
+      : legacyThresholdTokens;
     return {
       mode: "legacy",
       enabled: compPolicy.enabled,
@@ -151,17 +165,21 @@ export function computeHysteresisCompactionPlan(
       totalTokensBefore,
       occupancyBefore,
       legacyThresholdTokens,
-      triggerThresholdTokens: legacyThresholdTokens,
+      triggerThresholdTokens: legacyEffectiveTrigger,
       softCompactionRatio: null,
       hysteresisTargetRatio: null,
       hysteresisTargetTotalTokens: null,
       keepRecentBudgetTokens: legacyKeepRecentTokens,
       estimatedCheckpointTokens: 0,
-      shouldCompact: compPolicy.enabled && ctxWindow > 0 && totalTokensBefore > legacyThresholdTokens,
+      shouldCompact: compPolicy.enabled && ctxWindow > 0 && totalTokensBefore > legacyEffectiveTrigger,
     };
   }
 
-  const softThresholdTokens = ctxWindow > 0 ? Math.max(512, Math.floor(ctxWindow * softRatio)) : 0;
+  const softThresholdTokens = hasWorkingCeiling
+    ? Math.max(512, workingCeiling)
+    : ctxWindow > 0
+      ? Math.max(512, Math.floor(ctxWindow * softRatio))
+      : 0;
   const triggerThresholdTokens = Math.min(legacyThresholdTokens, softThresholdTokens);
 
   const fallbackTargetRatio = Math.min(
@@ -170,7 +188,11 @@ export function computeHysteresisCompactionPlan(
   );
   const rawTargetRatio = compPolicy.hysteresisTargetRatio ?? fallbackTargetRatio;
   const effectiveTargetRatio = rawTargetRatio < softRatio ? rawTargetRatio : fallbackTargetRatio;
-  const hysteresisTargetTotalTokens = ctxWindow > 0 ? Math.max(256, Math.floor(ctxWindow * effectiveTargetRatio)) : 0;
+  const hysteresisTargetTotalTokens = hasWorkingCeiling
+    ? Math.max(256, Math.min(triggerThresholdTokens - 1, Math.floor(triggerThresholdTokens * (effectiveTargetRatio / softRatio))))
+    : ctxWindow > 0
+      ? Math.max(256, Math.floor(ctxWindow * effectiveTargetRatio))
+      : 0;
 
   const estimatedCheckpointTokens =
     input.estimatedCheckpointTokens !== undefined

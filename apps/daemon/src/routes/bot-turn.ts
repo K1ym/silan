@@ -5,10 +5,12 @@ import {
   buildBotSystemFraming,
   buildSpeakerAttribution,
   detectPreferredLocale,
+  type S2DeliveredQueuedMessage,
 } from "../../../../packages/cognition/src/index.ts";
 import {
   BotHarnessSchema,
   FailoverCandidateSchema,
+  hasExplicitTurnSpendCap,
   IdSchema,
   ThinkingEffortSchema,
   TurnWeightSchema,
@@ -17,18 +19,21 @@ import { CompartmentShreddedError } from "../../../../packages/memory/src/index.
 import {
   BudgetExceededError,
   classifyOperationAvailability,
-  classifyTurnWeight,
   mapModelErrorToPlainInfo,
 } from "../../../../packages/ports/src/model/index.ts";
 import {
-  resolveStandaloneTurnHarness,
+  composeSafeDeliveredTurnUserPrompt,
+  resolveConfiguredStandaloneTurnHarness,
   selectStandaloneTurnTools,
   startStandaloneExecutorTurn,
 } from "../runtime/executor-turn-bridge.ts";
+import { resolveSensitiveWriteFirewall } from "../security/sensitive-write-guard.ts";
 import { deriveActorId, isUnrestrictedHuman, parseJsonBody } from "./helpers.ts";
 import { isBotCompartmentShredded, isCompartmentShreddedAnywhere } from "../runtime/basis.ts";
 import type { DaemonVariables, RouteSafeDaemonDeps } from "../types.ts";
 import { buildRuntimeS2RunConfig } from "../s2/space-instructions.ts";
+import { selectBudgetedPriorTurns } from "../s2/prior-history.ts";
+import { resolveTurnContextBudgets } from "../s2/turn-context-budget.ts";
 import {
   collectDisclosedCompartmentIds,
   collectLiveMemoryExclusions,
@@ -56,7 +61,7 @@ const BotDirectTurnBodySchema = z
     fallbackCandidates: z.array(FailoverCandidateSchema).max(4).optional(),
     thinkingEffort: ThinkingEffortSchema.optional(),
     maxTokens: z.number().int().min(16).max(32_000).optional(),
-    contextWindowTokens: z.number().int().min(1000).max(10_000_000).default(128_000),
+    contextWindowTokens: z.number().int().min(1000).max(10_000_000).optional(),
     includeArchived: z.boolean().default(false),
     stream: z.boolean().default(false),
     locale: z.enum(["zh", "en"]).optional(),
@@ -100,10 +105,14 @@ export function registerBotDirectTurnRoutes(
       return c.json({ error: "SecretPasteBlocked", clean: false, findings: scanRes.findings }, 400);
     }
 
-    const harnessRes = resolveStandaloneTurnHarness({
+    const provider = body.provider ?? bot.defaultProvider ?? deps.defaultModel?.provider;
+    const modelId = body.modelId ?? bot.defaultModel ?? deps.defaultModel?.modelId;
+    const apiKey = provider ? await resolveProviderApiKey(deps, provider, null, auth) : undefined;
+    const harnessRes = await resolveConfiguredStandaloneTurnHarness(deps, {
       requestedHarness: body.harness,
       configuredHarness: bot.defaultHarness,
-      disableExternalHarnesses: deps.disableExternalHarnesses,
+      provider,
+      apiKey,
     });
     if (!harnessRes.ok) return c.json({ error: harnessRes.error }, harnessRes.status);
 
@@ -111,7 +120,6 @@ export function registerBotDirectTurnRoutes(
     const actorId = deriveActorId(auth);
     const conversationId = body.conversationId ?? `bconv_${crypto.randomUUID()}`;
     const turnId = `bturn_${crypto.randomUUID()}`;
-    const turnWeight = classifyTurnWeight({ text: body.prompt, explicitWeight: body.explicitWeight });
     const s2RunConfig = buildRuntimeS2RunConfig({
       registry: deps.s2AssetRegistry,
       dataDir: deps.dataDir,
@@ -121,13 +129,14 @@ export function registerBotDirectTurnRoutes(
       scanner: deps.scanner,
     });
     const {
+      turnWeight,
       effectiveAllTools,
       toolSelection,
       allowedToolNames,
       usingLegacyToolSet,
     } = selectStandaloneTurnTools({
       executedHarness: harnessRes.executedHarness,
-      turnWeight,
+      explicitWeight: body.explicitWeight,
       spaceId: null,
       isHuman: auth.isHuman,
       bot,
@@ -149,17 +158,21 @@ export function registerBotDirectTurnRoutes(
       excludedCompartmentIds: exclusions.excludedCompartmentIds,
       excludedBotIds: exclusions.excludedBotIds,
     };
-    const l0 = deps.memoryStore.assembleL0(body.contextWindowTokens, memoryCtx);
-    const l1 = deps.memoryStore.assembleL1(body.contextWindowTokens, memoryCtx);
+    const turnBudgets = resolveTurnContextBudgets({
+      modelPort: deps.modelPort,
+      provider,
+      modelId,
+      requestedContextWindowTokens: body.contextWindowTokens,
+      policy: s2RunConfig.policy,
+    });
+    const l0 = deps.memoryStore.assembleL0(turnBudgets.memoryWindowTokens, memoryCtx);
+    const l1 = deps.memoryStore.assembleL1(turnBudgets.memoryWindowTokens, memoryCtx);
     const assembledCmps = collectDisclosedCompartmentIds(deps, [bot.compartmentId], undefined, l0.entries, l1.items);
     const dynamicParts = [buildBotSystemFraming({ bot })];
     if (l0.text.trim()) dynamicParts.push(`# Bot Private L0 Memory\n${l0.text}`);
     if (l1.text.trim()) dynamicParts.push(`# Bot Private L1 Catalog\n${l1.text}`);
     const dynamicContext = dynamicParts.join("\n\n");
 
-    const provider = body.provider ?? bot.defaultProvider ?? deps.defaultModel?.provider;
-    const modelId = body.modelId ?? bot.defaultModel ?? deps.defaultModel?.modelId;
-    const apiKey = provider ? await resolveProviderApiKey(deps, provider, null, auth) : undefined;
     const canCallModel = harnessRes.isExternal || canCallProviderModel(deps, provider, modelId, apiKey);
     const speaker = buildSpeakerAttribution({ bot, provider, model: modelId, harness: harnessRes.speakerHarness });
     const turnRedactor = buildTurnRedactor(deps.getRedactorForAuth(auth), apiKey);
@@ -214,10 +227,23 @@ export function registerBotDirectTurnRoutes(
       return { ok: true as const };
     };
 
-    const commitBotTurnIfBasisValid = (mode: "model" | "local_context_only", replyText: string) => {
+    const commitBotTurnIfBasisValid = (
+      mode: "model" | "local_context_only",
+      replyText: string,
+      deliveredQueuedMessages?: readonly S2DeliveredQueuedMessage[],
+    ) => {
       const basis = checkBotTurnBasis();
       if (!basis.ok) return basis;
       const safePrompt = turnRedactor.redactText(body.prompt);
+      const recordedUserPrompt = composeSafeDeliveredTurnUserPrompt({
+        initialPrompt: safePrompt,
+        deliveredMessages: deliveredQueuedMessages,
+        expectedActorId: actorId,
+        authorizedRedactor: turnRedactor.executorRedactor,
+        outboundRedactor: deps.redactor,
+        firewall: resolveSensitiveWriteFirewall(deps, auth, null),
+        scanner: deps.scanner,
+      }).userPrompt;
       const safeReply = turnRedactor.redactText(replyText);
       const safeCitations = turnRedactor.redactUnknown(memoryCitations);
       try {
@@ -227,7 +253,7 @@ export function registerBotDirectTurnRoutes(
           compartmentId: bot.compartmentId,
           conversationId,
           turnWeight,
-          userPrompt: safePrompt,
+          userPrompt: recordedUserPrompt,
           assistantReply: safeReply,
           provider: canCallModel ? (provider ?? null) : null,
           modelId: canCallModel ? (modelId ?? null) : null,
@@ -317,11 +343,31 @@ export function registerBotDirectTurnRoutes(
       return c.json(payload);
     }
 
-    const priorTurns = deps.store.bots.listBotChatTurns(bot.id, conversationId, 12);
-    const history = priorTurns.flatMap((t) => [
-      { role: "user" as const, content: t.userPrompt, timestampMs: t.createdAtMs },
-      { role: "assistant" as const, content: t.assistantReply, timestampMs: t.createdAtMs },
-    ]);
+    const staticSystemPrefix = s2RunConfig.promptBundle.systemPreamble || STATIC_SILAN_SYSTEM_PREFIX;
+    const priorHistoryWindow = selectBudgetedPriorTurns({
+      deps,
+      space: null,
+      bot,
+      conversationId,
+      contextWindow: turnBudgets.proactiveCompactionContextWindow,
+      hardContextWindow: turnBudgets.hardContextWindow,
+      modelProfile: turnBudgets.modelProfile,
+      effectiveWorkingContext: turnBudgets.workingContext,
+      effectiveHardContextWindowKnown: turnBudgets.hardContextWindowKnown,
+      turnCapUsd: hasExplicitTurnSpendCap(bot.capPreset.maxSpendUsdPerTurn)
+        ? bot.capPreset.maxSpendUsdPerTurn
+        : (deps.modelPort.getBudgetStatus().perTaskCapUsd ?? undefined),
+      policy: s2RunConfig.policy,
+      promptBundle: s2RunConfig.promptBundle,
+      staticSystemPrefix,
+      dynamicContext,
+      currentUserPrompt: body.prompt,
+      mountedToolSchemaTokens: toolSelection.estimatedTokens,
+      usingLegacyToolSet,
+      authorizedTools: usingLegacyToolSet ? [] : effectiveAllTools.map((t) => t.name),
+      initialMountedTools: usingLegacyToolSet ? [] : toolSelection.tools.map((t) => t.name),
+    });
+    const history = priorHistoryWindow.history;
 
     const turnAbort = createLinkedTurnAbort(c.req.raw.signal);
     const formatBotTurnError = (err: unknown, rawMsg: string) => {
@@ -344,7 +390,7 @@ export function registerBotDirectTurnRoutes(
       provider: provider!,
       modelId: modelId!,
       spaceId: null,
-      staticSystemPrefix: s2RunConfig.promptBundle.systemPreamble || STATIC_SILAN_SYSTEM_PREFIX,
+      staticSystemPrefix,
       dynamicContext,
       userText: body.prompt,
       history,
@@ -362,6 +408,7 @@ export function registerBotDirectTurnRoutes(
         deps,
         auth,
         executedHarness: harnessRes.executedHarness,
+        explicitHarnessRequested: body.harness !== undefined,
         turnKind: "bot_direct",
         turnId,
         space: null,
@@ -376,6 +423,8 @@ export function registerBotDirectTurnRoutes(
         dynamicContext,
         prompt: body.prompt,
         history,
+        priorHistoryWindow,
+        ...(turnBudgets.s2ContextWindowOverride !== undefined ? { s2ContextWindowOverride: turnBudgets.s2ContextWindowOverride } : {}),
         thinkingEffort: botTurnReq.thinkingEffort,
         turnWeight,
         toolSelection,
@@ -430,7 +479,7 @@ export function registerBotDirectTurnRoutes(
           return c.json(ensured.payload, ensured.status as 409 | 410);
         }
         const safeResult = ensured.result;
-        const committed = commitBotTurnIfBasisValid("model", safeResult.text);
+        const committed = commitBotTurnIfBasisValid("model", safeResult.text, bridged.getStepResult()?.s2DeliveredQueuedMessages);
         turnAbort.cleanup();
         if (!committed.ok) {
           turnRedactor.clear();
@@ -455,7 +504,7 @@ export function registerBotDirectTurnRoutes(
         allowedToolNames,
         subscribeExecutorEvents: bridged.subscribeExecutorEvents,
         checkBasis: checkBotTurnBasis,
-        commit: (replyText) => commitBotTurnIfBasisValid("model", replyText),
+        commit: (replyText) => commitBotTurnIfBasisValid("model", replyText, bridged.getStepResult()?.s2DeliveredQueuedMessages),
         onInvalidate: () => turnAbort.controller.abort(),
         onFinally: () => turnAbort.cleanup(),
         formatError: formatBotTurnError,

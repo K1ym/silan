@@ -10,6 +10,11 @@ import {
 import { runStrictWalTruncateAndVacuum } from "../../memory/src/index.ts";
 import type { ProjectedMemoryEntry } from "../../memory/src/index.ts";
 import type { SituationFrame } from "../../contracts/src/index.ts";
+import {
+  initDerivedArtifactProvenanceSchema,
+  purgeDerivedArtifactSupportEdgesInTx,
+  replaceArtifactMemorySupportEdgesInDb,
+} from "./derived-artifact-provenance.ts";
 import { renderSituationFrameDynamicSlot } from "./situation.ts";
 
 export type SynthesisSectionKey = (typeof LIVING_SYNTHESIS_SECTIONS)[number];
@@ -483,9 +488,15 @@ export class LivingSynthesisStore {
       CREATE INDEX IF NOT EXISTS idx_living_synthesis_compartment
         ON living_synthesis(compartment_id);
     `);
+    initDerivedArtifactProvenanceSchema(this.db);
   }
 
-  save(synthesis: LivingSynthesis): LivingSynthesis {
+  save(
+    synthesis: LivingSynthesis,
+    opts?: {
+      readonly supportingMemoryIdsByLineId?: Readonly<Record<string, readonly string[]>>;
+    },
+  ): LivingSynthesis {
     const parsed = LivingSynthesisSchema.parse(synthesis);
     this.db.exec("BEGIN IMMEDIATE");
     try {
@@ -509,12 +520,44 @@ export class LivingSynthesisStore {
           JSON.stringify(parsed),
           parsed.updatedAtMs,
         );
+      if (opts?.supportingMemoryIdsByLineId) {
+        for (const [lineId, memIds] of Object.entries(opts.supportingMemoryIdsByLineId)) {
+          if (!lineId || memIds.length === 0) continue;
+          replaceArtifactMemorySupportEdgesInDb(this.db, {
+            artifactKind: "synthesis_line",
+            artifactId: lineId,
+            artifactSpaceId: parsed.spaceId,
+            artifactCompartmentId: parsed.compartmentId,
+            supportingMemoryIds: memIds,
+            nowMs: parsed.updatedAtMs,
+          });
+        }
+      }
       this.db.exec("COMMIT");
     } catch (err) {
       this.db.exec("ROLLBACK");
       throw err;
     }
     return parsed;
+  }
+
+  linkLineSupportingMemories(params: {
+    readonly spaceId: string;
+    readonly compartmentId: string;
+    readonly lineId: string;
+    readonly supportingMemoryIds: readonly string[];
+    readonly groupId?: string;
+    readonly nowMs?: number;
+  }): number {
+    return replaceArtifactMemorySupportEdgesInDb(this.db, {
+      artifactKind: "synthesis_line",
+      artifactId: params.lineId,
+      artifactSpaceId: params.spaceId,
+      artifactCompartmentId: params.compartmentId,
+      groupId: params.groupId,
+      supportingMemoryIds: params.supportingMemoryIds,
+      nowMs: params.nowMs ?? Date.now(),
+    });
   }
 
   getLatest(spaceId: string): LivingSynthesis | null {
@@ -534,6 +577,7 @@ export class LivingSynthesisStore {
   purgeCompartment(compartmentId: string, opts?: { inExistingTx?: boolean }): number {
     const valid = IdSchema.parse(compartmentId);
     const res = this.db.prepare(`DELETE FROM living_synthesis WHERE compartment_id = ?`).run(valid);
+    purgeDerivedArtifactSupportEdgesInTx(this.db, valid);
     if (!opts?.inExistingTx) {
       runStrictWalTruncateAndVacuum(this.db, `synthesis:${valid}`);
     }

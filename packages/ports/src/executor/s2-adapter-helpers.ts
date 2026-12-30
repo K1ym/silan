@@ -13,6 +13,8 @@ import type { S2PersistedVaultEntry, S2PromptBundle, S2SoftHarnessPolicy } from 
 import {
   clampRetryDelayMs,
   isFailClosedNonRetryableError,
+  isRuntimeS2CheckpointMessage,
+  stripRuntimeS2CheckpointOrigin,
   type S2FailureDecision,
   type S2HistoryMessage,
   type S2LifecycleEvent,
@@ -45,6 +47,74 @@ import {
   type ExecutorEvent,
   type ExecutorStepRequest,
 } from "./types.ts";
+
+const S2_INITIAL_USER_IMAGE_ORIGIN = Symbol("silan.s2.initialUserImageOrigin");
+type OriginTaggedS2HistoryMessage = S2HistoryMessage & {
+  [S2_INITIAL_USER_IMAGE_ORIGIN]?: string;
+};
+
+/** Generates a per-run nonce binding `req.images` strictly to the current turn's initial user message. */
+export function createInitialUserOriginToken(): string {
+  return crypto.randomUUID();
+}
+
+/** Tags the current turn's initial user message with an enumerable own Symbol so spread/slice preserve origin without polluting JSON/Zod persistence. */
+export function tagInitialUserMessageOrigin(
+  msg: S2HistoryMessage,
+  originToken: string,
+): S2HistoryMessage {
+  return { ...msg, [S2_INITIAL_USER_IMAGE_ORIGIN]: originToken } as S2HistoryMessage;
+}
+
+/**
+ * Checks whether a history message carries the exact per-run structural origin of the current turn's
+ * initial user message (NEVER inspects user text such as `[S2 Working Checkpoint]`).
+ */
+export function isInitialUserMessageOrigin(
+  msg: S2HistoryMessage,
+  originToken: string | null,
+): boolean {
+  if (!originToken) return false;
+  return (
+    msg.role === "user" &&
+    !isRuntimeS2CheckpointMessage(msg) &&
+    (msg as OriginTaggedS2HistoryMessage)[S2_INITIAL_USER_IMAGE_ORIGIN] === originToken
+  );
+}
+
+/**
+ * Resolves the exact surviving index of the current turn's initial user message across L2 compactions.
+ * Uses structural runtime origin ONLY (never negated by user text quoting `[S2 Working Checkpoint]`),
+ * never matches prior turns, synthesized checkpoints, steering/follow-up entries, or resumed histories,
+ * and guarantees at most one binding target so images are never duplicated or misbound.
+ */
+export function findInitialUserMessageIndexByOrigin(
+  history: readonly S2HistoryMessage[],
+  originToken: string | null,
+): number {
+  if (!originToken) return -1;
+  for (let i = 0; i < history.length; i += 1) {
+    if (isInitialUserMessageOrigin(history[i]!, originToken)) {
+      return i;
+    }
+  }
+  return -1;
+}
+
+/** Strips internal per-run runtime origin Symbols (image origin & checkpoint origin) before returning `s2History`. */
+export function stripInitialUserMessageOrigin(
+  history: readonly S2HistoryMessage[],
+): S2HistoryMessage[] {
+  return history.map((m) => {
+    let cleaned = stripRuntimeS2CheckpointOrigin(m);
+    if (S2_INITIAL_USER_IMAGE_ORIGIN in cleaned) {
+      const copy: OriginTaggedS2HistoryMessage = { ...(cleaned as OriginTaggedS2HistoryMessage) };
+      delete copy[S2_INITIAL_USER_IMAGE_ORIGIN];
+      cleaned = copy;
+    }
+    return cleaned;
+  });
+}
 
 /** Normalizes upstream provider toolCall IDs to safe 1..128 non-control chars so `IdSchema` never throws. */
 export function normalizeToolCallId(rawId: unknown, stepIndex: number, idx: number): string {
@@ -767,8 +837,17 @@ export function createPiAiS2RecoveryClassifiers(params: {
             }
           : undefined,
       });
-      // Priority 2: Silent context overflow
-      if (isContextOverflow(assistantMsg, params.contextWindow)) {
+      // Priority 2: Silent context overflow.
+      // A completed toolUse step (`rawToolCallCount > 0`) whose prompt input (`input + cacheRead`) fits within
+      // `contextWindow` is NOT a silent prompt overflow even if `input + output > contextWindow` (aligning with
+      // `defaultClassifyS2Outcome` in `packages/cognition/src/s2-recovery.ts`).
+      const inputPlusCacheRead = (u?.inputTokens ?? 0) + (u?.cacheReadTokens ?? 0);
+      const completedToolCallWithinInputWindow =
+        result.stopReason === "toolUse" &&
+        rawToolCallCount > 0 &&
+        params.contextWindow > 0 &&
+        inputPlusCacheRead <= params.contextWindow;
+      if (!completedToolCallWithinInputWindow && isContextOverflow(assistantMsg, params.contextWindow)) {
         return { action: "overflow_compact", reason: "silent_context_overflow" };
       }
       // Priority 4: Pure-text recoverable length truncation (`rawCalls.length === 0`)

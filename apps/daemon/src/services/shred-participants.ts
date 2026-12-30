@@ -28,7 +28,12 @@ import {
   assertSafeArtifactSegment,
 } from "../../../../packages/ports/src/effects/index.ts";
 import { secureDeleteFile } from "../../../../packages/secrets/src/index.ts";
-import { isPersistedOriginExcluded, scrubAndRepairPersistedHistory } from "../s2/trajectory-store.ts";
+import {
+  buildResumeMetaArtifactId,
+  isPersistedOriginExcluded,
+  S2ResumePrivateMetaSchema,
+  scrubAndRepairPersistedHistory,
+} from "../s2/trajectory-store.ts";
 import type { BackgroundCognitionBudgetStore } from "../stores/background-cognition-budget.ts";
 import type { DaemonStore } from "../stores/daemon-store.ts";
 
@@ -562,7 +567,22 @@ function purgeCrossSpaceS2ArtifactsParticipant(): ShredParticipant {
         }
 
         for (const id of envStore.listCompartmentArtifactIds(cmp, "sessions", "s2_resume_")) {
-          const parsed = S2ResumeSnapshotSchema.safeParse(safeLoad(id));
+          const rawResume = safeLoad(id);
+          if (id.startsWith("s2_resume_meta_")) {
+            const parsedMeta = S2ResumePrivateMetaSchema.safeParse(rawResume);
+            if (!parsedMeta.success) continue;
+            const meta = parsedMeta.data;
+            const dropMeta =
+              (ctx.botId === null && (derivedTurnIds.has(meta.turnId) || derivedConversationIds.has(meta.conversationId))) ||
+              meta.botCompartmentId === ctx.compartmentId ||
+              (ctx.botId !== null && meta.botId === ctx.botId);
+            if (dropMeta) {
+              if (secureDeleteSessionFile(ctx.dataDir, cmp, id)) deletedFiles += 1;
+              scrubbedItems += 1;
+            }
+            continue;
+          }
+          const parsed = S2ResumeSnapshotSchema.safeParse(rawResume);
           if (!parsed.success) continue;
           const snap = parsed.data;
           const dropWhole =
@@ -575,6 +595,7 @@ function purgeCrossSpaceS2ArtifactsParticipant(): ShredParticipant {
           if (!dropWhole && !hasTaintedMsg && !hasTaintedVault) continue;
           if (secureDeleteSessionFile(ctx.dataDir, cmp, id)) deletedFiles += 1;
           if (dropWhole) {
+            if (secureDeleteSessionFile(ctx.dataDir, cmp, buildResumeMetaArtifactId(snap.fiberId))) deletedFiles += 1;
             ctx.extraEntityIds.add(snap.fiberId);
             const fiberKey = `s2_fiber_${snap.fiberId}`;
             const fp = S2SuspendedFiberStateSchema.safeParse(safeLoad(fiberKey));
@@ -605,6 +626,28 @@ function purgeCrossSpaceS2ArtifactsParticipant(): ShredParticipant {
               envStore.saveCompartmentArtifact(cmp, "sessions", id, S2PersistedVaultSnapshotSchema.parse({ ...snap, updatedAtMs: nowMs, entries: surviving }), nowMs);
             }
           }
+          scrubbedItems += 1;
+        }
+
+        for (const id of envStore.listCompartmentArtifactIds(cmp, "sessions", "s2_ckpt_")) {
+          const rawCkpt = safeLoad(id);
+          if (!rawCkpt || typeof rawCkpt !== "object") continue;
+          const ckpt = rawCkpt as Record<string, unknown>;
+          const contribBots = Array.isArray(ckpt.contributingBotIds) ? (ckpt.contributingBotIds as string[]) : [];
+          const contribCmps = Array.isArray(ckpt.contributingCompartmentIds) ? (ckpt.contributingCompartmentIds as string[]) : [];
+          const coveredTurns = Array.isArray(ckpt.coveredPriorTurnIds) ? (ckpt.coveredPriorTurnIds as string[]) : [];
+          const dropCkpt =
+            (ctx.botId !== null && ckpt.botId === ctx.botId) ||
+            ckpt.botCompartmentId === ctx.compartmentId ||
+            isPersistedOriginExcluded({ contributingBotIds: contribBots, contributingCompartmentIds: contribCmps }, excludedBotSet, excludedCmpSet) ||
+            (ctx.botId === null && (
+              (typeof ckpt.conversationId === "string" && derivedConversationIds.has(ckpt.conversationId)) ||
+              (typeof ckpt.sourceTurnId === "string" && derivedTurnIds.has(ckpt.sourceTurnId)) ||
+              coveredTurns.some((tid) => derivedTurnIds.has(tid))
+            )) ||
+            (typeof ckpt.summaryBody === "string" && textIsTainted(ckpt.summaryBody));
+          if (!dropCkpt) continue;
+          if (secureDeleteSessionFile(ctx.dataDir, cmp, id)) deletedFiles += 1;
           scrubbedItems += 1;
         }
       }

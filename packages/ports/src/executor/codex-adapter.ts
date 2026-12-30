@@ -1,10 +1,11 @@
 import fs from "node:fs";
 import path from "node:path";
-import { calculateCost } from "@earendil-works/pi-ai";
-import { builtinModels } from "@earendil-works/pi-ai/providers/all";
 import { Codex, type CodexOptions, type ThreadEvent, type ThreadOptions } from "@openai/codex-sdk";
+import type { Right } from "../../../kernel/src/index.ts";
 import { zeroBuffer, type OutputRedactor, type PreSendSecretScanner } from "../../../secrets/src/index.ts";
 import type { CompartmentEnvelopeStore } from "../effects/envelope-store.ts";
+import { resolveModelProfile } from "../model/context-window.ts";
+import { extractSilanToolEffectRefs, listAuthorizedBridgeToolNames } from "./ephemeral-mcp-bridge.ts";
 import {
   buildNativeSessionArtifactId,
   buildNativeSessionHistoryWatermark,
@@ -20,6 +21,7 @@ import {
   createExecutorStreamRedactors,
   createIsolatedTempDir,
   emitRedactedExecutorEvent,
+  extractCustomGatewayMetadata,
   parseStructuredPayload,
   prepareIsolatedCwd,
   probeExecutableAvailable,
@@ -56,24 +58,44 @@ export interface CodexExecutorAdapterOptions {
   nowMs?: () => number;
 }
 
-const CATALOG_MODELS = builtinModels();
-
 function estimateCodexCostUsd(
   provider: string,
   modelId: string,
   usage: { input: number; output: number; cacheRead: number; cacheWrite: number },
+  customGateway?: ExecutorStepRequest["customGateway"],
 ): { costUsd: number; origin: "estimated" | "unavailable" } {
-  const model = CATALOG_MODELS.getModel(provider, modelId) ?? CATALOG_MODELS.getModel("openai", modelId);
-  if (!model) return { costUsd: 0, origin: "unavailable" };
-  const cost = calculateCost(model, {
-    input: usage.input,
-    output: usage.output,
-    cacheRead: usage.cacheRead,
-    cacheWrite: usage.cacheWrite,
-    totalTokens: usage.input + usage.output + usage.cacheRead + usage.cacheWrite,
-    cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
+  const gwMeta = extractCustomGatewayMetadata(provider, modelId, customGateway);
+  const isNonBuiltinCustomGw =
+    Boolean(customGateway) && (Boolean(gwMeta) || provider.trim().toLowerCase() !== "openai");
+  const profile = resolveModelProfile({
+    provider,
+    modelId,
+    isCustomGatewayProvider: isNonBuiltinCustomGw,
+    gatewayMetadata: gwMeta,
   });
-  return { costUsd: Number(Math.max(0, cost.total).toFixed(6)), origin: "estimated" };
+  const pricing = profile.pricing;
+  if (pricing.status !== "known") return { costUsd: 0, origin: "unavailable" };
+  if (pricing.isFree) return { costUsd: 0, origin: "estimated" };
+  let inRate = pricing.inputUsdPerMillion ?? 0;
+  let outRate = pricing.outputUsdPerMillion ?? 0;
+  let crRate = pricing.cacheReadUsdPerMillion ?? 0;
+  let cwRate = pricing.cacheWriteUsdPerMillion ?? 0;
+  const totalIn = usage.input + usage.cacheRead + usage.cacheWrite;
+  for (const t of pricing.tiers ?? []) {
+    if (totalIn > t.inputTokensAbove) {
+      inRate = t.inputUsdPerMillion;
+      outRate = t.outputUsdPerMillion;
+      crRate = t.cacheReadUsdPerMillion;
+      cwRate = t.cacheWriteUsdPerMillion;
+    }
+  }
+  const totalUsd =
+    (usage.input * inRate +
+      usage.output * outRate +
+      usage.cacheRead * crRate +
+      usage.cacheWrite * cwRate) /
+    1_000_000;
+  return { costUsd: Number(Math.max(0, totalUsd).toFixed(6)), origin: "estimated" };
 }
 
 function collectSessionFiles(rootDir: string): Record<string, string> {
@@ -269,7 +291,26 @@ export class CodexExecutorAdapter implements ExecutorPort {
     try {
       emitRedactedExecutorEvent(req.onEvent, activeRedactor, { type: "status", state: "thinking" }, outRed);
       let effectiveCodexPath = this.codexPathOverride;
-      let mcpConfig: CodexOptions["config"] | undefined;
+      const requestedToolWhitelist =
+        req.authorizedTools !== undefined
+          ? req.authorizedTools
+          : req.allowedTools.length > 0
+            ? req.allowedTools
+            : undefined;
+      const authorizedBridgeTools = req.mcpBridge
+        ? listAuthorizedBridgeToolNames({
+            spaceId: req.spaceId,
+            allowFileWrite: req.capCeiling.allowFileWrite && req.spaceId !== null,
+            allowedRights: req.capCeiling.allowedRights as Right[],
+            allowedToolNames: requestedToolWhitelist,
+            backend: req.s2Backend,
+          })
+        : [];
+      const silanToolsApprovalConfig =
+        authorizedBridgeTools.length > 0
+          ? Object.fromEntries(authorizedBridgeTools.map((name) => [name, { approval_mode: "approve" }]))
+          : undefined;
+      let mcpServersConfig: CodexOptions["config"] | undefined;
       const extraEnv: Record<string, string> = {
         HOME: isolatedHome.dir,
         CODEX_HOME: codexHome,
@@ -279,55 +320,86 @@ export class CodexExecutorAdapter implements ExecutorPort {
         ...(req.mcpBridge ? { SILAN_MCP_BRIDGE_TOKEN: req.mcpBridge.token } : {}),
       };
 
-      if (!this.hasCustomFactory && req.isolationLauncher) {
+      if (!this.hasCustomFactory) {
         const probed = probeExecutableAvailable(this.codexPathOverride ?? "codex");
         if (!probed.available || !probed.resolvedPath) {
           throw new Error(`CodexBinaryUnavailable: ${probed.reason ?? "codex binary not found"}`);
         }
-        launch = await req.isolationLauncher.prepareLaunch({
-          harness: "codex",
-          commandArgv: [probed.resolvedPath],
-          scratchCwd: isolatedCwd.cwd,
-          env: {
-            CODEX_HOME: "/home/sandbox/.codex",
-            ...(req.mcpBridge ? { SILAN_MCP_BRIDGE_TOKEN: req.mcpBridge.token } : {}),
-          },
-          rwBindPaths: [{ hostPath: codexHome, sandboxPath: "/home/sandbox/.codex" }],
-          mcpSocketPath: req.mcpBridge?.socketPath,
-          allowedEgressOrigins: req.allowedEgressOrigins,
-          allowLocalGatewayOrigins: req.allowLocalGatewayOrigins,
-          ...(req.authProfileDir ? { authProfileDir: req.authProfileDir } : {}),
-          ...(req.authProfileMountTarget ? { authProfileMountTarget: req.authProfileMountTarget } : {}),
-          signal: req.signal,
-        });
-        effectiveCodexPath = writeCodexConfinementWrapper(isolatedHome.dir, launch);
-        if (req.mcpBridge && launch.mcpSocketInSandbox) {
-          mcpConfig = {
+        effectiveCodexPath = probed.resolvedPath;
+        if (req.isolationLauncher) {
+          launch = await req.isolationLauncher.prepareLaunch({
+            harness: "codex",
+            commandArgv: [probed.resolvedPath],
+            scratchCwd: isolatedCwd.cwd,
+            env: {
+              CODEX_HOME: "/home/sandbox/.codex",
+              ...(req.mcpBridge ? { SILAN_MCP_BRIDGE_TOKEN: req.mcpBridge.token } : {}),
+            },
+            rwBindPaths: [{ hostPath: codexHome, sandboxPath: "/home/sandbox/.codex" }],
+            mcpSocketPath: req.mcpBridge?.socketPath,
+            allowedEgressOrigins: req.allowedEgressOrigins,
+            allowLocalGatewayOrigins: req.allowLocalGatewayOrigins,
+            ...(req.authProfileDir ? { authProfileDir: req.authProfileDir } : {}),
+            ...(req.authProfileMountTarget ? { authProfileMountTarget: req.authProfileMountTarget } : {}),
+            signal: req.signal,
+          });
+          effectiveCodexPath = writeCodexConfinementWrapper(isolatedHome.dir, launch);
+          if (req.mcpBridge && launch.mcpSocketInSandbox) {
+            mcpServersConfig = {
+              mcp_servers: {
+                silan: {
+                  command: launch.nodePathInSandbox,
+                  args: [path.join(launch.bridgeRootInSandbox, "apps/cli/src/mcp-bridge-stdio.ts"), "--socket", launch.mcpSocketInSandbox],
+                  env_vars: ["SILAN_MCP_BRIDGE_TOKEN"],
+                  ...(silanToolsApprovalConfig ? { tools: silanToolsApprovalConfig } : {}),
+                },
+              },
+            };
+          }
+        } else if (req.mcpBridge) {
+          mcpServersConfig = {
             mcp_servers: {
               silan: {
-                command: launch.nodePathInSandbox,
-                args: [path.join(launch.bridgeRootInSandbox, "apps/cli/src/mcp-bridge-stdio.ts"), "--socket", launch.mcpSocketInSandbox],
+                command: fs.realpathSync(process.execPath),
+                args: [path.resolve("apps/cli/src/mcp-bridge-stdio.ts"), "--socket", req.mcpBridge.socketPath],
+                env_vars: ["SILAN_MCP_BRIDGE_TOKEN"],
+                ...(silanToolsApprovalConfig ? { tools: silanToolsApprovalConfig } : {}),
               },
             },
           };
         }
       } else if (req.mcpBridge) {
-        mcpConfig = {
+        mcpServersConfig = {
           mcp_servers: {
             silan: {
               command: fs.realpathSync(process.execPath),
               args: [path.resolve("apps/cli/src/mcp-bridge-stdio.ts"), "--socket", req.mcpBridge.socketPath],
+              env_vars: ["SILAN_MCP_BRIDGE_TOKEN"],
+              ...(silanToolsApprovalConfig ? { tools: silanToolsApprovalConfig } : {}),
             },
           },
         };
       }
 
+      const codexConfig: CodexOptions["config"] = {
+        check_for_update_on_startup: false,
+        analytics: { enabled: false },
+        features: {
+          multi_agent: false,
+          multi_agent_v2: false,
+          statsig_gates: false,
+          apps: false,
+          daemon_updates: false,
+        },
+        ...(mcpServersConfig ?? {}),
+      };
       const whitelistedEnv = buildWhitelistedEnv(extraEnv);
       const client = this.codexFactory({
         env: whitelistedEnv,
+        ...(req.customGateway?.baseUrl ? { baseUrl: req.customGateway.baseUrl } : {}),
         ...(keyBuf ? { apiKey: keyBuf.toString("utf8") } : {}),
         ...(effectiveCodexPath ? { codexPathOverride: effectiveCodexPath } : {}),
-        ...(mcpConfig ? { config: mcpConfig } : {}),
+        config: codexConfig,
       });
       if (keyBuf) zeroBuffer(keyBuf);
       const allowExternalEgress = req.capCeiling.allowExternalEgress === true;
@@ -370,6 +442,8 @@ export class CodexExecutorAdapter implements ExecutorPort {
       const chunks: string[] = [];
       const streamedByItemId = new Map<string, string>();
       const toolTranscripts: ExecutorToolTranscript[] = [];
+      const observedBatchIds: string[] = [];
+      let observedSuspendedFiberId: string | null = null;
       let inputTokens = 0;
       let outputTokens = 0;
       let cacheReadTokens = 0;
@@ -410,6 +484,11 @@ export class CodexExecutorAdapter implements ExecutorPort {
             const excerpt = scrubText(JSON.stringify(item)).slice(0, 400);
             const outputSha256 = sha256Text(excerpt);
             const status = item.status === "failed" ? "error" : "ok";
+            if (item.type === "mcp_tool_call" && item.server === "silan" && item.status === "completed") {
+              const refs = extractSilanToolEffectRefs(item.tool, item.result);
+              if (refs.batchId && !observedBatchIds.includes(refs.batchId)) observedBatchIds.push(refs.batchId);
+              if (refs.suspendedFiberId) observedSuspendedFiberId = refs.suspendedFiberId;
+            }
             emitRedactedExecutorEvent(req.onEvent, activeRedactor, { type: "tool_start", toolName, callId: item.id }, outRed);
             emitRedactedExecutorEvent(req.onEvent, activeRedactor, { type: "tool_end", toolName, callId: item.id, status, outputSha256 }, outRed);
             toolTranscripts.push({ toolName, status, outputSha256, excerpt });
@@ -420,12 +499,17 @@ export class CodexExecutorAdapter implements ExecutorPort {
           cacheReadTokens = ev.usage.cached_input_tokens;
           cacheWriteTokens = ev.usage.cache_write_input_tokens;
           hasUsage = true;
-          const priced = estimateCodexCostUsd(req.provider, req.modelId, {
-            input: inputTokens,
-            output: outputTokens,
-            cacheRead: cacheReadTokens,
-            cacheWrite: cacheWriteTokens,
-          });
+          const priced = estimateCodexCostUsd(
+            req.provider,
+            req.modelId,
+            {
+              input: inputTokens,
+              output: outputTokens,
+              cacheRead: cacheReadTokens,
+              cacheWrite: cacheWriteTokens,
+            },
+            req.customGateway,
+          );
           req.onUsageObserved?.({
             inputTokens,
             outputTokens,
@@ -437,7 +521,11 @@ export class CodexExecutorAdapter implements ExecutorPort {
         } else if (ev.type === "turn.failed") {
           throw new Error(`CodexTurnFailed: ${scrubText(ev.error.message)}`);
         } else if (ev.type === "error") {
-          throw new Error(`CodexStreamError: ${scrubText(ev.message)}`);
+          if (/^Reconnecting\.\.\./i.test(ev.message)) {
+            emitRedactedExecutorEvent(req.onEvent, activeRedactor, { type: "s2_status", kind: "retry", detail: scrubText(ev.message).slice(0, 400) }, outRed);
+          } else {
+            throw new Error(`CodexStreamError: ${scrubText(ev.message)}`);
+          }
         }
       }
 
@@ -476,12 +564,17 @@ export class CodexExecutorAdapter implements ExecutorPort {
       }
 
       const structuredPayload = parseStructuredPayload(finalText);
-      const priced = estimateCodexCostUsd(req.provider, req.modelId, {
-        input: inputTokens,
-        output: outputTokens,
-        cacheRead: cacheReadTokens,
-        cacheWrite: cacheWriteTokens,
-      });
+      const priced = estimateCodexCostUsd(
+        req.provider,
+        req.modelId,
+        {
+          input: inputTokens,
+          output: outputTokens,
+          cacheRead: cacheReadTokens,
+          cacheWrite: cacheWriteTokens,
+        },
+        req.customGateway,
+      );
       if (!hasUsage) {
         req.onUsageObserved?.({
           inputTokens,
@@ -499,6 +592,8 @@ export class CodexExecutorAdapter implements ExecutorPort {
         text: finalText,
         ...(structuredPayload ? { structuredPayload } : {}),
         ...(canPersistSession && threadId ? { sessionId: threadId } : {}),
+        ...(observedBatchIds.length > 0 ? { batchIds: observedBatchIds } : {}),
+        ...(observedSuspendedFiberId ? { suspendedFiberId: observedSuspendedFiberId } : {}),
         toolTranscripts,
         usage: {
           inputTokens,

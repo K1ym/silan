@@ -5,6 +5,13 @@ import path from "node:path";
 import { createTwoFilesPatch } from "diff";
 import { canonicalizeBestEffort, isPathWithin } from "../fs/path-guard.ts";
 import type { NodeTaskDispatchPayload, NodeTaskExecutionContext, NodeTaskHandler } from "./node-worker.ts";
+import {
+  decodeLosslessUtf8,
+  executeApplyVersionedWriteback,
+  executeFetchVersionedSource,
+  executeInspectBinaryArtifact,
+  executeTransformTextArtifact,
+} from "./versioned-node-ops.ts";
 
 const O_NOFOLLOW = fs.constants.O_NOFOLLOW ?? 0;
 const O_DIRECTORY = fs.constants.O_DIRECTORY ?? 0;
@@ -12,10 +19,50 @@ const O_NONBLOCK = fs.constants.O_NONBLOCK ?? 0;
 const CONTROL_CHAR_RX = /[\u0000-\u001f\u007f]/;
 const SENSITIVE_SEGMENTS = new Set([".ssh", ".gnupg", ".aws", ".kube", ".claude", ".codex", ".git", "secrets", ".secrets"]);
 
-export type SandboxedArtifactTaskKind = "inspect_file_artifact" | "aggregate_csv_table" | "diff_files" | "directory_inventory";
+export type SandboxedArtifactTaskKind =
+  | "inspect_file_artifact"
+  | "inspect_binary_artifact"
+  | "aggregate_csv_table"
+  | "diff_files"
+  | "directory_inventory"
+  | "transform_text_artifact"
+  | "fetch_versioned_source"
+  | "apply_versioned_writeback";
+export type StagedArtifactTaskKind =
+  | "inspect_file_artifact"
+  | "inspect_binary_artifact"
+  | "aggregate_csv_table"
+  | "diff_files"
+  | "transform_text_artifact";
+export type ArtifactInputMode = "local_allowed_root" | "staged_space_version";
+
+export const STAGED_SPACE_INPUTS_PAYLOAD_KEY = "__stagedSpaceInputs" as const;
+
+export interface StagedSpaceInputFile {
+  slot: "path" | "leftPath" | "rightPath";
+  relativePath: string;
+  bytes: number;
+  sha256: string;
+  content: string;
+  encoding?: "utf8" | "base64";
+  mountRef?: string;
+}
+
+export interface StagedSpaceInputsEnvelope {
+  version: 1;
+  spaceId: string;
+  leaseId: string;
+  fencingToken: number;
+  authorityEpoch: number;
+  files: StagedSpaceInputFile[];
+}
 
 export interface SandboxedArtifactHandlerOptions {
-  allowedRoots: readonly string[];
+  allowedRoots?: readonly string[];
+  /** Allows empty `allowedRoots` for mountless compute nodes that execute strictly on verified staged Space inputs. */
+  allowMountlessStagedInputs?: boolean;
+  /** Optional storage-node state directory (`0700`) for `0600` encrypted pre-writeback backup snapshots. */
+  stateDir?: string;
   nodeId?: string;
   maxFileBytes?: number;
   maxOutputBytes?: number;
@@ -99,8 +146,13 @@ function assertNotSensitive(targetPath: string, blockedRoots: readonly BlockedRo
   }
 }
 
-function resolveAllowedRoots(rawRoots: readonly string[], blockedRoots: readonly BlockedRoot[]): CanonicalRoot[] {
+function resolveAllowedRoots(
+  rawRoots: readonly string[] | undefined,
+  blockedRoots: readonly BlockedRoot[],
+  allowEmpty = false,
+): CanonicalRoot[] {
   if (!Array.isArray(rawRoots) || rawRoots.length === 0) {
+    if (allowEmpty) return [];
     throw new SandboxedArtifactError("EmptyAllowedRoots", "At least one allowed root directory must be configured");
   }
   const roots: CanonicalRoot[] = [];
@@ -125,6 +177,120 @@ function resolveAllowedRoots(rawRoots: readonly string[], blockedRoots: readonly
     }
   }
   return roots;
+}
+
+function assertSafeStagedRelativePath(rawRel: string): string {
+  assertNoTraversal(rawRel);
+  if (path.isAbsolute(rawRel) || rawRel.startsWith("/") || rawRel.startsWith("\\") || /^[A-Za-z]:/.test(rawRel)) {
+    throw new SandboxedArtifactError("InvalidStagedInput", "Staged input path must be a relative path");
+  }
+  const normalized = rawRel.replace(/\\/g, "/").replace(/\/+/g, "/").replace(/^\.\//, "");
+  const segments = normalized.split("/").filter(Boolean);
+  if (segments.length === 0) {
+    throw new SandboxedArtifactError("InvalidStagedInput", "Staged input relativePath must refer to a file");
+  }
+  for (const seg of segments) {
+    if (seg === "." || seg === "..") {
+      throw new SandboxedArtifactError("PathTraversalDenied", "Traversal segment detected in staged input path");
+    }
+    const lower = seg.toLowerCase();
+    if (SENSITIVE_SEGMENTS.has(lower) || lower.startsWith(".silan-tmp-")) {
+      throw new SandboxedArtifactError("SensitivePathDenied", `Sensitive segment '${seg}' is hard-blocked`);
+    }
+  }
+  return segments.join("/");
+}
+
+const SHA256_HEX_RX = /^[0-9a-f]{64}$/;
+const BASE64_CLEAN_RX = /^[A-Za-z0-9+/]*={0,2}$/;
+
+interface VerifiedStagedFile {
+  relativePath: string;
+  rawBytes: Buffer;
+  text: string | null;
+  sha256: string;
+  bytes: number;
+}
+
+function decodeStrictBase64(b64: string, label: string): Buffer {
+  const trimmed = b64.trim();
+  if (trimmed.length % 4 !== 0 || !BASE64_CLEAN_RX.test(trimmed)) {
+    throw new SandboxedArtifactError("InvalidStagedInput", `Malformed base64 content for '${label}'`);
+  }
+  return Buffer.from(trimmed, "base64");
+}
+
+function extractVerifiedStagedInputs(
+  task: NodeTaskDispatchPayload,
+  ctx: NodeTaskExecutionContext,
+  maxFileBytes: number,
+): Map<StagedSpaceInputFile["slot"], VerifiedStagedFile> | null {
+  if (!(STAGED_SPACE_INPUTS_PAYLOAD_KEY in task.payload)) return null;
+  const raw = task.payload[STAGED_SPACE_INPUTS_PAYLOAD_KEY];
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
+    throw new SandboxedArtifactError("InvalidStagedInput", "Malformed staged Space inputs envelope");
+  }
+  const env = raw as Partial<StagedSpaceInputsEnvelope>;
+  if (env.version !== 1) {
+    throw new SandboxedArtifactError("InvalidStagedInput", "Unsupported staged Space inputs version");
+  }
+  if (
+    env.spaceId !== task.spaceId ||
+    env.leaseId !== task.leaseId ||
+    env.leaseId !== ctx.leaseId ||
+    env.fencingToken !== ctx.fencingToken ||
+    env.authorityEpoch !== ctx.authorityEpoch
+  ) {
+    throw new SandboxedArtifactError("StagedInputBindingMismatch", "Staged input envelope does not match lease authority binding");
+  }
+  if (!Array.isArray(env.files) || env.files.length === 0 || env.files.length > 2) {
+    throw new SandboxedArtifactError("InvalidStagedInput", "Staged input envelope must carry 1 or 2 bounded files");
+  }
+
+  const bySlot = new Map<StagedSpaceInputFile["slot"], VerifiedStagedFile>();
+  for (const item of env.files) {
+    if (!item || typeof item !== "object" || Array.isArray(item)) {
+      throw new SandboxedArtifactError("InvalidStagedInput", "Malformed staged input file entry");
+    }
+    if (item.slot !== "path" && item.slot !== "leftPath" && item.slot !== "rightPath") {
+      throw new SandboxedArtifactError("InvalidStagedInput", `Unsupported staged input slot '${String(item.slot)}'`);
+    }
+    if (bySlot.has(item.slot)) {
+      throw new SandboxedArtifactError("InvalidStagedInput", `Duplicate staged input slot '${item.slot}'`);
+    }
+    if (typeof item.relativePath !== "string" || typeof item.content !== "string" || typeof item.sha256 !== "string") {
+      throw new SandboxedArtifactError("InvalidStagedInput", "Missing staged input file fields");
+    }
+    if (item.encoding !== undefined && item.encoding !== "utf8" && item.encoding !== "base64") {
+      throw new SandboxedArtifactError("InvalidStagedInput", `Unsupported staged input encoding '${String(item.encoding)}'`);
+    }
+    if (typeof item.bytes !== "number" || !Number.isInteger(item.bytes) || item.bytes < 0) {
+      throw new SandboxedArtifactError("InvalidStagedInput", "Invalid staged input byte length");
+    }
+    if (item.bytes > maxFileBytes) {
+      throw new SandboxedArtifactError("FileSizeLimitExceeded", `${item.bytes} > maxFileBytes (${maxFileBytes})`);
+    }
+    if (!SHA256_HEX_RX.test(item.sha256)) {
+      throw new SandboxedArtifactError("InvalidStagedInput", "Staged input sha256 must be lowercase 64-hex");
+    }
+    const safeRel = assertSafeStagedRelativePath(item.relativePath);
+    const buf = item.encoding === "base64" ? decodeStrictBase64(item.content, safeRel) : Buffer.from(item.content, "utf8");
+    if (buf.byteLength !== item.bytes) {
+      throw new SandboxedArtifactError("StagedInputDigestMismatch", `Staged input byte length mismatch for '${safeRel}'`);
+    }
+    const actualSha = sha256Hex(buf);
+    if (actualSha !== item.sha256) {
+      throw new SandboxedArtifactError("StagedInputDigestMismatch", `Staged input sha256 mismatch for '${safeRel}'`);
+    }
+    bySlot.set(item.slot, {
+      relativePath: safeRel,
+      rawBytes: buf,
+      text: item.encoding === "base64" ? null : item.content,
+      sha256: actualSha,
+      bytes: buf.byteLength,
+    });
+  }
+  return bySlot;
 }
 
 function resolveConfinedPath(
@@ -201,11 +367,11 @@ async function yieldAndCheckAbort(signal: AbortSignal): Promise<void> {
   if (signal.aborted) throw new SandboxedArtifactError("LeaseAborted", "Artifact task aborted by AbortSignal");
 }
 
-function readConfinedRegularFile(
+function readConfinedRegularBytes(
   resolved: ConfinedPath,
   maxFileBytes: number,
   signal: AbortSignal,
-): { text: string; sha256: string; bytes: number } {
+): { content: Buffer; sha256: string; bytes: number } {
   if (signal.aborted) throw new SandboxedArtifactError("LeaseAborted", "Artifact task aborted before reading file");
   const parentFd = fs.openSync(resolved.canonicalParent, fs.constants.O_RDONLY | O_DIRECTORY | O_NOFOLLOW);
   try {
@@ -248,13 +414,22 @@ function readConfinedRegularFile(
         chunks.push(Buffer.from(scratch.subarray(0, n)));
       }
       const content = chunks.length === 1 ? chunks[0]! : Buffer.concat(chunks, total);
-      return { text: content.toString("utf8"), sha256: sha256Hex(content), bytes: total };
+      return { content, sha256: sha256Hex(content), bytes: total };
     } finally {
       fs.closeSync(fileFd);
     }
   } finally {
     fs.closeSync(parentFd);
   }
+}
+
+function readConfinedRegularFile(
+  resolved: ConfinedPath,
+  maxFileBytes: number,
+  signal: AbortSignal,
+): { text: string; sha256: string; bytes: number } {
+  const res = readConfinedRegularBytes(resolved, maxFileBytes, signal);
+  return { text: res.content.toString("utf8"), sha256: res.sha256, bytes: res.bytes };
 }
 
 function parseCsvRows(text: string, delimiter = ","): string[][] {
@@ -293,12 +468,39 @@ function truncateUtf8(str: string, maxBytes: number): { text: string; truncated:
   return { text: buf.subarray(0, end).toString("utf8"), truncated: true };
 }
 
+export function isSandboxedArtifactTaskKind(task: Pick<NodeTaskDispatchPayload, "taskKind" | "payload">): boolean {
+  const raw =
+    (task.taskKind === "artifact" || task.taskKind === "compute") && typeof task.payload.operation === "string"
+      ? task.payload.operation
+      : task.taskKind;
+  return (
+    raw === "inspect_file_artifact" ||
+    raw === "inspect_binary_artifact" ||
+    raw === "aggregate_csv_table" ||
+    raw === "diff_files" ||
+    raw === "directory_inventory" ||
+    raw === "transform_text_artifact" ||
+    raw === "fetch_versioned_source" ||
+    raw === "apply_versioned_writeback" ||
+    task.taskKind === "artifact"
+  );
+}
+
 function resolveTaskKind(task: NodeTaskDispatchPayload): SandboxedArtifactTaskKind {
   const raw =
     (task.taskKind === "artifact" || task.taskKind === "compute") && typeof task.payload.operation === "string"
       ? task.payload.operation
       : task.taskKind;
-  if (raw === "inspect_file_artifact" || raw === "aggregate_csv_table" || raw === "diff_files" || raw === "directory_inventory") {
+  if (
+    raw === "inspect_file_artifact" ||
+    raw === "inspect_binary_artifact" ||
+    raw === "aggregate_csv_table" ||
+    raw === "diff_files" ||
+    raw === "directory_inventory" ||
+    raw === "transform_text_artifact" ||
+    raw === "fetch_versioned_source" ||
+    raw === "apply_versioned_writeback"
+  ) {
     return raw;
   }
   throw new SandboxedArtifactError("UnsupportedArtifactTaskKind", `Unsupported sandboxed artifact task kind: '${raw}'`);
@@ -319,8 +521,8 @@ function requireStr(payload: Record<string, unknown>, key: string): string {
  */
 export function createSandboxedArtifactTaskHandler(opts: SandboxedArtifactHandlerOptions): NodeTaskHandler {
   const blockedRoots = buildSensitiveBlockedRoots();
-  const roots = resolveAllowedRoots(opts.allowedRoots, blockedRoots);
-  const maxFileBytes = Math.max(1_024, Math.min(32 * 1024 * 1024, opts.maxFileBytes ?? 2 * 1024 * 1024));
+  const roots = resolveAllowedRoots(opts.allowedRoots, blockedRoots, opts.allowMountlessStagedInputs === true);
+  const maxFileBytes = Math.max(1_024, Math.min(32 * 1024 * 1024, opts.maxFileBytes ?? 4 * 1024 * 1024));
   const maxOutputBytes = Math.max(4_096, Math.min(2 * 1024 * 1024, opts.maxOutputBytes ?? 256 * 1024));
   const maxInventoryFiles = Math.max(1, Math.min(5_000, opts.maxInventoryFiles ?? 500));
   const maxInventoryDepth = Math.max(0, Math.min(32, opts.maxInventoryDepth ?? 8));
@@ -329,6 +531,7 @@ export function createSandboxedArtifactTaskHandler(opts: SandboxedArtifactHandle
   const finalize = (
     taskKind: SandboxedArtifactTaskKind,
     nodeId: string,
+    inputMode: ArtifactInputMode,
     sourceFiles: ArtifactSourceFileRef[],
     artifact: Record<string, unknown>,
     truncated: boolean,
@@ -337,27 +540,131 @@ export function createSandboxedArtifactTaskHandler(opts: SandboxedArtifactHandle
       taskKind,
       producedByNodeId: nodeId,
       producedAtMs: nowMs(),
+      inputMode,
       sourceFiles,
       artifact,
       artifactSha256: sha256Hex(JSON.stringify(artifact)),
       truncated,
     };
     const outBytes = Buffer.byteLength(JSON.stringify(result), "utf8");
-    if (outBytes > maxOutputBytes) {
-      throw new SandboxedArtifactError("ArtifactOutputTooLarge", `Artifact output (${outBytes}B) > maxOutputBytes (${maxOutputBytes}B)`);
+    const effectiveMaxOut =
+      opts.maxOutputBytes === undefined && (taskKind === "fetch_versioned_source" || taskKind === "transform_text_artifact")
+        ? Math.max(maxOutputBytes, 1_536 * 1024)
+        : maxOutputBytes;
+    if (outBytes > effectiveMaxOut) {
+      throw new SandboxedArtifactError("ArtifactOutputTooLarge", `Artifact output (${outBytes}B) > maxOutputBytes (${effectiveMaxOut}B)`);
     }
     return result;
+  };
+
+  const loadSingleBinaryInputFile = (
+    slot: "path" | "leftPath" | "rightPath",
+    task: NodeTaskDispatchPayload,
+    staged: Map<StagedSpaceInputFile["slot"], VerifiedStagedFile> | null,
+    signal: AbortSignal,
+  ): { relativePath: string; rawBytes: Buffer; sha256: string; bytes: number } => {
+    if (staged) {
+      const stagedFile = staged.get(slot);
+      if (!stagedFile) {
+        throw new SandboxedArtifactError("MissingStagedInputSlot", `Staged inputs envelope missing required slot '${slot}'`);
+      }
+      return stagedFile;
+    }
+    if (roots.length === 0) {
+      throw new SandboxedArtifactError(
+        "MountlessNodeRequiresStagedInput",
+        "Compute node has no allowedRoots configured; task must provide primary-staged Space inputs",
+      );
+    }
+    const resolved = resolveConfinedPath(requireStr(task.payload, slot), roots, blockedRoots);
+    const file = readConfinedRegularBytes(resolved, maxFileBytes, signal);
+    return { relativePath: resolved.relativePath, rawBytes: file.content, sha256: file.sha256, bytes: file.bytes };
+  };
+
+  const loadSingleInputFile = (
+    slot: "path" | "leftPath" | "rightPath",
+    task: NodeTaskDispatchPayload,
+    staged: Map<StagedSpaceInputFile["slot"], VerifiedStagedFile> | null,
+    signal: AbortSignal,
+  ): { relativePath: string; text: string; sha256: string; bytes: number } => {
+    if (staged) {
+      const stagedFile = staged.get(slot);
+      if (!stagedFile) {
+        throw new SandboxedArtifactError("MissingStagedInputSlot", `Staged inputs envelope missing required slot '${slot}'`);
+      }
+      const text = stagedFile.text ?? decodeLosslessUtf8(stagedFile.rawBytes, stagedFile.relativePath);
+      if (stagedFile.text !== null) decodeLosslessUtf8(stagedFile.rawBytes, stagedFile.relativePath);
+      return { relativePath: stagedFile.relativePath, text, sha256: stagedFile.sha256, bytes: stagedFile.bytes };
+    }
+    if (roots.length === 0) {
+      throw new SandboxedArtifactError(
+        "MountlessNodeRequiresStagedInput",
+        "Compute node has no allowedRoots configured; task must provide primary-staged Space inputs",
+      );
+    }
+    const resolved = resolveConfinedPath(requireStr(task.payload, slot), roots, blockedRoots);
+    const file = readConfinedRegularFile(resolved, maxFileBytes, signal);
+    return { relativePath: resolved.relativePath, text: file.text, sha256: file.sha256, bytes: file.bytes };
   };
 
   return async (task: NodeTaskDispatchPayload, ctx: NodeTaskExecutionContext): Promise<Record<string, unknown>> => {
     await yieldAndCheckAbort(ctx.signal);
     const kind = resolveTaskKind(task);
     const nodeId = ctx.nodeId ?? opts.nodeId ?? "remote_node";
+    const staged = extractVerifiedStagedInputs(task, ctx, maxFileBytes);
+    const inputMode: ArtifactInputMode = staged ? "staged_space_version" : "local_allowed_root";
+
+    if (kind === "transform_text_artifact") {
+      const file = loadSingleInputFile("path", task, staged, ctx.signal);
+      ctx.emitChunk({ stage: "transform_loaded", relativePath: file.relativePath, bytes: file.bytes, fileSha256: file.sha256 });
+      await yieldAndCheckAbort(ctx.signal);
+      const transformed = executeTransformTextArtifact({ file, payload: task.payload, maxBytes: maxFileBytes });
+      ctx.emitChunk({ stage: "transform_ready", relativePath: file.relativePath, proposedSha256: transformed.proposedSha256, appliedEditCount: transformed.appliedEditCount });
+      await yieldAndCheckAbort(ctx.signal);
+      return finalize(kind, nodeId, inputMode, [{ relativePath: file.relativePath, bytes: file.bytes, sha256: file.sha256 }], transformed as unknown as Record<string, unknown>, false);
+    }
+
+    if (kind === "fetch_versioned_source") {
+      if (staged) throw new SandboxedArtifactError("InvalidTaskPayload", "fetch_versioned_source cannot accept staged inputs");
+      const fetched = executeFetchVersionedSource({
+        payload: task.payload,
+        roots,
+        blockedRoots,
+        resolveExistingFile: (inputPath) => resolveConfinedPath(inputPath, roots, blockedRoots),
+        maxFileBytes,
+        ctx,
+      });
+      ctx.emitChunk({ stage: "source_fetched", relativePath: fetched.relativePath, bytes: fetched.bytes, sha256: fetched.sha256 });
+      await yieldAndCheckAbort(ctx.signal);
+      return finalize(kind, nodeId, "local_allowed_root", [{ relativePath: fetched.relativePath, bytes: fetched.bytes, sha256: fetched.sha256 }], fetched as unknown as Record<string, unknown>, false);
+    }
+
+    if (kind === "apply_versioned_writeback") {
+      if (staged) throw new SandboxedArtifactError("InvalidTaskPayload", "apply_versioned_writeback cannot accept staged inputs");
+      const applied = executeApplyVersionedWriteback({ task, roots, blockedRoots, maxFileBytes, stateDir: opts.stateDir, nowMs, ctx });
+      ctx.emitChunk({ stage: "writeback_applied", relativePath: applied.relativePath, postSha256: applied.postSha256, postBytes: applied.postBytes });
+      await yieldAndCheckAbort(ctx.signal);
+      return finalize(kind, nodeId, "local_allowed_root", [{ relativePath: applied.relativePath, bytes: applied.postBytes, sha256: applied.postSha256 }], applied as unknown as Record<string, unknown>, false);
+    }
+
+    if (kind === "inspect_binary_artifact") {
+      const file = loadSingleBinaryInputFile("path", task, staged, ctx.signal);
+      ctx.emitChunk({ stage: "binary_loaded", relativePath: file.relativePath, bytes: file.bytes, fileSha256: file.sha256 });
+      await yieldAndCheckAbort(ctx.signal);
+      const inspected = executeInspectBinaryArtifact({
+        relativePath: file.relativePath,
+        content: file.rawBytes,
+        sha256: file.sha256,
+        payload: task.payload,
+      });
+      ctx.emitChunk({ stage: "binary_inspected", relativePath: file.relativePath, detectedKind: inspected.detectedKind, bytes: file.bytes });
+      await yieldAndCheckAbort(ctx.signal);
+      return finalize(kind, nodeId, inputMode, [{ relativePath: file.relativePath, bytes: file.bytes, sha256: file.sha256 }], inspected as unknown as Record<string, unknown>, false);
+    }
 
     if (kind === "inspect_file_artifact") {
-      const resolved = resolveConfinedPath(requireStr(task.payload, "path"), roots, blockedRoots);
-      const file = readConfinedRegularFile(resolved, maxFileBytes, ctx.signal);
-      ctx.emitChunk({ stage: "file_loaded", relativePath: resolved.relativePath, bytes: file.bytes, fileSha256: file.sha256 });
+      const file = loadSingleInputFile("path", task, staged, ctx.signal);
+      ctx.emitChunk({ stage: "file_loaded", relativePath: file.relativePath, bytes: file.bytes, fileSha256: file.sha256 });
       await yieldAndCheckAbort(ctx.signal);
 
       const lines = file.text ? file.text.split(/\r?\n/) : [];
@@ -373,12 +680,12 @@ export function createSandboxedArtifactTaskHandler(opts: SandboxedArtifactHandle
         Math.floor(maxOutputBytes * 0.75),
       );
       const preview = truncateUtf8(file.text, budget);
-      ctx.emitChunk({ stage: "artifact_ready", relativePath: resolved.relativePath, lineCount: lines.length, wordCount, headingCount: headings.length });
+      ctx.emitChunk({ stage: "artifact_ready", relativePath: file.relativePath, lineCount: lines.length, wordCount, headingCount: headings.length });
       await yieldAndCheckAbort(ctx.signal);
 
-      return finalize(kind, nodeId, [{ relativePath: resolved.relativePath, bytes: file.bytes, sha256: file.sha256 }], {
-        relativePath: resolved.relativePath,
-        extension: path.extname(resolved.relativePath).toLowerCase(),
+      return finalize(kind, nodeId, inputMode, [{ relativePath: file.relativePath, bytes: file.bytes, sha256: file.sha256 }], {
+        relativePath: file.relativePath,
+        extension: path.extname(file.relativePath).toLowerCase(),
         bytes: file.bytes,
         lineCount: lines.length,
         wordCount,
@@ -390,7 +697,6 @@ export function createSandboxedArtifactTaskHandler(opts: SandboxedArtifactHandle
     }
 
     if (kind === "aggregate_csv_table") {
-      const resolved = resolveConfinedPath(requireStr(task.payload, "path"), roots, blockedRoots);
       const delimiter = typeof task.payload.delimiter === "string" && task.payload.delimiter.length === 1 ? task.payload.delimiter : ",";
       const groupByCol = typeof task.payload.groupByColumn === "string" && task.payload.groupByColumn.trim() ? task.payload.groupByColumn.trim() : null;
       const explicitNum = Array.isArray(task.payload.numericColumns)
@@ -400,12 +706,12 @@ export function createSandboxedArtifactTaskHandler(opts: SandboxedArtifactHandle
         ? Math.min(50, Math.floor(task.payload.maxSampleRows))
         : 5;
 
-      const file = readConfinedRegularFile(resolved, maxFileBytes, ctx.signal);
+      const file = loadSingleInputFile("path", task, staged, ctx.signal);
       const rows = parseCsvRows(file.text, delimiter);
-      if (rows.length === 0) throw new SandboxedArtifactError("EmptyCsvFile", `CSV file has no header row: ${resolved.relativePath}`);
+      if (rows.length === 0) throw new SandboxedArtifactError("EmptyCsvFile", `CSV file has no header row: ${file.relativePath}`);
       const headers = rows[0]!.map((h) => h.trim());
       const dataRows = rows.slice(1);
-      ctx.emitChunk({ stage: "csv_parsed", relativePath: resolved.relativePath, headers, rowCount: dataRows.length });
+      ctx.emitChunk({ stage: "csv_parsed", relativePath: file.relativePath, headers, rowCount: dataRows.length });
       await yieldAndCheckAbort(ctx.signal);
 
       const FORBIDDEN_KEYS = new Set(["__proto__", "constructor", "prototype"]);
@@ -470,11 +776,11 @@ export function createSandboxedArtifactTaskHandler(opts: SandboxedArtifactHandle
       for (const [gk, gv] of groups.entries()) {
         if (isSafeKey(gk)) safeGroups[gk] = gv;
       }
-      ctx.emitChunk({ stage: "csv_aggregated", relativePath: resolved.relativePath, rowCount: dataRows.length, numericColumns: Object.keys(columnStats) });
+      ctx.emitChunk({ stage: "csv_aggregated", relativePath: file.relativePath, rowCount: dataRows.length, numericColumns: Object.keys(columnStats) });
       await yieldAndCheckAbort(ctx.signal);
 
-      return finalize(kind, nodeId, [{ relativePath: resolved.relativePath, bytes: file.bytes, sha256: file.sha256 }], {
-        relativePath: resolved.relativePath,
+      return finalize(kind, nodeId, inputMode, [{ relativePath: file.relativePath, bytes: file.bytes, sha256: file.sha256 }], {
+        relativePath: file.relativePath,
         headers,
         rowCount: dataRows.length,
         columnStats,
@@ -485,17 +791,15 @@ export function createSandboxedArtifactTaskHandler(opts: SandboxedArtifactHandle
 
     if (kind === "diff_files") {
       const ctxLines = typeof task.payload.contextLines === "number" && task.payload.contextLines >= 0 ? Math.min(20, Math.floor(task.payload.contextLines)) : 3;
-      const leftRes = resolveConfinedPath(requireStr(task.payload, "leftPath"), roots, blockedRoots);
-      const leftFile = readConfinedRegularFile(leftRes, maxFileBytes, ctx.signal);
-      ctx.emitChunk({ stage: "left_read", relativePath: leftRes.relativePath, bytes: leftFile.bytes });
+      const leftFile = loadSingleInputFile("leftPath", task, staged, ctx.signal);
+      ctx.emitChunk({ stage: "left_read", relativePath: leftFile.relativePath, bytes: leftFile.bytes });
       await yieldAndCheckAbort(ctx.signal);
 
-      const rightRes = resolveConfinedPath(requireStr(task.payload, "rightPath"), roots, blockedRoots);
-      const rightFile = readConfinedRegularFile(rightRes, maxFileBytes, ctx.signal);
-      ctx.emitChunk({ stage: "right_read", relativePath: rightRes.relativePath, bytes: rightFile.bytes });
+      const rightFile = loadSingleInputFile("rightPath", task, staged, ctx.signal);
+      ctx.emitChunk({ stage: "right_read", relativePath: rightFile.relativePath, bytes: rightFile.bytes });
       await yieldAndCheckAbort(ctx.signal);
 
-      const fullDiff = createTwoFilesPatch(leftRes.relativePath, rightRes.relativePath, leftFile.text, rightFile.text, "", "", { context: ctxLines });
+      const fullDiff = createTwoFilesPatch(leftFile.relativePath, rightFile.relativePath, leftFile.text, rightFile.text, "", "", { context: ctxLines });
       let addedLines = 0;
       let removedLines = 0;
       let hunkCount = 0;
@@ -508,11 +812,11 @@ export function createSandboxedArtifactTaskHandler(opts: SandboxedArtifactHandle
       ctx.emitChunk({ stage: "diff_computed", identical: leftFile.sha256 === rightFile.sha256, addedLines, removedLines, hunkCount });
       await yieldAndCheckAbort(ctx.signal);
 
-      return finalize(kind, nodeId, [
-        { relativePath: leftRes.relativePath, bytes: leftFile.bytes, sha256: leftFile.sha256 },
-        { relativePath: rightRes.relativePath, bytes: rightFile.bytes, sha256: rightFile.sha256 },
+      return finalize(kind, nodeId, inputMode, [
+        { relativePath: leftFile.relativePath, bytes: leftFile.bytes, sha256: leftFile.sha256 },
+        { relativePath: rightFile.relativePath, bytes: rightFile.bytes, sha256: rightFile.sha256 },
       ], {
-        leftPath: leftRes.relativePath, rightPath: rightRes.relativePath,
+        leftPath: leftFile.relativePath, rightPath: rightFile.relativePath,
         leftSha256: leftFile.sha256, rightSha256: rightFile.sha256,
         identical: leftFile.sha256 === rightFile.sha256,
         addedLines, removedLines, hunkCount, unifiedDiff: bounded.text,
@@ -520,6 +824,15 @@ export function createSandboxedArtifactTaskHandler(opts: SandboxedArtifactHandle
     }
 
     // directory_inventory
+    if (staged) {
+      throw new SandboxedArtifactError("UnsupportedStagedTaskKind", "directory_inventory cannot run on staged single-file inputs");
+    }
+    if (roots.length === 0) {
+      throw new SandboxedArtifactError(
+        "MountlessNodeRequiresStagedInput",
+        "Compute node has no allowedRoots configured; directory_inventory requires local allowedRoots",
+      );
+    }
     const rawDir = typeof task.payload.path === "string" && task.payload.path.trim() ? task.payload.path : roots[0]!.canonical;
     const maxDepth = typeof task.payload.maxDepth === "number" && task.payload.maxDepth >= 0
       ? Math.min(maxInventoryDepth, Math.floor(task.payload.maxDepth))
@@ -592,7 +905,7 @@ export function createSandboxedArtifactTaskHandler(opts: SandboxedArtifactHandle
     ctx.emitChunk({ stage: "inventory_complete", scannedFiles: entries.length, totalBytes, skippedSymlinksCount });
     await yieldAndCheckAbort(ctx.signal);
 
-    return finalize("directory_inventory", nodeId, sourceFiles, {
+    return finalize("directory_inventory", nodeId, inputMode, sourceFiles, {
       rootRelativePath: dirRes.relativePath,
       totalFiles: entries.length,
       totalBytes,

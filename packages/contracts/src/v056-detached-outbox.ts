@@ -258,6 +258,7 @@ export const S2ResumeStatusSchema = z.enum([
   "rejected",
   "confirmed",
   "dispatched",
+  "action_failed",
   "wake_rejected",
 ]);
 export type S2ResumeStatus = z.infer<typeof S2ResumeStatusSchema>;
@@ -281,6 +282,15 @@ export const S2ResumeResponseSchema = z
     toolName: z.string().trim().min(1).max(128).nullable().optional(),
     witnessSha256: Sha256HexSchema.optional(),
     result: z.unknown().optional(),
+    approvalStatus: z.enum(["approved", "rejected"]).optional(),
+    actionStatus: z
+      .enum(["executed", "in_flight", "timed_out", "revoked", "failed", "not_executed", "outcome_unknown"])
+      .optional(),
+    actionDispatched: z.boolean().optional(),
+    actionExecuted: z.boolean().optional(),
+    actionError: z.string().max(1000).optional(),
+    proposalKind: z.enum(["node_dispatch", "node_adopt_proposal"]).nullable().optional(),
+    nodeOutcome: z.record(z.string(), z.unknown()).optional(),
     wakeState: z.string().trim().min(1).max(128).optional(),
     reason: z.string().trim().max(500).optional(),
     error: z.string().trim().max(1000).optional(),

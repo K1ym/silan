@@ -1,10 +1,17 @@
 import { z } from "zod";
 import { CompartmentIdSchema, SpaceIdSchema } from "../../contracts/src/common.ts";
-import type { CommitmentDirection } from "../../contracts/src/domain.ts";
-import type { MemoryProjectionStore, ProjectedMemoryEntry } from "../../memory/src/index.ts";
 import {
+  buildMemoryTargetRefTag,
+  normalizeMemoryTargetRef,
+  type MemoryProjectionStore,
+  type ProjectedMemoryEntry,
+} from "../../memory/src/index.ts";
+import {
+  extractCommitmentsFromSegment,
+  filterNonOptedOutUserSegments,
   findCommitmentSignalIndex,
   hasCommitmentSignal,
+  hasExplicitMemoryOptOut,
   isLowEntropyChitchat,
   splitMemCellSegments,
   type DistilledCommitmentDraft,
@@ -12,10 +19,11 @@ import {
 } from "./memory-distiller.ts";
 
 // ============================================================================
-// BE-W2-B: B2 Cross-Wording / Cross-Model Semantic Distiller
-// Covers natural CN/EN phrasing, assistantReply operational/draft facts,
-// user undo/manual-override feedback, and temporal scope separation
-// (long_term_preference vs current_period_exception vs draft_status vs general_fact).
+// BE-W2-B: B2 Cross-Wording / Cross-Model Heuristic Fallback & Candidate Builder
+// Provides structural candidate/tag builders used by the Semantic Memory Judge
+// plus a minimal 0-LLM explicit-cue fallback when no semantic judge is active.
+// Subtle phrasing, third-party speech, deictic items, and calendar derivation
+// belong strictly to the Semantic Memory Judge (`semantic-memory-judge.ts`).
 // ============================================================================
 
 export const B2_TEMPORAL_SCOPES = [
@@ -44,6 +52,7 @@ export interface B2DistilledCandidate {
   readonly tags: string[];
   readonly validFromMs: number;
   readonly validUntilMs: number | null;
+  readonly targetRef?: string | null;
   readonly revertCondition: string | null;
   readonly rationale: string | null;
 }
@@ -78,7 +87,7 @@ export interface DistillUserOverrideResult {
   readonly temporalScope: B2TemporalScope;
 }
 
-// Natural bilingual phrasing (eliminating literal single-word bias like only matching "常用")
+// Explicit bilingual cue baseline for 0-LLM fallback (no benchmark/domain noun lists)
 const LONG_TERM_PREFERENCE_RX =
   /(?:一般用|一般都|一般会|一般选|通常用|通常都|通常会|通常选|平常|平时|向来|习惯上|习惯用|默认选|默认用|长期|固定用|标准配置|原则上|一贯|总是用|以后都|以后统一|偏好|习惯|喜欢|常用|不要用|绝不用|严禁使用|\b(?:usually|normally|typically|generally|by\s+default|as\s+a\s+rule|always\s+use|standard\s+choice|habitually|prefer|preference|avoid\s+using)\b)/i;
 
@@ -127,11 +136,6 @@ function mergeCrossSentenceRationales(segments: readonly string[], maxLen: numbe
   return merged;
 }
 
-const OWED_TO_ME_RX =
-  /(?:对方跟进|等[^\s，。,.!?！？]{1,18}(?:回复|发|寄|确认|提供|反馈|报价|送)|让[^\s，。,.!?！？]{1,18}(?:寄|发|确认|提供|跟进|安排)|待[^\s，。,.!?！？]{1,14}(?:回复|确认|寄)|waiting\s+on\s+[^,.!?]{1,40}\s+to\b|waiting\s+for\s+[^,.!?]{1,40}\s+to\b|expecting\s+[^,.!?]{1,40}\s+from\b|owed[_\s]+to[_\s]+me)/i;
-const OWED_BY_ME_RX =
-  /(?:我来跟进|我会|我要|我需要|我得|记得(?:发|给|找|确认|联系|寄|回)|(?:周一|周二|周三|周四|周五|周六|周日|明天|后天|下周|月底)前(?:发|找|给|确认|提交|完成|联系|寄)|need\s+to\s+(?:send|follow\s+up|confirm|reply|deliver|share|check|prepare)|i\s+will\s+(?:send|follow\s+up|confirm|check|deliver|prepare|contact)|i'll\s+(?:send|follow\s+up|confirm|check)|follow\s+up\s+with|owed[_\s]+by[_\s]+me)/i;
-
 /** Classifies a text segment into structured B2 temporal scope + revert condition + rationale. */
 export function classifyB2TemporalScope(
   segment: string,
@@ -150,22 +154,22 @@ export function classifyB2TemporalScope(
   if (DRAFT_STATUS_RX.test(cleaned)) {
     return { temporalScope: "draft_status", revertCondition, rationale };
   }
+  if (role === "assistant_reply") {
+    return { temporalScope: "general_fact", revertCondition, rationale };
+  }
   if (CURRENT_PERIOD_EXCEPTION_RX.test(cleaned)) {
     return { temporalScope: "current_period_exception", revertCondition, rationale };
   }
   if (LONG_TERM_PREFERENCE_RX.test(cleaned)) {
     return { temporalScope: "long_term_preference", revertCondition, rationale };
   }
-  if (role === "assistant_reply") {
-    return { temporalScope: "general_fact", revertCondition, rationale };
-  }
   return { temporalScope: "general_fact", revertCondition, rationale };
 }
 
 /**
  * Checks whether a segment carries durable B2 semantic signal.
- * For `assistant_reply`, strictly restricts to verifiable operational/draft/exception states
- * (never distilling generic conversational prose or assistant questions).
+ * For `assistant_reply`, strictly restricts to verifiable operational draft/unsent states
+ * (never distilling personal exceptions, preferences, generic conversational prose, or assistant questions).
  */
 export function isB2EligibleSegment(segment: string, role: B2DistillSourceRole = "user_prompt"): boolean {
   const cleaned = segment.trim();
@@ -173,8 +177,9 @@ export function isB2EligibleSegment(segment: string, role: B2DistillSourceRole =
   if (PURE_QUESTION_END_RX.test(cleaned)) return false;
 
   if (role === "assistant_reply") {
-    return DRAFT_STATUS_RX.test(cleaned) || CURRENT_PERIOD_EXCEPTION_RX.test(cleaned);
+    return DRAFT_STATUS_RX.test(cleaned);
   }
+  if (hasExplicitMemoryOptOut(cleaned)) return false;
   if (hasCommitmentSignal(cleaned)) return true;
   return (
     LONG_TERM_PREFERENCE_RX.test(cleaned) ||
@@ -195,7 +200,7 @@ export function findB2SignalIndex(text: string, role: B2DistillSourceRole = "use
   }
   const regexes =
     role === "assistant_reply"
-      ? [DRAFT_STATUS_RX, CURRENT_PERIOD_EXCEPTION_RX]
+      ? [DRAFT_STATUS_RX]
       : [LONG_TERM_PREFERENCE_RX, CURRENT_PERIOD_EXCEPTION_RX, DRAFT_STATUS_RX, GENERAL_DURABLE_CUE_RX, METRIC_CUE_RX];
   for (const rx of regexes) {
     const m = rx.exec(text);
@@ -208,7 +213,7 @@ function sliceAroundB2Signal(cand: string, maxLen: number, role: B2DistillSource
   if (isLowEntropyChitchat(cand)) return null;
   const sigIdx = findB2SignalIndex(cand, role);
   if (sigIdx < 0) return null;
-  if (cand.length <= maxLen) return cand;
+  if (cand.length <= maxLen) return isB2EligibleSegment(cand, role) ? cand : null;
   const start = Math.max(0, Math.min(sigIdx - Math.floor(maxLen / 3), cand.length - maxLen));
   const win = cand.slice(start, start + maxLen).trim();
   return win && isB2EligibleSegment(win, role) ? win : null;
@@ -232,66 +237,144 @@ function deriveB2Title(segment: string, scope: B2TemporalScope, role: B2DistillS
 function buildTemporalTags(params: {
   temporalScope: B2TemporalScope;
   sourceRole: B2DistillSourceRole;
+  nowMs: number;
+  validFromMs: number;
   validUntilMs: number | null;
+  isCalendarWindow?: boolean;
+  targetRef: string | null;
   revertCondition: string | null;
   extraTags?: readonly string[];
 }): string[] {
-  const tags: string[] = [...(params.extraTags ?? []), `temporal:${params.temporalScope}`];
+  const tags: string[] = [`temporal:${params.temporalScope}`];
+  if (params.targetRef !== null) {
+    tags.push(buildMemoryTargetRefTag(params.targetRef), "scope:target_bound");
+  }
   if (params.sourceRole === "assistant_reply") tags.push("src:assistant_reply");
   else if (params.sourceRole === "user_override") tags.push("feedback:user_override");
 
   if (params.temporalScope === "long_term_preference") tags.push("preference:baseline");
   else if (params.temporalScope === "current_period_exception") {
     tags.push("exception:current_period");
+    if (params.isCalendarWindow) tags.push("exception:calendar_window");
     if (params.revertCondition) tags.push("exception:has_revert");
   } else if (params.temporalScope === "draft_status") {
     tags.push("status:draft_unsent");
   }
+  if (params.validFromMs > params.nowMs) {
+    tags.push(`valid_from:${Math.floor(params.validFromMs)}`);
+  }
   if (params.validUntilMs !== null) {
     tags.push(`valid_until:${Math.floor(params.validUntilMs)}`);
   }
+  tags.push(...(params.extraTags ?? []));
   return [...new Set(tags.map((t) => t.trim().slice(0, 64)).filter(Boolean))].slice(0, 16);
 }
 
-function extractCommitments(segment: string): DistilledCommitmentDraft[] {
-  const results: DistilledCommitmentDraft[] = [];
-  const clauses = segment.split(/[；;。\n]+/).map((c) => c.trim()).filter((c) => c.length >= 4);
-  for (const clause of clauses) {
-    const subClauses = clause.split(/[，,]+/).map((s) => s.trim()).filter((s) => s.length >= 4);
-    const units =
-      subClauses.length > 1 && subClauses.some((s) => OWED_TO_ME_RX.test(s)) && subClauses.some((s) => OWED_BY_ME_RX.test(s))
-        ? subClauses
-        : [clause];
-    for (const unit of units) {
-      let direction: CommitmentDirection | null = null;
-      if (/对方跟进/.test(unit)) direction = "owed_to_me";
-      else if (/我来跟进/.test(unit)) direction = "owed_by_me";
-      else if (OWED_TO_ME_RX.test(unit)) direction = "owed_to_me";
-      else if (OWED_BY_ME_RX.test(unit)) direction = "owed_by_me";
-      if (!direction) continue;
-      const title = unit.replace(/[（(]\s*(?:我来跟进|对方跟进)\s*[）)]/g, "").replace(/\s+/g, " ").trim().slice(0, 200);
-      if (title.length >= 3) results.push({ title, direction, description: segment.slice(0, 600) });
-    }
-  }
-  return results;
-}
-
-/**
- * Splits a turn (`userPrompt` + optional `assistantReply`) into bounded, temporally classified
- * B2 memory candidates while preserving long-term preference vs current-period exception separation
- * and operational draft/unsent state from `assistantReply`.
- */
-export function planB2PostTurnDistillation(input: {
+export interface B2PostTurnDistillInput {
   readonly userPrompt: string;
   readonly assistantReply?: string;
   readonly nowMs?: number;
+  readonly timeZone?: string;
   readonly maxSegments?: number;
   readonly maxSegmentChars?: number;
   readonly maxTotalChars?: number;
   readonly exceptionValidityMs?: number;
   readonly draftValidityMs?: number;
   readonly extraTags?: readonly string[];
+}
+
+export function buildB2PostTurnCandidate(params: {
+  readonly text: string;
+  readonly sourceRole: "user_prompt" | "assistant_reply";
+  readonly temporalScope: B2TemporalScope;
+  readonly nowMs: number;
+  readonly validFromMs?: number;
+  readonly validUntilMs: number | null;
+  readonly isCalendarWindow?: boolean;
+  readonly targetRef?: string | null;
+  readonly revertCondition: string | null;
+  readonly rationale: string | null;
+  readonly extraTags?: readonly string[];
+}): B2DistilledCandidate {
+  const { text, sourceRole, temporalScope, nowMs, validUntilMs, isCalendarWindow, revertCondition, rationale, extraTags } = params;
+  const validFromMs = params.validFromMs ?? nowMs;
+  const targetRef = params.targetRef ? normalizeMemoryTargetRef(params.targetRef) : null;
+  const layer: "L1" | "L2" =
+    temporalScope === "long_term_preference" ||
+    temporalScope === "current_period_exception" ||
+    temporalScope === "draft_status"
+      ? "L1"
+      : "L2";
+
+  const confidence =
+    sourceRole === "assistant_reply"
+      ? 0.74
+      : temporalScope === "long_term_preference" || temporalScope === "current_period_exception"
+        ? 0.82
+        : 0.72;
+
+  const tags = buildTemporalTags({
+    temporalScope,
+    sourceRole,
+    nowMs,
+    validFromMs,
+    validUntilMs,
+    isCalendarWindow,
+    targetRef,
+    revertCondition,
+    extraTags,
+  });
+
+  return {
+    title: deriveB2Title(text, temporalScope, sourceRole),
+    content: text.slice(0, 4_000),
+    evidenceQuote:
+      sourceRole === "assistant_reply"
+        ? `[assistant_reply] ${text}`.slice(0, 1_000)
+        : text.slice(0, 1_000),
+    sourceRole,
+    temporalScope,
+    layer,
+    confidence,
+    tags,
+    validFromMs,
+    validUntilMs,
+    ...(targetRef !== null ? { targetRef } : {}),
+    revertCondition,
+    rationale,
+  };
+}
+
+export function finalizeB2PostTurnDistillPlan(params: {
+  readonly candidates: B2DistilledCandidate[];
+  readonly commitments: DistilledCommitmentDraft[];
+  readonly userPicked: readonly string[];
+  readonly assistantPicked: readonly string[];
 }): B2PostTurnDistillPlan {
+  const hasLongTerm = params.candidates.some((c) => c.temporalScope === "long_term_preference");
+  const hasException = params.candidates.some((c) => c.temporalScope === "current_period_exception");
+  const hasDraftStatus = params.candidates.some((c) => c.temporalScope === "draft_status");
+
+  const eligibleUserText = params.userPicked.length > 0 ? params.userPicked.join("\n") : null;
+  const eligibleAssistantText = params.assistantPicked.length > 0 ? params.assistantPicked.join("\n") : null;
+  const combinedParts = [eligibleUserText, eligibleAssistantText].filter((s): s is string => Boolean(s));
+
+  return {
+    candidates: params.candidates,
+    commitments: params.commitments,
+    eligibleUserText,
+    eligibleAssistantText,
+    combinedEligibleText: combinedParts.length > 0 ? combinedParts.join("\n") : null,
+    hasExceptionSeparation: hasLongTerm && hasException,
+    hasDraftStatus,
+  };
+}
+
+/**
+ * Splits a turn (`userPrompt` + optional `assistantReply`) into bounded, temporally classified
+ * B2 memory candidates for the 0-LLM explicit-cue fallback path.
+ */
+export function planB2PostTurnDistillation(input: B2PostTurnDistillInput): B2PostTurnDistillPlan {
   const nowMs = input.nowMs ?? Date.now();
   const maxSegments = Math.max(1, Math.floor(input.maxSegments ?? 6));
   const maxSegmentChars = Math.max(120, Math.floor(input.maxSegmentChars ?? 1_500));
@@ -306,12 +389,17 @@ export function planB2PostTurnDistillation(input: {
   const seenNorm = new Set<string>();
   let totalChars = 0;
 
-  const collectFromText = (rawText: string, role: B2DistillSourceRole, slotBudget: number) => {
+  const collectFromText = (rawText: string, role: "user_prompt" | "assistant_reply", slotBudget: number) => {
     const trimmed = rawText.trim();
     if (!trimmed) return;
-    const rawSegments = splitMemCellSegments(trimmed);
+    const rawSegments =
+      role === "user_prompt"
+        ? filterNonOptedOutUserSegments(splitMemCellSegments(trimmed))
+        : splitMemCellSegments(trimmed);
+    if (rawSegments.length === 0) return;
     const segments =
       role === "user_prompt" ? mergeCrossSentenceRationales(rawSegments, maxSegmentChars) : rawSegments;
+
     let addedForRole = 0;
     for (const rawSeg of segments) {
       if (candidates.length >= maxSegments || addedForRole >= slotBudget) break;
@@ -329,6 +417,8 @@ export function planB2PostTurnDistillation(input: {
         seenNorm.add(normKey);
 
         const { temporalScope, revertCondition, rationale } = classifyB2TemporalScope(bounded, role);
+        if (role === "assistant_reply" && temporalScope !== "draft_status") continue;
+
         const validUntilMs =
           temporalScope === "current_period_exception"
             ? nowMs + exceptionValidityMs
@@ -336,60 +426,31 @@ export function planB2PostTurnDistillation(input: {
               ? nowMs + draftValidityMs
               : null;
 
-        // Surface long-term preferences, current-period exceptions, and draft states in L1
-        // so fresh conversations recall them immediately without polluting L0.
-        const layer: "L1" | "L2" =
-          temporalScope === "long_term_preference" ||
-          temporalScope === "current_period_exception" ||
-          temporalScope === "draft_status"
-            ? "L1"
-            : "L2";
-
-        const confidence =
-          role === "assistant_reply"
-            ? 0.74
-            : temporalScope === "long_term_preference" || temporalScope === "current_period_exception"
-              ? 0.82
-              : 0.72;
-
-        const tags = buildTemporalTags({
-          temporalScope,
-          sourceRole: role,
-          validUntilMs,
-          revertCondition,
-          extraTags: input.extraTags,
-        });
-
-        candidates.push({
-          title: deriveB2Title(bounded, temporalScope, role),
-          content: bounded.slice(0, 4_000),
-          evidenceQuote:
-            role === "assistant_reply"
-              ? `[assistant_reply] ${bounded}`.slice(0, 1_000)
-              : bounded.slice(0, 1_000),
-          sourceRole: role,
-          temporalScope,
-          layer,
-          confidence,
-          tags,
-          validFromMs: nowMs,
-          validUntilMs,
-          revertCondition,
-          rationale,
-        });
+        candidates.push(
+          buildB2PostTurnCandidate({
+            text: bounded,
+            sourceRole: role,
+            temporalScope,
+            nowMs,
+            validFromMs: nowMs,
+            validUntilMs,
+            revertCondition,
+            rationale,
+            extraTags: input.extraTags,
+          }),
+        );
+        addedForRole += 1;
         if (role === "user_prompt") {
           userPicked.push(bounded);
-          commitments.push(...extractCommitments(bounded));
+          commitments.push(...extractCommitmentsFromSegment(bounded));
         } else {
           assistantPicked.push(bounded);
         }
-        addedForRole += 1;
         totalChars += bounded.length + (totalChars > 0 ? 1 : 0);
       }
     }
   };
 
-  // Reserve up to 2 slots for assistantReply draft/status facts when assistantReply has eligible cues
   const hasAssistantDraftCue =
     typeof input.assistantReply === "string" &&
     input.assistantReply.trim().length > 0 &&
@@ -401,23 +462,12 @@ export function planB2PostTurnDistillation(input: {
     collectFromText(input.assistantReply, "assistant_reply", maxSegments - candidates.length);
   }
 
-  const hasLongTerm = candidates.some((c) => c.temporalScope === "long_term_preference");
-  const hasException = candidates.some((c) => c.temporalScope === "current_period_exception");
-  const hasDraftStatus = candidates.some((c) => c.temporalScope === "draft_status");
-
-  const eligibleUserText = userPicked.length > 0 ? userPicked.join("\n") : null;
-  const eligibleAssistantText = assistantPicked.length > 0 ? assistantPicked.join("\n") : null;
-  const combinedParts = [eligibleUserText, eligibleAssistantText].filter((s): s is string => Boolean(s));
-
-  return {
+  return finalizeB2PostTurnDistillPlan({
     candidates,
     commitments,
-    eligibleUserText,
-    eligibleAssistantText,
-    combinedEligibleText: combinedParts.length > 0 ? combinedParts.join("\n") : null,
-    hasExceptionSeparation: hasLongTerm && hasException,
-    hasDraftStatus,
-  };
+    userPicked,
+    assistantPicked,
+  });
 }
 
 /** Converts a `B2PostTurnDistillPlan` into `MemCellExtractionOutput`-compatible fact drafts. */
@@ -489,7 +539,10 @@ export function distillUserOverrideFeedback(input: UserOverrideFeedbackInput): D
   const tags = buildTemporalTags({
     temporalScope,
     sourceRole: "user_override",
+    nowMs,
+    validFromMs: nowMs,
     validUntilMs,
+    targetRef: null,
     revertCondition: classified.revertCondition,
     extraTags: [`override:${input.feedbackKind}`, "preference:trial"],
   });
@@ -523,7 +576,6 @@ export function recordUserOverrideFeedback(
   input: UserOverrideFeedbackInput,
   opts?: { readonly scanSecret?: (text: string) => { clean: boolean } },
 ): { readonly stored: boolean; readonly entry: ProjectedMemoryEntry | null; readonly distilled: DistillUserOverrideResult } {
-  // R1-M9: Scan full untrimmed raw inputs BEFORE distillation truncation so secrets past 320 chars never bypass scanning.
   const rawScanPayload = [
     input.targetTitle,
     input.previousContent,

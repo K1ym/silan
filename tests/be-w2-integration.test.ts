@@ -132,9 +132,38 @@ test("BE-W2 E2E-1: /api/runtime/turn wires live activeBlockers & preserves tail 
 // E2E-2: B2 cross-wording + note override + dual-speed preference promote + D3③ budget + real firewall/bwrap + foreground yield
 test("BE-W2 E2E-2: B2 Memory 2.0, override feedback, dual-speed preference promotion, D3③ budget, real firewall/bwrap, & foreground abort yield", async () => {
   const dataDir = makeTmp("silan-w2-e2e2-");
-  const faux = fauxProvider({ api: "openai-responses", provider: "faux-w2-e2e2" });
+  const faux = fauxProvider({
+    api: "openai-responses",
+    provider: "faux-w2-e2e2",
+    models: [{ id: "faux-1", cost: { input: 1, output: 2, cacheRead: 0, cacheWrite: 0 } }],
+  });
   faux.setResponses([
     () => fauxAssistantMessage([fauxText("已记录安排，报价回信目前仍是草稿，尚未发送。")]),
+    () =>
+      fauxAssistantMessage([
+        fauxText(
+          JSON.stringify({
+            facts: [
+              {
+                sourceRole: "user_prompt",
+                evidenceQuote: "我们画册一般用 157g 哑光铜版纸，因为灯下反光小",
+                temporalScope: "long_term_preference",
+              },
+              {
+                sourceRole: "user_prompt",
+                evidenceQuote: "这期例外改用特种艺术纸",
+                temporalScope: "current_period_exception",
+                until: "default",
+              },
+              {
+                sourceRole: "assistant_reply",
+                evidenceQuote: "报价回信目前仍是草稿，尚未发送。",
+                temporalScope: "draft_status",
+              },
+            ],
+          }),
+        ),
+      ]),
     () => fauxAssistantMessage([fauxText("前台会话已接管。")]),
   ]);
   const models = createModels();
@@ -142,6 +171,7 @@ test("BE-W2 E2E-2: B2 Memory 2.0, override feedback, dual-speed preference promo
 
   const daemon = await createDaemon({
     dataDir, port: 0, models, disableExternalHarnesses: true, watchS2Assets: false,
+    autoPostTurnDistill: true,
     defaultModel: { provider: faux.provider.id, modelId: faux.models[0]!.id },
     spendBudget: { dailyLimitUsd: 1.0, perTaskLimitUsd: 0.5 },
   });

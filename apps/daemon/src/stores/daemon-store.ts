@@ -46,7 +46,11 @@ import { BotStore } from "./bots.ts";
 import { CollaborationStore } from "./collaborations.ts";
 import { ConnectorStore } from "./connectors.ts";
 import { ContractDriftStore } from "./contracts.ts";
-import { getLatestMonotonicDaemonCursor } from "./cursor-monotonic.ts";
+import {
+  getLatestMonotonicDaemonCursor,
+  getSpaceActivityEventsAfterInDb,
+  getSpaceActivityEventsBeforeInDb,
+} from "./cursor-monotonic.ts";
 import { IsolatedRunStore } from "./isolated.ts";
 import {
   insertSpendRecord,
@@ -105,6 +109,7 @@ import {
   ensureTurnsFtsSchema,
   getRawConversationTurnForReadInDb,
   searchRawConversationTurnsInDb,
+  searchRawConversationTurnsInDbAsync,
   type RawConversationTurnHit,
   type RawConversationTurnRecord,
   type RawConversationTurnSearchOptions,
@@ -351,6 +356,7 @@ export class DaemonStore {
   private readonly db: DatabaseSync;
   private readonly nowMs: () => number;
   private readonly enableDetachedRuns: boolean;
+  private resolvePricingStatus?: (provider: string, modelId: string) => "known" | "unknown";
   private onEventCommitted?: (event: DaemonEvent) => void;
   private closed = false;
 
@@ -459,6 +465,25 @@ export class DaemonStore {
     const latestCursor =
       events.length > 0 ? events[events.length - 1].cursor : Math.max(safeAfter, this.getLatestCursor());
     return DaemonEventBatchSchema.parse({ cursor: latestCursor, events, hasMore });
+  }
+
+  getLatestEventForEntity(spaceId: string, type: string, entityId: string): DaemonEvent | null {
+    const row = this.db
+      .prepare(`SELECT * FROM daemon_events WHERE space_id = ? AND type = ? AND entity_id = ? ORDER BY cursor DESC LIMIT 1`)
+      .get(spaceId, type, entityId) as unknown as EventRow | undefined;
+    return row ? mapEventRow(row) : null;
+  }
+
+  getSpaceActivityEventsAfter(spaceId: string, afterCursor: number, limit = 100): DaemonEventBatch {
+    return getSpaceActivityEventsAfterInDb(this.db, spaceId, afterCursor, limit);
+  }
+
+  getSpaceActivityEventsBefore(
+    spaceId: string,
+    beforeCursor: number | null,
+    limit = 100,
+  ): { events: DaemonEvent[]; hasOlder: boolean; latestCursor: number } {
+    return getSpaceActivityEventsBeforeInDb(this.db, spaceId, beforeCursor, limit);
   }
 
   /** Earliest `effect.prepared` / `effect.dispatched` ownership map from `daemon_events`. */
@@ -828,10 +853,11 @@ export class DaemonStore {
     return { db: this.db, nowMs: this.nowMs, runInTx: (fn) => this.runInTx(fn), insertEventInTx: (p) => this.insertEventInTx(p) };
   }
 
+  setPricingStatusResolver(fn: (provider: string, modelId: string) => "known" | "unknown"): void { this.resolvePricingStatus = fn; }
   getSpendBudget(): SpendBudgetConfig { return readSpendBudget(this.db); }
   setSpendBudget(raw: SpendBudgetConfig): SpendBudgetConfig { return writeSpendBudget(this.db, raw); }
-  recordSpend(raw: SpendRecord, authorityEpoch: number, opts?: { enforceBudget?: boolean; suppressEvent?: boolean; idempotent?: boolean }): SpendRecord { return insertSpendRecord(this.txHelpers(), raw, authorityEpoch, opts, { enableDetachedRuns: this.enableDetachedRuns }); }
-  getSpendSummary(opts?: { spaceId?: string | null; utcDay?: string; scopedDaily?: boolean; excludeIsolatedRuns?: boolean }) { return querySpendSummary(this.db, this.nowMs, opts); }
+  recordSpend(raw: SpendRecord, authorityEpoch: number, opts?: { enforceBudget?: boolean; suppressEvent?: boolean; idempotent?: boolean }): SpendRecord { return insertSpendRecord(this.txHelpers(), raw, authorityEpoch, opts, { enableDetachedRuns: this.enableDetachedRuns, resolvePricingStatus: this.resolvePricingStatus }); }
+  getSpendSummary(opts?: { spaceId?: string | null; utcDay?: string; scopedDaily?: boolean; excludeIsolatedRuns?: boolean; resolvePricingStatus?: (provider: string, modelId: string) => "known" | "unknown" }) { return querySpendSummary(this.db, this.nowMs, { ...opts, resolvePricingStatus: opts?.resolvePricingStatus ?? this.resolvePricingStatus }); }
   getDailySpendUsd(utcDay: string): number { return queryDailySpendUsd(this.db, utcDay); }
   getTaskSpendUsd(taskId: string): number { return queryTaskSpendUsd(this.db, taskId); }
   createSpendStore(getAuthorityEpoch: () => number): SpendPersistenceStore {
@@ -851,6 +877,7 @@ export class DaemonStore {
   searchRawConversationTurns(scope: RawTurnSearchScope, opts: RawConversationTurnSearchOptions): RawConversationTurnSearchResult {
     return searchRawConversationTurnsInDb(this.db, scope, opts);
   }
+  searchRawConversationTurnsAsync(scope: RawTurnSearchScope, opts: RawConversationTurnSearchOptions): Promise<RawConversationTurnSearchResult> { return searchRawConversationTurnsInDbAsync(this.db, scope, opts); }
   getRawConversationTurnForRead(
     scope: RawTurnSearchScope,
     turnId: string,
@@ -869,6 +896,16 @@ export class DaemonStore {
   }
   updateChatTurnReply(spaceId: string, turnId: string, assistantReply: string): void {
     this.db.prepare(`UPDATE chat_turns SET assistant_reply = ? WHERE space_id = ? AND id = ?`).run(assistantReply, spaceId, turnId);
+  }
+  updateChatTurnPrompt(spaceId: string, turnId: string, userPrompt: string): void {
+    const row = this.db
+      .prepare(`SELECT compartment_id FROM chat_turns WHERE space_id = ? AND id = ? LIMIT 1`)
+      .get(spaceId, turnId) as { compartment_id: string } | undefined;
+    if (!row) return;
+    if (isDaemonCompartmentShreddedInDb(this.db, row.compartment_id)) {
+      throw new CompartmentShreddedError(row.compartment_id, "chat_turn");
+    }
+    this.db.prepare(`UPDATE chat_turns SET user_prompt = ? WHERE space_id = ? AND id = ?`).run(userPrompt, spaceId, turnId);
   }
   readRuntimeModelSettings(): RuntimeModelSettings { return readRuntimeModelSettings(this.db); }
   writeRuntimeModelSettings(settings: RuntimeModelSettings): RuntimeModelSettings { return writeRuntimeModelSettings(this.db, settings); }

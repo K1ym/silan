@@ -1,8 +1,9 @@
 import crypto from "node:crypto";
 import type { Hono } from "hono";
-import { buildResumeContext, buildSituationFrame, detectPreferredLocale, renderSituationFrameDynamicSlot } from "../../../../packages/cognition/src/index.ts";
-import { BudgetExceededError, classifyOperationAvailability, classifyTurnWeight, mapModelErrorToPlainInfo } from "../../../../packages/ports/src/model/index.ts";
-import { resolveStandaloneTurnHarness, selectStandaloneTurnTools, startStandaloneExecutorTurn } from "../runtime/executor-turn-bridge.ts";
+import { buildResumeContext, buildSituationFrame, detectPreferredLocale, renderSituationFrameDynamicSlot, type S2DeliveredQueuedMessage } from "../../../../packages/cognition/src/index.ts";
+import { hasExplicitTurnSpendCap } from "../../../../packages/contracts/src/index.ts";
+import { BudgetExceededError, classifyOperationAvailability, mapModelErrorToPlainInfo } from "../../../../packages/ports/src/model/index.ts";
+import { composeSafeDeliveredTurnUserPrompt, resolveConfiguredStandaloneTurnHarness, selectStandaloneTurnTools, startStandaloneExecutorTurn } from "../runtime/executor-turn-bridge.ts";
 import { deriveActorId, parseJsonBody, resolveAuthorizedSpaceId } from "./helpers.ts";
 import { redactCrossSpaceTensionHits } from "./cognition.ts";
 import { parseRuntimeAttachments } from "../runtime/attachments.ts";
@@ -12,20 +13,20 @@ import { buildTurnRedactor, canCallProviderModel, formatSseFrame, getCallerSpace
 import { collectDisclosedCompartmentIds, collectExcludedTensionCompartmentIds, createGuardedTurnSseResponse, createLinkedTurnAbort, prepareSpaceTurnSpeaker } from "../runtime/bot-turn.ts";
 import { buildLocalSpaceContextReply, ensureNonEmptySingleTurnResult } from "../runtime/single-turn-fallback.ts";
 import { buildRuntimeS2RunConfig } from "../s2/space-instructions.ts";
+import { discoverSpaceMcpS2Tools } from "../s2/mcp-plugin.ts";
+import { getAuthorizedSpaceNodeTurnTools, registerPreDiscoveredRunExtraTools, withSpaceNodeToolsDeps } from "../s2/node-tools-plugin.ts";
+import { appendTrustedDynamicContextSegment } from "../s2/trajectory-store.ts";
+import { selectBudgetedPriorTurns } from "../s2/prior-history.ts";
+import { resolveTurnContextBudgets } from "../s2/turn-context-budget.ts";
 import { buildTurnExternalActiveConstraints, collectLiveSpaceActiveBlockers } from "../s2/active-blockers.ts";
 import { buildDeduplicatedDetachedSseResponse, buildDetachedRunStatus } from "../s2/run-status.ts";
 import {
-  DetachedEffectSummaryCollector,
-  flushConversationOutboxAtTurnBoundary,
-  isDetachedTurnRequested,
-  publishDetachedRunSettlement,
-  publishDetachedRunStarted,
-  publishDetachedRunUpdated,
-  resolveDetachedStopReason,
-  trackDetachedRunPromise,
-  validateDetachedTurnAdmission,
+  DetachedEffectSummaryCollector, flushConversationOutboxAtTurnBoundary, isDetachedTurnRequested,
+  publishDetachedRunSettlement, publishDetachedRunStarted, publishDetachedRunUpdated,
+  resolveDetachedStopReason, trackDetachedRunPromise, validateDetachedTurnAdmission,
 } from "../runtime/detached-runs.ts";
 import { schedulePostTurnMemoryDistill } from "../services/memory-wiki.ts";
+import { prepareSpaceActivityHandoff } from "../services/space-activity-handoff.ts";
 import { inspectExecutorOutputPayload, resolveSensitiveWriteFirewall } from "../security/sensitive-write-guard.ts";
 import { markSharedSpaceResponse } from "../security/shared-space-policy.ts";
 import { buildCompartmentShredded410Body } from "../stores/cursor-monotonic.ts";
@@ -181,6 +182,7 @@ export function registerRuntimeRoutes(app: Hono<{ Variables: DaemonVariables }>,
         ownerActorId: actorId,
         clientRequestId: body.clientRequestId ?? null,
         requestDigestSha256: admission.requestDigestSha256,
+        compatibleLegacyDigestSha256: admission.legacyRequestDigestSha256,
         botId: null,
         sourceCompartmentIds: [space.compartmentId],
       });
@@ -232,13 +234,8 @@ export function registerRuntimeRoutes(app: Hono<{ Variables: DaemonVariables }>,
     };
 
     try {
-    // 2. Turn weight classification & 2-tier lazy tool mounting (< 1500t lightweight)
+    // 2. Capture structural attachment flag (turn weight & tool budget are resolved once harness/capabilities are known)
     const effectiveHasAttachments = body.hasAttachments || (body.attachments?.length ?? 0) > 0;
-    const turnWeight = classifyTurnWeight({
-      text: body.prompt,
-      hasAttachments: effectiveHasAttachments,
-      explicitWeight: body.explicitWeight,
-    });
 
     // 3. Deterministic 0-LLM Reflection Beat FIRST so post-flip state & RunBasis align with model context!
     const epochBefore = deps.kernel.getAuthorityEpoch();
@@ -278,6 +275,9 @@ export function registerRuntimeRoutes(app: Hono<{ Variables: DaemonVariables }>,
       includeArchived: body.includeArchived,
       disclosedMemoryIds: body.disclosedMemoryIds,
       disclosedCompartmentIds: body.disclosedCompartmentIds,
+      validAtMs: body.validAtMs,
+      targetRef: body.targetRef,
+      timeZone: body.timeZone,
     });
     if (!speakerRes.ok) {
       settleAcceptedFailedClean();
@@ -288,12 +288,15 @@ export function registerRuntimeRoutes(app: Hono<{ Variables: DaemonVariables }>,
       runBasis.botId = prepared.bot.id;
       runBasis.botCompartmentId = prepared.bot.compartmentId;
     }
-    const harnessRes = resolveStandaloneTurnHarness({
+    const { effectiveProvider: provider, effectiveModelId: modelId } = prepared;
+    const apiKey = provider ? await resolveProviderApiKey(deps, provider, space.id, auth) : undefined;
+    const harnessRes = await resolveConfiguredStandaloneTurnHarness(deps, {
       requestedHarness: body.harness,
       configuredHarness: prepared.bot
         ? (prepared.spaceBot?.harnessOverride ?? prepared.bot.defaultHarness)
         : undefined,
-      disableExternalHarnesses: deps.disableExternalHarnesses,
+      provider,
+      apiKey,
     });
     if (!harnessRes.ok) {
       settleAcceptedFailedClean();
@@ -301,28 +304,28 @@ export function registerRuntimeRoutes(app: Hono<{ Variables: DaemonVariables }>,
     }
     prepared.speaker = { ...prepared.speaker, harness: harnessRes.speakerHarness };
     const s2RunConfig = buildRuntimeS2RunConfig({
-      registry: deps.s2AssetRegistry,
-      dataDir: deps.dataDir,
-      space,
-      botId: prepared.bot?.id ?? null,
+      registry: deps.s2AssetRegistry, dataDir: deps.dataDir, space, botId: prepared.bot?.id ?? null,
+      seamsStore: deps.seamsStore, turnProfile: body.profile, turnTargetRef: prepared.memoryCtx.targetRef ?? null, provider, modelId,
       redactor: auth.isHuman && space.spaceKind !== "shared" ? deps.getRedactorForAuth(auth) : deps.getRedactorForSpace(space.id),
       scanner: scannerToUse,
     });
     const {
-      effectiveAllTools,
-      toolSelection,
-      allowedToolNames,
-      droppedToolNames,
-      usingLegacyToolSet,
+      turnWeight, effectiveAllTools, toolSelection, allowedToolNames, droppedToolNames, usingLegacyToolSet,
     } = selectStandaloneTurnTools({
-      executedHarness: harnessRes.executedHarness,
-      turnWeight,
-      spaceId: space.id,
-      isHuman: auth.isHuman,
-      prepared,
-      maxLightweightTokens: s2RunConfig.policy.routing.lightweightToolBudgetTokens,
-      promptBundle: s2RunConfig.promptBundle,
+      executedHarness: harnessRes.executedHarness, explicitWeight: body.explicitWeight, hasAttachments: effectiveHasAttachments,
+      spaceId: space.id, isHuman: auth.isHuman, prepared,
+      maxLightweightTokens: s2RunConfig.policy.routing.lightweightToolBudgetTokens, promptBundle: s2RunConfig.promptBundle,
     });
+    if (!usingLegacyToolSet && prepared.bot === null && auth.isHuman === true && deps.store.nodes.listNodes().some((n) => n.allowedSpaceIds.includes(space.id))) {
+      const nodeTurnTools = getAuthorizedSpaceNodeTurnTools({
+        spaceId: space.id, isHuman: true, bot: null, allowFileWrite: true,
+        allowedRights: ["ReadPlain", "Propose", "Commit"], promptBundle: s2RunConfig.promptBundle,
+      });
+      for (const nt of nodeTurnTools) {
+        if (!effectiveAllTools.some((t) => t.name === nt.name)) effectiveAllTools.push(nt);
+        allowedToolNames.add(nt.name);
+      }
+    }
 
     // 4. Zero-LLM deterministic context assembly AFTER Reflection Beat (dynamic slot ONLY — static prefix untouched!)
     const sitStartMs = performance.now();
@@ -349,10 +352,12 @@ export function registerRuntimeRoutes(app: Hono<{ Variables: DaemonVariables }>,
     const situationSlot = renderSituationFrameDynamicSlot(
       situationFrame,
       Number((performance.now() - sitStartMs).toFixed(2)),
+      { timeZone: prepared.memoryCtx.timeZone ?? (Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC") },
     );
 
-    const l0 = deps.memoryStore.assembleL0(body.contextWindowTokens, prepared.memoryCtx);
-    const l1 = deps.memoryStore.assembleL1(body.contextWindowTokens, prepared.memoryCtx);
+    const turnBudgets = resolveTurnContextBudgets({ modelPort: deps.modelPort, provider, modelId, requestedContextWindowTokens: body.contextWindowTokens, policy: s2RunConfig.policy });
+    const l0 = deps.memoryStore.assembleL0(turnBudgets.memoryWindowTokens, prepared.memoryCtx);
+    const l1 = deps.memoryStore.assembleL1(turnBudgets.memoryWindowTokens, prepared.memoryCtx);
     const disclosedCmps = space.spaceKind === "shared"
       ? []
       : collectDisclosedCompartmentIds(
@@ -366,7 +371,8 @@ export function registerRuntimeRoutes(app: Hono<{ Variables: DaemonVariables }>,
     const externalActiveConstraintsBlock =
       buildTurnExternalActiveConstraints({
         spaceId: space.id,
-        nowMs: now,
+        nowMs: prepared.memoryCtx.validAtMs ?? now,
+        targetRef: prepared.memoryCtx.targetRef ?? null,
         synthesis,
         l0Entries: l0.entries,
         l1Items: l1.items,
@@ -380,7 +386,8 @@ export function registerRuntimeRoutes(app: Hono<{ Variables: DaemonVariables }>,
     const allowCrossSpaceTensions =
       space.spaceKind !== "shared" &&
       (prepared.kind !== "bot" || prepared.effectiveDisclosure?.allowCrossSpaceRecall === true);
-    const shouldRetrieveTensions = allowCrossSpaceTensions && (body.includeTensions ?? turnWeight === "heavyweight");
+    const shouldRetrieveTensions =
+      allowCrossSpaceTensions && (body.includeTensions ?? body.explicitWeight !== "lightweight");
     const rawTensions = shouldRetrieveTensions
       ? deps.tensionStore.retrieve({
           text: body.prompt,
@@ -407,32 +414,29 @@ export function registerRuntimeRoutes(app: Hono<{ Variables: DaemonVariables }>,
       dynamicParts.push(`# L0 Memory\n${l0.text}`);
     }
     if (l1.text.trim()) dynamicParts.push(`# L1 Memory Catalog\n${l1.text}`);
+    if (turnBudgets.memoryWindowTokens > 4_096) {
+      const progressiveIndex = deps.memoryStore.assembleProgressiveIndex(prepared.memoryCtx, {
+        timeZone: prepared.memoryCtx.timeZone ?? (Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC"),
+      });
+      if (progressiveIndex.promptMapText.trim()) dynamicParts.push(progressiveIndex.promptMapText);
+    }
     if (tensionHits.length > 0) {
       dynamicParts.push(
         "# Cross-Domain Structural Analogies (De-Nouned)\n" +
           tensionHits.map((h) => `- [${h.card.predicate}] ${h.card.deNounedSkeleton} (score=${h.score})`).join("\n"),
       );
     }
-    if (parsedAttachments?.dynamicContextBlock) {
-      dynamicParts.push(parsedAttachments.dynamicContextBlock);
-    }
-    const dynamicContext = dynamicParts.join("\n\n");
+    const spaceHandoff = prepareSpaceActivityHandoff({ deps, auth, space, bot: prepared.bot, conversationId, memoryCtx: prepared.memoryCtx, appendTo: dynamicParts });
+    const { dynamicContext, segment: attachmentDynamicSegment } = appendTrustedDynamicContextSegment(dynamicParts, parsedAttachments?.dynamicContextBlock);
     const assemblyLatencyMs = Number((performance.now() - turnStartMs).toFixed(2));
 
     // 5. Resolve model execution (injected faux/live provider or honest local-context-only fallback)
-    const provider = prepared.effectiveProvider;
-    const modelId = prepared.effectiveModelId;
-    const apiKey = provider ? await resolveProviderApiKey(deps, provider, space.id, auth) : undefined;
     const canCallModel = harnessRes.isExternal || canCallProviderModel(deps, provider, modelId, apiKey);
     const turnBaseRedactor = auth.isHuman && space.spaceKind !== "shared" ? deps.getRedactorForAuth(auth) : deps.getRedactorForSpace(space.id);
     const turnRedactor = buildTurnRedactor(turnBaseRedactor, apiKey);
 
     const memoryCitations = l0.entries.map((e) => ({
-      id: e.id,
-      title: e.title,
-      scope: e.scope,
-      evidenceQuote: e.evidenceQuote,
-      compartmentId: e.compartmentId,
+      id: e.id, title: e.title, scope: e.scope, evidenceQuote: e.evidenceQuote, compartmentId: e.compartmentId,
       ...(e.botId ? { botId: e.botId } : {}),
     }));
 
@@ -440,27 +444,38 @@ export function registerRuntimeRoutes(app: Hono<{ Variables: DaemonVariables }>,
 
     const buildLocalReply = (): string =>
       buildLocalSpaceContextReply({
-        locale: effectiveLocale,
-        spaceName: space.name,
-        spaceCompartmentId: space.compartmentId,
-        speakerKind: prepared.kind,
-        bot: prepared.bot,
-        l0Entries: l0.entries,
-        activeMandateSummary: situationFrame.activeMandateSummary,
-        synthesisRevision: synthesis?.revision ?? null,
+        locale: effectiveLocale, spaceName: space.name, spaceCompartmentId: space.compartmentId,
+        speakerKind: prepared.kind, bot: prepared.bot, l0Entries: l0.entries,
+        activeMandateSummary: situationFrame.activeMandateSummary, synthesisRevision: synthesis?.revision ?? null,
         triggeredFlipsCount: reflection?.triggeredFlips.length ?? 0,
         topTensionSkeleton: tensionHits[0]?.card.deNounedSkeleton ?? null,
       });
 
-    const commitTurnIfBasisValid = (mode: "model" | "local_context_only", replyText: string) => {
+    const commitTurnIfBasisValid = (
+      mode: "model" | "local_context_only",
+      replyText: string,
+      deliveredQueuedMessages?: readonly S2DeliveredQueuedMessage[],
+      suspendedFiberId?: string | null,
+    ) => {
       const check = validateRunBasis(deps, runBasis);
       if (!check.ok) {
         return { ok: false as const, stalePayload: buildStaleRunBasisPayload(runBasis, check) };
       }
       const safePrompt = turnRedactor.redactText(body.prompt);
+      const writeFirewall = resolveSensitiveWriteFirewall(deps, auth, space);
+      const composedUserTurn = composeSafeDeliveredTurnUserPrompt({
+        initialPrompt: safePrompt,
+        deliveredMessages: deliveredQueuedMessages,
+        expectedActorId: actorId,
+        authorizedRedactor: turnRedactor.executorRedactor,
+        outboundRedactor: deps.redactor,
+        firewall: writeFirewall,
+        scanner: scannerToUse,
+      });
+      const recordedUserPrompt = composedUserTurn.userPrompt;
       let safeReply = turnRedactor.redactText(replyText);
       const replyGuard = inspectExecutorOutputPayload({
-        firewall: resolveSensitiveWriteFirewall(deps, auth, space),
+        firewall: writeFirewall,
         scanner: scannerToUse,
         texts: [safeReply],
       });
@@ -487,7 +502,7 @@ export function registerRuntimeRoutes(app: Hono<{ Variables: DaemonVariables }>,
         compartmentId: space.compartmentId,
         conversationId,
         turnWeight,
-        userPrompt: safePrompt,
+        userPrompt: recordedUserPrompt,
         assistantReply: safeReply,
         provider: canCallModel ? (provider ?? null) : null,
         modelId: canCallModel ? (modelId ?? null) : null,
@@ -511,7 +526,27 @@ export function registerRuntimeRoutes(app: Hono<{ Variables: DaemonVariables }>,
           ...(reflection?.budgetExhausted ? { budgetExhausted: true } : {}),
         },
       });
-      schedulePostTurnMemoryDistill(deps, { spaceId: space.id, compartmentId: space.compartmentId, conversationId, turnId, userPrompt: safePrompt, assistantReply: safeReply, auth, speakerKind: prepared.kind, runBasis });
+      spaceHandoff.commit();
+      if (!suspendedFiberId) {
+        schedulePostTurnMemoryDistill(deps, {
+          spaceId: space.id,
+          compartmentId: space.compartmentId,
+          conversationId,
+          turnId,
+          userPrompt: safePrompt,
+          ...(composedUserTurn.deliveredMessages.length > 0
+            ? { deliveredQueuedMessages: composedUserTurn.deliveredMessages }
+            : {}),
+          assistantReply: safeReply,
+          auth,
+          speakerKind: prepared.kind,
+          allowBackgroundModelDistill: mode === "model",
+          ...(mode === "model" && provider && modelId ? { turnProvider: provider, turnModelId: modelId } : {}),
+          ...(prepared.memoryCtx.targetRef ? { trustedTargetRefs: [prepared.memoryCtx.targetRef] } : {}),
+          ...(prepared.memoryCtx.timeZone ? { timeZone: prepared.memoryCtx.timeZone } : {}),
+          runBasis,
+        });
+      }
       if (acceptedAttemptId === null) {
         flushConversationOutboxAtTurnBoundary({
           deps,
@@ -524,40 +559,23 @@ export function registerRuntimeRoutes(app: Hono<{ Variables: DaemonVariables }>,
     };
 
     const meta = {
-      turnId,
-      spaceId: space.id,
-      conversationId,
-      turnWeight,
-      speaker: prepared.speaker,
-      executedHarness: harnessRes.executedHarness,
-      autoAttachedBot: prepared.autoAttached,
+      turnId, spaceId: space.id, conversationId, turnWeight, speaker: prepared.speaker,
+      executedHarness: harnessRes.executedHarness, autoAttachedBot: prepared.autoAttached,
       matchedMention: prepared.matchedMention ?? null,
-      runBasis: {
-        authorityEpoch: runBasis.authorityEpoch,
-        compartmentGeneration: runBasis.compartmentGeneration,
-      },
+      runBasis: { authorityEpoch: runBasis.authorityEpoch, compartmentGeneration: runBasis.compartmentGeneration },
       staticSystemPrefixSafe: true,
       toolSelection: {
-        weight: toolSelection.weight,
-        mountedToolNames: toolSelection.tools.map((t) => t.name),
-        estimatedTokens: toolSelection.estimatedTokens,
-        droppedToolNames,
+        weight: toolSelection.weight, mountedToolNames: toolSelection.tools.map((t) => t.name),
+        estimatedTokens: toolSelection.estimatedTokens, droppedToolNames,
       },
-      situationFrame,
-      synthesisRevision: synthesis?.revision ?? null,
-      memoryCitations,
-      l1Count: l1.items.length,
-      tensionHits,
-      attachments: parsedAttachments?.attachments ?? [],
+      situationFrame, synthesisRevision: synthesis?.revision ?? null, memoryCitations,
+      l1Count: l1.items.length, tensionHits, attachments: parsedAttachments?.attachments ?? [],
       reflection: reflection
         ? {
-            llmCalls: reflection.llmCalls,
-            triggeredFlips: reflection.triggeredFlips,
+            llmCalls: reflection.llmCalls, triggeredFlips: reflection.triggeredFlips,
             reviewFlaggedDeliberations: reflection.reviewFlaggedDeliberations,
-            overdueCount: reflection.overdueCommitments.length,
-            previousEpoch: epochBefore,
-            authorityEpoch,
-            budgetExhausted: reflection.budgetExhausted === true,
+            overdueCount: reflection.overdueCommitments.length, previousEpoch: epochBefore,
+            authorityEpoch, budgetExhausted: reflection.budgetExhausted === true,
           }
         : null,
       assemblyLatencyMs,
@@ -577,14 +595,9 @@ export function registerRuntimeRoutes(app: Hono<{ Variables: DaemonVariables }>,
       }
       const detachedLocalExtras = acceptedAttemptId
         ? {
-            runId: candidateRunId,
-            attemptId: acceptedAttemptId,
-            accepted: true,
-            deduplicated: false,
-            detached: body.detachOnDisconnect === true,
-            status: "completed" as const,
-            runStatus: "completed" as const,
-            streamCursor: deps.store.getLatestCursor(),
+            runId: candidateRunId, attemptId: acceptedAttemptId, accepted: true, deduplicated: false,
+            detached: body.detachOnDisconnect === true, status: "completed" as const,
+            runStatus: "completed" as const, streamCursor: deps.store.getLatestCursor(),
           }
         : {};
       const safeLocalReply = committed.safeReply;
@@ -615,20 +628,38 @@ export function registerRuntimeRoutes(app: Hono<{ Variables: DaemonVariables }>,
     }
 
     // Live / injected ModelPort execution
-    const priorTurns = deps.store.listChatTurns(space.id, conversationId, 12);
-    const history = priorTurns.flatMap((t) => [
-      { role: "user" as const, content: t.userPrompt, timestampMs: t.createdAtMs },
-      { role: "assistant" as const, content: t.assistantReply, timestampMs: t.createdAtMs },
-    ]);
+    const staticSystemPrefix = s2RunConfig.promptBundle.systemPreamble || STATIC_SILAN_SYSTEM_PREFIX;
+    const effectivePromptTurnCapUsd = hasExplicitTurnSpendCap(prepared.bot?.capPreset.maxSpendUsdPerTurn)
+      ? prepared.bot!.capPreset.maxSpendUsdPerTurn
+      : (deps.modelPort.getBudgetStatus().perTaskCapUsd ?? undefined);
+    const priorHistoryWindow = selectBudgetedPriorTurns({
+      deps, space, bot: null, conversationId, contextWindow: turnBudgets.proactiveCompactionContextWindow, hardContextWindow: turnBudgets.hardContextWindow, modelProfile: turnBudgets.modelProfile,
+      effectiveWorkingContext: turnBudgets.workingContext, effectiveHardContextWindowKnown: turnBudgets.hardContextWindowKnown, turnCapUsd: effectivePromptTurnCapUsd,
+      policy: s2RunConfig.policy, promptBundle: s2RunConfig.promptBundle, staticSystemPrefix, dynamicContext, externalActiveConstraintsBlock, currentUserPrompt: body.prompt, mountedToolSchemaTokens: toolSelection.estimatedTokens,
+      usingLegacyToolSet, authorizedTools: usingLegacyToolSet ? [] : effectiveAllTools.map((t) => t.name), initialMountedTools: usingLegacyToolSet ? [] : toolSelection.tools.map((t) => t.name),
+    });
+    const history = priorHistoryWindow.history;
 
     const detachOnDisconnect = acceptedAttemptId !== null && body.detachOnDisconnect === true;
     const turnAbort = detachOnDisconnect
       ? { controller: new AbortController(), cleanup: () => {} }
       : createLinkedTurnAbort(c.req.raw.signal);
     const effectCollector = acceptedAttemptId ? new DetachedEffectSummaryCollector() : null;
+    let unregisterPreDiscoveredMcp: (() => void) | null = null;
+    if (harnessRes.isExternal && !usingLegacyToolSet) {
+      const mcpPre = await discoverSpaceMcpS2Tools({
+        deps, space, bot: prepared.bot, auth: { ...auth, spaceId: space.id }, runId: candidateRunId,
+        conversationId, turnId, policy: s2RunConfig.policy, redactor: turnBaseRedactor, outboundRedactor: deps.redactor,
+      });
+      if (mcpPre.executableTools.length > 0) {
+        unregisterPreDiscoveredMcp = registerPreDiscoveredRunExtraTools(candidateRunId, mcpPre.executableTools);
+      }
+    }
     let backgroundOwnsRedactor = false;
     let cleanupPending = false;
     const releaseTurnResources = () => {
+      unregisterPreDiscoveredMcp?.();
+      unregisterPreDiscoveredMcp = null;
       turnRedactor.clear();
       turnAbort.cleanup();
     };
@@ -657,7 +688,7 @@ export function registerRuntimeRoutes(app: Hono<{ Variables: DaemonVariables }>,
       modelId: modelId!,
       spaceId: space.id,
       taskId: body.taskId,
-      staticSystemPrefix: s2RunConfig.promptBundle.systemPreamble || STATIC_SILAN_SYSTEM_PREFIX,
+      staticSystemPrefix,
       dynamicContext,
       userText: body.prompt,
       ...(parsedAttachments && parsedAttachments.images.length > 0 ? { images: parsedAttachments.images } : {}),
@@ -683,12 +714,14 @@ export function registerRuntimeRoutes(app: Hono<{ Variables: DaemonVariables }>,
         if (settled) publishDetachedRunSettlement(deps, { space, attemptId });
       };
 
+      const turnDeps = usingLegacyToolSet ? deps : withSpaceNodeToolsDeps(deps);
       const bridged = startStandaloneExecutorTurn({
-        deps, auth, executedHarness: harnessRes.executedHarness, turnKind: "space_runtime",
+        deps: turnDeps, auth, executedHarness: harnessRes.executedHarness, explicitHarnessRequested: body.harness !== undefined, turnKind: "space_runtime",
         turnId, space, bot: prepared.bot, spaceBot: prepared.spaceBot, actorId, conversationId,
         taskId: body.taskId, provider: provider ?? harnessRes.executedHarness, modelId: modelId ?? harnessRes.executedHarness,
         fallbackCandidates: body.fallbackCandidates, sourceCompartmentIds: runBasis.disclosedCompartmentIds,
-        staticSystemPrefix: turnReq.staticSystemPrefix, dynamicContext, prompt: body.prompt, history,
+        staticSystemPrefix: turnReq.staticSystemPrefix, dynamicContext, ...(attachmentDynamicSegment ? { attachmentDynamicSegment } : {}), prompt: body.prompt, history, priorHistoryWindow,
+        ...(turnBudgets.s2ContextWindowOverride !== undefined ? { s2ContextWindowOverride: turnBudgets.s2ContextWindowOverride } : {}),
         ...(externalActiveConstraintsBlock ? { externalActiveConstraintsBlock } : {}),
         ...(parsedAttachments && parsedAttachments.images.length > 0 ? { images: parsedAttachments.images } : {}),
         thinkingEffort: turnReq.thinkingEffort, turnWeight, toolSelection, effectiveAllTools, usingLegacyToolSet, mutableAllowedToolNames: allowedToolNames,
@@ -789,7 +822,7 @@ export function registerRuntimeRoutes(app: Hono<{ Variables: DaemonVariables }>,
                   if (settledAborted2) publishDetachedRunSettlement(deps, { space, attemptId });
                   throw new Error("S2Aborted: run aborted before commit");
                 }
-                const committed = commitTurnIfBasisValid("model", ensured.result.text);
+                const committed = commitTurnIfBasisValid("model", ensured.result.text, stepResult.s2DeliveredQueuedMessages, stepResult.suspendedFiberId);
                 if (!committed.ok) {
                   const basisNow = validateRunBasis(deps, runBasis);
                   settleStaleOrAbortedBeforeCommit(attemptId, !basisNow.ok ? basisNow.reason : "basis_invalid");
@@ -881,11 +914,12 @@ export function registerRuntimeRoutes(app: Hono<{ Variables: DaemonVariables }>,
           subscribeExecutorEvents: bridged.subscribeExecutorEvents,
           checkBasis: checkSpaceBasis,
           commit: (replyText) => {
-            const committed = commitTurnIfBasisValid("model", replyText);
+            const sr = bridged.getStepResult();
+            const committed = commitTurnIfBasisValid("model", replyText, sr?.s2DeliveredQueuedMessages, sr?.suspendedFiberId);
             return committed.ok ? { ok: true } : { ok: false, status: 409, payload: committed.stalePayload };
           },
           onInvalidate: () => turnAbort.controller.abort(),
-          onFinally: () => turnAbort.cleanup(),
+          onFinally: () => { unregisterPreDiscoveredMcp?.(); unregisterPreDiscoveredMcp = null; turnAbort.cleanup(); },
           detachedMode: detachOnDisconnect,
           onObserverDetach: detachOnDisconnect ? () => bridged.detachObserver() : undefined,
           skipCommitInSse: acceptedAttemptId !== null,
@@ -926,7 +960,8 @@ export function registerRuntimeRoutes(app: Hono<{ Variables: DaemonVariables }>,
       }
       const safeResult = ensured.result;
       const safeMeta = turnRedactor.redactUnknown(runMeta);
-      const committed = commitTurnIfBasisValid("model", safeResult.text);
+      const srFinal = bridged.getStepResult();
+      const committed = commitTurnIfBasisValid("model", safeResult.text, srFinal?.s2DeliveredQueuedMessages, srFinal?.suspendedFiberId);
       releaseTurnResources();
       if (!committed.ok) return c.json(committed.stalePayload, 409);
       const finalSafeResult =
@@ -934,6 +969,8 @@ export function registerRuntimeRoutes(app: Hono<{ Variables: DaemonVariables }>,
       return c.json({ ...safeMeta, ...attachS2Meta(), mode: "model" as const, modelResult: finalSafeResult, replyText: committed.safeReply });
     } catch (err) {
       settleAcceptedFailedClean();
+      unregisterPreDiscoveredMcp?.();
+      unregisterPreDiscoveredMcp = null;
       turnAbort.cleanup();
       const basis = checkSpaceBasis();
       if (!basis.ok) {

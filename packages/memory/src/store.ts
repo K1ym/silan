@@ -42,7 +42,13 @@ import { executeHybridMemorySearchWithEntries } from "./hybrid-search.ts";
 import type { HybridMemorySearchParams } from "./hybrid-search.ts";
 import { insertMemorySuppression, upsertMemoryEntryInTx } from "./mutations.ts";
 import {
+  buildProgressiveMemoryIndexInDb,
+  type AssembleProgressiveIndexOptions,
+  type ProgressiveMemoryIndex,
+} from "./progressive-index.ts";
+import {
   assertValidContext,
+  computeVisibleMemoryBasisFingerprintInDb,
   findMatchingSuppression,
   isForeignSpaceEntry,
   listActiveSuppressions,
@@ -55,6 +61,7 @@ import { executeMemorySearch } from "./search.ts";
 import { initMemorySchema, mapMemoryEntryRow, mapSuppressionRow } from "./schema.ts";
 import { applyStoreStrictCompartmentPolicy, auditBatchMemoryReadInDb } from "./strict-compartment.ts";
 import type { MemoryEntryRow, SuppressionRow } from "./schema.ts";
+import { isEntryVisibleForTargetRef } from "./target-ref.ts";
 import { CrossSpaceMemoryAccessError, MemoryValidationError } from "./types.ts";
 import type {
   AssembledL0Result,
@@ -287,6 +294,13 @@ export class MemoryProjectionStore {
     return result;
   }
 
+  /** Computes a zero-audit-log SHA-256 basis fingerprint over currently visible active L0/L1 memories. */
+  computeVisibleMemoryBasisFingerprint(rawCtx: MemoryAccessContext): string {
+    const ctx = this.normCtx(rawCtx);
+    const asOfMs = rawCtx.asOfMs ?? this.nowMs();
+    return computeVisibleMemoryBasisFingerprintInDb(this.db, ctx, asOfMs);
+  }
+
   isCompartmentShredded(compartmentId: string): boolean {
     return isCompartmentShreddedInDb(this.db, compartmentId);
   }
@@ -298,6 +312,7 @@ export class MemoryProjectionStore {
     operation: "open_memory" | "read_evidence",
     includeExpired = false,
     includeArchived = false,
+    allowUnpinnedTargetScoped = false,
   ): ProjectedMemoryEntry | null {
     const row = this.db.prepare(`SELECT * FROM memory_entries WHERE id = ?`).get(memoryId) as
       | MemoryEntryRow
@@ -381,17 +396,44 @@ export class MemoryProjectionStore {
       return null;
     }
 
+    if (!(allowUnpinnedTargetScoped && ctx.targetRef === null) && !isEntryVisibleForTargetRef(entry.tags, ctx.targetRef)) {
+      return null;
+    }
+
     if (!includeArchived && entry.lifecycleState === "archived") {
       return null;
     }
-    if (!includeExpired) {
+    const effectiveValidAt = ctx.validAtMs ?? asOfMs;
+    const effectiveRecordedAt = ctx.asOfRecordedMs;
+    if (effectiveRecordedAt !== null) {
+      const inTxnWindow =
+        entry.recordedAtMs <= effectiveRecordedAt &&
+        (entry.supersededAtMs === null || effectiveRecordedAt < entry.supersededAtMs);
+      const inValidWindow =
+        entry.validFromMs <= effectiveValidAt &&
+        (entry.validToMs === null || effectiveValidAt < entry.validToMs) &&
+        (includeExpired || entry.expiresAtMs === null || effectiveValidAt < entry.expiresAtMs);
+      if (!inTxnWindow || !inValidWindow) return null;
+      const maxRevRow = this.db
+        .prepare(
+          `SELECT MAX(revision) AS max_rev FROM memory_entries
+           WHERE lineage_id = ? AND recorded_at <= ? AND (superseded_at IS NULL OR ? < superseded_at)`,
+        )
+        .get(entry.lineageId, effectiveRecordedAt, effectiveRecordedAt) as { max_rev: number | null } | undefined;
+      if (maxRevRow?.max_rev == null || Number(maxRevRow.max_rev) !== entry.revision) return null;
+    } else if (!includeExpired) {
       const isActive =
         entry.isHead &&
         entry.supersededAtMs === null &&
-        entry.validFromMs <= asOfMs &&
-        (entry.validToMs === null || entry.validToMs > asOfMs) &&
-        (entry.expiresAtMs === null || entry.expiresAtMs > asOfMs);
+        entry.validFromMs <= effectiveValidAt &&
+        (entry.validToMs === null || effectiveValidAt < entry.validToMs) &&
+        (entry.expiresAtMs === null || effectiveValidAt < entry.expiresAtMs);
       if (!isActive) return null;
+    } else if (ctx.validAtMs !== null) {
+      const inValidWindow =
+        entry.validFromMs <= effectiveValidAt &&
+        (entry.validToMs === null || effectiveValidAt < entry.validToMs);
+      if (!inValidWindow) return null;
     }
     const strictCmps = this.listStrictCmps
       ? new Set(this.listStrictCmps())
@@ -419,7 +461,12 @@ export class MemoryProjectionStore {
   openMemory(
     memoryId: string,
     rawCtx: MemoryAccessContext,
-    opts?: { includeExpired?: boolean; includeHistory?: boolean; includeArchived?: boolean },
+    opts?: {
+      includeExpired?: boolean;
+      includeHistory?: boolean;
+      includeArchived?: boolean;
+      allowUnpinnedTargetScoped?: boolean;
+    },
   ): ProjectedMemoryEntry | null {
     const ctx = this.normCtx(rawCtx);
     return this.resolveAuthorizedDirectEntry(
@@ -429,7 +476,24 @@ export class MemoryProjectionStore {
       "open_memory",
       Boolean(opts?.includeExpired || opts?.includeHistory),
       Boolean(opts?.includeArchived || ctx.disclosure.includeArchived),
+      opts?.allowUnpinnedTargetScoped === true,
     );
+  }
+
+  /**
+   * Builds a zero-body-leakage Progressive Disclosure Memory Map and multi-axis index
+   * under the caller's exact compartment, disclosure, strictCompartmentId, and suppression gates.
+   */
+  assembleProgressiveIndex(
+    rawCtx: MemoryAccessContext,
+    opts?: AssembleProgressiveIndexOptions,
+  ): ProgressiveMemoryIndex {
+    const ctx = this.normCtx(rawCtx);
+    const asOfMs = rawCtx.asOfMs ?? this.nowMs();
+    return buildProgressiveMemoryIndexInDb(this.db, ctx, asOfMs, {
+      ...opts,
+      timeZone: opts?.timeZone ?? rawCtx.timeZone ?? "UTC",
+    });
   }
 
   readMemoryEvidence(

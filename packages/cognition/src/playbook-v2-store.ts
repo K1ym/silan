@@ -10,6 +10,14 @@ import {
   type PlaybookEvolutionProposal,
   type PlaybookRunV2,
 } from "../../contracts/src/index.ts";
+import {
+  addArtifactMemorySupportEdgesInDb,
+  copyArtifactMemorySupportEdgesInDb,
+  deleteArtifactMemorySupportEdgesInDb,
+  evaluateArtifactMemorySupportInDb,
+  initDerivedArtifactProvenanceSchema,
+  purgeDerivedArtifactSupportEdgesInTx,
+} from "./derived-artifact-provenance.ts";
 import { applyPlaybookPatchOps } from "./playbook-v2-compiler.ts";
 
 export class PlaybookVersionConflictError extends Error {
@@ -38,35 +46,20 @@ export class PlaybookShadowGateBlockedError extends Error {
 }
 
 export interface PlaybookVersionInfo {
-  readonly id: string;
-  readonly slug: string;
-  readonly version: number;
-  readonly status: PlaybookDefinitionV2["status"];
-  readonly name: string;
-  readonly isActive: boolean;
-  readonly createdAtMs: number;
-  readonly updatedAtMs: number;
-  readonly playbook: PlaybookDefinitionV2;
+  readonly id: string; readonly slug: string; readonly version: number;
+  readonly status: PlaybookDefinitionV2["status"]; readonly name: string; readonly isActive: boolean;
+  readonly createdAtMs: number; readonly updatedAtMs: number; readonly playbook: PlaybookDefinitionV2;
 }
 
 export interface PlaybookRollbackResult {
-  readonly slug: string;
-  readonly previousVersion: number;
-  readonly activeVersion: number;
-  readonly playbook: PlaybookDefinitionV2;
-  readonly versions: readonly PlaybookVersionInfo[];
+  readonly slug: string; readonly previousVersion: number; readonly activeVersion: number;
+  readonly playbook: PlaybookDefinitionV2; readonly versions: readonly PlaybookVersionInfo[];
 }
 
 export interface PlaybookProposalShadowGateRecord {
-  readonly proposalId: string;
-  readonly playbookId: string;
-  readonly spaceId: string;
-  readonly compartmentId: string;
-  readonly passed: boolean;
-  readonly evidenceLine: string;
-  readonly shadowRecordId: string | null;
-  readonly report: Record<string, unknown>;
-  readonly evaluatedAtMs: number;
+  readonly proposalId: string; readonly playbookId: string; readonly spaceId: string; readonly compartmentId: string;
+  readonly passed: boolean; readonly evidenceLine: string; readonly shadowRecordId: string | null;
+  readonly report: Record<string, unknown>; readonly evaluatedAtMs: number;
 }
 
 interface PlaybookRow { definition_json: string; }
@@ -129,96 +122,64 @@ export class PlaybookV2Store {
     this.nowMs = opts.nowMs ?? (() => Date.now());
     this.db.exec(`
       CREATE TABLE IF NOT EXISTS playbooks (
-        id TEXT PRIMARY KEY,
-        space_id TEXT NOT NULL,
-        compartment_id TEXT NOT NULL,
-        slug TEXT NOT NULL,
-        version INTEGER NOT NULL,
+        id TEXT PRIMARY KEY, space_id TEXT NOT NULL, compartment_id TEXT NOT NULL,
+        slug TEXT NOT NULL, version INTEGER NOT NULL,
         status TEXT NOT NULL CHECK (status IN ('draft','published','archived')),
-        name TEXT NOT NULL,
-        description TEXT NOT NULL,
-        definition_json TEXT NOT NULL,
+        name TEXT NOT NULL, description TEXT NOT NULL, definition_json TEXT NOT NULL,
         contributor_bot_ids_json TEXT NOT NULL DEFAULT '[]',
-        created_at_ms INTEGER NOT NULL,
-        updated_at_ms INTEGER NOT NULL,
+        created_at_ms INTEGER NOT NULL, updated_at_ms INTEGER NOT NULL,
         UNIQUE(space_id, slug, version)
       );
       CREATE INDEX IF NOT EXISTS idx_playbooks_space_slug ON playbooks(space_id, slug, version DESC);
       CREATE INDEX IF NOT EXISTS idx_playbooks_cmp ON playbooks(compartment_id);
 
       CREATE TABLE IF NOT EXISTS playbook_runs (
-        id TEXT PRIMARY KEY,
-        playbook_id TEXT NOT NULL,
-        playbook_version INTEGER NOT NULL,
-        space_id TEXT NOT NULL,
-        compartment_id TEXT NOT NULL,
-        plan_run_id TEXT NOT NULL,
+        id TEXT PRIMARY KEY, playbook_id TEXT NOT NULL, playbook_version INTEGER NOT NULL,
+        space_id TEXT NOT NULL, compartment_id TEXT NOT NULL, plan_run_id TEXT NOT NULL,
         status TEXT NOT NULL CHECK (status IN ('running','awaiting_signoff','completed','failed')),
-        inputs_digest_sha256 TEXT NOT NULL,
-        human_active_ms INTEGER NOT NULL DEFAULT 0,
-        intervention_count INTEGER NOT NULL DEFAULT 0,
-        telemetry_events_json TEXT NOT NULL DEFAULT '[]',
-        acceptance_results_json TEXT NOT NULL DEFAULT '[]',
-        deliverable_summary TEXT NOT NULL DEFAULT '',
-        output_ref_json TEXT NOT NULL DEFAULT '{}',
-        contributor_bot_ids_json TEXT NOT NULL DEFAULT '[]',
-        created_at_ms INTEGER NOT NULL,
-        completed_at_ms INTEGER
+        inputs_digest_sha256 TEXT NOT NULL, human_active_ms INTEGER NOT NULL DEFAULT 0,
+        intervention_count INTEGER NOT NULL DEFAULT 0, telemetry_events_json TEXT NOT NULL DEFAULT '[]',
+        acceptance_results_json TEXT NOT NULL DEFAULT '[]', deliverable_summary TEXT NOT NULL DEFAULT '',
+        output_ref_json TEXT NOT NULL DEFAULT '{}', contributor_bot_ids_json TEXT NOT NULL DEFAULT '[]',
+        created_at_ms INTEGER NOT NULL, completed_at_ms INTEGER
       );
       CREATE INDEX IF NOT EXISTS idx_playbook_runs_pb ON playbook_runs(playbook_id, created_at_ms DESC);
       CREATE INDEX IF NOT EXISTS idx_playbook_runs_cmp ON playbook_runs(compartment_id);
 
       CREATE TABLE IF NOT EXISTS playbook_evolution_proposals (
-        id TEXT PRIMARY KEY,
-        playbook_id TEXT NOT NULL,
-        space_id TEXT NOT NULL,
-        compartment_id TEXT NOT NULL,
+        id TEXT PRIMARY KEY, playbook_id TEXT NOT NULL, space_id TEXT NOT NULL, compartment_id TEXT NOT NULL,
         base_version INTEGER NOT NULL,
         status TEXT NOT NULL CHECK (status IN ('pending','approved','rejected','superseded')),
-        evidence_telemetry_ids_json TEXT NOT NULL,
-        rationale TEXT NOT NULL,
-        patch_ops_json TEXT NOT NULL,
-        contributor_bot_ids_json TEXT NOT NULL DEFAULT '[]',
-        published_version INTEGER,
-        created_at_ms INTEGER NOT NULL,
-        resolved_at_ms INTEGER
+        evidence_telemetry_ids_json TEXT NOT NULL, rationale TEXT NOT NULL, patch_ops_json TEXT NOT NULL,
+        contributor_bot_ids_json TEXT NOT NULL DEFAULT '[]', published_version INTEGER,
+        created_at_ms INTEGER NOT NULL, resolved_at_ms INTEGER
       );
       CREATE INDEX IF NOT EXISTS idx_playbook_props_pb ON playbook_evolution_proposals(playbook_id, status);
 
       CREATE TABLE IF NOT EXISTS playbook_contributing_compartments (
         entity_kind TEXT NOT NULL CHECK(entity_kind IN ('playbook','run','proposal')),
-        entity_id TEXT NOT NULL,
-        compartment_id TEXT NOT NULL,
-        bot_id TEXT,
+        entity_id TEXT NOT NULL, compartment_id TEXT NOT NULL, bot_id TEXT,
         PRIMARY KEY (entity_kind, entity_id, compartment_id)
       );
       CREATE INDEX IF NOT EXISTS idx_pb_contrib_cmp ON playbook_contributing_compartments(compartment_id);
       CREATE INDEX IF NOT EXISTS idx_pb_contrib_bot ON playbook_contributing_compartments(bot_id);
 
       CREATE TABLE IF NOT EXISTS playbook_active_versions (
-        space_id TEXT NOT NULL,
-        slug TEXT NOT NULL,
-        active_version INTEGER NOT NULL,
-        compartment_id TEXT NOT NULL,
-        updated_at_ms INTEGER NOT NULL,
+        space_id TEXT NOT NULL, slug TEXT NOT NULL, active_version INTEGER NOT NULL,
+        compartment_id TEXT NOT NULL, updated_at_ms INTEGER NOT NULL,
         PRIMARY KEY (space_id, slug)
       );
       CREATE INDEX IF NOT EXISTS idx_pb_active_ver_cmp ON playbook_active_versions(compartment_id);
 
       CREATE TABLE IF NOT EXISTS playbook_proposal_shadow_gates (
-        proposal_id TEXT PRIMARY KEY,
-        playbook_id TEXT NOT NULL,
-        space_id TEXT NOT NULL,
-        compartment_id TEXT NOT NULL,
-        passed INTEGER NOT NULL CHECK (passed IN (0, 1)),
-        evidence_line TEXT NOT NULL,
-        shadow_record_id TEXT,
-        report_json TEXT NOT NULL,
-        evaluated_at_ms INTEGER NOT NULL
+        proposal_id TEXT PRIMARY KEY, playbook_id TEXT NOT NULL, space_id TEXT NOT NULL, compartment_id TEXT NOT NULL,
+        passed INTEGER NOT NULL CHECK (passed IN (0, 1)), evidence_line TEXT NOT NULL,
+        shadow_record_id TEXT, report_json TEXT NOT NULL, evaluated_at_ms INTEGER NOT NULL
       );
       CREATE INDEX IF NOT EXISTS idx_pb_shadow_gate_cmp ON playbook_proposal_shadow_gates(compartment_id);
       CREATE INDEX IF NOT EXISTS idx_pb_shadow_gate_pb ON playbook_proposal_shadow_gates(playbook_id);
     `);
+    initDerivedArtifactProvenanceSchema(this.db);
   }
 
   private runInTx<T>(fn: () => T): T {
@@ -296,6 +257,7 @@ export class PlaybookV2Store {
     compartmentId: string;
     input: CreatePlaybookV2Input;
     botCompartments?: ReadonlyMap<string, string>;
+    supportingMemoryIds?: readonly string[];
   }): PlaybookDefinitionV2 {
     const parsed = CreatePlaybookV2InputSchema.parse(params.input);
     const now = this.nowMs();
@@ -331,7 +293,19 @@ export class PlaybookV2Store {
         createdAtMs: now,
         updatedAtMs: now,
       });
-      return this.insertPlaybookInTx(pb, params.botCompartments);
+      const inserted = this.insertPlaybookInTx(pb, params.botCompartments);
+      if (params.supportingMemoryIds && params.supportingMemoryIds.length > 0) {
+        addArtifactMemorySupportEdgesInDb(this.db, {
+          artifactKind: "playbook_version",
+          artifactId: inserted.id,
+          artifactSpaceId: inserted.spaceId,
+          artifactCompartmentId: inserted.compartmentId,
+          groupId: inserted.id,
+          supportingMemoryIds: params.supportingMemoryIds,
+          nowMs: now,
+        });
+      }
+      return inserted;
     });
   }
 
@@ -571,7 +545,11 @@ export class PlaybookV2Store {
     return rows.map(mapRunRow);
   }
 
-  createProposal(proposal: PlaybookEvolutionProposal, botCompartments?: ReadonlyMap<string, string>): PlaybookEvolutionProposal {
+  createProposal(
+    proposal: PlaybookEvolutionProposal,
+    botCompartments?: ReadonlyMap<string, string>,
+    opts?: { readonly supportingMemoryIds?: readonly string[] },
+  ): PlaybookEvolutionProposal {
     const valid = PlaybookEvolutionProposalSchema.parse(proposal);
     return this.runInTx(() => {
       this.db
@@ -587,6 +565,17 @@ export class PlaybookV2Store {
           JSON.stringify(valid.contributorBotIds), valid.publishedVersion, valid.createdAtMs, valid.resolvedAtMs,
         );
       this.recordProvenanceInTx("proposal", valid.id, valid.compartmentId, valid.contributorBotIds, botCompartments);
+      if (opts?.supportingMemoryIds && opts.supportingMemoryIds.length > 0) {
+        addArtifactMemorySupportEdgesInDb(this.db, {
+          artifactKind: "playbook_proposal",
+          artifactId: valid.id,
+          artifactSpaceId: valid.spaceId,
+          artifactCompartmentId: valid.compartmentId,
+          groupId: valid.id,
+          supportingMemoryIds: opts.supportingMemoryIds,
+          nowMs: valid.createdAtMs,
+        });
+      }
       return valid;
     });
   }
@@ -657,6 +646,25 @@ export class PlaybookV2Store {
         nextVersion: latest.version + 1,
       });
       this.insertPlaybookInTx(nextPb, params.botCompartments);
+      copyArtifactMemorySupportEdgesInDb(this.db, {
+        fromArtifactKind: "playbook_version",
+        fromArtifactId: active.id,
+        toArtifactKind: "playbook_version",
+        toArtifactId: nextPb.id,
+        toSpaceId: nextPb.spaceId,
+        toCompartmentId: nextPb.compartmentId,
+        nowMs: now,
+      });
+      copyArtifactMemorySupportEdgesInDb(this.db, {
+        fromArtifactKind: "playbook_proposal",
+        fromArtifactId: proposal.id,
+        toArtifactKind: "playbook_version",
+        toArtifactId: nextPb.id,
+        toSpaceId: nextPb.spaceId,
+        toCompartmentId: nextPb.compartmentId,
+        overrideGroupId: proposal.id,
+        nowMs: now,
+      });
 
       this.db
         .prepare(`UPDATE playbook_evolution_proposals SET status = 'approved', published_version = ?, resolved_at_ms = ? WHERE id = ?`)
@@ -815,12 +823,14 @@ export class PlaybookV2Store {
         }
       }
       for (const id of propIds) {
+        deleteArtifactMemorySupportEdgesInDb(this.db, "playbook_proposal", id);
         this.db.prepare(`DELETE FROM playbook_proposal_shadow_gates WHERE proposal_id = ?`).run(id);
         deletedProposals += Number(this.db.prepare(`DELETE FROM playbook_evolution_proposals WHERE id = ?`).run(id).changes);
         deletedProvenanceRows += Number(delProv.run("proposal", id).changes);
       }
       const affectedSlugs = new Map<string, { spaceId: string; slug: string }>();
       for (const id of pbIds) {
+        deleteArtifactMemorySupportEdgesInDb(this.db, "playbook_version", id);
         const meta = this.db
           .prepare(`SELECT space_id, slug FROM playbooks WHERE id = ?`)
           .get(id) as { space_id: string; slug: string } | undefined;
@@ -829,6 +839,7 @@ export class PlaybookV2Store {
         deletedPlaybooks += Number(this.db.prepare(`DELETE FROM playbooks WHERE id = ?`).run(id).changes);
         deletedProvenanceRows += Number(delProv.run("playbook", id).changes);
       }
+      purgeDerivedArtifactSupportEdgesInTx(this.db, compartmentId);
       this.db.prepare(`DELETE FROM playbook_proposal_shadow_gates WHERE compartment_id = ?`).run(compartmentId);
       this.db.prepare(`DELETE FROM playbook_active_versions WHERE compartment_id = ?`).run(compartmentId);
       for (const { spaceId, slug } of affectedSlugs.values()) {
@@ -884,5 +895,94 @@ export class PlaybookV2Store {
       };
     };
     return opts?.inExistingTx ? exec() : this.runInTx(exec);
+  }
+
+  /**
+   * Reconciles pending evolution proposals and active published Playbook versions strictly via
+   * `derived_artifact_support_edges` (zero prose or rationale string matching), rolling back or
+   * archiving only versions whose required memory support group lost all active unsuppressed sources.
+   */
+  reconcileRetractedMemoryEvidence(params: {
+    readonly spaceId: string;
+    readonly strictCompartmentIds?: ReadonlySet<string>;
+    readonly nowMs?: number;
+  }): {
+    readonly rejectedProposalIds: string[];
+    readonly rolledBackPlaybooks: Array<{ slug: string; fromVersion: number; toVersion: number | null }>;
+  } {
+    const now = params.nowMs ?? this.nowMs();
+    return this.runInTx(() => {
+      const propSupport = evaluateArtifactMemorySupportInDb(this.db, {
+        artifactKind: "playbook_proposal",
+        artifactSpaceId: params.spaceId,
+        strictCompartmentIds: params.strictCompartmentIds,
+      });
+      const rejectedProposalIds: string[] = [];
+      const pendingProps = this.db
+        .prepare(`SELECT id FROM playbook_evolution_proposals WHERE space_id = ? AND status = 'pending'`)
+        .all(params.spaceId) as Array<{ id: string }>;
+
+      for (const prop of pendingProps) {
+        if (!propSupport.get(prop.id)?.hasBrokenGroup) continue;
+        this.db
+          .prepare(`UPDATE playbook_evolution_proposals SET status = 'rejected', resolved_at_ms = ? WHERE id = ?`)
+          .run(now, prop.id);
+        rejectedProposalIds.push(prop.id);
+      }
+
+      const verSupport = evaluateArtifactMemorySupportInDb(this.db, {
+        artifactKind: "playbook_version",
+        artifactSpaceId: params.spaceId,
+        strictCompartmentIds: params.strictCompartmentIds,
+      });
+      const rolledBackPlaybooks: Array<{ slug: string; fromVersion: number; toVersion: number | null }> = [];
+      const activePtrs = this.db
+        .prepare(`SELECT slug, active_version, compartment_id FROM playbook_active_versions WHERE space_id = ?`)
+        .all(params.spaceId) as Array<{ slug: string; active_version: number; compartment_id: string }>;
+
+      for (const ptr of activePtrs) {
+        const activeRow = this.db
+          .prepare(`SELECT id, status, definition_json FROM playbooks WHERE space_id = ? AND slug = ? AND version = ?`)
+          .get(params.spaceId, ptr.slug, ptr.active_version) as
+          | { id: string; status: string; definition_json: string }
+          | undefined;
+        if (!activeRow || activeRow.status === "archived" || !verSupport.get(activeRow.id)?.hasBrokenGroup) continue;
+
+        const priorRows = this.db
+          .prepare(
+            `SELECT id, version, definition_json FROM playbooks
+             WHERE space_id = ? AND slug = ? AND version < ? AND status = 'published'
+             ORDER BY version DESC`,
+          )
+          .all(params.spaceId, ptr.slug, ptr.active_version) as Array<{ id: string; version: number; definition_json: string }>;
+
+        let cleanFallback: { id: string; version: number } | undefined;
+        for (const r of priorRows) {
+          if (verSupport.get(r.id)?.hasBrokenGroup) {
+            const parsedBroken = PlaybookDefinitionV2Schema.parse(JSON.parse(r.definition_json));
+            this.db
+              .prepare(`UPDATE playbooks SET status = 'archived', definition_json = ?, updated_at_ms = ? WHERE id = ?`)
+              .run(JSON.stringify({ ...parsedBroken, status: "archived", updatedAtMs: now }), now, r.id);
+            continue;
+          }
+          cleanFallback = r;
+          break;
+        }
+
+        const parsedActive = PlaybookDefinitionV2Schema.parse(JSON.parse(activeRow.definition_json));
+        this.db
+          .prepare(`UPDATE playbooks SET status = 'archived', definition_json = ?, updated_at_ms = ? WHERE id = ?`)
+          .run(JSON.stringify({ ...parsedActive, status: "archived", updatedAtMs: now }), now, activeRow.id);
+
+        if (cleanFallback) {
+          this.setActiveVersionInTx(params.spaceId, ptr.slug, Number(cleanFallback.version), ptr.compartment_id, now);
+          rolledBackPlaybooks.push({ slug: ptr.slug, fromVersion: Number(ptr.active_version), toVersion: Number(cleanFallback.version) });
+        } else {
+          rolledBackPlaybooks.push({ slug: ptr.slug, fromVersion: Number(ptr.active_version), toVersion: null });
+        }
+      }
+
+      return { rejectedProposalIds, rolledBackPlaybooks };
+    });
   }
 }

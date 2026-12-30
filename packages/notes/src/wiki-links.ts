@@ -150,18 +150,67 @@ function collectCandidateKeys(row: Pick<TargetCandidateRow, "title" | "canonical
   return [...keys];
 }
 
+interface TargetCandidate {
+  noteId: string;
+  compartmentId: string;
+  priority: number;
+}
+
+type Top2Candidates = [TargetCandidate] | [TargetCandidate, TargetCandidate];
+
+function recordTop2Candidate(buckets: Map<string, Top2Candidates>, key: string, candidate: TargetCandidate): void {
+  const cur = buckets.get(key);
+  if (!cur) {
+    buckets.set(key, [candidate]);
+    return;
+  }
+  if (cur.length === 1) {
+    buckets.set(key, candidate.priority < cur[0].priority ? [candidate, cur[0]] : [cur[0], candidate]);
+    return;
+  }
+  if (candidate.priority < cur[0].priority) {
+    buckets.set(key, [candidate, cur[0]]);
+  } else if (candidate.priority < cur[1].priority) {
+    buckets.set(key, [cur[0], candidate]);
+  }
+}
+
+function pickBestOtherNote(candidates: Top2Candidates | undefined, srcNoteId: string): TargetCandidate | undefined {
+  if (!candidates) return undefined;
+  return candidates[0].noteId !== srcNoteId ? candidates[0] : candidates[1];
+}
+
+function matchStaleCandidateKeys(
+  row: Pick<TargetCandidateRow, "title" | "canonical_slug" | "aliases_json">,
+  staleKeys: ReadonlySet<string>,
+): Map<string, number> | null {
+  let matched: Map<string, number> | null = null;
+  const consider = (rawKey: string | null | undefined, priority: number) => {
+    if (!rawKey) return;
+    const norm = normalizeWikiTarget(rawKey);
+    if (!norm || !staleKeys.has(norm)) return;
+    matched ??= new Map<string, number>();
+    const prev = matched.get(norm);
+    if (prev === undefined || priority < prev) matched.set(norm, priority);
+  };
+  consider(row.canonical_slug, 1);
+  consider(row.title, 2);
+  for (const alias of parseAliasesSafe(row.aliases_json)) consider(alias, 3);
+  return matched;
+}
+
 function buildTargetLookupIndex(
   db: DatabaseSync,
   srcNoteId: string,
   srcCmp: string,
   srcMode: NoteOwnershipMode,
-): Map<string, { noteId: string; compartmentId: string; priority: number }> {
+): Map<string, TargetCandidate> {
   const sql =
     srcMode === "shared_snapshot"
       ? `SELECT id, compartment_id, ownership_mode, title, canonical_slug, aliases_json FROM notes WHERE compartment_id = ? AND id != ?`
       : `SELECT id, compartment_id, ownership_mode, title, canonical_slug, aliases_json FROM notes WHERE (compartment_id = ? OR ownership_mode = 'personal_mountable') AND id != ?`;
   const rows = db.prepare(sql).all(srcCmp, srcNoteId) as unknown as TargetCandidateRow[];
-  const index = new Map<string, { noteId: string; compartmentId: string; priority: number }>();
+  const index = new Map<string, TargetCandidate>();
   const put = (key: string, noteId: string, compartmentId: string, priority: number) => {
     if (!key) return;
     const prev = index.get(key);
@@ -218,6 +267,84 @@ export function syncNoteWikiLinksInTx(
     canonical_slug: params.canonicalSlug ?? null,
     aliases_json: JSON.stringify(params.aliases ?? []),
   });
+  const selfKeySet = new Set(selfKeys);
+
+  // Re-evaluate existing incoming links pointing to this note: if a link's target key
+  // no longer matches this note's slug/title/aliases (or visibility changed), recompute
+  // in a single pass using top-2 candidates per (scope, key) to preserve exact visibility
+  // and priority semantics without O(sources * notes) memory.
+  const incoming = db
+    .prepare(
+      `SELECT l.id, l.src_note_id, l.src_compartment_id, l.normalized_target, n.ownership_mode AS src_ownership_mode
+       FROM note_wiki_links l JOIN notes n ON n.id = l.src_note_id
+       WHERE l.dst_note_id = ?`,
+    )
+    .all(params.noteId) as unknown as Array<{
+    id: string;
+    src_note_id: string;
+    src_compartment_id: string;
+    normalized_target: string;
+    src_ownership_mode: NoteOwnershipMode;
+  }>;
+  const staleIncoming = incoming.filter(
+    (row) =>
+      !selfKeySet.has(row.normalized_target) ||
+      !canResolveBetween(row.src_compartment_id, row.src_ownership_mode, params.compartmentId, params.ownershipMode),
+  );
+  if (staleIncoming.length > 0) {
+    const staleKeys = new Set(staleIncoming.map((r) => r.normalized_target));
+    const staleCompartments = new Set(staleIncoming.map((r) => r.src_compartment_id));
+    const needsPersonal = staleIncoming.some((r) => r.src_ownership_mode !== "shared_snapshot");
+    const cmpList = [...staleCompartments];
+    const candidateRows = (
+      cmpList.length <= 200
+        ? db
+            .prepare(
+              `SELECT id, compartment_id, ownership_mode, title, canonical_slug, aliases_json FROM notes
+               WHERE id != ? AND (${needsPersonal ? `ownership_mode = 'personal_mountable' OR ` : ""}compartment_id IN (${cmpList.map(() => "?").join(", ")}))`,
+            )
+            .all(params.noteId, ...cmpList)
+        : db
+            .prepare(`SELECT id, compartment_id, ownership_mode, title, canonical_slug, aliases_json FROM notes WHERE id != ?`)
+            .all(params.noteId)
+    ) as unknown as TargetCandidateRow[];
+
+    const localTop2 = new Map<string, Top2Candidates>();
+    const personalTop2 = new Map<string, Top2Candidates>();
+    for (const r of candidateRows) {
+      const wantLocal = staleCompartments.has(r.compartment_id);
+      const wantPersonal = needsPersonal && r.ownership_mode === "personal_mountable";
+      if (!wantLocal && !wantPersonal) continue;
+
+      const matched = matchStaleCandidateKeys(r, staleKeys);
+      if (!matched) continue;
+
+      for (const [key, priority] of matched.entries()) {
+        const cand: TargetCandidate = { noteId: r.id, compartmentId: r.compartment_id, priority };
+        if (wantLocal) recordTop2Candidate(localTop2, `${r.compartment_id}\u0000${key}`, cand);
+        if (wantPersonal) recordTop2Candidate(personalTop2, key, cand);
+      }
+    }
+
+    const updateIncomingStmt = db.prepare(
+      `UPDATE note_wiki_links SET dst_note_id = ?, dst_compartment_id = ?, resolved = ?, updated_at_ms = ? WHERE id = ?`,
+    );
+    for (const row of staleIncoming) {
+      const match =
+        pickBestOtherNote(localTop2.get(`${row.src_compartment_id}\u0000${row.normalized_target}`), row.src_note_id) ??
+        (row.src_ownership_mode === "shared_snapshot"
+          ? undefined
+          : pickBestOtherNote(personalTop2.get(row.normalized_target), row.src_note_id));
+      updateIncomingStmt.run(
+        match?.noteId ?? null,
+        match?.compartmentId ?? null,
+        match ? 1 : 0,
+        params.nowMs,
+        row.id,
+      );
+    }
+  }
+
   if (selfKeys.length === 0) return;
 
   const pending = db

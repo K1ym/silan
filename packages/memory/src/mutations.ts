@@ -5,6 +5,7 @@ import { isCompartmentShreddedInDb, linkExistingCheckpointCompartment } from "./
 import { findMatchingSuppression, normalizeForMatch } from "./query.ts";
 import { mapMemoryEntryRow, mapSuppressionRow } from "./schema.ts";
 import type { MemoryEntryRow, SuppressionRow } from "./schema.ts";
+import { canonicalizeMemoryTagsWithTargetRefs } from "./target-ref.ts";
 import {
   CompartmentShreddedError,
   MemoryArchivedError,
@@ -64,7 +65,7 @@ export function upsertMemoryEntryInTx(
     confidence: input.confidence,
     pinned: input.pinned ?? false,
     decayScore: input.decayScore ?? 1,
-    tags: input.tags ?? [],
+    tags: canonicalizeMemoryTagsWithTargetRefs(input.tags),
   });
 
   if (isCompartmentShreddedInDb(db, canonical.compartmentId)) {

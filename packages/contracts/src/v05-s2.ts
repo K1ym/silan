@@ -7,6 +7,7 @@ import {
   SpaceIdSchema,
 } from "./common.ts";
 import { NoteBlockKindSchema, NoteBlockSchema } from "./v03-cognition.ts";
+import { EXPLICIT_TURN_SPEND_CAP_MAX_USD } from "./v04-bots.ts";
 import { S2_HARD_KERNEL_CEILINGS } from "./v05-s2-policy.ts";
 import {
   ApprovalTimeHorizonSchema,
@@ -162,6 +163,8 @@ export const S2DocSearchArgsSchema = z
     excludeDirs: z.array(z.string().trim().min(1).max(128)).max(32).optional(),
     sinceIso: S2IsoDateTimeSchema.optional(),
     untilIso: S2IsoDateTimeSchema.optional(),
+    validAtIso: S2IsoDateTimeSchema.optional(),
+    targetRef: z.string().trim().min(2).max(48).optional(),
     conversationId: IdSchema.optional(),
     includeTraces: z.boolean().optional(),
     excludeSuperseded: z.boolean().optional(),
@@ -623,6 +626,7 @@ export const S2ResumeSnapshotSchema = z
     priorStepsExecuted: z.number().int().nonnegative(),
     priorCostUsd: z.number().finite().nonnegative().default(0),
     maxSpendUsdPerTurn: z.number().finite().nonnegative().nullable().default(null),
+    taskId: z.string().trim().min(1).max(128).nullable().optional(),
     turnHistoryStartIndex: z.number().int().nonnegative().default(0),
     vaultSnapshot: z.array(S2PersistedVaultEntrySchema).max(S2_MAX_PERSISTED_VAULT_ENTRIES).default([]),
     createdAtMs: NonNegativeEpochMsSchema,
@@ -634,7 +638,7 @@ export const UpdateTrustCellEnvelopeInputSchema = z
   .object({
     maxBytesChanged: z.number().int().positive().max(16 * 1024 * 1024).optional(),
     maxFilesPerAction: z.number().int().min(1).max(S2_MAX_COEDIT_TARGETS).optional(),
-    maxCostUsdPerOp: z.number().finite().nonnegative().max(10).optional(),
+    maxCostUsdPerOp: z.number().finite().nonnegative().max(EXPLICIT_TURN_SPEND_CAP_MAX_USD).optional(),
     maxOpsPerHour: z.number().int().min(1).max(500).optional(),
   })
   .strict()

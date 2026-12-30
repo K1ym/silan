@@ -1,14 +1,17 @@
-import type { Hono } from "hono";
+import type { Context, Hono } from "hono";
 import {
   CreateDeliberationInputSchema,
   CreateMandateInputSchema,
   CreateSpaceInputSchema,
   FlipDeliberationInputSchema,
   FlipMandateInputSchema,
+  IdSchema,
   SpendBudgetConfigSchema,
   SpendRecordSchema,
+  type SpendRecord,
   UpdateSpaceInputSchema,
 } from "../../../../packages/contracts/src/index.ts";
+import { isSpendRecordUnpriced } from "../../../../packages/ports/src/model/index.ts";
 import { isSpaceCompartmentShredded } from "../runtime/basis.ts";
 import { abortCollaborationsForSpace } from "../runtime/collaboration-runner.ts";
 import { hasActiveChildIsolatedHolds } from "../runtime/isolated-cascade.ts";
@@ -20,6 +23,11 @@ import {
   redactSpendSummary,
 } from "../security/shared-space-policy.ts";
 import { pausePlansOnAuthorityFlip } from "../services/plans.ts";
+import {
+  buildSpaceActivityView,
+  type BuildSpaceActivityOptions,
+  type SpaceActivityDeps,
+} from "../services/space-activity.ts";
 import { revokeTrustCellsOnFlip } from "../services/trust-cells.ts";
 import {
   revokeSpaceWorkspaceGrantsOnFlip,
@@ -56,7 +64,89 @@ type CoreRouteDeps = Pick<RouteStorageCoreDeps, "dataDir" | "kernel" | "store" |
   Pick<RouteMemoryWikiDeps, "memoryStore" | "cognitionQueries" | "deliberationSearchStore"> &
   Pick<CognitionRuntimeDeps, "modelPort" | "planStore" | "trustCellStore" | "workspaceGrantStore" | "activeCollaborationAborts"> &
   Pick<S2Deps, "activeS2RunAborts" | "authorizationMode" | "enableDetachedRuns"> &
-  Pick<RouteConnectorsDeps, "nodeHub">;
+  Pick<RouteConnectorsDeps, "nodeHub"> &
+  SpaceActivityDeps;
+
+function parseOptionalBoolQuery(
+  raw: string | undefined,
+  fieldName: string,
+  defaultValue: boolean,
+): { ok: true; value: boolean } | { ok: false; error: string } {
+  if (raw === undefined || raw === "") return { ok: true, value: defaultValue };
+  if (raw === "true") return { ok: true, value: true };
+  if (raw === "false") return { ok: true, value: false };
+  return { ok: false, error: `InvalidQuery: ${fieldName} must be 'true' or 'false'` };
+}
+
+function parseOptionalBoundedIntQuery(
+  raw: string | undefined,
+  fieldName: string,
+  min: number,
+  max: number,
+): { ok: true; value: number | undefined } | { ok: false; error: string } {
+  if (raw === undefined || raw === "") return { ok: true, value: undefined };
+  if (!/^\d+$/.test(raw)) {
+    return { ok: false, error: `InvalidQuery: ${fieldName} must be an integer between ${min} and ${max}` };
+  }
+  const n = Number(raw);
+  if (!Number.isSafeInteger(n) || n < min || n > max) {
+    return { ok: false, error: `InvalidQuery: ${fieldName} must be an integer between ${min} and ${max}` };
+  }
+  return { ok: true, value: n };
+}
+
+function parseSpaceActivityQuery(
+  c: Context<{ Variables: DaemonVariables }>,
+): { ok: true; options: BuildSpaceActivityOptions } | { ok: false; error: string } {
+  const afterRes = parseOptionalBoundedIntQuery(c.req.query("afterCursor"), "afterCursor", 0, Number.MAX_SAFE_INTEGER);
+  if (!afterRes.ok) return afterRes;
+  const limitRes = parseOptionalBoundedIntQuery(c.req.query("limit"), "limit", 1, 100);
+  if (!limitRes.ok) return limitRes;
+  const epochRes = parseOptionalBoundedIntQuery(
+    c.req.query("knownAuthorityEpoch"),
+    "knownAuthorityEpoch",
+    1,
+    Number.MAX_SAFE_INTEGER,
+  );
+  if (!epochRes.ok) return epochRes;
+  const annRes = parseOptionalBoolQuery(c.req.query("includeAnnotations"), "includeAnnotations", true);
+  if (!annRes.ok) return annRes;
+  const archRes = parseOptionalBoolQuery(c.req.query("includeArchived"), "includeArchived", false);
+  if (!archRes.ok) return archRes;
+
+  const rawWindow = c.req.query("window");
+  let windowMode: "forward" | "latest" | undefined;
+  if (rawWindow !== undefined && rawWindow !== "") {
+    if (rawWindow !== "forward" && rawWindow !== "latest") {
+      return { ok: false, error: "InvalidQuery: window must be 'forward' or 'latest'" };
+    }
+    if (rawWindow === "latest" && afterRes.value !== undefined) {
+      return { ok: false, error: "InvalidQuery: afterCursor cannot be combined with window=latest" };
+    }
+    windowMode = rawWindow;
+  }
+
+  const rawBotId = c.req.query("botId");
+  let requestedBotId: string | undefined;
+  if (rawBotId !== undefined && rawBotId !== "") {
+    const parsedBot = IdSchema.safeParse(rawBotId);
+    if (!parsedBot.success) return { ok: false, error: "InvalidQuery: botId is invalid" };
+    requestedBotId = parsedBot.data;
+  }
+
+  return {
+    ok: true,
+    options: {
+      afterCursor: afterRes.value,
+      window: windowMode,
+      limit: limitRes.value,
+      includeAnnotations: annRes.value,
+      includeArchived: archRes.value,
+      knownAuthorityEpoch: epochRes.value,
+      requestedBotId,
+    },
+  };
+}
 
 /**
  * Registers core OS entity routes: Events catch-up, Spaces CRUD, Mandates CRUD+flip,
@@ -185,6 +275,21 @@ export function registerCoreRoutes(
     return c.json({ spaces: [owned] });
   });
 
+  app.get("/api/spaces/:id/activity", (c) => {
+    const auth = c.get("auth");
+    const targetId = c.req.param("id");
+    const check = resolveAuthorizedSpaceId(auth, targetId);
+    if (!check.ok) return c.json({ error: check.error }, check.status);
+    const space = deps.store.getSpace(targetId);
+    if (!space) return c.json({ error: "SpaceNotFound" }, 404);
+    markSharedSpaceResponse(c, deps, space.id);
+    const parsedQuery = parseSpaceActivityQuery(c);
+    if (!parsedQuery.ok) return c.json({ error: parsedQuery.error }, 400);
+    const outcome = buildSpaceActivityView(deps, auth, space, parsedQuery.options);
+    if (!outcome.ok) return c.json(outcome.body, outcome.status);
+    return c.json(outcome.view);
+  });
+
   app.get("/api/spaces/:id", (c) => {
     const auth = c.get("auth");
     const targetId = c.req.param("id");
@@ -192,7 +297,17 @@ export function registerCoreRoutes(
     if (!check.ok) return c.json({ error: check.error }, check.status);
     const space = deps.store.getSpace(targetId);
     if (!space) return c.json({ error: "SpaceNotFound" }, 404);
-    return c.json({ space });
+    const includeActRes = parseOptionalBoolQuery(c.req.query("includeActivity"), "includeActivity", false);
+    if (!includeActRes.ok) return c.json({ error: includeActRes.error }, 400);
+    if (!includeActRes.value) {
+      return c.json({ space });
+    }
+    markSharedSpaceResponse(c, deps, space.id);
+    const parsedQuery = parseSpaceActivityQuery(c);
+    if (!parsedQuery.ok) return c.json({ error: parsedQuery.error }, 400);
+    const outcome = buildSpaceActivityView(deps, auth, space, parsedQuery.options);
+    if (!outcome.ok) return c.json(outcome.body, outcome.status);
+    return c.json({ space, activity: outcome.view });
   });
 
   app.patch("/api/spaces/:id", async (c) => {
@@ -462,14 +577,43 @@ export function registerCoreRoutes(
     if (utcDay && !/^\d{4}-\d{2}-\d{2}$/.test(utcDay)) {
       return c.json({ error: "InvalidDay: expected YYYY-MM-DD" }, 400);
     }
+    const resolvePricingStatus = (provider: string, modelId: string) =>
+      deps.modelPort.resolveModelProfile(provider, modelId).pricing.status;
+    const enrichPricingSummary = <T extends { records: readonly SpendRecord[] }>(summary: T) => {
+      let unpricedRecordCount = 0;
+      for (const rec of summary.records) {
+        if (isSpendRecordUnpriced(rec, resolvePricingStatus)) unpricedRecordCount += 1;
+      }
+      const hasUnpricedUsage = unpricedRecordCount > 0;
+      return { ...summary, unpricedRecordCount, hasUnpricedUsage, costKnown: !hasUnpricedUsage };
+    };
     if (isUnrestrictedHuman(auth)) {
       c.set("sharedSpaceId", PRE_REDACTED_SENTINEL_SPACE_ID);
-      return c.json(redactSpendSummary(deps, auth, deps.store.getSpendSummary({ spaceId: rawSpaceId || undefined, utcDay: utcDay || undefined })));
+      const rawSummary = redactSpendSummary(
+        deps,
+        auth,
+        deps.store.getSpendSummary({
+          spaceId: rawSpaceId || undefined,
+          utcDay: utcDay || undefined,
+          resolvePricingStatus,
+        }),
+      );
+      return c.json(enrichPricingSummary(rawSummary));
     }
     const requested = rawSpaceId === undefined ? undefined : rawSpaceId.length > 0 ? rawSpaceId : null;
     const scope = resolveAuthorizedSpaceId(auth, requested);
     if (!scope.ok) return c.json({ error: scope.error }, scope.status);
-    return c.json(deps.store.getSpendSummary({ spaceId: scope.spaceId, utcDay: utcDay || undefined, scopedDaily: true, excludeIsolatedRuns: true }));
+    return c.json(
+      enrichPricingSummary(
+        deps.store.getSpendSummary({
+          spaceId: scope.spaceId,
+          utcDay: utcDay || undefined,
+          scopedDaily: true,
+          excludeIsolatedRuns: true,
+          resolvePricingStatus,
+        }),
+      ),
+    );
   });
 
   app.post("/api/spend", async (c) => {

@@ -1,8 +1,10 @@
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import { builtinModules } from "node:module";
+import os from "node:os";
 import path from "node:path";
 import test from "node:test";
+import { parseSync } from "oxc-parser";
 import { isForbiddenWorkspacePackage } from "../scripts/design-system/schema.ts";
 
 const NODE_BUILTINS = new Set([
@@ -36,24 +38,237 @@ function collectSourceFiles(): string[] {
   return [...pkgFiles, ...appFiles];
 }
 
-function extractModuleSpecifiers(src: string): string[] {
-  const specs: string[] = [];
-  // 1. Side-effect imports only (cannot swallow a following named import)
-  const sideEffectRx = /(?:^|[;\n])\s*import\s+["']([^"']+)["']/gm;
-  for (const m of src.matchAll(sideEffectRx)) {
-    if (m[1]) specs.push(m[1]);
+type AstNode = Record<string, unknown>;
+
+interface ModuleDependency {
+  readonly spec: string;
+  readonly kind: "static-import" | "re-export" | "dynamic-import" | "require" | "ts-import-type";
+  readonly hasStaticJsonWithAttribute: boolean;
+}
+
+function isAstNode(value: unknown): value is AstNode {
+  return value !== null && typeof value === "object" && !Array.isArray(value);
+}
+
+function unwrapTsExpr(node: unknown): AstNode | null {
+  let cur: unknown = node;
+  while (isAstNode(cur)) {
+    const t = cur.type;
+    if (
+      t === "TSAsExpression" ||
+      t === "TSSatisfiesExpression" ||
+      t === "ParenthesizedExpression" ||
+      t === "TSNonNullExpression" ||
+      t === "TSTypeAssertion"
+    ) {
+      cur = cur.expression;
+      continue;
+    }
+    return cur;
   }
-  // 2. Named / default / namespace / re-export `from` statements (statement-bounded)
-  const fromRx = /(?:^|[;\n])\s*(?:import|export)\s+(?:type\s+)?(?:[^"'`;\n]|(?:\n(?!\s*(?:import|export)\b)))*?\bfrom\s+["']([^"']+)["']/gm;
-  for (const m of src.matchAll(fromRx)) {
-    if (m[1]) specs.push(m[1]);
+  return null;
+}
+
+function extractStaticString(node: unknown): string | null {
+  const unwrapped = unwrapTsExpr(node);
+  if (!unwrapped) return null;
+  if (unwrapped.type === "Literal" && typeof unwrapped.value === "string") return unwrapped.value;
+  if (
+    unwrapped.type === "TemplateLiteral" &&
+    Array.isArray(unwrapped.expressions) &&
+    unwrapped.expressions.length === 0 &&
+    Array.isArray(unwrapped.quasis) &&
+    unwrapped.quasis.length === 1 &&
+    isAstNode(unwrapped.quasis[0]) &&
+    isAstNode(unwrapped.quasis[0].value) &&
+    typeof unwrapped.quasis[0].value.cooked === "string"
+  ) {
+    return unwrapped.quasis[0].value.cooked;
   }
-  // 3. Dynamic import() / require()
-  const dynamicRx = /\b(?:import|require)\s*\(\s*["']([^"']+)["']\s*\)/g;
-  for (const m of src.matchAll(dynamicRx)) {
-    if (m[1]) specs.push(m[1]);
+  return null;
+}
+
+function hasExactStaticJsonWithClause(node: AstNode, src: string): boolean {
+  if (node.type !== "ImportDeclaration") return false;
+  if (node.importKind !== "value") return false;
+  if (!Array.isArray(node.specifiers) || node.specifiers.length === 0) return false;
+  if (!Array.isArray(node.attributes) || node.attributes.length !== 1) return false;
+  const attr = node.attributes[0];
+  if (!isAstNode(attr) || attr.type !== "ImportAttribute") return false;
+  const key = attr.key;
+  const keyName =
+    isAstNode(key) && key.type === "Identifier" && typeof key.name === "string"
+      ? key.name
+      : isAstNode(key) && key.type === "Literal" && typeof key.value === "string"
+        ? key.value
+        : null;
+  if (keyName !== "type") return false;
+  const val = attr.value;
+  if (!isAstNode(val) || val.type !== "Literal" || val.value !== "json") return false;
+  const source = node.source;
+  if (!isAstNode(source) || typeof source.end !== "number" || typeof attr.start !== "number") return false;
+  const clauseIntro = stripCommentsAndStringLiterals(src.slice(source.end, attr.start)).trim();
+  return /^with\s*\{$/.test(clauseIntro);
+}
+
+function extractModuleDependencies(
+  filePath: string,
+  src: string,
+): { deps: ModuleDependency[]; parseErrors: string[] } {
+  const lang = filePath.toLowerCase().endsWith(".tsx") ? "tsx" : "ts";
+  const parsed = parseSync(filePath, src, { lang, astType: "ts", sourceType: "module" });
+  if (parsed.errors.length > 0) {
+    return { deps: [], parseErrors: parsed.errors.map((e) => e.message) };
   }
-  return specs;
+
+  const deps: ModuleDependency[] = [];
+  const visit = (node: unknown): void => {
+    if (Array.isArray(node)) {
+      for (const child of node) visit(child);
+      return;
+    }
+    if (!isAstNode(node)) return;
+
+    switch (node.type) {
+      case "ImportDeclaration": {
+        const spec = extractStaticString(node.source);
+        if (spec) {
+          deps.push({
+            spec,
+            kind: "static-import",
+            hasStaticJsonWithAttribute: hasExactStaticJsonWithClause(node, src),
+          });
+        }
+        return;
+      }
+      case "ExportNamedDeclaration":
+      case "ExportAllDeclaration": {
+        const spec = extractStaticString(node.source);
+        if (spec) deps.push({ spec, kind: "re-export", hasStaticJsonWithAttribute: false });
+        break;
+      }
+      case "ImportExpression": {
+        const spec = extractStaticString(node.source);
+        if (spec) deps.push({ spec, kind: "dynamic-import", hasStaticJsonWithAttribute: false });
+        break;
+      }
+      case "CallExpression": {
+        const callee = unwrapTsExpr(node.callee);
+        const isRequireCall =
+          callee !== null &&
+          ((callee.type === "Identifier" && callee.name === "require") ||
+            (callee.type === "MemberExpression" &&
+              callee.computed === false &&
+              isAstNode(callee.property) &&
+              callee.property.type === "Identifier" &&
+              callee.property.name === "require"));
+        if (isRequireCall && Array.isArray(node.arguments) && node.arguments.length > 0) {
+          const spec = extractStaticString(node.arguments[0]);
+          if (spec) deps.push({ spec, kind: "require", hasStaticJsonWithAttribute: false });
+        }
+        break;
+      }
+      case "TSImportEqualsDeclaration": {
+        if (isAstNode(node.moduleReference) && node.moduleReference.type === "TSExternalModuleReference") {
+          const spec = extractStaticString(node.moduleReference.expression);
+          if (spec) deps.push({ spec, kind: "require", hasStaticJsonWithAttribute: false });
+        }
+        break;
+      }
+      case "TSImportType": {
+        const spec = extractStaticString(node.source);
+        if (spec) deps.push({ spec, kind: "ts-import-type", hasStaticJsonWithAttribute: false });
+        break;
+      }
+    }
+
+    for (const [k, v] of Object.entries(node)) {
+      if (k === "type" || k === "start" || k === "end" || v === null || typeof v !== "object") continue;
+      visit(v);
+    }
+  };
+
+  visit(parsed.program);
+  return { deps, parseErrors: [] };
+}
+
+function extractModuleSpecifiers(src: string, filePath = "module.tsx"): string[] {
+  const { deps, parseErrors } = extractModuleDependencies(filePath, src);
+  assert.deepStrictEqual(parseErrors, [], `Failed to parse module specifiers in ${filePath}`);
+  return deps.map((d) => d.spec);
+}
+
+/**
+ * Narrow per-layer allowlist of version-controlled pure JSON config assets permitted via
+ * canonical static `import ... with { type: "json" }` (never broad `config/**`, never Ring-0/1).
+ */
+const ALLOWED_STATIC_JSON_CONFIG_IMPORTS: Readonly<Record<string, ReadonlySet<string>>> = {
+  "packages/cognition": new Set([
+    "config/s2/tool-catalog.json",
+    "config/s2/prompt-fragments.json",
+  ]),
+  "apps/daemon": new Set([
+    "config/turn-tools.json",
+  ]),
+};
+
+function validateControlledPureJsonConfigImport(params: {
+  relFile: string;
+  absFile: string;
+  sourceLayer: string;
+  dep: ModuleDependency;
+  resolvedAbs: string;
+  rootDir: string;
+}): string | null {
+  const { relFile, absFile, sourceLayer, dep, resolvedAbs, rootDir } = params;
+  const relTarget = path.relative(rootDir, resolvedAbs).split(path.sep).join("/");
+  const canonicalRelSpec = path.relative(path.dirname(absFile), resolvedAbs).split(path.sep).join("/");
+
+  if (relTarget.startsWith("..") || path.isAbsolute(relTarget)) {
+    return `${relFile} (${sourceLayer}) used relative import escaping repo root: '${dep.spec}'`;
+  }
+
+  const allowedAssets = ALLOWED_STATIC_JSON_CONFIG_IMPORTS[sourceLayer];
+  if (!allowedAssets || !allowedAssets.has(relTarget)) {
+    return `${relFile} (${sourceLayer}) used relative import resolving outside packages/apps: '${dep.spec}'`;
+  }
+
+  if (!dep.spec.endsWith(".json") || dep.spec !== canonicalRelSpec) {
+    return `${relFile} (${sourceLayer}) used non-canonical config asset path '${dep.spec}' (expected '${canonicalRelSpec}')`;
+  }
+
+  if (dep.kind !== "static-import" || !dep.hasStaticJsonWithAttribute) {
+    return `${relFile} (${sourceLayer}) must import config asset '${relTarget}' via static import with { type: "json" } (found ${dep.kind})`;
+  }
+
+  let st: fs.Stats;
+  try {
+    st = fs.lstatSync(resolvedAbs);
+  } catch {
+    return `${relFile} (${sourceLayer}) referenced missing config JSON asset '${relTarget}'`;
+  }
+  if (st.isSymbolicLink() || !st.isFile()) {
+    return `${relFile} (${sourceLayer}) referenced non-regular or symlinked config JSON asset '${relTarget}'`;
+  }
+
+  const realRoot = fs.realpathSync(rootDir);
+  const realTarget = fs.realpathSync(resolvedAbs);
+  const expectedRealTarget = path.join(realRoot, ...relTarget.split("/"));
+  if (realTarget !== expectedRealTarget) {
+    return `${relFile} (${sourceLayer}) config JSON asset '${relTarget}' resolved through a symlink outside controlled path`;
+  }
+
+  let parsedJson: unknown;
+  try {
+    parsedJson = JSON.parse(fs.readFileSync(resolvedAbs, "utf8"));
+  } catch {
+    return `${relFile} (${sourceLayer}) referenced invalid non-pure JSON asset '${relTarget}'`;
+  }
+  if (parsedJson === null || typeof parsedJson !== "object" || Array.isArray(parsedJson)) {
+    return `${relFile} (${sourceLayer}) config JSON asset '${relTarget}' must be a JSON object`;
+  }
+
+  return null;
 }
 
 const LAYER_RANK: Readonly<Record<string, number>> = {
@@ -80,8 +295,8 @@ function resolveBareWorkspaceLayer(spec: string): string | null {
   return null;
 }
 
-function detectLayer(absPath: string): string | null {
-  const rel = path.relative(ROOT, absPath).split(path.sep).join("/");
+function detectLayer(absPath: string, rootDir = ROOT): string | null {
+  const rel = path.relative(rootDir, absPath).split(path.sep).join("/");
   const parts = rel.split("/");
   if (parts.length >= 2 && (parts[0] === "packages" || parts[0] === "apps")) {
     return `${parts[0]}/${parts[1]}`;
@@ -412,87 +627,184 @@ test("BOUNDARY-2: Ring-0 (packages/kernel/src) contains ZERO business-domain voc
   assert.equal(isForbiddenPackage("@silan/contracts"), false);
 });
 
+function checkBoundary3File(absFile: string, src: string, rootDir = ROOT): string[] {
+  const sourceLayer = detectLayer(absFile, rootDir);
+  if (!sourceLayer || !(sourceLayer in LAYER_RANK)) return [];
+  const sourceRank = LAYER_RANK[sourceLayer];
+  const relFile = path.relative(rootDir, absFile).split(path.sep).join("/");
+  const violations: string[] = [];
+
+  const { deps, parseErrors } = extractModuleDependencies(absFile, src);
+  if (parseErrors.length > 0) {
+    violations.push(`${relFile} (${sourceLayer}) failed AST import parse: ${parseErrors[0]}`);
+    return violations;
+  }
+
+  for (const dep of deps) {
+    const { spec } = dep;
+    if (isForbiddenPackage(spec)) {
+      violations.push(`${relFile} imported forbidden/excluded package '${spec}'`);
+      continue;
+    }
+
+    const bareLayer = resolveBareWorkspaceLayer(spec);
+    if (spec.startsWith(".") || bareLayer) {
+      const resolvedAbs = bareLayer ? null : path.resolve(path.dirname(absFile), spec);
+      const targetLayer = bareLayer ?? detectLayer(resolvedAbs!, rootDir);
+      if (!targetLayer) {
+        const configErr = validateControlledPureJsonConfigImport({
+          relFile,
+          absFile,
+          sourceLayer,
+          dep,
+          resolvedAbs: resolvedAbs!,
+          rootDir,
+        });
+        if (configErr) violations.push(configErr);
+        continue;
+      }
+      if (!(targetLayer in LAYER_RANK)) {
+        violations.push(`${relFile} imported unknown layer '${targetLayer}' via '${spec}'`);
+        continue;
+      }
+      const targetRank = LAYER_RANK[targetLayer];
+      if (targetLayer !== sourceLayer && targetRank >= sourceRank) {
+        violations.push(
+          `${relFile} (${sourceLayer}, rank ${sourceRank}) violated one-way DAG by importing ${targetLayer} (rank ${targetRank}) via '${spec}'`,
+        );
+      }
+      if (sourceLayer === "packages/vm" && targetLayer !== "packages/vm" && targetLayer !== "packages/kernel") {
+        violations.push(`${relFile} (packages/vm) may only depend on packages/kernel, found '${spec}'`);
+      }
+      if (sourceLayer === "packages/contracts" && targetLayer !== "packages/contracts") {
+        violations.push(`${relFile} (packages/contracts) must remain standalone (no internal ring import '${spec}')`);
+      }
+      if (sourceLayer === "packages/ui" && targetLayer !== "packages/ui") {
+        violations.push(`${relFile} (packages/ui) must remain pure standalone UI (no internal package/app import '${spec}')`);
+      }
+      if (sourceLayer === "apps/ui-docs" && targetLayer !== "apps/ui-docs" && targetLayer !== "packages/ui" && targetLayer !== "packages/contracts") {
+        violations.push(`${relFile} (apps/ui-docs) may only depend on packages/ui or packages/contracts, found '${spec}'`);
+      }
+      continue;
+    }
+
+    // Bare specifiers (node:* built-ins or external npm packages)
+    if (sourceLayer === "packages/kernel" || sourceLayer === "packages/vm") {
+      if (!spec.startsWith("node:")) {
+        violations.push(`${relFile} (${sourceLayer}) has forbidden external npm dependency '${spec}'`);
+      }
+    }
+
+    if (sourceLayer === "packages/contracts") {
+      if (spec !== "zod" && !spec.startsWith("zod/")) {
+        violations.push(`${relFile} (packages/contracts) may only import 'zod', found '${spec}'`);
+      }
+    }
+
+    if (sourceLayer === "packages/cognition" || sourceLayer === "packages/memory") {
+      if (/^node:(fs|http|https|net|dgram|child_process)(\/|$)/.test(spec)) {
+        violations.push(`${relFile} (${sourceLayer}) bypassed Ring-0 E with direct import '${spec}'`);
+      }
+    }
+
+    if (sourceLayer === "apps/web" || sourceLayer === "packages/ui" || sourceLayer === "apps/ui-docs") {
+      if (isNodeBuiltin(spec)) {
+        violations.push(`${relFile} (${sourceLayer}) must remain browser-pure Ring-2 (found Node builtin '${spec}')`);
+      }
+    }
+  }
+
+  if (sourceLayer === "packages/contracts") {
+    violations.push(...findForbiddenContractsNodeGlobals(src, relFile));
+  }
+
+  return violations;
+}
+
 test("BOUNDARY-3: Strict one-way DAG (kernel -> vm -> contracts -> secrets -> memory -> notes -> cognition -> ports -> apps/daemon) & Ring-0/1 zero npm deps", () => {
   const files = collectSourceFiles();
   const violations: string[] = [];
 
   for (const f of files) {
-    const sourceLayer = detectLayer(f);
-    if (!sourceLayer || !(sourceLayer in LAYER_RANK)) continue;
-    const sourceRank = LAYER_RANK[sourceLayer];
-    const relFile = path.relative(ROOT, f);
-    const src = fs.readFileSync(f, "utf8");
-    const specs = extractModuleSpecifiers(src);
+    violations.push(...checkBoundary3File(f, fs.readFileSync(f, "utf8")));
+  }
 
-    for (const spec of specs) {
-      if (isForbiddenPackage(spec)) {
-        violations.push(`${relFile} imported forbidden/excluded package '${spec}'`);
-        continue;
-      }
+  // Discriminative positive & negative checks for controlled static pure-JSON config imports
+  const cognitionFile = path.join(ROOT, "packages", "cognition", "src", "s2-aci.ts");
+  const daemonFile = path.join(ROOT, "apps", "daemon", "src", "runtime", "tools.ts");
+  const kernelFile = path.join(ROOT, "packages", "kernel", "src", "index.ts");
+  const vmFile = path.join(ROOT, "packages", "vm", "src", "index.ts");
+  const portsFile = path.join(ROOT, "packages", "ports", "src", "model", "model-catalog.ts");
 
-      const bareLayer = resolveBareWorkspaceLayer(spec);
-      if (spec.startsWith(".") || bareLayer) {
-        const targetLayer = bareLayer ?? detectLayer(path.resolve(path.dirname(f), spec));
-        if (!targetLayer) {
-          violations.push(
-            `${relFile} (${sourceLayer}) used relative import resolving outside packages/apps: '${spec}'`,
-          );
-          continue;
-        }
-        if (!(targetLayer in LAYER_RANK)) {
-          violations.push(`${relFile} imported unknown layer '${targetLayer}' via '${spec}'`);
-          continue;
-        }
-        const targetRank = LAYER_RANK[targetLayer];
-        if (targetLayer !== sourceLayer && targetRank >= sourceRank) {
-          violations.push(
-            `${relFile} (${sourceLayer}, rank ${sourceRank}) violated one-way DAG by importing ${targetLayer} (rank ${targetRank}) via '${spec}'`,
-          );
-        }
-        if (sourceLayer === "packages/vm" && targetLayer !== "packages/vm" && targetLayer !== "packages/kernel") {
-          violations.push(`${relFile} (packages/vm) may only depend on packages/kernel, found '${spec}'`);
-        }
-        if (sourceLayer === "packages/contracts" && targetLayer !== "packages/contracts") {
-          violations.push(`${relFile} (packages/contracts) must remain standalone (no internal ring import '${spec}')`);
-        }
-        if (sourceLayer === "packages/ui" && targetLayer !== "packages/ui") {
-          violations.push(`${relFile} (packages/ui) must remain pure standalone UI (no internal package/app import '${spec}')`);
-        }
-        if (sourceLayer === "apps/ui-docs" && targetLayer !== "apps/ui-docs" && targetLayer !== "packages/ui" && targetLayer !== "packages/contracts") {
-          violations.push(`${relFile} (apps/ui-docs) may only depend on packages/ui or packages/contracts, found '${spec}'`);
-        }
-        continue;
-      }
+  for (const [probeFile, snippet] of [
+    [cognitionFile, `import a from "../../../config/s2/tool-catalog.json" with { type: "json" };`],
+    [cognitionFile, `import b from "../../../config/s2/prompt-fragments.json" with { type: "json" };`],
+    [daemonFile, `import c from "../../../../config/turn-tools.json" with { type: "json" };`],
+  ] as const) {
+    assert.deepStrictEqual(
+      checkBoundary3File(probeFile, snippet),
+      [],
+      `BOUNDARY-3 must allow controlled static JSON config import: ${snippet}`,
+    );
+  }
 
-      // Bare specifiers (node:* built-ins or external npm packages)
-      if (sourceLayer === "packages/kernel" || sourceLayer === "packages/vm") {
-        if (!spec.startsWith("node:")) {
-          violations.push(`${relFile} (${sourceLayer}) has forbidden external npm dependency '${spec}'`);
-        }
-      }
+  const forbiddenConfigCases: ReadonlyArray<readonly [string, string, string]> = [
+    ["unlisted config/s2/harness-policy.json", daemonFile, `import x from "../../../../config/s2/harness-policy.json" with { type: "json" };`],
+    ["unlisted config/models/model-catalog.json", portsFile, `import x from "../../../../config/models/model-catalog.json" with { type: "json" };`],
+    ["cross-layer cognition -> daemon turn-tools.json", cognitionFile, `import x from "../../../config/turn-tools.json" with { type: "json" };`],
+    ["cross-layer daemon -> cognition tool-catalog.json", daemonFile, `import x from "../../../../config/s2/tool-catalog.json" with { type: "json" };`],
+    ["Ring-0 kernel -> config JSON", kernelFile, `import x from "../../../config/s2/tool-catalog.json" with { type: "json" };`],
+    ["Ring-1 vm -> config JSON", vmFile, `import x from "../../../config/turn-tools.json" with { type: "json" };`],
+    ["missing with { type: 'json' }", daemonFile, `import x from "../../../../config/turn-tools.json";`],
+    ["deprecated assert { type: 'json' }", daemonFile, `import x from "../../../../config/turn-tools.json" assert { type: "json" };`],
+    ["comment-spoofed assert clause", daemonFile, `import x from "../../../../config/turn-tools.json" /* with */ assert { type: "json" };`],
+    ["extra import attribute", daemonFile, `import x from "../../../../config/turn-tools.json" with { type: "json", mode: "raw" };`],
+    ["side-effect config JSON import", daemonFile, `import "../../../../config/turn-tools.json" with { type: "json" };`],
+    ["type-only config JSON import", daemonFile, `import type x from "../../../../config/turn-tools.json" with { type: "json" };`],
+    ["re-export config JSON", daemonFile, `export { default } from "../../../../config/turn-tools.json" with { type: "json" };`],
+    ["dynamic import() with json attribute", daemonFile, `export const load = () => import("../../../../config/turn-tools.json", { with: { type: "json" } });`],
+    ["require() config JSON", daemonFile, `const x = require("../../../../config/turn-tools.json");`],
+    ["TS import = require() config JSON", daemonFile, `import x = require("../../../../config/turn-tools.json");`],
+    ["wrong relative path depth", cognitionFile, `import x from "../../config/s2/tool-catalog.json" with { type: "json" };`],
+    ["non-canonical config traversal", daemonFile, `import x from "../../../../config/s2/../turn-tools.json" with { type: "json" };`],
+    ["query-suffixed json specifier", daemonFile, `import x from "../../../../config/turn-tools.json?raw" with { type: "json" };`],
+    ["preserved cognition -> node:fs ban", cognitionFile, `import fs from "node:fs";`],
+    ["preserved upward DAG violation", cognitionFile, `import { x } from "../../ports/src/index.ts";`],
+    ["preserved Ring-0 external npm ban", kernelFile, `import { z } from "zod";`],
+  ];
+  for (const [label, probeFile, snippet] of forbiddenConfigCases) {
+    assert.ok(
+      checkBoundary3File(probeFile, snippet).length > 0,
+      `BOUNDARY-3 must reject ${label}: ${snippet}`,
+    );
+  }
 
-      if (sourceLayer === "packages/contracts") {
-        if (spec !== "zod" && !spec.startsWith("zod/")) {
-          violations.push(`${relFile} (packages/contracts) may only import 'zod', found '${spec}'`);
-        }
-      }
+  // Temp-root fixture checks: malformed non-pure JSON and symlinked config files must fail closed.
+  const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), "silan-boundary3-json-"));
+  try {
+    const tmpDaemonFile = path.join(tmpRoot, "apps", "daemon", "src", "runtime", "tools.ts");
+    const tmpCfgDir = path.join(tmpRoot, "config");
+    fs.mkdirSync(path.dirname(tmpDaemonFile), { recursive: true });
+    fs.mkdirSync(tmpCfgDir, { recursive: true });
+    const tmpTarget = path.join(tmpCfgDir, "turn-tools.json");
+    const snippet = `import x from "../../../../config/turn-tools.json" with { type: "json" };`;
 
-      if (sourceLayer === "packages/cognition" || sourceLayer === "packages/memory") {
-        if (/^node:(fs|http|https|net|dgram|child_process)(\/|$)/.test(spec)) {
-          violations.push(`${relFile} (${sourceLayer}) bypassed Ring-0 E with direct import '${spec}'`);
-        }
-      }
+    fs.writeFileSync(tmpTarget, `// comment makes this non-pure JSON\n{"schemaVersion": 1}\n`, "utf8");
+    assert.ok(
+      checkBoundary3File(tmpDaemonFile, snippet, tmpRoot).length > 0,
+      "BOUNDARY-3 must reject malformed / non-pure JSON config file",
+    );
 
-      if (sourceLayer === "apps/web" || sourceLayer === "packages/ui" || sourceLayer === "apps/ui-docs") {
-        if (isNodeBuiltin(spec)) {
-          violations.push(`${relFile} (${sourceLayer}) must remain browser-pure Ring-2 (found Node builtin '${spec}')`);
-        }
-      }
-    }
-
-    if (sourceLayer === "packages/contracts") {
-      violations.push(...findForbiddenContractsNodeGlobals(src, relFile));
-    }
+    const externalTarget = path.join(tmpRoot, "outside.json");
+    fs.writeFileSync(externalTarget, `{"schemaVersion": 1}`, "utf8");
+    fs.rmSync(tmpTarget);
+    fs.symlinkSync(externalTarget, tmpTarget);
+    assert.ok(
+      checkBoundary3File(tmpDaemonFile, snippet, tmpRoot).length > 0,
+      "BOUNDARY-3 must reject symlinked config JSON asset",
+    );
+  } finally {
+    fs.rmSync(tmpRoot, { recursive: true, force: true });
   }
 
   // Negative & positive self-tests for packages/contracts browser-safety Node-global check
@@ -604,7 +916,7 @@ test("BOUNDARY-UI: packages/ui/src remains 100% pure Props-Only UI (0 apps/web, 
 
   for (const f of uiFiles) {
     const src = fs.readFileSync(f, "utf8");
-    const specs = extractModuleSpecifiers(src);
+    const specs = extractModuleSpecifiers(src, f);
     for (const spec of specs) {
       const err = checkUiKitSpecifier(spec, f);
       if (err) violations.push(err);

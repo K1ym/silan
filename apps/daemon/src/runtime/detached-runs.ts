@@ -69,6 +69,8 @@ export function resolveDetachedStopReason(
 /**
  * Computes deterministic canonical request digest over user-supplied fields ONLY
  * (never includes random `conversationId`/`turnId` or `stream` so `stream:true/false` retries dedup consistently).
+ * Distinguishes omitted `contextWindowTokens` (`null`, `contextWindowTokensExplicit: false`) from explicit `128_000`
+ * (`128000`, `contextWindowTokensExplicit: true`) while staying distinct from legacy pre-upgrade digests.
  */
 export function buildDetachedRequestDigest(body: RuntimeTurnBody): string {
   return computeDetachedRequestDigest({
@@ -81,7 +83,8 @@ export function buildDetachedRequestDigest(body: RuntimeTurnBody): string {
     harness: body.harness ?? "s2",
     thinkingEffort: body.thinkingEffort ?? null,
     maxTokens: body.maxTokens ?? null,
-    contextWindowTokens: body.contextWindowTokens,
+    contextWindowTokens: body.contextWindowTokens ?? null,
+    contextWindowTokensExplicit: body.contextWindowTokens !== undefined,
     includeTensions: body.includeTensions ?? null,
     runReflect: body.runReflect,
     taskId: body.taskId ?? null,
@@ -91,6 +94,41 @@ export function buildDetachedRequestDigest(body: RuntimeTurnBody): string {
     includeArchived: body.includeArchived,
     disclosedMemoryIds: body.disclosedMemoryIds ?? null,
     disclosedCompartmentIds: body.disclosedCompartmentIds ?? null,
+    ...(body.validAtMs !== undefined ? { validAtMs: body.validAtMs } : {}),
+    ...(body.targetRef !== undefined ? { targetRef: body.targetRef } : {}),
+    locale: body.locale ?? null,
+    detachOnDisconnect: body.detachOnDisconnect === true,
+  });
+}
+
+/**
+ * Legacy pre-upgrade digest format (where omitted `contextWindowTokens` defaulted to `128_000` and
+ * `contextWindowTokensExplicit` did not exist). Used ONLY as a read-side dedup fallback so retries of
+ * previously persisted detached attempts are never re-dispatched without changing storage schema/DDL.
+ */
+export function buildLegacyDetachedRequestDigest(body: RuntimeTurnBody): string {
+  return computeDetachedRequestDigest({
+    spaceId: body.spaceId,
+    conversationId: body.conversationId ?? null,
+    prompt: body.prompt,
+    explicitWeight: body.explicitWeight ?? null,
+    provider: body.provider ?? null,
+    modelId: body.modelId ?? null,
+    harness: body.harness ?? "s2",
+    thinkingEffort: body.thinkingEffort ?? null,
+    maxTokens: body.maxTokens ?? null,
+    contextWindowTokens: body.contextWindowTokens ?? 128_000,
+    includeTensions: body.includeTensions ?? null,
+    runReflect: body.runReflect,
+    taskId: body.taskId ?? null,
+    hasAttachments: body.hasAttachments,
+    attachments: body.attachments ?? null,
+    allowCrossSpace: body.allowCrossSpace,
+    includeArchived: body.includeArchived,
+    disclosedMemoryIds: body.disclosedMemoryIds ?? null,
+    disclosedCompartmentIds: body.disclosedCompartmentIds ?? null,
+    ...(body.validAtMs !== undefined ? { validAtMs: body.validAtMs } : {}),
+    ...(body.targetRef !== undefined ? { targetRef: body.targetRef } : {}),
     locale: body.locale ?? null,
     detachOnDisconnect: body.detachOnDisconnect === true,
   });
@@ -105,7 +143,7 @@ export function validateDetachedTurnAdmission(params: {
   actorId: string;
   space: Space;
   body: RuntimeTurnBody;
-}): { ok: true; requestDigestSha256: string } | { ok: false; status: 400 | 403 | 501; error: string } {
+}): { ok: true; requestDigestSha256: string; legacyRequestDigestSha256: string } | { ok: false; status: 400 | 403 | 501; error: string } {
   const { deps, auth, actorId, space, body } = params;
   if (deps.enableDetachedRuns !== true || !deps.store.attempts.isDetachedStorageEnabled()) {
     return { ok: false, status: 501, error: "DetachedExecutionDisabled: enableDetachedRuns is disabled" };
@@ -161,7 +199,11 @@ export function validateDetachedTurnAdmission(params: {
       error: "UnsupportedDetachedOption: detached runs do not support @Bot turns",
     };
   }
-  return { ok: true, requestDigestSha256: buildDetachedRequestDigest(body) };
+  return {
+    ok: true,
+    requestDigestSha256: buildDetachedRequestDigest(body),
+    legacyRequestDigestSha256: buildLegacyDetachedRequestDigest(body),
+  };
 }
 
 /** Tracks an in-flight detached completion Promise per daemon instance (keyed by `deps.activeS2RunAborts`). */

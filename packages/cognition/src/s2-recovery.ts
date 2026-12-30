@@ -7,9 +7,12 @@ import type { ExecContext } from "../../vm/src/index.ts";
 import type { S2ChunkFolder } from "./s2-folding.ts";
 import {
   estimateS2HistoryTokens,
+  isRuntimeS2CheckpointMessage,
   runL2ConversationCompaction,
   S2CompactionLivelockGuard,
+  S2PinnedMediaOverflowError,
   S2_CHECKPOINT_MARKER,
+  stripRuntimeS2CheckpointOrigin,
   extractCompactionManifest,
   findSafeCompactionCutIndex,
   estimateS2MessageTokens,
@@ -34,9 +37,12 @@ export {
   estimateS2MessageTokens,
   extractCompactionManifest,
   findSafeCompactionCutIndex,
+  isRuntimeS2CheckpointMessage,
   runL2ConversationCompaction,
   S2CompactionLivelockGuard,
+  S2PinnedMediaOverflowError,
   S2_CHECKPOINT_MARKER,
+  stripRuntimeS2CheckpointOrigin,
   type S2CompactionManifest,
 };
 
@@ -98,9 +104,10 @@ export function clampRetryDelayMs(
 
 export function isFailClosedNonRetryableError(err: unknown): boolean {
   if (isFatalControlError(err)) return true;
+  if (err instanceof S2PinnedMediaOverflowError) return true;
   const msg = err instanceof Error ? err.message : String(err);
   if (
-    /^(PreSendSecretBlocked|SecretPasteBlocked|SecretLeakBlocked|CompartmentShredded|ModelNotFound|StaticPrefixCacheViolation|SpendRecordUnavailable|BudgetExceeded|SpendBudgetExceeded)/i.test(
+    /^(PreSendSecretBlocked|SecretPasteBlocked|SecretLeakBlocked|CompartmentShredded|ModelNotFound|StaticPrefixCacheViolation|SpendRecordUnavailable|BudgetExceeded|SpendBudgetExceeded|S2PinnedMediaOverflow)/i.test(
       msg,
     )
   ) {
@@ -230,24 +237,36 @@ export async function callModelWithStepRecovery(params: {
     S2_HARD_KERNEL_CEILINGS.absoluteMaxOverflowRecoveryPerRun,
   );
   const ctxWindow = recovery?.contextWindow ?? 0;
+  const hardWindow = Math.max(ctxWindow, recovery?.hardContextWindow ?? ctxWindow);
   const basePromptTokens = recovery?.estimatedBasePromptTokens ?? 0;
   const externalConstraintsTokens = params.externalConstraintsTokens ?? 0;
+  const getPinnedExtraTokens = (): number =>
+    recovery?.isPinnedCurrentTurnMessage && history.some((m) => recovery.isPinnedCurrentTurnMessage!(m))
+      ? Math.max(0, Math.floor(recovery.pinnedMessageExtraTokens ?? 0))
+      : 0;
 
   if (policy.compaction.enabled && ctxWindow > 0) {
+    const pinnedExtra = getPinnedExtraTokens();
+    const workingTargetOpt =
+      recovery?.workingContextTargetTokens !== undefined
+        ? { workingContextTargetTokens: recovery.workingContextTargetTokens }
+        : {};
     const prePlan = computeHysteresisCompactionPlan({
       contextWindow: ctxWindow,
+      ...workingTargetOpt,
       basePromptTokens,
       externalConstraintsTokens,
-      currentHistoryTokens: estimateS2HistoryTokens(history),
+      currentHistoryTokens: estimateS2HistoryTokens(history) + pinnedExtra,
       policy,
     });
     if (prePlan.shouldCompact) {
       folder.maybeFoldAtBoundary({ completedSteps: params.completedSteps, history, forceBoundary: true, nowMs: params.nowMs() });
       const postL1Plan = computeHysteresisCompactionPlan({
         contextWindow: ctxWindow,
+        ...workingTargetOpt,
         basePromptTokens,
         externalConstraintsTokens,
-        currentHistoryTokens: estimateS2HistoryTokens(history),
+        currentHistoryTokens: estimateS2HistoryTokens(history) + getPinnedExtraTokens(),
         policy,
       });
       const needsL2 =
@@ -283,7 +302,16 @@ export async function callModelWithStepRecovery(params: {
         : defaultClassifyS2Error(err, attempt + 1, policy, recovery?.randomFn);
 
       if (decision.action === "overflow_compact") {
-        if (!policy.compaction.enabled || counters.overflowRecoveries >= maxOverflowRecoveries) throw err;
+        if (!policy.compaction.enabled || counters.overflowRecoveries >= maxOverflowRecoveries) {
+          if (recovery?.isPinnedCurrentTurnMessage && history.some((m) => recovery.isPinnedCurrentTurnMessage!(m))) {
+            throw new S2PinnedMediaOverflowError({
+              hardContextWindow: hardWindow,
+              requiredTokens: basePromptTokens + externalConstraintsTokens + estimateS2HistoryTokens(history) + getPinnedExtraTokens(),
+              reason: "Context overflow persisted while preserving current-turn attached image(s) and original prompt",
+            });
+          }
+          throw err;
+        }
         const comp = await runL2ConversationCompaction({
           history, folder, policy, promptBundle, recovery, livelockGuard,
           emergencyOverflow: true, completedSteps: params.completedSteps,
@@ -338,6 +366,17 @@ export async function callModelWithStepRecovery(params: {
       // partial/capped text (`stopReason: "length"`) rather than wiping it with `context_overflow`.
       const isLengthTruncation = outcome.reason === "recoverable_length_truncation";
       if (!policy.compaction.enabled || counters.overflowRecoveries >= maxOverflowRecoveries) {
+        if (
+          !isLengthTruncation &&
+          recovery?.isPinnedCurrentTurnMessage &&
+          history.some((m) => recovery.isPinnedCurrentTurnMessage!(m))
+        ) {
+          throw new S2PinnedMediaOverflowError({
+            hardContextWindow: hardWindow,
+            requiredTokens: basePromptTokens + externalConstraintsTokens + estimateS2HistoryTokens(history) + getPinnedExtraTokens(),
+            reason: "Silent context overflow persisted while preserving current-turn attached image(s) and original prompt",
+          });
+        }
         return isLengthTruncation
           ? { kind: "result", result: stepOut }
           : { kind: "overflow_exhausted", reason: outcome.reason };

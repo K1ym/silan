@@ -1,4 +1,10 @@
-import { renderSafePromptTemplate } from "../../../../packages/cognition/src/index.ts";
+import {
+  DEFAULT_S2_PROMPT_BUNDLE,
+  DEFAULT_S2_PROMPT_FRAGMENTS,
+  renderSafePromptTemplate,
+  type S2PromptFragments,
+} from "../../../../packages/cognition/src/index.ts";
+import type { S2PromptBundle } from "../../../../packages/contracts/src/index.ts";
 import {
   redactModelHistoryForWire,
   redactOutboundWireText,
@@ -104,18 +110,42 @@ export function buildEmptyModelReplyFallback(locale: "zh" | "en", stopReason: st
     : "模型本次未返回可见正文内容。请重试，或在设置中调整输出上限或思考深度。";
 }
 
+/** Renders the single-turn no-tool continuation note using an explicit override, locale fragment, or bundled default template. */
+export function renderNoToolContinuationNote(params: {
+  toolNames: readonly string[];
+  locale: "zh" | "en";
+  template?: string;
+  promptBundle?: S2PromptBundle;
+  promptFragments?: S2PromptFragments;
+}): string {
+  const frag = (params.promptFragments ?? DEFAULT_S2_PROMPT_FRAGMENTS).noToolContinuation;
+  const joinedTools =
+    params.toolNames.join(frag.listSeparator[params.locale]) || frag.defaultToolLabel[params.locale];
+  const resolvedTemplate =
+    params.template?.trim() ||
+    (params.locale === "zh"
+      ? frag.zhTemplate
+      : params.promptBundle?.templates.noToolContinuation?.trim() ||
+        DEFAULT_S2_PROMPT_BUNDLE.templates.noToolContinuation?.trim());
+  if (!resolvedTemplate) {
+    throw new Error("MissingPromptTemplate: templates.noToolContinuation is not configured");
+  }
+  return renderSafePromptTemplate(resolvedTemplate, { toolNames: joinedTools });
+}
+
 function buildNoToolContinuationReq(
   baseReq: ModelTurnRequest,
   toolNames: readonly string[],
   locale: "zh" | "en",
   template?: string,
+  promptFragments?: S2PromptFragments,
 ): ModelTurnRequest {
-  const joinedTools = toolNames.join(locale === "en" ? ", " : "、") || (locale === "en" ? "tools" : "工具");
-  const note = template?.trim()
-    ? renderSafePromptTemplate(template.trim(), { toolNames: joinedTools })
-    : locale === "en"
-      ? `[Single-turn reply mode] Direct tool execution (${joinedTools}) is unavailable in this turn. Answer the user directly in clear prose using the context already provided above.`
-      : `[单轮直接回复模式] 当前回合无法执行工具调用（${joinedTools}）。请直接基于上方已提供的上下文用自然语言完整回答用户，不要再次调用工具。`;
+  const note = renderNoToolContinuationNote({
+    toolNames,
+    locale,
+    template,
+    promptFragments,
+  });
   return {
     ...baseReq,
     tools: [],
@@ -155,6 +185,7 @@ export async function ensureNonEmptySingleTurnResult(params: {
   outboundRedactor?: OutputRedactor;
   locale: "zh" | "en";
   noToolContinuationTemplate?: string;
+  promptFragments?: S2PromptFragments;
   checkBasis: () => { ok: true } | { ok: false; status: number; payload: Record<string, unknown> };
   signal: AbortSignal;
   emitTextDelta?: (delta: string) => void;
@@ -175,6 +206,7 @@ export async function ensureNonEmptySingleTurnResult(params: {
         primaryResult.toolCalls.map((tc) => tc.name),
         locale,
         params.noToolContinuationTemplate,
+        params.promptFragments,
       );
       const authRed = turnRedactor.executorRedactor;
       const outRed = params.outboundRedactor;

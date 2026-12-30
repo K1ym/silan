@@ -34,7 +34,19 @@ export interface BuildTwoLineReceiptInput {
     | "rejected"
     | "confirmed"
     | "dispatched"
+    | "action_failed"
     | "wake_rejected";
+  readonly actionStatus?:
+    | "executed"
+    | "in_flight"
+    | "timed_out"
+    | "revoked"
+    | "failed"
+    | "not_executed"
+    | "outcome_unknown";
+  readonly actionDispatched?: boolean;
+  readonly actionExecuted?: boolean;
+  readonly actionError?: string | null;
   readonly stopReason?: string | null;
   readonly effectState?: DetachedRunEffectState;
   readonly replayForbidden?: boolean;
@@ -72,16 +84,28 @@ function summarizeCommittedArtifacts(input: BuildTwoLineReceiptInput): string {
 /** Builds an honest two-line receipt: `pendingSuspension` takes priority; rejections/failures/restarts/unknown never collapse to completed. */
 export function buildTwoLineReceipt(input: BuildTwoLineReceiptInput): TwoLineReceipt {
   const unknownCount = input.unknownEffectIds?.length ?? 0;
-  const isUnknown = unknownCount > 0 || input.effectState === "outcome_unknown" || input.runStatus === "failed_dirty";
+  const isUnknown = unknownCount > 0 || input.effectState === "outcome_unknown";
+  const isCompensationIncomplete =
+    input.resumeStatus === "compensation_incomplete" || input.effectState === "compensation_incomplete";
   const committed = summarizeCommittedArtifacts(input);
   const pendingSuspension = input.pendingSuspension ?? null;
 
   let actionLine: string;
   let remainingLine: string;
   if (pendingSuspension) {
-    actionLine = committed
-      ? `已保存：更新 ${committed}；后续变更已暂存，尚未写入。`
-      : `已暂存待确认操作：${pendingSuspension.summary}，尚未落盘执行。`;
+    if (input.resumeStatus === "action_failed") {
+      const errHint = input.actionError ? `（${input.actionError}）` : "";
+      const wasDispatched = input.actionDispatched === true || input.actionExecuted === true;
+      actionLine = wasDispatched
+        ? `已批准前次请求并派发至节点，但该节点操作未完成生效${errHint}；后续已暂存新提案。`
+        : `已批准前次请求，但该节点操作未实际执行${errHint}；后续已暂存新提案。`;
+    } else if (input.resumeStatus === "dispatched") {
+      actionLine = "已批准并派发至计算节点（任务仍在途）；后续已暂存新提案。";
+    } else {
+      actionLine = committed
+        ? `已保存：更新 ${committed}；后续变更已暂存，尚未写入。`
+        : `已暂存待确认操作：${pendingSuspension.summary}，尚未落盘执行。`;
+    }
     remainingLine = `等待确认：请决定是否继续「${pendingSuspension.summary}」。`;
   } else if (isUnknown) {
     const refHint = unknownCount > 0 ? `（${unknownCount} 项结果尚未确认）` : "";
@@ -89,12 +113,62 @@ export function buildTwoLineReceipt(input: BuildTwoLineReceiptInput): TwoLineRec
       ? `已中断：此前已更新 ${committed}，但后续操作结果未知${refHint}，已停用自动重试。`
       : `操作中途断开：存在结果未知的外部变更${refHint}，已停用自动重试。`;
     remainingLine = "未完成：请先核对原件与目标实际状态，再决定是否重新发起。";
-  } else if (input.resumeStatus === "compensation_incomplete" || input.effectState === "compensation_incomplete") {
-    actionLine = "部分回滚未完成：本次批量修改未能全部恢复原状，已停用自动重试。";
+  } else if (isCompensationIncomplete) {
+    actionLine = committed
+      ? `部分回滚未完成：此前已保留 ${committed}，但本次批量修改未能全部恢复原状，已停用自动重试。`
+      : "部分回滚未完成：本次批量修改未能全部恢复原状，已停用自动重试。";
     remainingLine = "未完成：请核对受影响原件状态后再决定下一步处理。";
+  } else if (input.runStatus === "failed_dirty") {
+    actionLine = committed
+      ? `已中断：此前已更新 ${committed}，但后续操作结果未知，已停用自动重试。`
+      : "操作中途断开：存在结果未知的外部变更，已停用自动重试。";
+    remainingLine = "未完成：请先核对原件与目标实际状态，再决定是否重新发起。";
   } else if (input.resumeStatus === "rolled_back" || input.effectState === "rolled_back") {
-    actionLine = "本次批量修改已回滚，未保留该批次更改。";
+    actionLine = committed
+      ? `已保留此前已更新的 ${committed}；本次批量修改已回滚，未保留该批次更改。`
+      : "本次批量修改已回滚，未保留该批次更改。";
     remainingLine = "剩余步骤已停止，未自动续跑。";
+  } else if (input.resumeStatus === "action_failed") {
+    const errHint = input.actionError ? `（${input.actionError}）` : "";
+    const wasDispatched = input.actionDispatched === true || input.actionExecuted === true;
+    const dispatchedVerb =
+      input.actionStatus === "timed_out"
+        ? `已批准并派发至计算节点，但等待节点结果超时${errHint}，已禁止重复派发`
+        : input.actionStatus === "revoked"
+          ? `已批准并派发至计算节点，但节点租约在执行中被撤销中止${errHint}`
+          : `已批准并派发至计算节点，但节点操作未成功生效${errHint}`;
+    if (input.continuationRequested === false) {
+      actionLine = wasDispatched
+        ? `${dispatchedVerb}。`
+        : `已批准，但目标操作在执行前校验未通过，未实际执行${errHint}。`;
+      remainingLine =
+        input.actionStatus === "timed_out"
+          ? "未完成：节点租约仍在途或结果未确认，请先查询节点租约状态，勿重复派发。"
+          : "未完成：原件保持当前状态，请核对原件或参数后重新发起。";
+    } else if (input.continuationCompleted === false || input.continuationError) {
+      actionLine = wasDispatched ? `${dispatchedVerb}。` : `已批准，但目标操作未实际执行${errHint}。`;
+      remainingLine = input.continuationError
+        ? `未完成：目标操作未生效，且后续续跑未完成（${input.continuationError}）。`
+        : "未完成：目标操作未生效，且后续续跑未完成。";
+    } else {
+      actionLine = wasDispatched
+        ? `${dispatchedVerb}；已完成后续说明回复。`
+        : `已批准，但目标操作因校验未通过未实际执行${errHint}；已完成后续说明回复。`;
+      remainingLine =
+        input.actionStatus === "timed_out"
+          ? "未完成：节点任务仍在途，请先核对租约结果，切勿重复派发。"
+          : "未完成：本次待确认操作未生效，如需继续请核对原件或修正参数后重新发起。";
+    }
+  } else if (input.resumeStatus === "dispatched") {
+    if (input.continuationCompleted === false || Boolean(input.continuationError) || input.runStatus === "failed_clean") {
+      actionLine = "已批准并派发至计算节点（任务仍在途），但后续续跑步骤未启动或失败。";
+      remainingLine = input.continuationError
+        ? `未完成：节点任务仍在途，且后续续跑未完成（${input.continuationError}），勿重复派发。`
+        : "未完成：节点任务仍在途，且后续续跑未完成，请先核对节点租约状态，勿重复派发。";
+    } else {
+      actionLine = "已批准并派发至计算节点，节点任务仍在途执行，尚未返回最终结果。";
+      remainingLine = "未完成：等待计算节点返回结果，请通过节点租约核对进展，勿重复派发。";
+    }
   } else if (input.resumeStatus === "rejected") {
     actionLine = committed ? `已保留此前已更新的 ${committed}；按你的决定，未执行本次待确认修改。` : "按你的决定，未执行本次待确认修改。";
     remainingLine = input.continuationCompleted === true ? "已按拒绝结果收尾，本次未执行该项变更。" : "未执行剩余步骤，内容保留在原状。";
@@ -117,7 +191,17 @@ export function buildTwoLineReceipt(input: BuildTwoLineReceiptInput): TwoLineRec
       : "权限已收回，当前任务已立即中止。";
     remainingLine = "未完成：后续步骤已停止，如需继续请重新确认权限。";
   } else if (input.runStatus === "failed_clean") {
-    actionLine = committed ? `处理未完成：此前已保存 ${committed}，但后续步骤失败。` : "处理未完成：本次任务在写入前失败，原件未受损。";
+    const phase1DidExecute =
+      Boolean(committed) ||
+      input.actionExecuted === true ||
+      input.actionDispatched === true ||
+      input.resumeStatus === "committed" ||
+      input.replayForbidden === true;
+    actionLine = committed
+      ? `处理未完成：此前已保存 ${committed}，但后续步骤失败。`
+      : phase1DidExecute
+        ? "已批准并执行本次确认操作，但后续续跑步骤未启动或失败。"
+        : "处理未完成：本次任务在写入前失败，原件未受损。";
     remainingLine = input.continuationError ? `未完成：${input.continuationError}` : "未完成：剩余步骤未执行，请查看详情后再决定下一步。";
   } else if (input.continuationCompleted === false || input.continuationError) {
     actionLine = committed ? `已保存：更新 ${committed}。` : "本次确认动作已落盘。";
@@ -256,12 +340,18 @@ export function buildResumeResponseEnrichment(params: {
 
   const batches: Array<Pick<ObservedBatchEffect, "batchId" | "status" | "summary" | "filesCount" | "notesCount">> = [];
   const seenBatches = new Set<string>();
+  const unknownEffectIds = new Set<string>();
   const addBatch = (m: BatchCoEditManifest) => {
     if (seenBatches.has(m.batchId)) return;
     seenBatches.add(m.batchId);
     batches.push({ batchId: m.batchId, status: m.status, summary: m.summary, filesCount: m.files.length, notesCount: m.notes.length });
-    if (m.status === "committed") {
-      for (const n of m.notes) recordNote(n.noteId, "batch_coedit");
+    for (const id of m.ambiguousEffectIds) unknownEffectIds.add(id);
+    if (m.status === "committed" && m.ambiguousEffectIds.length === 0 && m.priorNoteSnapshots.length > 0) {
+      const snapByNoteId = new Map(m.priorNoteSnapshots.map((s) => [s.noteId, s]));
+      for (const n of m.notes) {
+        const snap = snapByNoteId.get(n.noteId);
+        if (snap) recordNote(n.noteId, "batch_coedit", snap.newRevision);
+      }
     }
   };
   const parsedManifest = BatchCoEditManifestSchema.safeParse(resumeOutcome.manifest);
@@ -307,11 +397,25 @@ export function buildResumeResponseEnrichment(params: {
     statusStr === "rejected" ||
     statusStr === "confirmed" ||
     statusStr === "dispatched" ||
+    statusStr === "action_failed" ||
     statusStr === "wake_rejected"
       ? statusStr
       : undefined;
+  const actionStatus =
+    typeof resumeOutcome.actionStatus === "string"
+      ? (resumeOutcome.actionStatus as BuildTwoLineReceiptInput["actionStatus"])
+      : undefined;
+  const actionDispatched = typeof resumeOutcome.actionDispatched === "boolean" ? resumeOutcome.actionDispatched : undefined;
+  const actionExecuted = typeof resumeOutcome.actionExecuted === "boolean" ? resumeOutcome.actionExecuted : undefined;
+  const actionError = typeof resumeOutcome.actionError === "string" ? resumeOutcome.actionError : undefined;
+  const unknownList = [...unknownEffectIds];
   const twoLineReceipt = buildTwoLineReceipt({
     resumeStatus,
+    ...(actionStatus !== undefined ? { actionStatus } : {}),
+    ...(actionDispatched !== undefined ? { actionDispatched } : {}),
+    ...(actionExecuted !== undefined ? { actionExecuted } : {}),
+    ...(actionError !== undefined ? { actionError } : {}),
+    ...(unknownList.length > 0 ? { effectState: "outcome_unknown" as const, unknownEffectIds: unknownList } : {}),
     replayForbidden: resumeOutcome.replayForbidden === true,
     batches,
     touchedNotes,

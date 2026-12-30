@@ -1,3 +1,4 @@
+import crypto from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
 import { buildBitemporalWhereClauses } from "./bitemporal.ts";
 import { formatL0EntryBlock, formatL1SingleLine } from "./budget.ts";
@@ -6,6 +7,12 @@ import type { NormalizedDisclosureAccess } from "./disclosure.ts";
 import { escapeSqlLike, parseSearchQuery } from "./fts.ts";
 import { mapAccessLogRow, mapMemoryEntryRow, mapSuppressionRow } from "./schema.ts";
 import type { AccessLogRow, MemoryEntryRow, SuppressionRow } from "./schema.ts";
+import {
+  buildTargetRefVisibilitySql,
+  extractMemoryTargetRefKeys,
+  normalizeMemoryTargetRef,
+  normalizeMemoryTargetRefKey,
+} from "./target-ref.ts";
 import { MemoryValidationError } from "./types.ts";
 import type {
   MemoryAccessContext,
@@ -28,6 +35,8 @@ export interface NormalizedAccessContext {
   strictCompartmentId: string | null;
   validAtMs: number | null;
   asOfRecordedMs: number | null;
+  targetRef: string | null;
+  targetRefKey: string | null;
   disclosure: NormalizedDisclosureAccess;
 }
 
@@ -91,7 +100,29 @@ export function assertValidContext(ctx: MemoryAccessContext): NormalizedAccessCo
     : normalizeDisclosureAccess(ctx);
   const validAtMs = ctx.validAtMs ?? null;
   const asOfRecordedMs = ctx.asOfRecordedMs ?? null;
-  return { actorId, spaceId, conversationId, botId, allowCrossSpace, targetSpaceIds, strictCompartmentId, validAtMs, asOfRecordedMs, disclosure };
+  let targetRef: string | null = null;
+  let targetRefKey: string | null = null;
+  if (ctx.targetRef !== undefined && ctx.targetRef !== null) {
+    targetRef = normalizeMemoryTargetRef(ctx.targetRef);
+    targetRefKey = normalizeMemoryTargetRefKey(ctx.targetRef);
+    if (!targetRef || !targetRefKey) {
+      throw new MemoryValidationError("Invalid targetRef in MemoryAccessContext");
+    }
+  }
+  return {
+    actorId,
+    spaceId,
+    conversationId,
+    botId,
+    allowCrossSpace,
+    targetSpaceIds,
+    strictCompartmentId,
+    validAtMs,
+    asOfRecordedMs,
+    targetRef,
+    targetRefKey,
+    disclosure,
+  };
 }
 
 export function isForeignSpaceEntry(entry: ProjectedMemoryEntry, callerSpaceId: string | null): boolean {
@@ -315,6 +346,7 @@ export function buildVisibilityWhere(
     includeArchived?: boolean;
     validAtMs?: number;
     asOfRecordedMs?: number;
+    targetRef?: string | null;
   },
 ): { whereSql: string; params: Array<string | number> } {
   const effectiveCtx =
@@ -325,6 +357,23 @@ export function buildVisibilityWhere(
   const disclosureSql = buildDisclosureSqlClauses(effectiveCtx, "e");
   const where: string[] = [scopeSql.clause, ...disclosureSql.extraAndClauses];
   const params: Array<string | number> = [...scopeSql.params, ...disclosureSql.extraAndParams];
+
+  let effectiveTargetRefKey = ctx.targetRefKey;
+  if (opts?.targetRef !== undefined) {
+    if (opts.targetRef === null) {
+      effectiveTargetRefKey = null;
+    } else {
+      const requestedKey = normalizeMemoryTargetRefKey(opts.targetRef);
+      if (!requestedKey) {
+        throw new MemoryValidationError("Invalid targetRef in memory query");
+      }
+      // Non-escalation: a context already pinned to target A cannot switch to target B.
+      effectiveTargetRefKey = ctx.targetRefKey !== null && ctx.targetRefKey !== requestedKey ? null : requestedKey;
+    }
+  }
+  const targetSql = buildTargetRefVisibilitySql("e", effectiveTargetRefKey);
+  where.push(targetSql.clause);
+  params.push(...targetSql.params);
 
   const temporal = buildBitemporalWhereClauses({
     alias: "e",
@@ -564,4 +613,35 @@ export function recordAccessLogEntry(
   if (params.allowed && params.callerConversationId && params.targetCompartmentId) {
     onAllowedRead?.(params.callerConversationId, params.targetCompartmentId, tsMs);
   }
+}
+
+/**
+ * Deterministic zero-audit-log SHA-256 fingerprint over all currently visible active L0/L1 memory
+ * projections (incorporating bitemporal `validFromMs`/`expiresAtMs`, scope, Bot disclosure, shred
+ * exclusions, and active suppressions) so cross-turn compaction checkpoints invalidate immediately
+ * whenever visible memory state changes or expires.
+ */
+export function computeVisibleMemoryBasisFingerprintInDb(
+  db: DatabaseSync,
+  ctx: NormalizedAccessContext,
+  asOfMs: number,
+): string {
+  const { whereSql, params } = buildVisibilityWhere(ctx, asOfMs, { layers: ["L0", "L1", "L2"] });
+  const compiledSuppressions = loadCompiledSuppressions(db);
+  const strictCmps = ctx.strictCompartmentId ? new Set([ctx.strictCompartmentId]) : new Set<string>();
+  const rows = db
+    .prepare(`SELECT e.* FROM memory_entries e WHERE ${whereSql} ORDER BY e.id ASC`)
+    .all(...params) as unknown as MemoryEntryRow[];
+  const hash = crypto.createHash("sha256");
+  if (ctx.targetRefKey) {
+    hash.update(`target_ref_scope:${ctx.targetRefKey}\n`);
+  }
+  for (const row of rows) {
+    const entry = mapMemoryEntryRow(row);
+    if (matchesCompiledSuppression(compiledSuppressions, entry, strictCmps) !== null) continue;
+    hash.update(
+      `${entry.id}\0${entry.lineageId}\0${entry.layer}\0${entry.recordedAtMs}\0${entry.validFromMs ?? ""}\0${entry.validToMs ?? ""}\0${entry.expiresAtMs ?? ""}\0${extractMemoryTargetRefKeys(entry.tags).join(",")}\0${entry.pinned ? 1 : 0}\0${entry.title}\0${entry.content}\n`,
+    );
+  }
+  return hash.digest("hex");
 }

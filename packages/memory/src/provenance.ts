@@ -20,6 +20,7 @@ import {
   type NormalizedAccessContext,
 } from "./query.ts";
 import { mapMemoryEntryRow, type MemoryEntryRow } from "./schema.ts";
+import { isEntryVisibleForTargetRef, normalizeMemoryTargetRefKey } from "./target-ref.ts";
 import { CompartmentShreddedError, type MemoryAccessContext, type MemoryLayer, type MemoryScope, type ProjectedMemoryEntry } from "./types.ts";
 
 export interface ProvenanceEdgeRow {
@@ -398,8 +399,18 @@ export function getMemoryEntryRawInDb(db: DatabaseSync, memoryId: string): Proje
 export function isMemoryEntryReadableByContext(
   entry: ProjectedMemoryEntry,
   ctx: NormalizedAccessContext,
+  opts?: { targetRef?: string | null },
 ): boolean {
   if (isEntryExcludedByDisclosure(entry, ctx.disclosure)) return false;
+  let effectiveTargetRef: string | null = ctx.targetRef;
+  if (opts?.targetRef !== undefined) {
+    const reqKey = normalizeMemoryTargetRefKey(opts.targetRef);
+    effectiveTargetRef =
+      opts.targetRef === null || (ctx.targetRefKey !== null && ctx.targetRefKey !== reqKey)
+        ? null
+        : opts.targetRef;
+  }
+  if (!isEntryVisibleForTargetRef(entry.tags, effectiveTargetRef)) return false;
   if (ctx.strictCompartmentId !== null) {
     return (
       entry.compartmentId === ctx.strictCompartmentId &&
@@ -444,6 +455,7 @@ export function getAuthorizedMemoryEntryInDb(
     asOfMs?: number;
     validAtMs?: number;
     asOfRecordedMs?: number;
+    targetRef?: string | null;
     includeExpired?: boolean;
     includeHistory?: boolean;
     includeArchived?: boolean;
@@ -459,7 +471,9 @@ export function getAuthorizedMemoryEntryInDb(
   if (isCompartmentShreddedInDb(db, row.compartment_id)) return null;
 
   const entry = mapMemoryEntryRow(row);
-  if (!isMemoryEntryReadableByContext(entry, ctx)) return null;
+  if (!isMemoryEntryReadableByContext(entry, ctx, opts?.targetRef !== undefined ? { targetRef: opts.targetRef } : undefined)) {
+    return null;
+  }
 
   const allowArchived = opts?.includeArchived ?? ctx.disclosure.includeArchived;
   if (!allowArchived && entry.lifecycleState === "archived") return null;

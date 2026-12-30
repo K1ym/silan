@@ -10,7 +10,7 @@ import type {
   Space,
   SpaceCapabilities,
   SpeakerAttribution,
-  SpendBudgetConfig,
+  SpendBudgetConfigInput,
   SpendRecord,
   UpdateSpaceInput,
 } from "../../../../packages/contracts/src/index.ts";
@@ -82,6 +82,8 @@ export interface SpendRow {
   run_id?: string | null;
   turn_id?: string | null;
   usage_origin?: SpendRecord["usageOrigin"] | null;
+  meta_usage_origin?: SpendRecord["usageOrigin"] | null;
+  meta_pricing_status?: SpendRecord["pricingStatus"] | null;
   provider: string;
   model: string;
   input_tokens: number;
@@ -280,13 +282,16 @@ export function mapDeliberationRow(r: DeliberationRow): Deliberation {
 }
 
 export function mapSpendRow(r: SpendRow): SpendRecord {
+  const usageOrigin = r.usage_origin ?? r.meta_usage_origin ?? undefined;
+  const pricingStatus = r.meta_pricing_status ?? undefined;
   return SpendRecordSchema.parse({
     id: r.id,
     spaceId: r.space_id,
     taskId: r.task_id ?? undefined,
     ...(r.run_id != null ? { runId: r.run_id } : {}),
     ...(r.turn_id != null ? { turnId: r.turn_id } : {}),
-    ...(r.usage_origin != null ? { usageOrigin: r.usage_origin } : {}),
+    ...(usageOrigin != null ? { usageOrigin } : {}),
+    ...(pricingStatus != null ? { pricingStatus } : {}),
     provider: r.provider,
     model: r.model,
     inputTokens: r.input_tokens,
@@ -347,6 +352,25 @@ export function mapChatTurnRow(r: ChatTurnRow): ChatTurnRecord {
   };
 }
 
+const ensuredSpendMetaDbs = new WeakSet<DatabaseSync>();
+
+/**
+ * Ensures `spend_record_meta` exists so record-time `usageOrigin` and `pricingStatus` survive
+ * persistence, read-back, and restarts under BOTH `enableDetachedRuns=false` and `true`
+ * without altering `spend_records` columns or indexes.
+ */
+export function ensureSpendRecordMetaSchema(db: DatabaseSync): void {
+  if (ensuredSpendMetaDbs.has(db)) return;
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS spend_record_meta (
+      spend_id TEXT PRIMARY KEY REFERENCES spend_records(id) ON DELETE CASCADE,
+      usage_origin TEXT,
+      pricing_status TEXT
+    );
+  `);
+  ensuredSpendMetaDbs.add(db);
+}
+
 /**
  * Adds nullable detached-run spend columns (`run_id`, `turn_id`, `usage_origin`) and partial indexes
  * to `spend_records`. Invoked ONLY when `enableDetachedRuns === true` (zero ALTER TABLE when disabled).
@@ -376,13 +400,20 @@ export function ensureDetachedSpendSchema(db: DatabaseSync): void {
 
 export function initDaemonSchema(
   db: DatabaseSync,
-  initialBudget?: Partial<SpendBudgetConfig>,
+  initialBudget?: SpendBudgetConfigInput,
   options?: { enableDetachedRuns?: boolean },
 ): void {
-  const budget = SpendBudgetConfigSchema.parse({
-    dailyLimitUsd: initialBudget?.dailyLimitUsd ?? 25,
-    perTaskLimitUsd: initialBudget?.perTaskLimitUsd ?? 5,
-  });
+  const hasExplicitBudget =
+    initialBudget !== undefined &&
+    Object.values(initialBudget).some((v) => v !== undefined);
+  const budget = hasExplicitBudget
+    ? SpendBudgetConfigSchema.parse(initialBudget)
+    : SpendBudgetConfigSchema.parse({
+        enabled: false,
+        dailyLimitUsd: null,
+        perTaskLimitUsd: null,
+        allowUnpricedUsage: false,
+      });
 
   db.exec(`
     PRAGMA journal_mode = WAL;
@@ -529,14 +560,16 @@ export function initDaemonSchema(
     db.exec(`ALTER TABLE spaces ADD COLUMN space_kind TEXT NOT NULL DEFAULT 'personal'`);
   }
 
+  ensureSpendRecordMetaSchema(db);
   if (options?.enableDetachedRuns === true) {
     ensureDetachedSpendSchema(db);
   }
 
-  db.prepare(`INSERT OR IGNORE INTO daemon_meta(key, value) VALUES ('daily_limit_usd', ?)`).run(
-    String(budget.dailyLimitUsd),
-  );
-  db.prepare(`INSERT OR IGNORE INTO daemon_meta(key, value) VALUES ('per_task_limit_usd', ?)`).run(
-    String(budget.perTaskLimitUsd),
-  );
+  const insertMeta = db.prepare(`INSERT OR IGNORE INTO daemon_meta(key, value) VALUES (?, ?)`);
+  insertMeta.run("spend_budget_enabled", budget.enabled ? "true" : "false");
+  insertMeta.run("daily_limit_usd", String(budget.dailyLimitUsd));
+  insertMeta.run("per_task_limit_usd", String(budget.perTaskLimitUsd));
+  insertMeta.run("daily_cap_usd", budget.dailyCapUsd === null ? "null" : String(budget.dailyCapUsd));
+  insertMeta.run("per_task_cap_usd", budget.perTaskCapUsd === null ? "null" : String(budget.perTaskCapUsd));
+  insertMeta.run("allow_unpriced_usage", budget.allowUnpricedUsage ? "true" : "false");
 }

@@ -1,11 +1,13 @@
 import { parseArgs } from "node:util";
-import type {
-  Bot,
-  CollaborationParticipant,
-  CollaborationRound,
-  CollaborationRun,
-  CollaborationSummary,
-  Space,
+import {
+  EXPLICIT_TURN_SPEND_CAP_MAX_USD,
+  EXPLICIT_TURN_SPEND_CAP_MIN_USD,
+  type Bot,
+  type CollaborationParticipant,
+  type CollaborationRound,
+  type CollaborationRun,
+  type CollaborationSummary,
+  type Space,
 } from "../../../packages/contracts/src/index.ts";
 import { CliUsageError } from "./argv.ts";
 import { DaemonApiError, type DaemonClient } from "./client.ts";
@@ -111,9 +113,16 @@ export async function handleCollabCommand(
     if (!Number.isInteger(maxRounds) || maxRounds < 1 || maxRounds > 12) {
       throw new CliUsageError("InvalidFlag: --max-rounds must be an integer between 1 and 12");
     }
-    const maxCostUsd = values["max-cost"] !== undefined ? Number(values["max-cost"]) : 0.5;
-    if (!Number.isFinite(maxCostUsd) || maxCostUsd <= 0 || maxCostUsd > 100) {
-      throw new CliUsageError("InvalidFlag: --max-cost must be a positive number <= 100");
+    const maxCostUsd = values["max-cost"] !== undefined ? Number(values["max-cost"]) : undefined;
+    if (
+      maxCostUsd !== undefined &&
+      (!Number.isFinite(maxCostUsd) ||
+        maxCostUsd < EXPLICIT_TURN_SPEND_CAP_MIN_USD ||
+        maxCostUsd > EXPLICIT_TURN_SPEND_CAP_MAX_USD)
+    ) {
+      throw new CliUsageError(
+        `InvalidFlag: --max-cost must be a positive number between ${EXPLICIT_TURN_SPEND_CAP_MIN_USD} and ${EXPLICIT_TURN_SPEND_CAP_MAX_USD}`,
+      );
     }
 
     const res = await client.requestJson<{
@@ -126,7 +135,7 @@ export async function handleCollabCommand(
       participants: botIds.map((botId) => ({ botId })),
       allowHomogeneousOverride: values["allow-homogeneous"] === true,
       maxRounds,
-      maxCostUsd,
+      ...(maxCostUsd !== undefined ? { maxCostUsd } : {}),
       autoStart: values["auto-start"] === true,
     });
 

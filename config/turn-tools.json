@@ -1,0 +1,113 @@
+{
+  "schemaVersion": 1,
+  "tools": [
+    {
+      "name": "get_situation",
+      "description": "Read compact zero-LLM SituationFrame for the active Space.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "spaceId": { "type": "string" }
+        },
+        "required": ["spaceId"]
+      },
+      "tier": "core",
+      "priority": 100
+    },
+    {
+      "name": "memory_search",
+      "description": "Search L2 white-box memory within the active Space.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "query": { "type": "string" },
+          "limit": { "type": "integer" }
+        },
+        "required": ["query"]
+      },
+      "tier": "core",
+      "priority": 90
+    },
+    {
+      "name": "open_memory",
+      "description": "Open a single memory entry and its verbatim evidenceQuote.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "memoryId": { "type": "string" }
+        },
+        "required": ["memoryId"]
+      },
+      "tier": "core",
+      "priority": 80
+    },
+    {
+      "name": "read_mounted_file",
+      "description": "Read a whitelisted file inside the Space's mounted plain folders via PathGuard.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "path": { "type": "string" }
+        },
+        "required": ["path"]
+      },
+      "tier": "heavy",
+      "priority": 70
+    },
+    {
+      "name": "write_mounted_file",
+      "description": "Write a file via Ring-0 2PC with encrypted pre-image capture and 1-click undo.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "path": { "type": "string" },
+          "content": { "type": "string" },
+          "requireApproval": { "type": "boolean" }
+        },
+        "required": ["path", "content"]
+      },
+      "tier": "heavy",
+      "priority": 65
+    },
+    {
+      "name": "undo_file_effect",
+      "description": "Conflict-safe undo of a confirmed local file write (preserves external human edits).",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "effectId": { "type": "string" }
+        },
+        "required": ["effectId"]
+      },
+      "tier": "heavy",
+      "priority": 60
+    },
+    {
+      "name": "revise_living_synthesis",
+      "description": "Submit line-hash guarded incremental revision to the 6-section Living Synthesis.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "expectedBaseRevision": { "type": "integer" },
+          "operations": { "type": "array" }
+        },
+        "required": ["operations"]
+      },
+      "tier": "heavy",
+      "priority": 55
+    },
+    {
+      "name": "retrieve_structural_tensions",
+      "description": "Query de-nouned TensionCards for zero-keyword cross-domain analogies with silence gate.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "text": { "type": "string" }
+        },
+        "required": ["text"]
+      },
+      "tier": "heavy",
+      "priority": 50
+    }
+  ]
+}

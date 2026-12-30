@@ -6,10 +6,15 @@ import {
   distillMemCells,
   getWikiCompileBatchById,
   lintPersonalWiki,
+  reconcileDerivedArtifactsAfterMemoryRetraction,
   undoWikiCompileBatch,
   type CommitmentStore,
+  type LivingSynthesisStore,
   type MarginNoteStore,
+  type MemoryRetractionCascadeInput,
+  type MemoryRetractionCascadeResult,
   type PersonalWikiCompilerDeps,
+  type SeamsEvolutionStore,
 } from "../../../../packages/cognition/src/index.ts";
 import { createMemoryStoreImeLookup } from "../../../../packages/ports/src/ime/index.ts";
 import type {
@@ -311,6 +316,43 @@ export class CognitionQueryStore {
 
   deleteMemoryLineage(id: string, nowMs: number) {
     return deleteMemoryLineageInDb(this.db, id, nowMs);
+  }
+
+  listLineageRevisionsRaw(lineageId: string): ProjectedMemoryEntry[] {
+    const rows = this.db
+      .prepare(`SELECT * FROM memory_entries WHERE lineage_id = ? ORDER BY revision ASC`)
+      .all(lineageId) as unknown as MemoryEntryRow[];
+    return rows.map(mapMemoryEntryRow);
+  }
+
+  reconcileMemoryRetraction(
+    params: {
+      synthesisStore?: LivingSynthesisStore;
+      noteStore?: RouteSafeNoteStore;
+      playbookStore?: PlaybookV2Store;
+      seamsStore?: SeamsEvolutionStore;
+      commitmentStore?: RouteSafeCommitmentStore;
+      resetPreferenceTrialCounter?: (spaceId: string, dimension?: string) => void;
+      strictCompartmentIds?: ReadonlySet<string>;
+      nowMs?: () => number;
+    },
+    input: MemoryRetractionCascadeInput,
+  ): MemoryRetractionCascadeResult {
+    return reconcileDerivedArtifactsAfterMemoryRetraction(
+      {
+        cognitionDb: this.db,
+        memoryStore: this.memoryStore,
+        synthesisStore: params.synthesisStore,
+        noteStore: params.noteStore,
+        playbookStore: params.playbookStore,
+        seamsStore: params.seamsStore,
+        commitmentStore: params.commitmentStore as CommitmentStore | undefined,
+        resetPreferenceTrialCounter: params.resetPreferenceTrialCounter,
+        strictCompartmentIds: params.strictCompartmentIds,
+        nowMs: params.nowMs,
+      },
+      input,
+    );
   }
 
   listExternalMemoryProposals(opts?: Parameters<typeof listExternalMemoryProposals>[1]) {

@@ -31,7 +31,7 @@ import {
   S2CompactionLivelockGuard,
   type S2StepRecoveryCounters,
 } from "./s2-recovery.ts";
-import { injectQueuedMessages } from "./s2-steering.ts";
+import { injectQueuedMessages, type S2DeliveredQueuedMessage } from "./s2-steering.ts";
 import {
   clampExternalActiveConstraintsBlock,
   DEFAULT_EXTERNAL_CONSTRAINTS_MAX_TOKENS,
@@ -76,6 +76,7 @@ interface LoopState {
   consecutiveLengthTruncations: number;
   steeringDeliveredCount: number;
   followUpsDeliveredCount: number;
+  readonly deliveredQueuedMessages: S2DeliveredQueuedMessage[];
   suspendedFiberId: string | null;
   pendingToolCallId: string | null;
   pendingToolName: string | null;
@@ -223,6 +224,7 @@ export async function runS2ExecutionLoop(params: RunS2ExecutionLoopParams): Prom
     consecutiveLengthTruncations: 0,
     steeringDeliveredCount: 0,
     followUpsDeliveredCount: 0,
+    deliveredQueuedMessages: [],
     suspendedFiberId: null,
     pendingToolCallId: null,
     pendingToolName: null,
@@ -231,6 +233,19 @@ export async function runS2ExecutionLoop(params: RunS2ExecutionLoopParams): Prom
     toolTraces: [],
   };
   const livelockGuard = new S2CompactionLivelockGuard(policy.compaction.livelockRepeatThreshold);
+  const seenDeliveredMessageIds = new Set<string>();
+  const recordDeliveredQueuedMessages = (
+    target: S2DeliveredQueuedMessage[],
+    msgs: readonly S2DeliveredQueuedMessage[],
+  ): void => {
+    for (const m of msgs) {
+      if (m.id.length > 0) {
+        if (seenDeliveredMessageIds.has(m.id)) continue;
+        seenDeliveredMessageIds.add(m.id);
+      }
+      target.push(m);
+    }
+  };
   const recoveryCounters: S2StepRecoveryCounters = {
     modelCalls: 0,
     retriesExecuted: 0,
@@ -325,6 +340,7 @@ export async function runS2ExecutionLoop(params: RunS2ExecutionLoopParams): Prom
                   stepInput = await mw.prepareRequest({ ctx: mwCtx, stepInput });
                 }
               }
+              folder.markAllObserved();
               const res = await params.callModel(stepInput);
               return { value: res, taint: foldS2TaintToVmLevel(state.s2TaintState) };
             },
@@ -404,6 +420,7 @@ export async function runS2ExecutionLoop(params: RunS2ExecutionLoopParams): Prom
               kind: "steer", stepIndex: iter, queue: params.steerQueue, getter: params.getSteeringMessages,
               history: state.history, assistantPrelude: modelOutVal.text, nowMs: now,
               onDelivered: (ev) => params.onLifecycleEvent?.(ev),
+              onDeliveredMessages: (msgs) => recordDeliveredQueuedMessages(state.deliveredQueuedMessages, msgs),
             });
             if (lateSteerCount > 0) {
               state.steeringDeliveredCount += lateSteerCount;
@@ -414,6 +431,7 @@ export async function runS2ExecutionLoop(params: RunS2ExecutionLoopParams): Prom
               kind: "follow_up", stepIndex: iter, queue: params.steerQueue, getter: params.getFollowUpMessages,
               history: state.history, assistantPrelude: modelOutVal.text, nowMs: now,
               onDelivered: (ev) => params.onLifecycleEvent?.(ev),
+              onDeliveredMessages: (msgs) => recordDeliveredQueuedMessages(state.deliveredQueuedMessages, msgs),
             });
             if (followCount > 0) {
               state.followUpsDeliveredCount += 1;
@@ -549,10 +567,13 @@ export async function runS2ExecutionLoop(params: RunS2ExecutionLoopParams): Prom
 
           // Inner loop (Steering injection point): strictly after all paired toolResults, before next LLM call!
           assertActiveRun({ signal: rootSignal, validateRunBasis: params.validateRunBasis, ctx: branchCtx });
-          state.steeringDeliveredCount += await injectQueuedMessages({
-            kind: "steer", stepIndex: iter, queue: params.steerQueue, getter: params.getSteeringMessages,
-            history: state.history, nowMs: now, onDelivered: (ev) => params.onLifecycleEvent?.(ev),
-          });
+          if (iter + 1 < maxTotalIterations) {
+            state.steeringDeliveredCount += await injectQueuedMessages({
+              kind: "steer", stepIndex: iter, queue: params.steerQueue, getter: params.getSteeringMessages,
+              history: state.history, nowMs: now, onDelivered: (ev) => params.onLifecycleEvent?.(ev),
+              onDeliveredMessages: (msgs) => recordDeliveredQueuedMessages(state.deliveredQueuedMessages, msgs),
+            });
+          }
 
           return { value: { done: false, next: state }, taint: nextVmTaint };
         },
@@ -600,6 +621,9 @@ export async function runS2ExecutionLoop(params: RunS2ExecutionLoopParams): Prom
       authorizedToolNames: authorizedTools.map((t) => t.name),
       pendingToolCallId: finalTagged.value.pendingToolCallId,
       pendingToolName: finalTagged.value.pendingToolName,
+      ...(finalTagged.value.deliveredQueuedMessages.length > 0
+        ? { deliveredQueuedMessages: finalTagged.value.deliveredQueuedMessages }
+        : {}),
       ...(recoveryCounters.compactionDiagnostics && recoveryCounters.compactionDiagnostics.length > 0
         ? { compactionDiagnostics: recoveryCounters.compactionDiagnostics }
         : {}),

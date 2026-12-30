@@ -432,7 +432,10 @@ test("W3-2 (#8): Space MCP into S2 — naming, read+fold, zero-oracle redaction,
   await new Promise<void>((r) => mcpHttpServer.listen(0, "127.0.0.1", r));
   const mcpOrigin = `http://127.0.0.1:${(mcpHttpServer.address() as AddressInfo).port}`;
 
-  const faux = fauxProvider({ provider: "openai", models: [{ id: "gpt-4o-mini", contextWindow: 128_000, maxTokens: 4096 }] });
+  const faux = fauxProvider({
+    provider: "openai",
+    models: [{ id: "gpt-4o-mini", contextWindow: 128_000, maxTokens: 4096, cost: { input: 0.15, output: 0.6, cacheRead: 0, cacheWrite: 0 } }],
+  });
   const capturedContexts: Context[] = [];
   const modelPort = createModelPort({ models: makeFauxModels(faux) });
   const daemon = await createDaemon({
@@ -657,7 +660,10 @@ test("W3-3 (#7): Encrypted cross-turn trajectory & Vault hydration (recall_evide
   fs.writeFileSync(path.join(mountDir, "human-ledger.txt"), `${HUMAN_EVIDENCE}\n${"H".repeat(2500)}\n`, "utf8");
   fs.writeFileSync(path.join(mountDir, "bot-notes.txt"), `${BOT_EVIDENCE}\n${"B".repeat(2500)}\n`, "utf8");
 
-  const faux = fauxProvider({ provider: "openai", models: [{ id: "gpt-4o-mini", contextWindow: 128_000, maxTokens: 4096 }] });
+  const faux = fauxProvider({
+    provider: "openai",
+    models: [{ id: "gpt-4o-mini", contextWindow: 128_000, maxTokens: 4096, cost: { input: 0.15, output: 0.6, cacheRead: 0, cacheWrite: 0 } }],
+  });
   const modelPort = createModelPort({ models: makeFauxModels(faux) });
   const daemon = await createDaemon({
     dataDir,
@@ -832,7 +838,10 @@ test("W3-4 (#7 & Debt Closures): True Resume (batch_coedit JSON & SSE, backward 
   const mountDir = makeTempDir("silan-w3-res-mnt-");
   fs.writeFileSync(path.join(mountDir, "draft.txt"), "v0\n", "utf8");
 
-  const faux = fauxProvider({ provider: "openai", models: [{ id: "gpt-4o-mini", contextWindow: 128_000, maxTokens: 4096 }] });
+  const faux = fauxProvider({
+    provider: "openai",
+    models: [{ id: "gpt-4o-mini", contextWindow: 128_000, maxTokens: 4096, cost: { input: 0.15, output: 0.6, cacheRead: 0, cacheWrite: 0 } }],
+  });
   const modelPort = createModelPort({ models: makeFauxModels(faux) });
   const daemon = await createDaemon({
     dataDir,

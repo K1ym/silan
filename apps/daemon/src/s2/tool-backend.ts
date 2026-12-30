@@ -3,6 +3,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import {
+  resolveValidAtIsoMs,
   stageOrExecuteCoEditBatch,
   type S2ToolBackend,
 } from "../../../../packages/cognition/src/index.ts";
@@ -27,11 +28,19 @@ import {
   type OutputRedactor,
 } from "../../../../packages/secrets/src/index.ts";
 import { inspectSensitiveWritePayload } from "../security/sensitive-write-guard.ts";
+import { buildSpaceActivityView, type SpaceActivityView } from "../services/space-activity.ts";
 import { computeSpaceMandateFingerprint } from "../services/trust-cells.ts";
 import { proposeDirectoryGrantOrRevokeConfirmation } from "../services/workspace-grants.ts";
 import { resolveMemoryReadAccess } from "../runtime/bot-turn.ts";
 import { searchMountedSpaceFiles, validateDocSearchArgs } from "./doc-search.ts";
 import { readSovereignHistoryTurnWindow, searchSovereignHistory } from "./history-search.ts";
+import {
+  buildS2MemoryCatalogIndex,
+  collectRecentRetractedMemoryIds,
+  formatStructuredMemorySearchHit,
+  readS2MemoryEntryWindow,
+} from "./memory-progressive-read.ts";
+import { buildSpaceNodeS2Tools, getPreDiscoveredRunExtraTools } from "./node-tools-plugin.ts";
 import { emitS2NoteUpdatedEvents } from "./note-events.ts";
 import {
   executeSpreadsheetWrite,
@@ -124,9 +133,31 @@ export function createS2ToolBackend(params: CreateS2BackendParams): S2ToolBacken
       })
     : null;
   const noteAuthor: "silan" | "persona" = bot || !effectiveAuth.isHuman ? "persona" : "silan";
+  const enableExplicitDirectoryGrants = Boolean(resolvedOwnerGrantEligible && deps.authorizationMode === "explicit_default_b");
+  const hasSpaceNodes = Boolean(
+    space && deps.store.nodes.listNodes().some((n) => n.allowedSpaceIds.includes(space.id)),
+  );
+  const nodeExtraTools = hasSpaceNodes
+    ? buildSpaceNodeS2Tools({
+        deps,
+        auth,
+        space,
+        bot,
+        runId,
+        redactor: params.redactor,
+        onBeforeMutatingEffect: params.onBeforeMutatingEffect,
+      })
+    : [];
 
   return {
-    async docCatalog(args) {
+    enableExplicitDirectoryGrants,
+    leakFirewall: firewall,
+    get extraTools() {
+      const preDiscovered = getPreDiscoveredRunExtraTools(runId);
+      return preDiscovered.length > 0 ? [...nodeExtraTools, ...preDiscovered] : nodeExtraTools;
+    },
+
+    async docCatalog(args, ctx) {
       const files: Array<{ path: string; kind: string; sizeBytes?: number }> = [];
       if (space && space.mountedFolders.length > 0) {
         const port = createS2FolderPort(deps, space);
@@ -184,16 +215,57 @@ export function createS2ToolBackend(params: CreateS2BackendParams): S2ToolBacken
               term: g.term,
             }))
         : undefined;
+      let activity: SpaceActivityView | undefined;
+      if (space !== null && args.includeActivity === true) {
+        const actRes = buildSpaceActivityView(deps, effectiveAuth, space, {
+          afterCursor: args.activityAfterCursor,
+          window: args.activityAfterCursor !== undefined ? "forward" : "latest",
+          limit: args.activityLimit ?? 10,
+          includeAnnotations: args.includeAnnotations === true,
+          includeArchived: false,
+          explicitBot: bot ?? null,
+          compactForAgent: true,
+          extraRedactor: params.redactor,
+          capToken: ctx?.cap,
+          preAttenuatedMemoryCtx: params.memoryCtx ?? null,
+          validateRunBasis: params.validateRunBasis,
+        });
+        if (actRes.ok) {
+          activity = actRes.view;
+        }
+      }
+      const memoryIndex =
+        space !== null && args.includeMemoryIndex === true && params.memoryCtx
+          ? buildS2MemoryCatalogIndex({
+              deps,
+              space,
+              memoryCtx: params.memoryCtx,
+              maxEntries: args.maxEntries,
+              redactText,
+            })
+          : undefined;
       return {
         spaceId: space?.id ?? null,
         files,
         notes,
         connectors,
         ...(grants !== undefined ? { grants } : {}),
+        ...(memoryIndex !== undefined ? { memoryIndex } : {}),
+        ...(activity !== undefined ? { activity } : {}),
       };
     },
 
     async docReadWindow(args) {
+      if (args.targetKind === "memory") {
+        return readS2MemoryEntryWindow({
+          deps,
+          space,
+          memoryCtx: params.memoryCtx,
+          memoryId: args.memoryId!,
+          redactText,
+        });
+      }
+
       if (args.targetKind === "history_turn") {
         return readSovereignHistoryTurnWindow({
           deps,
@@ -320,15 +392,32 @@ export function createS2ToolBackend(params: CreateS2BackendParams): S2ToolBacken
             }))
           : [];
 
+      // Resolve bare local dates and wall-clock timestamps in the caller's timezone
+      // while preserving explicit UTC/offset timestamps.
+      let validAtMs: number | undefined;
+      if (args.validAtIso !== undefined) {
+        const resolved = resolveValidAtIsoMs(args.validAtIso, params.memoryCtx?.timeZone);
+        if (resolved === null) throw new Error("InvalidValidAtIso: expected a real calendar date");
+        validAtMs = resolved;
+      }
       const memoryHits =
         args.sources.includes("memory") && params.memoryCtx
           ? deps.memoryStore
-              .searchMemory({ query: args.query, limit: args.limit }, params.memoryCtx)
-              .map((h) => ({
-                memoryId: h.entry.id,
-                title: redactText(h.entry.title),
-                snippet: redactText(h.entry.content.slice(0, 240)),
-              }))
+              .searchMemory(
+                {
+                  query: args.query,
+                  limit: args.limit,
+                  ...(validAtMs !== undefined ? { validAtMs } : {}),
+                  ...(args.targetRef !== undefined ? { targetRef: args.targetRef } : {}),
+                },
+                params.memoryCtx,
+              )
+              .map((h) => formatStructuredMemorySearchHit(h.entry, redactText))
+          : [];
+
+      const retractedMemoryIds =
+        args.sources.includes("memory") && space && params.memoryCtx
+          ? collectRecentRetractedMemoryIds({ deps, space, memoryCtx: params.memoryCtx })
           : [];
 
       const historySearchRes = args.sources.includes("history")
@@ -356,6 +445,7 @@ export function createS2ToolBackend(params: CreateS2BackendParams): S2ToolBacken
         files: fileSearchRes?.hits ?? [],
         notes: noteHits,
         memory: memoryHits,
+        ...(retractedMemoryIds.length > 0 ? { retractedMemoryIds } : {}),
         ...(historySearchRes ? { history: historySearchRes.hits } : {}),
       };
     },
@@ -454,15 +544,22 @@ export function createS2ToolBackend(params: CreateS2BackendParams): S2ToolBacken
         );
       }
       params.onBeforeMutatingEffect?.(`note:${args.noteId}`);
-      const updated = deps.noteStore.applyEdits(args.noteId, {
-        baseRevision: args.baseRevision,
-        operations: args.operations,
-        author: noteAuthor,
-        actorId,
-        spaceId: space.id,
-        title: args.title,
-        tags: args.tags,
-      });
+      let updated: ReturnType<typeof deps.noteStore.applyEdits>;
+      try {
+        updated = deps.noteStore.applyEdits(args.noteId, {
+          baseRevision: args.baseRevision,
+          operations: args.operations,
+          author: noteAuthor,
+          actorId,
+          spaceId: space.id,
+          title: args.title,
+          tags: args.tags,
+        });
+      } catch (err) {
+        params.onNotePatchFailed?.(args.noteId);
+        throw err;
+      }
+      params.onNotePatchCommitted?.({ noteId: updated.id, revision: updated.revision });
       emitS2NoteUpdatedEvents({
         deps,
         notes: [updated],

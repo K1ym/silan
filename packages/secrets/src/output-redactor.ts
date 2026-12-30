@@ -6,6 +6,7 @@ interface RedactionPattern {
   lengthHint: number;
   literal?: string;
   regex?: RegExp;
+  literalAnchor?: string;
   percentUpper?: string;
   doubleEncoded?: boolean;
 }
@@ -49,6 +50,7 @@ interface StoredRedactionEntry {
 }
 
 const MIN_SECRET_LENGTH = 4;
+const HAS_PERCENT_HEX_ESCAPE_RX = /%[0-9A-Fa-f]{2}/;
 
 function deriveEntryId(name: string, value: string, explicitId?: string): string {
   if (explicitId) return explicitId;
@@ -67,8 +69,17 @@ function rfc3986Encode(str: string): string {
 /**
  * Builds a regex that matches literal characters case-sensitively while matching %XX hex escapes case-insensitively.
  */
-function buildCaseInsensitivePercentRegex(encoded: string, doubleEncoded = false): RegExp {
+function buildCaseInsensitivePercentRegex(
+  encoded: string,
+  doubleEncoded = false,
+): { regex: RegExp; literalAnchor: string } {
   let pattern = "";
+  let currentLit = "";
+  let bestAnchor = "";
+  const flushLit = () => {
+    if (currentLit.length > bestAnchor.length) bestAnchor = currentLit;
+    currentLit = "";
+  };
   const hexPat = (h: string) => (/[A-Fa-f]/.test(h) ? `[${h.toUpperCase()}${h.toLowerCase()}]` : h);
   for (let i = 0; i < encoded.length; i++) {
     if (
@@ -77,16 +88,20 @@ function buildCaseInsensitivePercentRegex(encoded: string, doubleEncoded = false
       i + 4 < encoded.length &&
       /^[0-9A-Fa-f]{2}$/.test(encoded.slice(i + 3, i + 5))
     ) {
+      flushLit();
       pattern += `%25${hexPat(encoded[i + 3])}${hexPat(encoded[i + 4])}`;
       i += 4;
     } else if (encoded[i] === "%" && i + 2 < encoded.length && /^[0-9A-Fa-f]{2}$/.test(encoded.slice(i + 1, i + 3))) {
+      flushLit();
       pattern += `%${hexPat(encoded[i + 1])}${hexPat(encoded[i + 2])}`;
       i += 2;
     } else {
+      currentLit += encoded[i];
       pattern += escapeRegex(encoded[i]);
     }
   }
-  return new RegExp(pattern, "g");
+  flushLit();
+  return { regex: new RegExp(pattern, "g"), literalAnchor: bestAnchor.length >= 2 ? bestAnchor : "" };
 }
 
 function collectBase64Variants(secretBytes: Buffer): string[] {
@@ -139,10 +154,12 @@ function compilePatternsForSecret(name: string, value: string): RedactionPattern
     const key = `${doubleEncoded ? "D" : "P"}:${upper}`;
     if (seenKeys.has(key)) return;
     seenKeys.add(key);
+    const built = buildCaseInsensitivePercentRegex(enc, doubleEncoded);
     patterns.push({
       name,
       lengthHint: enc.length,
-      regex: buildCaseInsensitivePercentRegex(enc, doubleEncoded),
+      regex: built.regex,
+      ...(built.literalAnchor ? { literalAnchor: built.literalAnchor } : {}),
       percentUpper: upper,
       ...(doubleEncoded ? { doubleEncoded: true } : {}),
     });
@@ -188,7 +205,7 @@ export class OutputRedactor {
   private compiled: RedactionPattern[] = [];
   private byFirstChar = new Map<string, RedactionPattern[]>();
   private literalAutomaton: AhoCorasick<{ name: string }> | null = null;
-  private regexPatterns: Array<{ name: string; regex: RegExp }> = [];
+  private regexPatterns: Array<{ name: string; regex: RegExp; literalAnchor: string }> = [];
 
   clone(): OutputRedactor {
     const copy = new OutputRedactor();
@@ -256,7 +273,7 @@ export class OutputRedactor {
 
     const litInputs: Array<{ pattern: string; data: { name: string } }> = [];
     const seenLit = new Set<string>();
-    const regexes: Array<{ name: string; regex: RegExp }> = [];
+    const regexes: Array<{ name: string; regex: RegExp; literalAnchor: string }> = [];
     const byFirst = new Map<string, RedactionPattern[]>();
     for (const p of all) {
       const firstChar = p.literal !== undefined ? p.literal[0] : p.percentUpper?.[0];
@@ -274,7 +291,7 @@ export class OutputRedactor {
           litInputs.push({ pattern: p.literal, data: { name: p.name } });
         }
       } else if (p.regex) {
-        regexes.push({ name: p.name, regex: p.regex });
+        regexes.push({ name: p.name, regex: p.regex, literalAnchor: p.literalAnchor ?? "" });
       }
     }
     this.byFirstChar = byFirst;
@@ -290,11 +307,14 @@ export class OutputRedactor {
         spans.push({ start: m.start, end: m.end, name: m.data?.name ?? "secret" });
       }
     }
-    for (const rp of this.regexPatterns) {
-      rp.regex.lastIndex = 0;
-      let m: RegExpExecArray | null;
-      while ((m = rp.regex.exec(text)) !== null) {
-        spans.push({ start: m.index, end: m.index + m[0].length, name: rp.name });
+    if (this.regexPatterns.length > 0 && text.includes("%") && HAS_PERCENT_HEX_ESCAPE_RX.test(text)) {
+      for (const rp of this.regexPatterns) {
+        if (rp.literalAnchor && !text.includes(rp.literalAnchor)) continue;
+        rp.regex.lastIndex = 0;
+        let m: RegExpExecArray | null;
+        while ((m = rp.regex.exec(text)) !== null) {
+          spans.push({ start: m.index, end: m.index + m[0].length, name: rp.name });
+        }
       }
     }
     if (spans.length === 0) return [];

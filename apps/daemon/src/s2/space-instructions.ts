@@ -7,8 +7,12 @@ import {
   computePolicyHash,
   computePromptBundleHash,
   DEFAULT_S2_PROMPT_BUNDLE,
+  DEFAULT_S2_PROMPT_FRAGMENTS,
   DEFAULT_S2_SOFT_HARNESS_POLICY,
+  renderSafePromptTemplate,
   resolveScopedS2Policy,
+  type SeamsEvolutionStore,
+  type S2PromptFragments,
   type S2PromptWorkspaceSummary,
 } from "../../../../packages/cognition/src/index.ts";
 import type {
@@ -18,6 +22,7 @@ import type {
   Space,
 } from "../../../../packages/contracts/src/index.ts";
 import { PathGuard } from "../../../../packages/ports/src/fs/index.ts";
+import { assertStaticPrefixCacheSafe } from "../../../../packages/ports/src/model/index.ts";
 import {
   scrubSecretPatterns,
   type OutputRedactor,
@@ -141,19 +146,25 @@ export interface RuntimeS2RunConfig {
   readonly policyHash: string;
   readonly spaceInstructions?: string;
   readonly workspaceSummary?: S2PromptWorkspaceSummary;
+  readonly appliedSeamsTargetIds?: readonly string[];
+  readonly turnProfile?: string | null;
+}
+
+for (const guideline of DEFAULT_S2_PROMPT_FRAGMENTS.explicitDirectoryGrantGuidelines) {
+  assertStaticPrefixCacheSafe(guideline);
 }
 
 /**
  * Concise mode-gated guidelines injected strictly when `authorizationMode === "explicit_default_b"`
  * AND `ownerGrantEligible === true` (never in `legacy_trust_cell`, Bot turns, shared spaces, or revoke continuations).
  */
-export function buildExplicitDirectoryGrantGuidelines(): readonly string[] {
-  return [
-    "Default to one-off edits with files_patch_batch (omit proposeDirectoryGrant) unless the user explicitly asks for ongoing directory authority.",
-    "Only when the user explicitly requests ongoing directory authority, pass proposeDirectoryGrant=true with an explicit requestedTerm (use { kind: 'finite', durationMs } whenever a finite duration is stated; use { kind: 'until_revoked' } only when ongoing authority is requested without a time limit). Use files_patch_batch for edit+entrust or request_confirmation for entrust-only, and never claim authority is granted before human card confirmation.",
-    "When the user asks to check or revoke standing directory authority in chat, first call doc_catalog({ includeGrants: true }) to inspect live active grants, then call request_confirmation({ proposeDirectoryRevoke: true, entrustmentTargetPath? }) to show an in-chat confirmation card; ask a clarifying question if multiple grants are ambiguous.",
-    "Never direct the user to a Settings page for directory entrustment or revocation, and never claim a grant has been revoked before the user confirms the in-chat card.",
-  ];
+export function buildExplicitDirectoryGrantGuidelines(
+  promptFragments: S2PromptFragments = DEFAULT_S2_PROMPT_FRAGMENTS,
+): readonly string[] {
+  for (const guideline of promptFragments.explicitDirectoryGrantGuidelines) {
+    assertStaticPrefixCacheSafe(guideline);
+  }
+  return Object.freeze([...promptFragments.explicitDirectoryGrantGuidelines]);
 }
 
 /** Codepoint-safe UTF-8 byte-ceiling slicer (never splits multi-byte codepoints into U+FFFD). */
@@ -170,10 +181,49 @@ function sliceUtf8Safe(text: string, maxBytes: number): string {
   return text.slice(0, endIdx);
 }
 
-function scrubSpaceText(text: string, redactor?: OutputRedactor, scanner?: PreSendSecretScanner): string {
+export function scrubSeamsText(text: string, redactor?: OutputRedactor, scanner?: PreSendSecretScanner): string {
   const afterRedactor = redactor && redactor.size() > 0 ? redactor.redactText(text) : text;
   const afterScanner = scanner ? scrubSecretPatterns(afterRedactor, scanner) : afterRedactor;
   return scrubSecretPatterns(afterScanner);
+}
+
+const scrubSpaceText = scrubSeamsText;
+
+/** Scrubs all SEAMS-overlaid `toolPrompts[*].guidelines` and `templates[*]` against Vault redactor & secret scanner. */
+export function scrubSeamsPromptBundle(
+  promptBundle: S2PromptBundle,
+  appliedTargetIds: readonly string[],
+  redactor?: OutputRedactor,
+  scanner?: PreSendSecretScanner,
+): S2PromptBundle {
+  if (appliedTargetIds.length === 0) return promptBundle;
+  let mutated = false;
+  const nextToolPrompts = { ...promptBundle.toolPrompts };
+  const nextTemplates = { ...promptBundle.templates };
+
+  for (const tid of appliedTargetIds) {
+    if (tid.startsWith("tool_guideline:")) {
+      const toolName = tid.slice("tool_guideline:".length);
+      const cur = nextToolPrompts[toolName];
+      if (!cur) continue;
+      const scrubbedGuidelines = cur.guidelines.map((g) => scrubSeamsText(g, redactor, scanner));
+      if (scrubbedGuidelines.some((g, i) => g !== cur.guidelines[i])) {
+        nextToolPrompts[toolName] = { ...cur, guidelines: scrubbedGuidelines };
+        mutated = true;
+      }
+    } else if (tid.startsWith("prompt_template:")) {
+      const slot = tid.slice("prompt_template:".length) as keyof typeof nextTemplates;
+      const cur = nextTemplates[slot];
+      if (typeof cur === "string") {
+        const scrubbed = scrubSeamsText(cur, redactor, scanner);
+        if (scrubbed !== cur) {
+          nextTemplates[slot] = scrubbed;
+          mutated = true;
+        }
+      }
+    }
+  }
+  return mutated ? { ...promptBundle, toolPrompts: nextToolPrompts, templates: nextTemplates } : promptBundle;
 }
 
 /** Loads Space custom instructions + mounted top-level instruction files once at run start, scrubbed & bounded. */
@@ -182,9 +232,11 @@ export function loadFrozenSpaceInstructions(params: {
   dataDir: string;
   redactor?: OutputRedactor;
   scanner?: PreSendSecretScanner;
+  promptFragments?: S2PromptFragments;
 }): { spaceInstructions?: string; workspaceSummary?: S2PromptWorkspaceSummary } {
   const { space, dataDir, redactor, scanner } = params;
   if (!space) return {};
+  const labelFragments = (params.promptFragments ?? DEFAULT_S2_PROMPT_FRAGMENTS).spaceInstructions;
 
   const capFlags: string[] = [];
   if (space.mountedFolders.length > 0) capFlags.push("mounted_files");
@@ -212,10 +264,10 @@ export function loadFrozenSpaceInstructions(params: {
   };
 
   if (space.description?.trim()) {
-    appendPart("Space description:", space.description);
+    appendPart(labelFragments.descriptionLabel, space.description);
   }
   if (space.capabilities?.customInstructions?.trim()) {
-    appendPart("Space instructions:", space.capabilities.customInstructions);
+    appendPart(labelFragments.customInstructionsLabel, space.capabilities.customInstructions);
   }
 
   if (space.mountedFolders.length > 0) {
@@ -240,7 +292,7 @@ export function loadFrozenSpaceInstructions(params: {
             if (!read.existed) continue;
             const text = read.content.toString("utf8");
             if (text.trim().length > 0) {
-              appendPart(`Space instruction file (${relName}):`, text);
+              appendPart(renderSafePromptTemplate(labelFragments.instructionFileLabel, { fileName: relName }), text);
               break;
             }
           } catch {
@@ -268,14 +320,18 @@ export function buildRuntimeS2RunConfig(params: {
   playbookId?: string | null;
   playbookStepOverride?: S2SoftHarnessPolicyOverride;
   requestOverride?: S2SoftHarnessPolicyOverride;
+  seamsStore?: SeamsEvolutionStore;
+  turnProfile?: string | null;
+  turnTargetRef?: string | null;
+  provider?: string | null;
+  modelId?: string | null;
   redactor?: OutputRedactor;
   scanner?: PreSendSecretScanner;
 }): RuntimeS2RunConfig {
   const snap = params.registry?.getSnapshot();
   const basePolicy = snap?.policy ?? DEFAULT_S2_SOFT_HARNESS_POLICY;
-  const promptBundle = snap?.prompts ?? DEFAULT_S2_PROMPT_BUNDLE;
-  const promptBundleHash = snap?.promptBundleHash ?? computePromptBundleHash(promptBundle);
-  const effectivePolicy = resolveScopedS2Policy(basePolicy, {
+  const basePromptBundle = snap?.prompts ?? DEFAULT_S2_PROMPT_BUNDLE;
+  const baseEffectivePolicy = resolveScopedS2Policy(basePolicy, {
     spaceId: params.space?.id ?? null,
     spaceOverride: params.space?.capabilities?.harnessPolicyOverride,
     botId: params.botId ?? null,
@@ -283,19 +339,47 @@ export function buildRuntimeS2RunConfig(params: {
     playbookStepOverride: params.playbookStepOverride,
     requestOverride: params.requestOverride,
   });
+  const seamsOverlay =
+    params.seamsStore && params.space
+      ? params.seamsStore.resolveApplicableOverlayForTurn({
+          spaceId: params.space.id,
+          basePromptBundle,
+          basePolicy: baseEffectivePolicy,
+          profile: params.turnProfile,
+          targetRef: params.turnTargetRef,
+          provider: params.provider,
+          modelId: params.modelId,
+        })
+      : null;
+  const rawPromptBundle = seamsOverlay ? seamsOverlay.promptBundle : basePromptBundle;
+  const promptBundle =
+    seamsOverlay && seamsOverlay.appliedTargetIds.length > 0
+      ? scrubSeamsPromptBundle(rawPromptBundle, seamsOverlay.appliedTargetIds, params.redactor, params.scanner)
+      : rawPromptBundle;
+  const effectivePolicy = seamsOverlay ? seamsOverlay.policy : baseEffectivePolicy;
+  const promptBundleHash =
+    seamsOverlay && seamsOverlay.appliedTargetIds.length > 0
+      ? computePromptBundleHash(promptBundle)
+      : (snap?.promptBundleHash ?? computePromptBundleHash(promptBundle));
   const frozenSpace = loadFrozenSpaceInstructions({
     space: params.space,
     dataDir: params.dataDir,
     redactor: params.redactor,
     scanner: params.scanner,
   });
+  const scrubbedClauses = seamsOverlay?.playbookClausesBlock
+    ? scrubSpaceText(seamsOverlay.playbookClausesBlock, params.redactor, params.scanner)
+    : undefined;
+  const spaceInstructions = [frozenSpace.spaceInstructions, scrubbedClauses].filter(Boolean).join("\n\n") || undefined;
   return {
     promptBundle,
     promptBundleHash,
     policy: effectivePolicy,
     policyHash: computePolicyHash(effectivePolicy),
-    ...(frozenSpace.spaceInstructions ? { spaceInstructions: frozenSpace.spaceInstructions } : {}),
+    ...(spaceInstructions ? { spaceInstructions } : {}),
     ...(frozenSpace.workspaceSummary ? { workspaceSummary: frozenSpace.workspaceSummary } : {}),
+    ...(seamsOverlay ? { appliedSeamsTargetIds: seamsOverlay.appliedTargetIds } : {}),
+    ...(params.turnProfile ? { turnProfile: params.turnProfile } : {}),
   };
 }
 

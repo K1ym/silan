@@ -255,6 +255,8 @@ export interface CreateS2BackendParams {
   leakFirewall?: OutboundLeakFirewall;
   validateRunBasis?: () => { ok: true } | { ok: false; reason: string };
   onBeforeMutatingEffect?: (effectRef: string) => void;
+  onNotePatchCommitted?: (committed: { readonly noteId: string; readonly revision: number }) => void;
+  onNotePatchFailed?: (noteId: string) => void;
 }
 
 /**

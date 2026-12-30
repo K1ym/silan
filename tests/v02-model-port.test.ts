@@ -26,6 +26,7 @@ import {
   parseTextAttachment,
   resolveContextWindow,
   resolveEffectiveMaxOutputTokens,
+  selectLightweightToolsWithActivation,
   selectTurnTools,
   type TurnToolDefinition,
 } from "../packages/ports/src/model/index.ts";
@@ -65,10 +66,10 @@ function buildTestTools(): TurnToolDefinition[] {
   return [...core, ...heavy];
 }
 
-test("MODEL-1: Context window W resolution follows strict override -> pi-ai catalog -> builtin table -> 128k fallback", () => {
+test("MODEL-1: Context window W & metadata resolution enforces exact provider+model isolation without cross-provider stealing or prefix guessing", () => {
   const catalog = builtinModels();
 
-  // 1. User override wins over everything
+  // 1. User override wins for exact provider/model without leaking to other providers
   const overridden = resolveContextWindow({
     provider: "anthropic",
     modelId: "claude-sonnet-4-5",
@@ -77,8 +78,9 @@ test("MODEL-1: Context window W resolution follows strict override -> pi-ai cata
   });
   assert.equal(overridden.contextWindow, 512_000);
   assert.equal(overridden.source, "override");
+  assert.equal(overridden.contextWindowKnown, true);
 
-  // 2. Real pi-ai built-in catalog lookup
+  // 2. Real pi-ai built-in catalog lookup resolves exact provider+model (and keeps same-name providers distinct)
   const openaiSample = catalog.getModels("openai")[0];
   assert.ok(openaiSample, "Expected built-in openai catalog models");
   const fromCatalog = resolveContextWindow({
@@ -88,29 +90,72 @@ test("MODEL-1: Context window W resolution follows strict override -> pi-ai cata
   });
   assert.equal(fromCatalog.contextWindow, openaiSample.contextWindow);
   assert.equal(fromCatalog.source, "pi-ai-catalog");
+  assert.equal(fromCatalog.contextWindowKnown, true);
 
-  // 3. Built-in common model prefix table when not in injected Models
-  const fromTable = resolveContextWindow({
+  const openaiGpt5 = resolveContextWindow({ provider: "openai", modelId: "gpt-5", models: catalog });
+  const cfGpt5 = resolveContextWindow({ provider: "cloudflare-ai-gateway", modelId: "gpt-5", models: catalog });
+  assert.equal(openaiGpt5.contextWindow, 400_000);
+  assert.equal(cfGpt5.contextWindow, 128_000);
+
+  // 3. Mismatched/unregistered provider MUST NOT steal another provider's window/pricing or guess from model name prefixes
+  const mismatched = resolveContextWindow({
     provider: "custom-proxy",
     modelId: "gemini-2.5-pro-20260101",
+    models: catalog,
   });
-  assert.equal(fromTable.contextWindow, 1_048_576);
-  assert.equal(fromTable.source, "builtin-table");
+  assert.equal(mismatched.contextWindow, DEFAULT_CONTEXT_WINDOW);
+  assert.equal(mismatched.source, "fallback");
+  assert.equal(mismatched.contextWindowKnown, false);
+  assert.equal(mismatched.maxTokens, undefined);
+  assert.equal(mismatched.pricing?.status, "unknown");
+  assert.equal(mismatched.pricing?.isFree, false);
 
-  // 4. Unknown custom model falls back safely to 128k (and does not falsely match 'o3' prefix!)
+  // 4. Unknown custom model falls back safely to 128k with unknown pricing
   const fallback = resolveContextWindow({ provider: "local", modelId: "o365-custom-ft" });
   assert.equal(fallback.contextWindow, DEFAULT_CONTEXT_WINDOW);
   assert.equal(fallback.source, "fallback");
+  assert.equal(fallback.contextWindowKnown, false);
+  assert.equal(fallback.pricing?.status, "unknown");
+  assert.equal(fallback.pricing?.isFree, false);
 });
 
-test("MODEL-2: 2-tier lazy tool mounting keeps lightweight turns <1500t and rejects volatile timestamps in static prefix", () => {
+test("MODEL-2: capability-driven 2-tier tool mounting is language-invariant, stays <1500t when lightweight, and rejects volatile timestamps", () => {
   const allTools = buildTestTools();
+  const diversePrompts = [
+    "你好",
+    "ok, thanks!",
+    "收到",
+    "Bonjour",
+    "こんにちは",
+    "请帮我分析这份财报并修改 /tmp/report.md",
+    "",
+  ];
 
-  assert.equal(classifyTurnWeight({ text: "你好" }), "lightweight");
-  assert.equal(classifyTurnWeight({ text: "ok, thanks!" }), "lightweight");
-  assert.equal(classifyTurnWeight({ text: "收到" }), "lightweight");
-  assert.equal(classifyTurnWeight({ text: "请帮我分析这份财报并修改 /tmp/report.md" }), "heavyweight");
-  assert.equal(classifyTurnWeight({ text: "hi", hasAttachments: true }), "heavyweight");
+  // Without dynamic in-turn activation (single-turn / legacy paths): identical heavyweight routing across all natural languages
+  // so authorized tools remain reachable without keyword heuristics.
+  for (const text of diversePrompts) {
+    assert.equal(classifyTurnWeight({ text }), "heavyweight", `Non-activating default should be heavyweight for: ${text}`);
+    assert.equal(
+      classifyTurnWeight({ text, canActivateTools: false }),
+      "heavyweight",
+      `canActivateTools=false should be heavyweight for: ${text}`,
+    );
+    // With dynamic in-turn activation (S2): identical lightweight routing across all natural languages.
+    assert.equal(
+      classifyTurnWeight({ text, canActivateTools: true }),
+      "lightweight",
+      `canActivateTools=true should be lightweight for: ${text}`,
+    );
+  }
+
+  // Structural attachment / forceHeavy and explicitWeight precedence
+  assert.equal(classifyTurnWeight({ text: "hi", hasAttachments: true, canActivateTools: true }), "heavyweight");
+  assert.equal(classifyTurnWeight({ text: "你好", forceHeavy: true, canActivateTools: true }), "heavyweight");
+  assert.equal(classifyTurnWeight({ text: "你好", explicitWeight: "heavyweight", canActivateTools: true }), "heavyweight");
+  assert.equal(
+    classifyTurnWeight({ text: "请分析 /tmp/report.md", hasAttachments: true, explicitWeight: "lightweight" }),
+    "lightweight",
+  );
 
   const lightSel = selectTurnTools(allTools, "lightweight");
   assert.equal(lightSel.tools.length, 2);
@@ -118,6 +163,28 @@ test("MODEL-2: 2-tier lazy tool mounting keeps lightweight turns <1500t and reje
     lightSel.estimatedTokens < LIGHTWEIGHT_TOOL_SCHEMA_TOKEN_BUDGET,
     `Lightweight tool schema tokens (${lightSel.estimatedTokens}) must stay < 1500`,
   );
+
+  const activateTool: TurnToolDefinition = {
+    name: "activate_tools",
+    description: "Activate authorized tools on demand.",
+    tier: "core",
+    priority: 110,
+    parameters: { type: "object", properties: { toolNames: { type: "array", items: { type: "string" } } }, required: ["toolNames"] },
+  };
+  const actEnabledSel = selectLightweightToolsWithActivation({
+    allTools,
+    activateTool,
+    canActivate: true,
+  });
+  assert.equal(actEnabledSel.tools[0]?.name, "activate_tools");
+  assert.ok(actEnabledSel.estimatedTokens < LIGHTWEIGHT_TOOL_SCHEMA_TOKEN_BUDGET);
+
+  const actDisabledSel = selectLightweightToolsWithActivation({
+    allTools,
+    activateTool,
+    canActivate: false,
+  });
+  assert.equal(actDisabledSel.tools.some((t) => t.name === "activate_tools"), false);
 
   const heavySel = selectTurnTools(allTools, "heavyweight");
   assert.equal(heavySel.tools.length, allTools.length);
@@ -133,7 +200,7 @@ test("MODEL-2: 2-tier lazy tool mounting keeps lightweight turns <1500t and reje
   assert.throws(() => assertStaticPrefixCacheSafe("You are Silan. 当前时间: 2026-12-17 15:42"), /StaticPrefixCacheViolation/);
 });
 
-test("MODEL-3: ModelPort streams text/thinking/toolCalls via pi-ai, tracks cache hits & USD spend, and enforces daily/task caps", async () => {
+test("MODEL-3: ModelPort keeps tools reachable without dynamic activation, honors explicit lightweight budget, tracks cache hits & USD spend, and enforces daily/task caps", async () => {
   const faux = fauxProvider({
     provider: "faux-ai",
     models: [
@@ -173,6 +240,12 @@ test("MODEL-3: ModelPort streams text/thinking/toolCalls via pi-ai, tracks cache
         { stopReason: "toolUse" },
       );
     },
+    (ctx, opts) => {
+      const sysMsg = ctx.messages.find((m) => m.role === "system");
+      observedToolCounts.push(sysMsg && "toolsAdded" in sysMsg ? (sysMsg.toolsAdded?.length ?? 0) : 0);
+      observedReasoning.push(opts?.reasoning);
+      return fauxAssistantMessage([fauxText("全部授权工具可达。")], { stopReason: "stop" });
+    },
   ]);
 
   let now = 1_765_984_800_000;
@@ -195,7 +268,7 @@ test("MODEL-3: ModelPort streams text/thinking/toolCalls via pi-ai, tracks cache
     "You are Silan, a local-first personal Agent OS governing context and execution. " +
     "Preserve user sovereignty, avoid demo theater, and keep all local mutations reversible.";
 
-  // Turn 1: lightweight greeting mounts minimal tools (<1500t) & warms prompt cache on staticPrefix
+  // Turn 1: explicit lightweight turn mounts minimal core tools (<1500t) & warms prompt cache on staticPrefix
   const h1 = port.streamTurn({
     provider: "faux-ai",
     modelId: "faux-sonnet",
@@ -205,6 +278,7 @@ test("MODEL-3: ModelPort streams text/thinking/toolCalls via pi-ai, tracks cache
     staticSystemPrefix: staticPrefix,
     dynamicContext: "[SituationFrame generatedAt=2026-12-17T15:30:00Z]",
     userText: "你好",
+    explicitWeight: "lightweight",
     tools,
   });
   const deltas: string[] = [];
@@ -220,7 +294,7 @@ test("MODEL-3: ModelPort streams text/thinking/toolCalls via pi-ai, tracks cache
   assert.ok(r1.usage.costUsd > 0, "Catalog cost calculation should produce positive USD cost");
   assert.equal(r1.contextWindow.contextWindow, 200_000);
 
-  // Turn 2: heavyweight turn with SAME sessionId & SAME staticPrefix hits prompt cache while changing dynamicContext!
+  // Turn 2: default single-turn ModelPort turn (no dynamic activation) keeps full tools reachable & hits prompt cache
   now += 25;
   const h2 = port.streamTurn({
     provider: "faux-ai",
@@ -248,9 +322,24 @@ test("MODEL-3: ModelPort streams text/thinking/toolCalls via pi-ai, tracks cache
   assert.deepStrictEqual(toolCalls, ["heavy_tool_0"]);
   assert.ok(r2.usage.cacheReadTokens > 0, "Second turn with stable static prefix should hit prompt cache");
   assert.ok(r2.usage.cachedRatio > 0 && r2.usage.cachedRatio <= 1);
-  assert.equal(recorded.length, 2);
 
-  const totalSpent = r1.usage.costUsd + r2.usage.costUsd;
+  // Turn 3: even a short greeting on single-turn ModelPort (without explicitWeight) never silently strips authorized tools
+  now += 25;
+  const r3 = await port.completeTurn({
+    provider: "faux-ai",
+    modelId: "faux-sonnet",
+    spaceId: "spc_1",
+    taskId: "task_default_greeting",
+    sessionId: "sess_prompt_cache",
+    staticSystemPrefix: staticPrefix,
+    userText: "你好",
+    tools,
+  });
+  assert.equal(r3.turnWeight, "heavyweight");
+  assert.equal(observedToolCounts[2], tools.length);
+  assert.equal(recorded.length, 3);
+
+  const totalSpent = r1.usage.costUsd + r2.usage.costUsd + r3.usage.costUsd;
 
   // Tighten daily budget to <= totalSpent -> Turn 3 MUST fail BEFORE dispatch with BudgetExceededError(daily)!
   port.setBudget({ dailyLimitUsd: totalSpent, perTaskLimitUsd: 10 });
@@ -471,7 +560,7 @@ test("MODEL-5: Streaming chunk-boundary secret redaction and concurrent in-fligh
   const faux = fauxProvider({
     provider: "faux-ai",
     tokenSize: { min: 2, max: 3 },
-    models: [{ id: "faux-fast", contextWindow: 128_000, maxTokens: 1024 }],
+    models: [{ id: "faux-fast", contextWindow: 128_000, maxTokens: 1024, cost: { input: 0.1, output: 0.1, cacheRead: 0, cacheWrite: 0 } }],
   });
   const models = createModels();
   models.setProvider(faux.provider);
@@ -1212,4 +1301,47 @@ test("MODEL-9: Conservative reservation covers cache-write premiums (short/long)
       }),
     (err: unknown) => err instanceof BudgetExceededError && err.scope === "daily",
   );
+
+  // Default ModelPort starts with opt-in budget disabled (enabled: false) and enforces UnverifiedModelPricingError when enabled
+  let unpricedDispatches = 0;
+  const unpricedFaux = fauxProvider({
+    provider: "faux-unpriced",
+    models: [{ id: "local-zero", contextWindow: 64_000, maxTokens: 1024 }],
+  });
+  unpricedFaux.setResponses([
+    () => {
+      unpricedDispatches += 1;
+      return fauxAssistantMessage("local unpriced ok", { stopReason: "stop" });
+    },
+  ]);
+  const optInModels = createModels();
+  optInModels.setProvider(unpricedFaux.provider);
+  const optInPort = createModelPort({ models: optInModels });
+  assert.equal(optInPort.getBudgetStatus().enabled, false);
+  const okUnpriced = await optInPort.completeTurn({
+    provider: "faux-unpriced",
+    modelId: "local-zero",
+    staticSystemPrefix: "You are Silan.",
+    userText: "hello local",
+  });
+  assert.equal(okUnpriced.text, "local unpriced ok");
+  assert.equal(unpricedDispatches, 1);
+  assert.equal(optInPort.getBudgetStatus().unpricedRecordCount, 1);
+  assert.equal(optInPort.getBudgetStatus().costKnown, false);
+
+  optInPort.setBudget({ dailyLimitUsd: 50 });
+  assert.throws(
+    () =>
+      optInPort.streamTurn({
+        provider: "faux-unpriced",
+        modelId: "local-zero",
+        staticSystemPrefix: "You are Silan.",
+        userText: "blocked under active budget",
+      }),
+    (err: unknown) =>
+      err instanceof BudgetExceededError &&
+      (err as { status?: number; code?: string }).status === 402 &&
+      (err as { code?: string }).code === "UnverifiedModelPricingUnderActiveBudget",
+  );
+  assert.equal(unpricedDispatches, 1, "Unpriced model under active budget must fail pre-flight with 0 upstream dispatches");
 });

@@ -1,5 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
+import { performance } from "node:perf_hooks";
 import type { S2DocReadWindowArgs } from "../../../../packages/cognition/src/index.ts";
 import {
   getCompiledRegexSpec,
@@ -55,6 +56,7 @@ const MAX_ENTRY_SCAN_CHARS = 256 * 1024;
 const SUPERSEDED_SCORE_MULTIPLIER = 0.35;
 const MAX_SNIPPET_CHARS = 300;
 const REGEX_LINE_BATCH_SIZE = 128;
+const EVENT_LOOP_YIELD_BUDGET_MS = 4;
 
 export interface S2DocSearchHistoryHit {
   readonly kind: "turn" | "trace" | "vault";
@@ -212,43 +214,6 @@ function findLiteralMatch(
     }
   }
   return { matched: false, matchIndex: -1, score: 0 };
-}
-
-function findRegexMatchInText(
-  redactedText: string,
-  regexSpec: CompiledPatternSpec,
-  budget: RegexTimeBudget,
-  deadlineMs: number,
-  signal?: AbortSignal,
-): { matched: boolean; matchIndex: number; abortedOrTimedOut: boolean } {
-  if (!redactedText) return { matched: false, matchIndex: -1, abortedOrTimedOut: false };
-  const bounded = redactedText.length > MAX_ENTRY_SCAN_CHARS
-    ? truncateUtf16Safe(redactedText, MAX_ENTRY_SCAN_CHARS)
-    : redactedText;
-  const lines = bounded.split(/\r?\n/);
-  let offset = 0;
-  for (let i = 0; i < lines.length; i += REGEX_LINE_BATCH_SIZE) {
-    if (signal?.aborted) return { matched: false, matchIndex: -1, abortedOrTimedOut: true };
-    const leftMs = deadlineMs - Date.now();
-    if (leftMs <= 0) {
-      budget.exhausted = true;
-      return { matched: false, matchIndex: -1, abortedOrTimedOut: true };
-    }
-    budget.remainingMs = Math.min(budget.remainingMs, leftMs);
-    const batch = lines.slice(i, i + REGEX_LINE_BATCH_SIZE);
-    const matches = runRegexExecOverClausesWithBudget(regexSpec, batch, budget);
-    if (!matches) {
-      return { matched: false, matchIndex: -1, abortedOrTimedOut: true };
-    }
-    for (let j = 0; j < batch.length; j += 1) {
-      const m = matches[j];
-      if (m) {
-        return { matched: true, matchIndex: offset + m[0], abortedOrTimedOut: false };
-      }
-      offset += batch[j]!.length + 1;
-    }
-  }
-  return { matched: false, matchIndex: -1, abortedOrTimedOut: false };
 }
 
 function resolveSovereignHistoryAccess(params: {
@@ -475,36 +440,133 @@ export async function searchSovereignHistory(
     return supersededQuotes.some((q) => norm.includes(q));
   };
 
-  const matchRedacted = (
-    rawText: string,
-    alreadyRedacted = false,
-  ): { matched: boolean; snippet: string; score: number; safeText: string } => {
+  let lastYieldMs = performance.now();
+  const maybeYieldEventLoop = async (): Promise<boolean> => {
+    if (performance.now() - lastYieldMs < EVENT_LOOP_YIELD_BUDGET_MS) return false;
+    await new Promise<void>((resolve) => setTimeout(resolve, 0));
+    lastYieldMs = performance.now();
+    if (signal?.aborted) {
+      truncated = true;
+      return true;
+    }
+    if (Date.now() >= deadlineMs || budget.exhausted || timedOut) {
+      timedOut = true;
+      truncated = true;
+      return true;
+    }
+    return false;
+  };
+
+  const toRedactedBoundedText = (rawText: string, alreadyRedacted = false): string => {
     // Redact the intact string FIRST (persisted trace/vault entries are already size-capped and
     // OutputRedactor is linear Aho-Corasick) before clamping to MAX_ENTRY_SCAN_CHARS, preventing
     // any outer-cut secret bisection even when earlier redactions shrink string length (R2-B1).
     const redactedFull = alreadyRedacted ? rawText : redactText(rawText);
-    const safeText =
-      redactedFull.length > MAX_ENTRY_SCAN_CHARS
-        ? truncateUtf16Safe(redactedFull, MAX_ENTRY_SCAN_CHARS)
-        : redactedFull;
-    if (!safeText) return { matched: false, snippet: "", score: 0, safeText: "" };
-    if (args.mode === "regex") {
-      const m = findRegexMatchInText(safeText, regexSpec!, budget, deadlineMs, signal);
-      if (m.abortedOrTimedOut) {
-        truncated = true;
-        if (budget.exhausted || Date.now() >= deadlineMs) timedOut = true;
-      }
-      if (!m.matched) return { matched: false, snippet: "", score: 0, safeText };
-      return { matched: true, snippet: extractCenteredSnippet(safeText, m.matchIndex), score: 0.9, safeText };
+    return redactedFull.length > MAX_ENTRY_SCAN_CHARS
+      ? truncateUtf16Safe(redactedFull, MAX_ENTRY_SCAN_CHARS)
+      : redactedFull;
+  };
+
+  interface PendingRedactedCandidate {
+    readonly rawText: string;
+    readonly alreadyRedacted?: boolean;
+    readonly onMatched: (m: { snippet: string; score: number; safeText: string }) => void;
+  }
+
+  const evaluateCandidateBatch = async (candidates: readonly PendingRedactedCandidate[]): Promise<void> => {
+    if (candidates.length === 0) return;
+    const safeTexts: string[] = new Array(candidates.length);
+    for (let i = 0; i < candidates.length; i += 1) {
+      if (await maybeYieldEventLoop()) return;
+      if (signal?.aborted) { truncated = true; return; }
+      if (Date.now() >= deadlineMs || budget.exhausted || timedOut) { timedOut = true; truncated = true; return; }
+      const c = candidates[i]!;
+      safeTexts[i] = toRedactedBoundedText(c.rawText, Boolean(c.alreadyRedacted));
     }
-    const m = findLiteralMatch(safeText, parsedQuery!, args.ignoreCase);
-    if (!m.matched) return { matched: false, snippet: "", score: 0, safeText };
-    return { matched: true, snippet: extractCenteredSnippet(safeText, m.matchIndex), score: m.score, safeText };
+
+    if (args.mode === "literal") {
+      for (let i = 0; i < candidates.length; i += 1) {
+        if (await maybeYieldEventLoop()) return;
+        const safeText = safeTexts[i]!;
+        if (!safeText) continue;
+        const m = findLiteralMatch(safeText, parsedQuery!, args.ignoreCase);
+        if (!m.matched) continue;
+        candidates[i]!.onMatched({ snippet: extractCenteredSnippet(safeText, m.matchIndex), score: m.score, safeText });
+      }
+      return;
+    }
+
+    const matchOffsets = new Int32Array(candidates.length).fill(-1);
+    const splitLines: Array<readonly string[]> = safeTexts.map((s) => (s ? s.split(/\r?\n/) : []));
+    let entryCursor = 0;
+    let lineCursor = 0;
+    let lineOffset = 0;
+    let abortedOrTimedOut = false;
+
+    while (entryCursor < candidates.length) {
+      if (await maybeYieldEventLoop()) { abortedOrTimedOut = true; break; }
+      if (signal?.aborted) { abortedOrTimedOut = true; break; }
+      const leftMs = deadlineMs - Date.now();
+      if (leftMs <= 0) {
+        budget.exhausted = true;
+        abortedOrTimedOut = true;
+        break;
+      }
+
+      const batch: Array<{ entryIdx: number; offset: number; text: string }> = [];
+      while (entryCursor < candidates.length && batch.length < REGEX_LINE_BATCH_SIZE) {
+        const lines = splitLines[entryCursor]!;
+        if (matchOffsets[entryCursor]! >= 0 || lineCursor >= lines.length) {
+          entryCursor += 1;
+          lineCursor = 0;
+          lineOffset = 0;
+          continue;
+        }
+        const lineText = lines[lineCursor]!;
+        batch.push({ entryIdx: entryCursor, offset: lineOffset, text: lineText });
+        lineOffset += lineText.length + 1;
+        lineCursor += 1;
+      }
+      if (batch.length === 0) break;
+
+      budget.remainingMs = Math.min(budget.remainingMs, leftMs);
+      const matches = runRegexExecOverClausesWithBudget(
+        regexSpec!,
+        batch.map((b) => b.text),
+        budget,
+      );
+      if (!matches) {
+        abortedOrTimedOut = true;
+        break;
+      }
+      for (let j = 0; j < batch.length; j += 1) {
+        const m = matches[j];
+        const item = batch[j]!;
+        if (m && matchOffsets[item.entryIdx]! < 0) {
+          matchOffsets[item.entryIdx] = item.offset + m[0];
+        }
+      }
+    }
+
+    if (abortedOrTimedOut) {
+      truncated = true;
+      if (budget.exhausted || Date.now() >= deadlineMs) timedOut = true;
+    }
+    for (let i = 0; i < candidates.length; i += 1) {
+      const matchIdx = matchOffsets[i]!;
+      if (matchIdx < 0) continue;
+      const safeText = safeTexts[i]!;
+      candidates[i]!.onMatched({
+        snippet: extractCenteredSnippet(safeText, matchIdx),
+        score: 0.9,
+        safeText,
+      });
+    }
   };
 
   // 1. Raw conversation turns (`chat_turns` or `bot_chat_turns` via `turns_fts`, zero-oracle post-redaction)
   const turnQueryLimit = Math.min(100, Math.max(limit * 2, 20));
-  const turnRes = deps.store.searchRawConversationTurns(access.scope, {
+  const turnRes = await deps.store.searchRawConversationTurnsAsync(access.scope, {
     query: args.query,
     mode: args.mode,
     ignoreCase: args.ignoreCase,
@@ -525,7 +587,9 @@ export async function searchSovereignHistory(
   } else if (turnRes.truncated) {
     truncated = true;
   }
+  await maybeYieldEventLoop();
 
+  const turnCandidates: PendingRedactedCandidate[] = [];
   for (const h of turnRes.hits) {
     if (signal?.aborted) { truncated = true; break; }
     if (budget.exhausted || timedOut) { timedOut = true; truncated = true; break; }
@@ -544,22 +608,29 @@ export async function searchSovereignHistory(
           : [{ role: "assistant", text: h.turn.assistantReply }];
 
     for (const f of fieldsToCheck) {
-      const m = matchRedacted(f.text, true);
-      if (!m.matched) continue;
-      const finalScore = turnSuperseded ? m.score * SUPERSEDED_SCORE_MULTIPLIER : m.score;
-      collected.push({
-        kind: "turn",
-        turnId: h.turn.id,
-        conversationId: h.turn.conversationId,
-        timestampMs: h.turn.createdAtMs,
-        role: f.role,
-        matchSource: h.matchKind,
-        score: Number(finalScore.toFixed(6)),
-        snippet: m.snippet,
-        ...(speakerLabel ? { speakerLabel } : {}),
-        ...(turnSuperseded ? { superseded: true } : {}),
+      turnCandidates.push({
+        rawText: f.text,
+        alreadyRedacted: true,
+        onMatched: (m) => {
+          const finalScore = turnSuperseded ? m.score * SUPERSEDED_SCORE_MULTIPLIER : m.score;
+          collected.push({
+            kind: "turn",
+            turnId: h.turn.id,
+            conversationId: h.turn.conversationId,
+            timestampMs: h.turn.createdAtMs,
+            role: f.role,
+            matchSource: h.matchKind,
+            score: Number(finalScore.toFixed(6)),
+            snippet: m.snippet,
+            ...(speakerLabel ? { speakerLabel } : {}),
+            ...(turnSuperseded ? { superseded: true } : {}),
+          });
+        },
       });
     }
+  }
+  if (turnCandidates.length > 0 && !signal?.aborted && !budget.exhausted && !timedOut) {
+    await evaluateCandidateBatch(turnCandidates);
   }
 
   // 2. Encrypted compartment S2 traces (`s2_trace_*.enc.json`) & vaults (`s2_vault_*.enc.json`)
@@ -594,7 +665,9 @@ export async function searchSovereignHistory(
     );
     if (traceListing.capped) truncated = true;
 
+    const traceCandidates: PendingRedactedCandidate[] = [];
     for (const artifactId of traceListing.ids) {
+      if (await maybeYieldEventLoop()) break;
       if (signal?.aborted) { truncated = true; break; }
       if (Date.now() >= deadlineMs || budget.exhausted || timedOut) { timedOut = true; truncated = true; break; }
       let raw: unknown;
@@ -611,20 +684,20 @@ export async function searchSovereignHistory(
       if (!matchesTimeWindow(traj.createdAtMs, sinceMs, untilMs)) continue;
 
       for (const msg of traj.messages) {
-        if (signal?.aborted) { truncated = true; break; }
-        if (Date.now() >= deadlineMs || budget.exhausted || timedOut) { timedOut = true; truncated = true; break; }
         if (msg.role === "system") continue;
         if (isPersistedOriginExcluded(msg, access.excludedBotIds, access.excludedCompartmentIds)) continue;
         const msgTs = msg.timestampMs ?? traj.createdAtMs;
         if (!matchesTimeWindow(msgTs, sinceMs, untilMs)) continue;
 
         if (msg.content) {
-          const m = matchRedacted(msg.content);
-          if (m.matched) {
-            const msgSuperseded = isTextSuperseded(m.safeText);
-            if (!(msgSuperseded && excludeSuperseded)) {
-              const role: S2DocSearchHistoryHit["role"] =
-                msg.role === "toolResult" ? "toolResult" : msg.role === "user" ? "user" : "assistant";
+          const capturedToolName = msg.toolName;
+          const role: S2DocSearchHistoryHit["role"] =
+            msg.role === "toolResult" ? "toolResult" : msg.role === "user" ? "user" : "assistant";
+          traceCandidates.push({
+            rawText: msg.content,
+            onMatched: (m) => {
+              const msgSuperseded = isTextSuperseded(m.safeText);
+              if (msgSuperseded && excludeSuperseded) return;
               const baseScore = m.score * (role === "toolResult" ? 0.99 : 0.95);
               collected.push({
                 kind: "trace",
@@ -632,40 +705,49 @@ export async function searchSovereignHistory(
                 conversationId: traj.conversationId,
                 timestampMs: msgTs,
                 role,
-                ...(msg.toolName ? { toolName: redactText(msg.toolName) } : {}),
+                ...(capturedToolName ? { toolName: redactText(capturedToolName) } : {}),
                 matchSource: "trace",
                 score: Number((msgSuperseded ? baseScore * SUPERSEDED_SCORE_MULTIPLIER : baseScore).toFixed(6)),
                 snippet: m.snippet,
                 ...(msgSuperseded ? { superseded: true } : {}),
               });
-            }
-          }
+            },
+          });
         }
         if (msg.toolCalls && msg.toolCalls.length > 0) {
           for (const tc of msg.toolCalls) {
-            if (signal?.aborted) { truncated = true; break; }
-            if (Date.now() >= deadlineMs || budget.exhausted || timedOut) { timedOut = true; truncated = true; break; }
             const callText = `${tc.name} ${JSON.stringify(tc.arguments)}`;
-            const m = matchRedacted(callText);
-            if (!m.matched) continue;
-            const callSuperseded = isTextSuperseded(m.safeText);
-            if (callSuperseded && excludeSuperseded) continue;
-            const baseScore = m.score * 0.96;
-            collected.push({
-              kind: "trace",
-              turnId: traj.turnId,
-              conversationId: traj.conversationId,
-              timestampMs: msgTs,
-              role: "toolCall",
-              toolName: redactText(tc.name),
-              matchSource: "trace",
-              score: Number((callSuperseded ? baseScore * SUPERSEDED_SCORE_MULTIPLIER : baseScore).toFixed(6)),
-              snippet: m.snippet,
-              ...(callSuperseded ? { superseded: true } : {}),
+            traceCandidates.push({
+              rawText: callText,
+              onMatched: (m) => {
+                const callSuperseded = isTextSuperseded(m.safeText);
+                if (callSuperseded && excludeSuperseded) return;
+                const baseScore = m.score * 0.96;
+                collected.push({
+                  kind: "trace",
+                  turnId: traj.turnId,
+                  conversationId: traj.conversationId,
+                  timestampMs: msgTs,
+                  role: "toolCall",
+                  toolName: redactText(tc.name),
+                  matchSource: "trace",
+                  score: Number((callSuperseded ? baseScore * SUPERSEDED_SCORE_MULTIPLIER : baseScore).toFixed(6)),
+                  snippet: m.snippet,
+                  ...(callSuperseded ? { superseded: true } : {}),
+                });
+              },
             });
           }
         }
       }
+      if (traceCandidates.length >= REGEX_LINE_BATCH_SIZE) {
+        await evaluateCandidateBatch(traceCandidates);
+        traceCandidates.length = 0;
+      }
+    }
+    if (traceCandidates.length > 0 && !signal?.aborted && !budget.exhausted && !timedOut) {
+      await evaluateCandidateBatch(traceCandidates);
+      traceCandidates.length = 0;
     }
 
     // 2b. Scan encrypted conversation vaults (`s2_vault_*.enc.json`)
@@ -683,7 +765,9 @@ export async function searchSovereignHistory(
           return listing.ids;
         })();
 
+    const vaultCandidates: PendingRedactedCandidate[] = [];
     for (const artifactId of vaultIds) {
+      if (await maybeYieldEventLoop()) break;
       if (signal?.aborted) { truncated = true; break; }
       if (Date.now() >= deadlineMs || budget.exhausted || timedOut) { timedOut = true; truncated = true; break; }
       let raw: unknown;
@@ -705,8 +789,6 @@ export async function searchSovereignHistory(
       if (snap.botId && access.excludedBotIds.has(snap.botId)) continue;
 
       for (const entry of snap.entries) {
-        if (signal?.aborted) { truncated = true; break; }
-        if (Date.now() >= deadlineMs || budget.exhausted || timedOut) { timedOut = true; truncated = true; break; }
         if (
           isPersistedOriginExcluded(
             {
@@ -720,25 +802,36 @@ export async function searchSovereignHistory(
           continue;
         }
         if (!matchesTimeWindow(entry.recordedAtMs, sinceMs, untilMs)) continue;
-        const m = matchRedacted(`${entry.toolName}\n${entry.rawContent}`);
-        if (!m.matched) continue;
-        const vaultSuperseded = isTextSuperseded(m.safeText);
-        if (vaultSuperseded && excludeSuperseded) continue;
-        const baseScore = m.score * 0.98;
-        collected.push({
-          kind: "vault",
-          turnId: null,
-          conversationId: snap.conversationId,
-          timestampMs: entry.recordedAtMs,
-          role: "vault",
-          toolName: redactText(entry.toolName),
-          resultId: entry.resultId,
-          matchSource: "vault",
-          score: Number((vaultSuperseded ? baseScore * SUPERSEDED_SCORE_MULTIPLIER : baseScore).toFixed(6)),
-          snippet: m.snippet,
-          ...(vaultSuperseded ? { superseded: true } : {}),
+        vaultCandidates.push({
+          rawText: `${entry.toolName}\n${entry.rawContent}`,
+          onMatched: (m) => {
+            const vaultSuperseded = isTextSuperseded(m.safeText);
+            if (vaultSuperseded && excludeSuperseded) return;
+            const baseScore = m.score * 0.98;
+            collected.push({
+              kind: "vault",
+              turnId: null,
+              conversationId: snap.conversationId,
+              timestampMs: entry.recordedAtMs,
+              role: "vault",
+              toolName: redactText(entry.toolName),
+              resultId: entry.resultId,
+              matchSource: "vault",
+              score: Number((vaultSuperseded ? baseScore * SUPERSEDED_SCORE_MULTIPLIER : baseScore).toFixed(6)),
+              snippet: m.snippet,
+              ...(vaultSuperseded ? { superseded: true } : {}),
+            });
+          },
         });
       }
+      if (vaultCandidates.length >= REGEX_LINE_BATCH_SIZE) {
+        await evaluateCandidateBatch(vaultCandidates);
+        vaultCandidates.length = 0;
+      }
+    }
+    if (vaultCandidates.length > 0 && !signal?.aborted && !budget.exhausted && !timedOut) {
+      await evaluateCandidateBatch(vaultCandidates);
+      vaultCandidates.length = 0;
     }
   }
 

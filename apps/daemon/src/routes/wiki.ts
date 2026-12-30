@@ -577,7 +577,7 @@ export function registerMemoryV2Routes(
     const access = resolveMemoryReadAccess(deps, auth, {
       spaceId: body.spaceId, conversationId: body.conversationId, botId: body.botId,
       callerMode: body.callerMode, allowCrossSpace: body.allowCrossSpace, includeArchived: body.includeArchived,
-      targetSpaceIds: body.targetSpaceIds, validAtMs: body.validAtMs,
+      targetSpaceIds: body.targetSpaceIds, validAtMs: body.validAtMs, targetRef: body.targetRef,
     });
     if (!access.ok) return c.json({ error: access.error }, access.status);
     markSharedSpaceResponse(c, deps, access.ctx.spaceId);

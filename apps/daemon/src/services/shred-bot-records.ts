@@ -209,6 +209,71 @@ export function collectBotShredTargets(params: {
     }
   }
 
+  if (
+    cogDb.prepare(`SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'seams_evolution_proposals'`).get()
+  ) {
+    const seamsProps = cogDb
+      .prepare(
+        `SELECT id, compartment_id, json_extract(proposal_json, '$.replayReport.shadowRecordId') AS shadow_record_id
+         FROM seams_evolution_proposals
+         WHERE compartment_id = ?
+            OR EXISTS (SELECT 1 FROM json_each(contributor_bot_ids_json) WHERE value = ?)`,
+      )
+      .all(params.compartmentId, params.botId) as Array<{
+      id: string;
+      compartment_id: string;
+      shadow_record_id: string | null;
+    }>;
+    for (const sp of seamsProps) {
+      extraEntitySet.add(sp.id);
+      if (sp.shadow_record_id) {
+        extraEntitySet.add(sp.shadow_record_id);
+        verifiedTruthCmpById.set(sp.shadow_record_id, sp.compartment_id);
+      }
+    }
+    if (
+      cogDb.prepare(`SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'seams_shadow_records'`).get()
+    ) {
+      const seamsShadows = cogDb
+        .prepare(
+          `SELECT shadow_record_id, compartment_id FROM seams_shadow_records
+           WHERE compartment_id = ?
+              OR EXISTS (SELECT 1 FROM json_each(contributor_bot_ids_json) WHERE value = ?)`,
+        )
+        .all(params.compartmentId, params.botId) as Array<{ shadow_record_id: string; compartment_id: string }>;
+      for (const ss of seamsShadows) {
+        extraEntitySet.add(ss.shadow_record_id);
+        verifiedTruthCmpById.set(ss.shadow_record_id, ss.compartment_id);
+      }
+      if (seamsProps.length > 0) {
+        for (const chunk of chunkArray(seamsProps.map((p) => p.id))) {
+          const ph = chunk.map(() => "?").join(", ");
+          const byProp = cogDb
+            .prepare(
+              `SELECT shadow_record_id, compartment_id FROM seams_shadow_records WHERE proposal_id IN (${ph})`,
+            )
+            .all(...chunk) as Array<{ shadow_record_id: string; compartment_id: string }>;
+          for (const ss of byProp) {
+            extraEntitySet.add(ss.shadow_record_id);
+            verifiedTruthCmpById.set(ss.shadow_record_id, ss.compartment_id);
+          }
+        }
+      }
+    }
+    if (
+      cogDb.prepare(`SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'seams_active_revisions'`).get()
+    ) {
+      const seamsRevs = cogDb
+        .prepare(
+          `SELECT id FROM seams_active_revisions
+           WHERE compartment_id = ?
+              OR EXISTS (SELECT 1 FROM json_each(contributor_bot_ids_json) WHERE value = ?)`,
+        )
+        .all(params.compartmentId, params.botId) as Array<{ id: string }>;
+      for (const sr of seamsRevs) extraEntitySet.add(sr.id);
+    }
+  }
+
   const persistedPendingIds = params.store.getPendingShredCompartment(params.compartmentId)?.pendingRecordIds ?? [];
   const persistedSet = new Set<string>(persistedPendingIds);
   const candidateExternalIds = [...new Set<string>([...verifiedTruthCmpById.keys(), ...persistedPendingIds])];

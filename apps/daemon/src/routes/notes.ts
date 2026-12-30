@@ -15,7 +15,6 @@ import {
   type NoteEditOp,
 } from "../../../../packages/notes/src/index.ts";
 import {
-  deriveActorId,
   isUnrestrictedHuman,
   readRawJsonBody,
   resolveAuthorizedSpaceId,
@@ -29,6 +28,7 @@ import {
 } from "../security/sensitive-write-guard.ts";
 import { getSharedSpaceStrictCompartment, markSharedSpaceResponse } from "../security/shared-space-policy.ts";
 import { scheduleNoteOverrideFeedbackFromDiff } from "../services/memory-wiki.ts";
+import { ensureMountedFsBaselineSnapshot } from "../services/space-activity-fs-sync.ts";
 import type {
   AuthSecurityDeps,
   DaemonAuthContext,
@@ -39,9 +39,9 @@ import type {
 } from "../types.ts";
 
 type NoteRouteDeps = Pick<RouteStorageCoreDeps, "kernel" | "store"> &
-  Partial<Pick<RouteStorageCoreDeps, "nowMs">> &
+  Partial<Pick<RouteStorageCoreDeps, "dataDir" | "envelopeStore" | "nowMs">> &
   Pick<AuthSecurityDeps, "scanner" | "getScannerForSpace"> &
-  Partial<Pick<AuthSecurityDeps, "leakFirewall" | "getLeakFirewallForAuth" | "getLeakFirewallForSpace">> &
+  Partial<Pick<AuthSecurityDeps, "kekManager" | "leakFirewall" | "getLeakFirewallForAuth" | "getLeakFirewallForSpace">> &
   Pick<RouteMemoryWikiDeps, "memoryStore" | "marginNoteStore" | "idleCognitionScheduler"> &
   Pick<RouteNotesDeps, "noteStore">;
 
@@ -147,18 +147,108 @@ function findForgedAuthorField(value: unknown, depth = 0): string | null {
   return null;
 }
 
+export interface VerifiedRouteActorMeta {
+  readonly author: NoteBlockAuthor;
+  readonly actorKind: "human" | "assistant";
+  readonly actorId: string;
+  readonly actorCertainty: "verified";
+  readonly botId: string | null;
+  readonly initiatedByActorId: string | null;
+}
+
+export interface PersistedVerifiedActorPayload {
+  readonly actorKind: "human" | "assistant";
+  readonly actorId: string;
+  readonly actorCertainty: "verified";
+  readonly botId: string | null;
+  readonly initiatedByActorId: string | null;
+}
+
+/**
+ * Derives canonical, prefix-deduplicated actor metadata strictly from server-verified DaemonAuthContext.
+ * Never produces double prefixes (`human:human:...`, `agent:bot:...`, `agent:silan:...`), and
+ * non-human principals NEVER receive `author: "user"` or `actorKind: "human"`.
+ */
+export function deriveVerifiedRouteActor(auth: DaemonAuthContext): VerifiedRouteActorMeta {
+  const rawPrincipal = (auth.principal ?? "unknown").trim() || "unknown";
+  if (auth.isHuman === true) {
+    const cleanHuman = rawPrincipal.replace(/^(?:human:)+/, "").trim() || "unknown";
+    const actorId =
+      cleanHuman.startsWith("bot:") || cleanHuman.startsWith("silan:")
+        ? `human:${cleanHuman.replace(/^(?:bot:|silan:)+/, "").trim() || "unknown"}`
+        : `human:${cleanHuman}`;
+    return {
+      author: "user",
+      actorKind: "human",
+      actorId,
+      actorCertainty: "verified",
+      botId: null,
+      initiatedByActorId: null,
+    };
+  }
+
+  const stripped = rawPrincipal.replace(/^(?:agent:)+/, "").trim() || "unknown";
+  if (stripped.startsWith("bot:")) {
+    const botId = stripped.replace(/^(?:bot:)+/, "").trim() || "unknown";
+    return {
+      author: "silan",
+      actorKind: "assistant",
+      actorId: `bot:${botId}`,
+      actorCertainty: "verified",
+      botId,
+      initiatedByActorId: null,
+    };
+  }
+  if (stripped.startsWith("silan:")) {
+    const tail = stripped.replace(/^(?:silan:)+/, "").trim() || "brain";
+    return {
+      author: "silan",
+      actorKind: "assistant",
+      actorId: `silan:${tail}`,
+      actorCertainty: "verified",
+      botId: null,
+      initiatedByActorId: null,
+    };
+  }
+  if (stripped.startsWith("persona:") || stripped.toLowerCase().startsWith("persona:")) {
+    const tail = stripped.replace(/^(?:persona:)+/i, "").trim() || "unknown";
+    return {
+      author: "persona",
+      actorKind: "assistant",
+      actorId: `persona:${tail}`,
+      actorCertainty: "verified",
+      botId: null,
+      initiatedByActorId: null,
+    };
+  }
+  const safeAgent = stripped.replace(/^(?:human:)+/, "").trim() || "unknown";
+  return {
+    author: "silan",
+    actorKind: "assistant",
+    actorId: `agent:${safeAgent}`,
+    actorCertainty: "verified",
+    botId: null,
+    initiatedByActorId: null,
+  };
+}
+
+export function toPersistedActorPayload(meta: VerifiedRouteActorMeta): PersistedVerifiedActorPayload {
+  return {
+    actorKind: meta.actorKind,
+    actorId: meta.actorId,
+    actorCertainty: meta.actorCertainty,
+    botId: meta.botId,
+    initiatedByActorId: meta.initiatedByActorId,
+  };
+}
+
 /**
  * Derives canonical note authorship strictly from server-verified DaemonAuthContext.
  * Non-human principals NEVER receive `author: "user"`.
  */
 export function deriveNoteAuthor(auth: DaemonAuthContext): { author: NoteBlockAuthor; actorId: string } {
-  const actorId = deriveActorId(auth);
-  if (auth.isHuman === true) {
-    return { author: "user", actorId };
-  }
-  const principal = (auth.principal ?? "").trim().toLowerCase();
-  const author: NoteBlockAuthor = principal.startsWith("persona:") ? "persona" : "silan";
-  return { author, actorId };
+  const verified = deriveVerifiedRouteActor(auth);
+  return { author: verified.author, actorId: verified.actorId };
 }
 
 function mapNoteError(c: Context<{ Variables: DaemonVariables }>, err: unknown) {
@@ -260,6 +350,7 @@ export function registerNoteRoutes(
         if (!(err instanceof NoteBoundaryError)) throw err;
       }
       markSharedSpaceResponse(c, deps, routeSpaceId);
+      ensureMountedFsBaselineSnapshot(deps, space, auth);
       return { ok: true as const, spaceId: routeSpaceId };
     }
     const existing = deps.noteStore.getNote(noteId);
@@ -280,6 +371,7 @@ export function registerNoteRoutes(
       return { ok: false as const, res: c.json({ error: `CompartmentShredded: compartment '${space.compartmentId}' was crypto-shredded` }, 410) };
     }
     markSharedSpaceResponse(c, deps, existing.spaceId);
+    ensureMountedFsBaselineSnapshot(deps, space, auth);
     return { ok: true as const, spaceId: existing.spaceId };
   };
 
@@ -293,6 +385,7 @@ export function registerNoteRoutes(
     if (isSpaceCompartmentShredded(deps, space)) {
       return c.json({ error: `CompartmentShredded: compartment '${space.compartmentId}' was crypto-shredded` }, 410);
     }
+    ensureMountedFsBaselineSnapshot(deps, space, c.get("auth"));
 
     const rawRead = await readRawJsonBody(c.req.raw);
     if (!rawRead.ok) return c.json({ error: rawRead.error }, 400);
@@ -323,7 +416,9 @@ export function registerNoteRoutes(
       return c.json({ error: "SecretPasteBlocked", clean: false, findings: scanRes.findings }, 400);
     }
 
-    const { author, actorId } = deriveNoteAuthor(auth);
+    ensureMountedFsBaselineSnapshot(deps, space, auth);
+    const actorMeta = deriveVerifiedRouteActor(auth);
+    const { author, actorId } = actorMeta;
     try {
       const note = deps.noteStore.createNote({
         id: body.id,
@@ -349,7 +444,13 @@ export function registerNoteRoutes(
         spaceId: space.id,
         entityId: note.id,
         authorityEpoch: deps.kernel.getAuthorityEpoch(),
-        payload: { title: note.title, revision: note.revision, blockCount: note.blocks.length },
+        payload: {
+          title: note.title,
+          revision: note.revision,
+          blockCount: note.blocks.length,
+          author,
+          ...toPersistedActorPayload(actorMeta),
+        },
       });
       if (author === "user") {
         deps.idleCognitionScheduler?.recordHumanNoteEdit(space.id, note.id, note.blocks.map((b) => b.id));
@@ -369,6 +470,7 @@ export function registerNoteRoutes(
     if (isSpaceCompartmentShredded(deps, space)) {
       return c.json({ error: `CompartmentShredded: compartment '${space.compartmentId}' was crypto-shredded` }, 410);
     }
+    ensureMountedFsBaselineSnapshot(deps, space, c.get("auth"));
     const notes = deps.noteStore.listNotes({
       spaceId,
       includeMounted: getSharedSpaceStrictCompartment(deps, spaceId) === null,
@@ -431,7 +533,8 @@ export function registerNoteRoutes(
       return c.json({ error: "SecretPasteBlocked", clean: false, findings: scanRes.findings }, 400);
     }
 
-    const { author, actorId } = deriveNoteAuthor(auth);
+    const actorMeta = deriveVerifiedRouteActor(auth);
+    const { author, actorId } = actorMeta;
     const priorNote =
       author === "user" && resolved.spaceId !== PERSONAL_KNOWLEDGE_SPACE_ID
         ? deps.noteStore.getNote(noteId, { spaceId: resolved.spaceId })
@@ -451,7 +554,13 @@ export function registerNoteRoutes(
         spaceId: resolved.spaceId,
         entityId: note.id,
         authorityEpoch: deps.kernel.getAuthorityEpoch(),
-        payload: { title: note.title, revision: note.revision, blockCount: note.blocks.length },
+        payload: {
+          title: note.title,
+          revision: note.revision,
+          blockCount: note.blocks.length,
+          author,
+          ...toPersistedActorPayload(actorMeta),
+        },
       });
       if (priorNote) {
         scheduleNoteOverrideFeedbackFromDiff(deps, { auth, spaceId: resolved.spaceId, priorNote, updatedNote: note });
@@ -531,7 +640,8 @@ export function registerNoteRoutes(
       return c.json({ error: "SecretPasteBlocked", clean: false, findings: scanRes.findings }, 400);
     }
 
-    const { author, actorId } = deriveNoteAuthor(auth);
+    const actorMeta = deriveVerifiedRouteActor(auth);
+    const { author, actorId } = actorMeta;
     const priorNote =
       author === "user" && resolved.spaceId !== PERSONAL_KNOWLEDGE_SPACE_ID
         ? deps.noteStore.getNote(noteId, { spaceId: resolved.spaceId })
@@ -551,7 +661,13 @@ export function registerNoteRoutes(
         spaceId: resolved.spaceId,
         entityId: note.id,
         authorityEpoch: deps.kernel.getAuthorityEpoch(),
-        payload: { title: note.title, revision: note.revision, blockCount: note.blocks.length },
+        payload: {
+          title: note.title,
+          revision: note.revision,
+          blockCount: note.blocks.length,
+          author,
+          ...toPersistedActorPayload(actorMeta),
+        },
       });
       if (priorNote) {
         scheduleNoteOverrideFeedbackFromDiff(deps, { auth, spaceId: resolved.spaceId, priorNote, updatedNote: note });
@@ -619,12 +735,18 @@ export function registerNoteRoutes(
       const { deletedMarginNotes } = deps.marginNoteStore.deleteMarginNotesForNote(noteId, {
         spaceId: resolved.spaceId,
       });
+      const actorMeta = deriveVerifiedRouteActor(auth);
       deps.store.emitEvent({
         type: "note.deleted",
         spaceId: resolved.spaceId,
         entityId: noteId,
         authorityEpoch: deps.kernel.getAuthorityEpoch(),
-        payload: { deletedBlocks: deletedNote.deletedBlocks, deletedMarginNotes },
+        payload: {
+          deletedBlocks: deletedNote.deletedBlocks,
+          deletedMarginNotes,
+          author: "user",
+          ...toPersistedActorPayload(actorMeta),
+        },
       });
       return c.json({
         deleted: true,

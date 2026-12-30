@@ -112,6 +112,17 @@ test("E1-1: Chunk-boundary reversible folding (>= 70% byte-identical prefix acro
   let stepCounter = 0;
   let capturedNoteId = "";
   let capturedNoteRev = 1;
+  const capturedToolOutputs: {
+    sandbox: {
+      readonly isError: boolean;
+      readonly rawText: string;
+      readonly parsed: { verdict?: string; exitCode?: number; stdout?: string; stderr?: string; rejectReason?: string } | null;
+      readonly computedTotal: number | null;
+    } | null;
+    verifyRecipe: { readonly isError: boolean; readonly passed: boolean | null; readonly rawText: string } | null;
+    noteReadBack: { readonly isError: boolean; readonly rawText: string } | null;
+  } = { sandbox: null, verifyRecipe: null, noteReadBack: null };
+
   faux.setResponses([
     ...Array.from({ length: 9 }, () => (ctx: Context) => {
       const serialized = ctx.messages.map((m) =>
@@ -119,25 +130,58 @@ test("E1-1: Chunk-boundary reversible folding (>= 70% byte-identical prefix acro
       );
       capturedSerializedMessages.push(serialized);
 
-      // Extract compacted vault resultId once chunk 1 folds after step 4
+      // Extract compacted vault resultId once chunk 1 folds after step 4, plus real tool outputs by call id.
       for (const m of ctx.messages) {
-        if (m.role === "toolResult") {
-          const txt = Array.isArray(m.content)
-            ? m.content.map((b) => ("text" in b ? b.text : "")).join("")
-            : String(m.content);
-          const match = /\[compacted tool_result id=(tr_[a-f0-9]+)/.exec(txt);
-          if (match && !recalledResultId) recalledResultId = match[1]!;
-          if (!capturedNoteId && txt.includes('"noteId"')) {
+        if (m.role !== "toolResult") continue;
+        const txt = Array.isArray(m.content)
+          ? m.content.map((b) => ("text" in b ? b.text : "")).join("")
+          : String(m.content);
+        const match = /\[compacted tool_result id=(tr_[a-f0-9]+)/.exec(txt);
+        if (match && !recalledResultId) recalledResultId = match[1]!;
+        if (!capturedNoteId && txt.includes('"noteId"')) {
+          try {
+            const parsed = JSON.parse(txt) as { notes?: Array<{ noteId: string; baseRevision: number }> };
+            if (parsed.notes?.[0]) {
+              capturedNoteId = parsed.notes[0].noteId;
+              capturedNoteRev = parsed.notes[0].baseRevision;
+            }
+          } catch {
+            // ignore
+          }
+        }
+        if (m.toolCallId === "tc_e1_sandbox" && capturedToolOutputs.sandbox === null) {
+          let parsed: { verdict?: string; exitCode?: number; stdout?: string; stderr?: string; rejectReason?: string } | null = null;
+          let computedTotal: number | null = null;
+          if (!m.isError && txt.trim().length > 0) {
             try {
-              const parsed = JSON.parse(txt) as { notes?: Array<{ noteId: string; baseRevision: number }> };
-              if (parsed.notes?.[0]) {
-                capturedNoteId = parsed.notes[0].noteId;
-                capturedNoteRev = parsed.notes[0].baseRevision;
+              parsed = JSON.parse(txt) as { verdict?: string; exitCode?: number; stdout?: string; stderr?: string; rejectReason?: string };
+              if (parsed.verdict === "accept" && parsed.exitCode === 0 && typeof parsed.stdout === "string" && parsed.stdout.trim().length > 0) {
+                const stdoutObj = JSON.parse(parsed.stdout) as { total?: unknown };
+                if (typeof stdoutObj.total === "number" && Number.isFinite(stdoutObj.total)) {
+                  computedTotal = stdoutObj.total;
+                }
               }
             } catch {
-              // ignore
+              parsed = null;
+              computedTotal = null;
             }
           }
+          capturedToolOutputs.sandbox = { isError: Boolean(m.isError), rawText: txt, parsed, computedTotal };
+        }
+        if (m.toolCallId === "tc_e1_verify" && capturedToolOutputs.verifyRecipe === null) {
+          let passed: boolean | null = null;
+          if (!m.isError && txt.trim().length > 0) {
+            try {
+              const parsed = JSON.parse(txt) as { passed?: unknown };
+              if (typeof parsed.passed === "boolean") passed = parsed.passed;
+            } catch {
+              passed = null;
+            }
+          }
+          capturedToolOutputs.verifyRecipe = { isError: Boolean(m.isError), passed, rawText: txt };
+        }
+        if (m.toolCallId === "tc_e1_note_read" && capturedToolOutputs.noteReadBack === null) {
+          capturedToolOutputs.noteReadBack = { isError: Boolean(m.isError), rawText: txt };
         }
       }
 
@@ -154,7 +198,7 @@ test("E1-1: Chunk-boundary reversible folding (>= 70% byte-identical prefix acro
       if (idx === 3) {
         // 4th step completes chunk 1 (step 4 % 4 === 0 -> triggers compaction of oldest large results!)
         return fauxAssistantMessage(
-          [fauxToolCall("sandbox_compute", { language: "node", code: "console.log(JSON.stringify({ total: 12345 + 67890 }))" })],
+          [fauxToolCall("sandbox_compute", { language: "node", code: "console.log(JSON.stringify({ total: 12345 + 67890 }))" }, { id: "tc_e1_sandbox" })],
           { stopReason: "toolUse" },
         );
       }
@@ -168,24 +212,30 @@ test("E1-1: Chunk-boundary reversible folding (>= 70% byte-identical prefix acro
         );
       }
       if (idx === 5) {
+        // Drive the note write strictly from the real sandbox_compute return value (never hardcode 80235).
+        const computedTotal = capturedToolOutputs.sandbox?.computedTotal;
+        const noteText =
+          computedTotal !== null && computedTotal !== undefined
+            ? `S2 verified total ${computedTotal}.`
+            : "SANDBOX_COMPUTE_MISSING_TOTAL";
         return fauxAssistantMessage(
           [
             fauxToolCall("note_patch_blocks", {
               noteId: capturedNoteId,
               baseRevision: capturedNoteRev,
-              operations: [{ op: "insert", kind: "paragraph", content: "S2 verified total 80235." }],
+              operations: [{ op: "insert", kind: "paragraph", content: noteText }],
             }),
           ],
           { stopReason: "toolUse" },
         );
       }
       if (idx === 6) {
-        return fauxAssistantMessage([fauxToolCall("verify_recipe", { recipeId: "rec_check" })], { stopReason: "toolUse" });
+        return fauxAssistantMessage([fauxToolCall("verify_recipe", { recipeId: "rec_check" }, { id: "tc_e1_verify" })], { stopReason: "toolUse" });
       }
       if (idx === 7) {
-        return fauxAssistantMessage([fauxToolCall("doc_read_window", { targetKind: "note", noteId: capturedNoteId })], { stopReason: "toolUse" });
+        return fauxAssistantMessage([fauxToolCall("doc_read_window", { targetKind: "note", noteId: capturedNoteId }, { id: "tc_e1_note_read" })], { stopReason: "toolUse" });
       }
-      return fauxAssistantMessage([fauxText("Completed all 8 S2 steps with verified total 80235 and lossless recall.")]);
+      return fauxAssistantMessage([fauxText("stub:e1_s2_loop_complete")]);
     }),
   ]);
 
@@ -257,7 +307,23 @@ test("E1-1: Chunk-boundary reversible folding (>= 70% byte-identical prefix acro
     assert.equal(turn.status, 200);
     assert.equal(turn.json.executedHarness, "s2");
     assert.equal((turn.json.speaker as { harness: string }).harness, "s2");
-    assert.ok(String(turn.json.replyText).includes("80235"));
+
+    // Verify real sandbox_compute execution succeeded with non-empty stdout and exact computed total (never driven by stub replyText).
+    const sandboxResult = capturedToolOutputs.sandbox;
+    assert.ok(sandboxResult !== null, "sandbox_compute toolResult must be returned in S2 step history");
+    assert.equal(sandboxResult.isError, false, `sandbox_compute returned tool error: ${sandboxResult.rawText}`);
+    assert.equal(sandboxResult.parsed?.verdict, "accept", `sandbox_compute must accept: ${sandboxResult.rawText}`);
+    assert.equal(sandboxResult.parsed?.exitCode, 0, `sandbox_compute exitCode must be 0: ${sandboxResult.rawText}`);
+    assert.ok(
+      typeof sandboxResult.parsed?.stdout === "string" && sandboxResult.parsed.stdout.trim().length > 0,
+      `sandbox_compute stdout must be non-empty: ${sandboxResult.rawText}`,
+    );
+    assert.equal(sandboxResult.computedTotal, 80235, `sandbox_compute must return 12345 + 67890 = 80235, got ${sandboxResult.rawText}`);
+
+    const verifyRecipeResult = capturedToolOutputs.verifyRecipe;
+    assert.ok(verifyRecipeResult !== null, "verify_recipe toolResult must be observed");
+    assert.equal(verifyRecipeResult.isError, false, `verify_recipe returned error: ${verifyRecipeResult.rawText}`);
+    assert.equal(verifyRecipeResult.passed, true, `verify_recipe must pass: ${verifyRecipeResult.rawText}`);
 
     const trace = turn.json.s2Trace as {
       stepsExecuted: number;
@@ -305,12 +371,16 @@ test("E1-1: Chunk-boundary reversible folding (>= 70% byte-identical prefix acro
     const recalledMsg = capturedSerializedMessages[5]![capturedSerializedMessages[5]!.length - 1]!;
     assert.ok(recalledMsg.includes(longMarker), "recall_evidence must recover exact compacted bytes losslessly");
 
-    // Verify Living Note updated with valid "silan" author (NEVER "agent") and preserved human block
+    // Verify Living Note updated from real sandbox_compute output with valid "silan" author (NEVER "agent") and preserved human block
+    const expectedNoteLine = `S2 verified total ${sandboxResult.computedTotal}.`;
     const updatedNote = daemon.noteStore.getNote(note.id)!;
     assert.equal(updatedNote.revision, 2);
-    const addedBlock = updatedNote.blocks.find((b) => b.content.includes("80235"));
-    assert.ok(addedBlock);
+    const addedBlock = updatedNote.blocks.find((b) => b.content === expectedNoteLine);
+    assert.ok(addedBlock, `Note must contain sandbox-driven block '${expectedNoteLine}'`);
     assert.equal(addedBlock.author, "silan");
+    const noteReadBackResult = capturedToolOutputs.noteReadBack;
+    assert.ok(noteReadBackResult !== null && !noteReadBackResult.isError, "doc_read_window(note) must succeed");
+    assert.ok(noteReadBackResult.rawText.includes(expectedNoteLine), "doc_read_window(note) must read back the sandbox-driven block");
   } finally {
     await daemon.close();
     fs.rmSync(dataDir, { recursive: true, force: true });

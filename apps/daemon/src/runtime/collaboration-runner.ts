@@ -1,34 +1,30 @@
 import crypto from "node:crypto";
 import {
-  buildCollaborationPromptContext,
-  evaluateEvidenceIncrementGate,
+  buildCollaborationPromptContext, DEFAULT_S2_PROMPT_FRAGMENTS, DEFAULT_S2_SOFT_HARNESS_POLICY,
+  evaluateEvidenceIncrementGate, renderSafePromptTemplate, type S2ToolBackend,
 } from "../../../../packages/cognition/src/index.ts";
 import {
-  CollaborationDisagreementSchema,
-  CollaborationSummarySchema,
-  mapCollaborationDisplayStatus,
-  type CollaborationDisagreement,
-  type CollaborationParticipant,
-  type CollaborationPosition,
-  type CollaborationRound,
-  type CollaborationRun,
-  type CollaborationStepBody,
-  type CollaborationSummary,
-  type ExecutorEvent,
+  CollaborationDisagreementSchema, CollaborationSummarySchema, EXPLICIT_TURN_SPEND_CAP_MAX_USD, hasExplicitTurnSpendCap,
+  mapCollaborationDisplayStatus, type CollaborationDisagreement, type CollaborationEvidenceHint,
+  type CollaborationParticipant, type CollaborationPosition, type CollaborationRound,
+  type CollaborationRun, type CollaborationStepBody, type CollaborationSummary,
+  type DaemonEvent, type ExecutorEvent,
 } from "../../../../packages/contracts/src/index.ts";
+import type { CapToken } from "../../../../packages/kernel/src/index.ts";
 import { sanitizeExternalExecutorStepRequest, type ExecutorStepRequest, type ObservedUsageTelemetry } from "../../../../packages/ports/src/executor/index.ts";
+import { BudgetExceededError, resolveModelProfile, UnverifiedModelPricingError } from "../../../../packages/ports/src/model/index.ts";
 import { zeroBuffer, type OutputRedactor, type RuntimeCredentialLease } from "../../../../packages/secrets/src/index.ts";
-import { captureCollaborationBaseline, loadCollaborationRunBaseline, prepareCollaborationMcpBridge, settleCollaborationStepAttemptSpend } from "./collaboration-baseline.ts";
+import { extractProviderRateLimitSignal, getSubtaskLeaseReservedCostUsd, recordProviderRateLimit } from "./collaboration-admission.ts";
+import {
+  captureCollaborationBaseline, isIndependentSubtaskParticipant, loadCollaborationRunBaseline,
+  prepareCollaborationMcpBridge, settleCollaborationStepAttemptSpend, type CollaborationBaselineScope,
+} from "./collaboration-baseline.ts";
+import { abortCollaborationsForTarget } from "./collaboration-bootstrap.ts";
 import { verifyRoundEvidenceCandidates } from "./collaboration-evidence.ts";
 import {
-  assertDelegationDepthAllowed,
-  boundDelegationReturnPayload,
-  buildDelegatedPromptWithUserWords,
-  computeNextDelegationDepth,
-  DelegationDepthExceededError,
-  resolveDelegationModelPreset,
-  type BoundDelegationReturnResult,
-  type DelegationModelPresetConfig,
+  assertDelegationDepthAllowed, boundDelegationReturnPayload, buildDelegatedPromptWithUserWords,
+  computeNextDelegationDepth, DelegationDepthExceededError, resolveDelegationModelPreset,
+  type BoundDelegationReturnResult, type DelegationModelPresetConfig,
 } from "./delegation-guard.ts";
 import { EXTERNAL_CLI_HARNESSES, resolveCustomGatewayForProvider, resolveProviderEgressOrigins } from "./executor-failover-runner.ts";
 import { buildStaleRunBasisPayload, captureRunBasis, validateRunBasis, type RunBasisSnapshot } from "./basis.ts";
@@ -53,11 +49,9 @@ export function abortCollaborationsForSpace(
 ): number {
   let count = 0;
   for (const entry of deps.activeCollaborationAborts.values()) {
-    if (entry.spaceId === spaceId && !entry.controller.signal.aborted) {
-      entry.controller.abort(new Error(reason));
-      count += 1;
-    }
+    if (entry.spaceId === spaceId && !entry.controller.signal.aborted) count += 1;
   }
+  abortCollaborationsForTarget(deps.activeCollaborationAborts, { spaceId }, reason);
   return count;
 }
 
@@ -68,11 +62,9 @@ export function abortCollaborationsForBot(
 ): number {
   let count = 0;
   for (const entry of deps.activeCollaborationAborts.values()) {
-    if (entry.botIds.includes(botId) && !entry.controller.signal.aborted) {
-      entry.controller.abort(new Error(reason));
-      count += 1;
-    }
+    if (entry.botIds.includes(botId) && !entry.controller.signal.aborted) count += 1;
   }
+  abortCollaborationsForTarget(deps.activeCollaborationAborts, { botId }, reason);
   return count;
 }
 
@@ -131,27 +123,37 @@ export function captureCollaborationRunBasis(
 export function checkResumeBudgetAndRounds(
   deps: RouteSafeDaemonDeps,
   run: CollaborationRun,
-): { ok: true; availableUsd: number } | { ok: false; reason: string } {
-  if (run.currentRound >= run.maxRounds) {
-    return { ok: false, reason: "MaxRoundsReached" };
-  }
+  taskIdOverride?: string,
+): { ok: true; availableUsd: number; hasGlobalHardCap: boolean; allowUnpricedUsage: boolean } | { ok: false; reason: string } {
+  if (run.currentRound >= run.maxRounds) return { ok: false, reason: "MaxRoundsReached" };
   const runRemaining = Number((run.maxCostUsd - run.spentUsd).toFixed(6));
-  if (runRemaining <= 0) {
-    return { ok: false, reason: "RunBudgetExhausted" };
-  }
+  if (runRemaining <= 0) return { ok: false, reason: "RunBudgetExhausted" };
   const spendSummary = deps.store.getSpendSummary({ excludeIsolatedRuns: true });
-  if (spendSummary.remainingDailyUsd <= 0) {
+  const gb = spendSummary.budget;
+  const gbEnabled = gb.enabled !== false;
+  const dailyCap = gbEnabled ? (gb.dailyCapUsd !== undefined ? gb.dailyCapUsd : gb.dailyLimitUsd) : null;
+  const taskCap = gbEnabled ? (gb.perTaskCapUsd !== undefined ? gb.perTaskCapUsd : (gb.perTaskLimitUsd > 0 ? gb.perTaskLimitUsd : null)) : null;
+  if (dailyCap !== null && spendSummary.remainingDailyUsd <= 0) {
     return { ok: false, reason: "DailySpendBudgetExhausted" };
+  }
+  let taskRemaining = Number.POSITIVE_INFINITY;
+  if (taskCap !== null) {
+    const effTaskId = taskIdOverride ?? `collab:${run.id}`;
+    const sqlTaskSpent = spendSummary.records.reduce((s, r) => (r.taskId === effTaskId ? s + r.costUsd : s), 0);
+    const memTaskSpent = deps.modelPort.getSpendRecords().reduce((s, r) => (r.taskId === effTaskId ? s + r.costUsd : s), 0);
+    const taskSpent = Math.max(sqlTaskSpent, memTaskSpent);
+    taskRemaining = Math.max(0, Number((taskCap - taskSpent).toFixed(6)));
+    if (taskRemaining <= 0) return { ok: false, reason: "TaskSpendBudgetExhausted" };
   }
   const rSnap = deps.kernel.getResourceSnapshot();
   const ring0MoneyRemaining =
     rSnap.limits.money - rSnap.spent.money - rSnap.liveReserved.money - rSnap.unsettledExposure.money;
-  if (ring0MoneyRemaining <= 0) {
-    return { ok: false, reason: "KernelMoneyBudgetExhausted" };
-  }
+  if (ring0MoneyRemaining <= 0) return { ok: false, reason: "KernelMoneyBudgetExhausted" };
   return {
     ok: true,
-    availableUsd: Math.min(runRemaining, spendSummary.remainingDailyUsd, ring0MoneyRemaining),
+    availableUsd: Math.min(runRemaining, spendSummary.remainingDailyUsd, taskRemaining, ring0MoneyRemaining),
+    hasGlobalHardCap: dailyCap !== null || taskCap !== null,
+    allowUnpricedUsage: Boolean(gb.allowUnpricedUsage),
   };
 }
 
@@ -201,7 +203,7 @@ export type StepCollaborationOutcome =
       summary: CollaborationSummary;
       delegationReturn?: BoundDelegationReturnResult;
     }
-  | { ok: false; status: 400 | 402 | 404 | 409 | 410 | 500; body: Record<string, unknown> };
+  | { ok: false; status: 400 | 402 | 404 | 409 | 410 | 429 | 500; body: Record<string, unknown> };
 
 function sliceUtf16Head(text: string, maxLen: number): string {
   if (text.length <= maxLen) return text;
@@ -239,26 +241,49 @@ function clampSummaryWithTracePointer(bounded: BoundDelegationReturnResult, maxC
   return `${sliceUtf16Head(bounded.content, headChars)}${pointer}${sliceUtf16Tail(bounded.content, tailChars)}`;
 }
 
-/**
- * Executes ONE deterministic, externally-grounded collaboration round under:
- *  - Hard delegation depth cap (max depth = 1, depth >= 2 rejected at code boundary)
- *  - Verbatim `user_words` tail attachment & >4k-token bounded return with explicit `traceRef`
- *  - Per-runId single-flight lock (`409 CollaborationStepInFlight`)
- *  - Captured RunBasisSnapshot validation before dispatch AND inside `BEGIN IMMEDIATE` before commit
- *  - Attenuated capCeiling & Ring-0 budget clamping
- *  - Evidence-reference-only prompt manifest (anti-context-poisoning)
- *  - Server-verified external evidence & zero-LLM Evidence-Increment Gate
- */
+export interface SubtaskStepExecutionOverride {
+  readonly allowWorkspaceRead: boolean;
+  readonly allowedReadTools: readonly string[];
+  readonly allowedMcpReadTools: readonly string[];
+  readonly s2Backend: S2ToolBackend;
+  readonly s2Cap: CapToken;
+  readonly autoCaptureToolTranscripts?: boolean;
+  readonly baselineScope?: CollaborationBaselineScope;
+  /** Explicit honest notice emitted when verified verbatim human user_words cannot be attached. */
+  readonly userWordsOmissionNotice?: string;
+  /** When true, verified zero-work HTTP 429 rejections defer failure so the bounded queue can re-queue after Retry-After. */
+  readonly deferFailOnRateLimit?: boolean;
+  /** Optional inline retry ceiling for async subtasks (e.g., 0 when rate-limit requeue handles Retry-After without holding slots). */
+  readonly maxInlineRetries?: number;
+}
+
+function classifyCollaborationAbortTransition(signal: AbortSignal): {
+  nextStatus: CollaborationRun["status"];
+  eventType: DaemonEvent["type"];
+  reason: string;
+} {
+  const rawReason =
+    signal.reason instanceof Error
+      ? signal.reason.message
+      : typeof signal.reason === "string"
+        ? signal.reason
+        : "aborted_mid_step";
+  if (/^(?:SubtaskCancelled|CollaborationCancelled|StoppedByUser)/i.test(rawReason)) {
+    return { nextStatus: "cancelled", eventType: "collaboration.cancelled", reason: rawReason };
+  }
+  if (/^DaemonShuttingDown\b/i.test(rawReason)) {
+    return { nextStatus: "paused_recoverable", eventType: "collaboration.paused_recoverable", reason: rawReason };
+  }
+  return { nextStatus: "revoked_by_epoch", eventType: "collaboration.revoked", reason: rawReason || "aborted_mid_step" };
+}
+
+/** Executes ONE deterministic, externally-grounded collaboration round under basis, capability, budget, and evidence gates. */
 export async function executeCollaborationStep(params: {
-  deps: RouteSafeDaemonDeps;
-  auth: DaemonAuthContext;
-  runId: string;
-  body: CollaborationStepBody;
-  delegationDepth?: number;
-  delegationModelPreset?: DelegationModelPresetConfig;
-  taskFanoutCount?: number;
-  conversationId?: string;
-  onEvent?: (ev: ExecutorEvent) => void;
+  deps: RouteSafeDaemonDeps; auth: DaemonAuthContext; runId: string; body: CollaborationStepBody;
+  delegationDepth?: number; delegationModelPreset?: DelegationModelPresetConfig; taskFanoutCount?: number;
+  conversationId?: string; exactExecutorOnly?: boolean; markFailedOnError?: boolean;
+  abortController?: AbortController; userWordsOverride?: string;
+  subtaskExecutionOverride?: SubtaskStepExecutionOverride; onEvent?: (ev: ExecutorEvent) => void;
 }): Promise<StepCollaborationOutcome> {
   const { deps, auth, runId, body, onEvent } = params;
   let nextDelegationDepth: number;
@@ -266,16 +291,7 @@ export async function executeCollaborationStep(params: {
     nextDelegationDepth = assertDelegationDepthAllowed(computeNextDelegationDepth(params.delegationDepth ?? 0));
   } catch (err) {
     if (err instanceof DelegationDepthExceededError) {
-      return {
-        ok: false,
-        status: 400,
-        body: {
-          error: err.message,
-          code: err.code,
-          attemptedDepth: err.attemptedDepth,
-          maxDepth: err.maxDepth,
-        },
-      };
+      return { ok: false, status: 400, body: { error: err.message, code: err.code, attemptedDepth: err.attemptedDepth, maxDepth: err.maxDepth } };
     }
     throw err;
   }
@@ -292,19 +308,17 @@ export async function executeCollaborationStep(params: {
   } catch {
     return { ok: false, status: 410, body: { error: "CompartmentShredded" } };
   }
+  const rawSubtaskOrigin = (runBasis as { subtaskOrigin?: { taskId?: string; parentRunId?: string } }).subtaskOrigin;
+  const subtaskTaskId = rawSubtaskOrigin
+    ? (rawSubtaskOrigin.taskId ?? (rawSubtaskOrigin.parentRunId ? `s2:${rawSubtaskOrigin.parentRunId}` : undefined))
+    : undefined;
 
   const preCheck = validateRunBasis(deps, runBasis);
   if (!preCheck.ok) {
-    if (preCheck.compartmentShredded) {
-      return { ok: false, status: 410, body: { error: "CompartmentShredded", reason: preCheck.reason } };
-    }
+    if (preCheck.compartmentShredded) return { ok: false, status: 410, body: { error: "CompartmentShredded", reason: preCheck.reason } };
     deps.store.collaborations.transitionStatus({
-      runId,
-      expectedStatuses: ["planned", "running", "paused_recoverable"],
-      nextStatus: "revoked_by_epoch",
-      authorityEpoch: preCheck.currentAuthorityEpoch,
-      eventType: "collaboration.revoked",
-      eventPayload: { reason: preCheck.reason },
+      runId, expectedStatuses: ["planned", "running", "paused_recoverable"], nextStatus: "revoked_by_epoch",
+      authorityEpoch: preCheck.currentAuthorityEpoch, eventType: "collaboration.revoked", eventPayload: { reason: preCheck.reason },
     });
     return { ok: false, status: 409, body: buildStaleRunBasisPayload(runBasis, preCheck) };
   }
@@ -316,21 +330,15 @@ export async function executeCollaborationStep(params: {
     return { ok: false, status: 409, body: { error: `CollaborationNotRunnable: status=${bundle.run.status}` } };
   }
 
-  const budgetCheck = checkResumeBudgetAndRounds(deps, bundle.run);
+  const budgetCheck = checkResumeBudgetAndRounds(deps, bundle.run, subtaskTaskId);
   if (!budgetCheck.ok) {
     const nextStatus = budgetCheck.reason === "MaxRoundsReached" ? "converged" : "budget_exhausted";
     deps.store.collaborations.transitionStatus({
-      runId,
-      expectedStatuses: ["planned", "running"],
-      nextStatus,
+      runId, expectedStatuses: ["planned", "running"], nextStatus,
       authorityEpoch: deps.kernel.getAuthorityEpoch(),
       eventType: nextStatus === "converged" ? "collaboration.completed" : undefined,
     });
-    return {
-      ok: false,
-      status: budgetCheck.reason === "MaxRoundsReached" ? 409 : 402,
-      body: { error: budgetCheck.reason, status: nextStatus },
-    };
+    return { ok: false, status: budgetCheck.reason === "MaxRoundsReached" ? 409 : 402, body: { error: budgetCheck.reason, status: nextStatus } };
   }
 
   const space = deps.store.getSpace(bundle.run.spaceId);
@@ -341,27 +349,65 @@ export async function executeCollaborationStep(params: {
     return { ok: false, status: 400, body: { error: `ParticipantNotInRun: '${body.botId ?? ""}'` } };
   }
   const { participant, position } = chosen;
-  const bot = deps.store.bots.getBot(participant.botId);
-  if (!bot) return { ok: false, status: 410, body: { error: "CompartmentShredded" } };
+  const isIndependentSubtask = isIndependentSubtaskParticipant({
+    recipeTag: bundle.run.recipeTag,
+    spaceCompartmentId: bundle.run.compartmentId,
+    participant,
+    runBasisJson: bundle.runBasisJson,
+  });
+  const bot = isIndependentSubtask ? null : (deps.store.bots.getBot(participant.botId) ?? null);
+  if (!isIndependentSubtask && !bot) return { ok: false, status: 410, body: { error: "CompartmentShredded" } };
 
   const expectedCurrentRound = bundle.run.currentRound;
   const nextRoundIndex = expectedCurrentRound + 1;
   const epochAtDispatch = deps.kernel.getAuthorityEpoch();
   const idempotencyKey = computeRoundIdempotencyKey(runId, nextRoundIndex, participant.botId, epochAtDispatch);
 
-  const clampedCostUsd = Math.min(participant.capCeiling.maxSpendUsdPerTurn, budgetCheck.availableUsd);
-  const adapter = deps.executorRegistry.resolve(participant.harness);
+  const participantCap = participant.capCeiling.maxSpendUsdPerTurn;
+  const hasExplicitRunCap = hasExplicitTurnSpendCap(bundle.run.maxCostUsd);
+  const hasExplicitParticipantCap = hasExplicitTurnSpendCap(participantCap);
+  const explicitStepCapUsd = hasExplicitRunCap || hasExplicitParticipantCap
+    ? Math.min(
+        hasExplicitRunCap ? Math.max(0, bundle.run.maxCostUsd - bundle.run.spentUsd) : Number.POSITIVE_INFINITY,
+        hasExplicitParticipantCap ? participantCap : Number.POSITIVE_INFINITY,
+        budgetCheck.availableUsd,
+      )
+    : null;
+  const adapter = params.exactExecutorOnly
+    ? deps.executorRegistry.getExact(participant.harness)
+    : deps.executorRegistry.resolve(participant.harness);
   if (!adapter) {
+    if (params.markFailedOnError) {
+      deps.store.collaborations.transitionStatus({ runId, expectedStatuses: ["planned", "running"], nextStatus: "failed", authorityEpoch: epochAtDispatch });
+    }
     return { ok: false, status: 400, body: { error: `ExecutorAdapterUnavailable: ${participant.harness}` } };
   }
+  if (params.exactExecutorOnly) {
+    const isExternal = EXTERNAL_CLI_HARNESSES.has(participant.harness) || adapter.capabilities.requiresExternalBinary;
+    if (isExternal && deps.disableExternalHarnesses) {
+      if (params.markFailedOnError) {
+        deps.store.collaborations.transitionStatus({ runId, expectedStatuses: ["planned", "running"], nextStatus: "failed", authorityEpoch: epochAtDispatch });
+      }
+      return { ok: false, status: 400, body: { error: `ExternalHarnessDisabled: ${participant.harness}` } };
+    }
+    const avail = await adapter.isAvailable().catch(() => ({ available: false, reason: "availability probe failed" }));
+    if (!avail.available) {
+      if (params.markFailedOnError) {
+        deps.store.collaborations.transitionStatus({ runId, expectedStatuses: ["planned", "running"], nextStatus: "failed", authorityEpoch: epochAtDispatch });
+      }
+      return { ok: false, status: 400, body: { error: `ExecutorAdapterUnavailable: ${participant.harness} (${avail.reason ?? "unavailable"})` } };
+    }
+  }
 
-  deps.activeCollaborationLocks.add(runId);
-  const abortController = new AbortController();
-  deps.activeCollaborationAborts.set(runId, {
-    spaceId: space.id,
-    botIds: bundle.participants.map((p) => p.botId),
-    controller: abortController,
-  });
+  const abortController = params.abortController ?? new AbortController();
+  if (abortController.signal.aborted) {
+    const abortInfo = classifyCollaborationAbortTransition(abortController.signal);
+    deps.store.collaborations.transitionStatus({
+      runId, expectedStatuses: ["planned", "running"], nextStatus: abortInfo.nextStatus,
+      authorityEpoch: epochAtDispatch, eventType: abortInfo.eventType, eventPayload: { reason: abortInfo.reason },
+    });
+    return { ok: false, status: 409, body: { error: "CollaborationAbortedBeforeDispatch", reason: abortInfo.reason } };
+  }
 
   const presetDecision = resolveDelegationModelPreset({
     enabled: params.delegationModelPreset?.enabled ?? false,
@@ -372,11 +418,54 @@ export async function executeCollaborationStep(params: {
   });
   const effectiveProvider = presetDecision.applied ? presetDecision.selectedModel.provider : participant.provider;
   const effectiveModelId = presetDecision.applied ? presetDecision.selectedModel.modelId : participant.modelId;
-  const effectiveParticipant: CollaborationParticipant = {
-    ...participant,
-    provider: effectiveProvider,
-    modelId: effectiveModelId,
-  };
+  const effectiveParticipant: CollaborationParticipant = { ...participant, provider: effectiveProvider, modelId: effectiveModelId };
+
+  const requiresVerifiedPricing =
+    explicitStepCapUsd !== null || (budgetCheck.hasGlobalHardCap && !budgetCheck.allowUnpricedUsage);
+  const checkPreDispatchPricing = (() => {
+    if (!requiresVerifiedPricing) return false;
+    if (adapter.recordsSpendDirectly) return true;
+    if (adapter.constructor === Object) return false;
+    const rec = adapter as unknown as { hasCustomFactory?: boolean; hasCustomSessionFactory?: boolean; opts?: { targetFactory?: unknown } };
+    if (rec.hasCustomFactory === true || rec.hasCustomSessionFactory === true || Boolean(rec.opts?.targetFactory)) return false;
+    return true;
+  })();
+  const isPricingUnknown = (() => {
+    if (!checkPreDispatchPricing) return false;
+    const mpProfile = deps.modelPort.resolveModelProfile(effectiveProvider, effectiveModelId);
+    if (mpProfile.pricing.status !== "unknown") return false;
+    if (!adapter.recordsSpendDirectly && !deps.modelPort.hasRegisteredProvider(effectiveProvider)) {
+      if (resolveModelProfile({ provider: effectiveProvider, modelId: effectiveModelId }).pricing.status !== "unknown") return false;
+      if (
+        effectiveParticipant.harness === "claude" &&
+        effectiveProvider.trim().toLowerCase() === "anthropic" &&
+        /^claude-(?:3|4|(?:sonnet|opus|haiku)-[34])(?:[-.]|$)/i.test(effectiveModelId.trim())
+      ) {
+        return false;
+      }
+    }
+    return true;
+  })();
+  if (isPricingUnknown) {
+    deps.store.collaborations.transitionStatus({
+      runId, expectedStatuses: ["planned", "running"], nextStatus: "budget_exhausted",
+      authorityEpoch: epochAtDispatch, eventType: "collaboration.stalled", eventPayload: { reason: "unverified_model_pricing" },
+    });
+    return {
+      ok: false, status: 402,
+      body: {
+        error: `UnverifiedModelPricingUnderActiveBudget: model '${effectiveProvider}/${effectiveModelId}' has unknown USD pricing under an active spend cap`,
+        code: "UnverifiedModelPricingUnderActiveBudget", status: "budget_exhausted",
+      },
+    };
+  }
+
+  deps.activeCollaborationLocks.add(runId);
+  deps.activeCollaborationAborts.set(runId, {
+    spaceId: space.id,
+    botIds: isIndependentSubtask ? [] : bundle.participants.map((p) => p.botId),
+    controller: abortController,
+  });
 
   let stepRedactor: OutputRedactor | null = null;
   let leasedCred: { lease: RuntimeCredentialLease; secretName: string } | null = null;
@@ -384,18 +473,35 @@ export async function executeCollaborationStep(params: {
   let attemptId: string | null = null;
   let latestObservedUsage: ObservedUsageTelemetry | null = null;
 
-  const settleAttemptSpend = (finalUsage?: ObservedUsageTelemetry) =>
-    settleCollaborationStepAttemptSpend({
-      deps,
-      adapter,
-      attemptId,
-      runId,
-      spaceId: space.id,
-      participant: effectiveParticipant,
-      fallbackSpentUsd: bundle.run.spentUsd,
-      fallbackStatus: bundle.run.status,
-      usage: finalUsage ?? latestObservedUsage,
+  const settleAttemptSpend = (finalUsage?: ObservedUsageTelemetry) => {
+    const usage = finalUsage ?? latestObservedUsage;
+    if (subtaskTaskId && !adapter.recordsSpendDirectly && attemptId) {
+      const costUsd = Number(Math.max(0, Number.isFinite(usage?.costUsd) ? (usage?.costUsd ?? 0) : 0).toFixed(6));
+      const totalIn = Math.max(0, Math.round(usage?.inputTokens ?? 0));
+      const totalOut = Math.max(0, Math.round(usage?.outputTokens ?? 0));
+      if (costUsd > 0 || totalIn > 0 || totalOut > 0) {
+        const cacheRead = Math.max(0, Math.round(usage?.cacheReadTokens ?? 0));
+        deps.store.recordSpend(
+          {
+            id: `spd_col_${attemptId}`, taskId: subtaskTaskId, spaceId: space.id,
+            ...(deps.enableDetachedRuns ? { runId } : {}),
+            usageOrigin: usage?.usageOrigin ?? "unavailable",
+            provider: effectiveParticipant.provider, model: effectiveParticipant.modelId,
+            inputTokens: totalIn, outputTokens: totalOut, cacheReadTokens: cacheRead,
+            cacheWriteTokens: Math.max(0, Math.round(usage?.cacheWriteTokens ?? 0)),
+            costUsd, cachedRatio: totalIn > 0 ? Math.min(1, cacheRead / totalIn) : 0,
+            turnWeight: "heavyweight", recordedAtMs: deps.nowMs(),
+          },
+          deps.kernel.getAuthorityEpoch(),
+          { enforceBudget: false, idempotent: true },
+        );
+      }
+    }
+    return settleCollaborationStepAttemptSpend({
+      deps, adapter, attemptId, runId, spaceId: space.id, participant: effectiveParticipant,
+      fallbackSpentUsd: bundle.run.spentUsd, fallbackStatus: bundle.run.status, usage,
     });
+  };
 
   try {
     if (bundle.run.status === "planned") {
@@ -447,12 +553,19 @@ export async function executeCollaborationStep(params: {
       redactText: redact,
     });
 
-    const staticSystemPrefix = [
-      `You are collaborating in role '${participant.roleLabel}' (${bot.name}).`,
-      bot.personaPrompt,
-      `Position for this round: ${position}.`,
-      "Ground every claim in verifiable external evidence (file_diff, note_diff, file_excerpt, browser_capture, tool_output, falsifiable_counterexample). Return JSON: { summary, claims[], evidence[], consensusSummary?, disagreements? }.",
-    ].join("\n");
+    const delegationFragments = DEFAULT_S2_PROMPT_FRAGMENTS.delegation;
+    const staticSystemPrefix = bot
+      ? [
+          `You are collaborating in role '${participant.roleLabel}' (${bot.name}).`,
+          bot.personaPrompt,
+          `Position for this round: ${position}.`,
+          "Ground every claim in verifiable external evidence (file_diff, note_diff, file_excerpt, browser_capture, tool_output, falsifiable_counterexample). Return JSON: { summary, claims[], evidence[], consensusSummary?, disagreements? }.",
+        ].join("\n")
+      : renderSafePromptTemplate(delegationFragments.subtaskSystemPrefix, {
+          roleLabel: participant.roleLabel,
+          harness: participant.harness,
+          position,
+        });
 
     const coordinatorBrief =
       body.promptOverride ??
@@ -461,36 +574,105 @@ export async function executeCollaborationStep(params: {
       params.conversationId && deps.activeWorkStore
         ? deps.activeWorkStore.formatActiveWorkTailBlock(space.id, params.conversationId) || undefined
         : undefined;
-    const prompt = buildDelegatedPromptWithUserWords({
-      coordinatorBrief,
-      userWords: bundle.run.goal,
-      activeWorkBlock,
-    });
+    const subtaskOverride = params.subtaskExecutionOverride;
+    // For async subtasks, attach `<user_words verbatim="true" authoritative="true">` ONLY when verified
+    // untruncated human prompt text is supplied (`userWordsOverride`); NEVER forge it from model-authored goal.
+    const prompt = subtaskOverride
+      ? params.userWordsOverride !== undefined
+        ? buildDelegatedPromptWithUserWords({
+            coordinatorBrief,
+            userWords: params.userWordsOverride,
+            activeWorkBlock,
+          })
+        : [
+            `${delegationFragments.coordinatorBriefHeading}\n${coordinatorBrief.trim()}`,
+            ...(activeWorkBlock ? [activeWorkBlock] : []),
+            subtaskOverride.userWordsOmissionNotice ?? delegationFragments.userWordsOmitted.absentNoHumanSource,
+          ].join("\n\n")
+      : buildDelegatedPromptWithUserWords({
+          coordinatorBrief,
+          userWords: params.userWordsOverride ?? bundle.run.goal,
+          activeWorkBlock,
+        });
 
-    const stepBaseline = captureCollaborationBaseline(deps, space, runId);
+    const stepBaseline = captureCollaborationBaseline(deps, space, runId, subtaskOverride?.baselineScope);
     const runBaseline = loadCollaborationRunBaseline(deps, space, runId);
     const attemptSeq = deps.store.collaborations.allocateAttemptSeq(runId);
     attemptId = `${runId}_r${nextRoundIndex}_a${attemptSeq}`;
+    const validateStepRunBasis = () => {
+      const c = validateRunBasis(deps, runBasis);
+      return c.ok ? { ok: true as const } : { ok: false as const, reason: c.reason };
+    };
     collabBridge = await prepareCollaborationMcpBridge({
       deps, auth, space, bot, participant, runId, redactor: activeRedactor, signal: abortController.signal,
-      validateRunBasis: () => { const c = validateRunBasis(deps, runBasis); return c.ok ? { ok: true } : { ok: false, reason: c.reason }; },
+      validateRunBasis: validateStepRunBasis,
+      ...(subtaskOverride
+        ? {
+            backendOverride: subtaskOverride.s2Backend,
+            capOverride: subtaskOverride.s2Cap,
+            allowedToolNamesOverride: subtaskOverride.allowedMcpReadTools,
+            disableMcpBridge: !subtaskOverride.allowWorkspaceRead,
+          }
+        : {}),
     });
     const egress = resolveProviderEgressOrigins(deps, effectiveProvider);
     const customGateway = resolveCustomGatewayForProvider(deps, effectiveProvider);
 
+    const leaseReservedUsd = isIndependentSubtask ? getSubtaskLeaseReservedCostUsd(deps, runId) : null;
+    const effectiveAvailUsd =
+      leaseReservedUsd !== null && !adapter.recordsSpendDirectly && budgetCheck.hasGlobalHardCap
+        ? Math.min(budgetCheck.availableUsd, leaseReservedUsd)
+        : budgetCheck.availableUsd;
+    const stepMaxCostUsd = explicitStepCapUsd !== null
+      ? Math.min(explicitStepCapUsd, effectiveAvailUsd, EXPLICIT_TURN_SPEND_CAP_MAX_USD)
+      : (!adapter.recordsSpendDirectly && budgetCheck.hasGlobalHardCap ? Math.min(effectiveAvailUsd, EXPLICIT_TURN_SPEND_CAP_MAX_USD) : null);
     const rawStepReq: ExecutorStepRequest = {
       runId, spaceId: space.id, compartmentId: space.compartmentId,
-      botId: participant.botId, botCompartmentId: participant.botCompartmentId,
+      botId: bot ? participant.botId : null,
+      ...(bot ? { botCompartmentId: participant.botCompartmentId } : {}),
+      ...(subtaskTaskId ? { taskId: subtaskTaskId, costCallCategory: "subtask" as const } : {}),
       delegationDepth: nextDelegationDepth,
       ...(activeWorkBlock ? { activeWorkContextBlock: activeWorkBlock } : {}),
       provider: effectiveProvider, modelId: effectiveModelId,
       staticSystemPrefix, dynamicContext, prompt,
       resumeSessionId:
-        adapter.capabilities.supportsResume && epochAtDispatch === bundle.run.authorityEpochStart
+        !subtaskOverride && adapter.capabilities.supportsResume && epochAtDispatch === bundle.run.authorityEpochStart
           ? (participant.adapterSessionId ?? undefined)
           : undefined,
-      allowedTools: bot.toolWhitelist, capCeiling: participant.capCeiling,
-      mountedFolders: space.mountedFolders, maxCostUsd: clampedCostUsd,
+      allowedTools: subtaskOverride ? [...subtaskOverride.allowedReadTools] : (bot?.toolWhitelist ?? []),
+      ...(subtaskOverride
+        ? {
+            authorizedTools: [...subtaskOverride.allowedReadTools],
+            initialMountedTools: [...subtaskOverride.allowedReadTools],
+            s2Backend: subtaskOverride.s2Backend,
+            s2Cap: subtaskOverride.s2Cap,
+            ...(subtaskOverride.maxInlineRetries !== undefined
+              ? (() => {
+                  const snap = deps.s2AssetRegistry?.getSnapshot();
+                  const basePolicy = snap?.policy ?? DEFAULT_S2_SOFT_HARNESS_POLICY;
+                  return {
+                    s2Policy: {
+                      ...basePolicy,
+                      retry: {
+                        ...basePolicy.retry,
+                        maxRetries: Math.min(basePolicy.retry.maxRetries, subtaskOverride.maxInlineRetries!),
+                      },
+                    },
+                    ...(snap ? { s2PromptBundle: snap.prompts } : {}),
+                  };
+                })()
+              : deps.s2AssetRegistry
+                ? {
+                    s2Policy: deps.s2AssetRegistry.getSnapshot().policy,
+                    s2PromptBundle: deps.s2AssetRegistry.getSnapshot().prompts,
+                  }
+                : {}),
+            validateRunBasis: validateStepRunBasis,
+          }
+        : {}),
+      capCeiling: participant.capCeiling,
+      mountedFolders: subtaskOverride && !subtaskOverride.allowWorkspaceRead ? [] : space.mountedFolders,
+      maxCostUsd: stepMaxCostUsd,
       redactor: activeRedactor, outboundRedactor: deps.redactor,
       scanner: stepScanner, leakFirewall: stepLeakFirewall,
       isolationLauncher: deps.executorIsolationLauncher,
@@ -523,34 +705,61 @@ export async function executeCollaborationStep(params: {
       if (!postBasisCheck.ok && postBasisCheck.compartmentShredded) {
         return { ok: false, status: 410, body: { error: "CompartmentShredded", reason: postBasisCheck.reason } };
       }
+      if (!postBasisCheck.ok) {
+        deps.store.collaborations.transitionStatus({
+          runId,
+          expectedStatuses: ["planned", "running", "paused_recoverable"],
+          nextStatus: "revoked_by_epoch",
+          authorityEpoch: deps.kernel.getAuthorityEpoch(),
+          eventType: "collaboration.revoked",
+          eventPayload: { reason: postBasisCheck.reason },
+        });
+        return { ok: false, status: 409, body: buildStaleRunBasisPayload(runBasis, postBasisCheck) };
+      }
+      const abortInfo = classifyCollaborationAbortTransition(abortController.signal);
       deps.store.collaborations.transitionStatus({
         runId,
         expectedStatuses: ["planned", "running", "paused_recoverable"],
-        nextStatus: "revoked_by_epoch",
+        nextStatus: abortInfo.nextStatus,
         authorityEpoch: deps.kernel.getAuthorityEpoch(),
-        eventType: "collaboration.revoked",
-        eventPayload: { reason: !postBasisCheck.ok ? postBasisCheck.reason : "aborted_mid_step" },
+        eventType: abortInfo.eventType,
+        eventPayload: { reason: abortInfo.reason },
       });
-      return {
-        ok: false,
-        status: 409,
-        body: !postBasisCheck.ok
-          ? buildStaleRunBasisPayload(runBasis, postBasisCheck)
-          : { error: "StaleRunBasis", stale: true, reason: "aborted_mid_step" },
-      };
+      return { ok: false, status: 409, body: { error: "StaleRunBasis", stale: true, reason: abortInfo.reason } };
     }
+
+    const derivedToolHints: CollaborationEvidenceHint[] = [];
+    if (subtaskOverride?.autoCaptureToolTranscripts && stepResult.toolTranscripts.length > 0) {
+      const existingToolNames = new Set<string>();
+      const rawEv = Array.isArray(stepResult.structuredPayload?.evidence) ? stepResult.structuredPayload.evidence : [];
+      for (const item of [...rawEv, ...(body.evidenceHints ?? [])]) {
+        if (item && typeof item === "object" && (item as { kind?: unknown }).kind === "tool_output") {
+          const tn = (item as { toolName?: unknown }).toolName;
+          if (typeof tn === "string" && tn.trim()) existingToolNames.add(tn.trim());
+        }
+      }
+      const seenDerived = new Set<string>();
+      for (const tr of stepResult.toolTranscripts) {
+        if (tr.status !== "ok" || !tr.toolName || existingToolNames.has(tr.toolName) || seenDerived.has(tr.toolName)) continue;
+        seenDerived.add(tr.toolName);
+        derivedToolHints.push({ kind: "tool_output", sourceRef: `tool:${tr.toolName}`, toolName: tr.toolName });
+      }
+    }
+    const mergedEvidenceHints =
+      derivedToolHints.length > 0 ? [...(body.evidenceHints ?? []), ...derivedToolHints] : body.evidenceHints;
 
     const { verified, unverifiableCount } = verifyRoundEvidenceCandidates({
       deps,
       space,
       capCeiling: participant.capCeiling,
-      participantBotIds: bundle.participants.map((p) => p.botId),
+      participantBotIds: isIndependentSubtask ? [] : bundle.participants.map((p) => p.botId),
       structuredPayload: stepResult.structuredPayload,
-      evidenceHints: body.evidenceHints,
+      evidenceHints: mergedEvidenceHints,
       toolTranscripts: stepResult.toolTranscripts,
       redact,
       stepBaseline,
       runBaseline,
+      evidenceScope: subtaskOverride?.baselineScope,
     });
 
     const gate = evaluateEvidenceIncrementGate({
@@ -601,15 +810,22 @@ export async function executeCollaborationStep(params: {
       idempotencyKey,
       botId: participant.botId,
       botCompartmentId: participant.botCompartmentId,
-      speaker: {
-        kind: "bot",
-        botId: bot.id,
-        botName: bot.name,
-        botHandle: bot.handle,
-        provider: effectiveProvider,
-        model: effectiveModelId,
-        harness: participant.harness,
-      },
+      speaker: bot
+        ? {
+            kind: "bot",
+            botId: bot.id,
+            botName: bot.name,
+            botHandle: bot.handle,
+            provider: effectiveProvider,
+            model: effectiveModelId,
+            harness: participant.harness,
+          }
+        : {
+            kind: "silan",
+            provider: effectiveProvider,
+            model: effectiveModelId,
+            harness: participant.harness,
+          },
       harness: participant.harness,
       provider: effectiveProvider,
       modelId: effectiveModelId,
@@ -677,13 +893,87 @@ export async function executeCollaborationStep(params: {
       });
       return { ok: false, status: 409, body: buildStaleRunBasisPayload(runBasis, check) };
     }
-    if (settlement.updatedSpentUsd >= bundle.run.maxCostUsd) {
+    if (err instanceof BudgetExceededError || settlement.updatedSpentUsd >= bundle.run.maxCostUsd) {
+      deps.store.collaborations.transitionStatus({
+        runId, expectedStatuses: ["planned", "running"], nextStatus: "budget_exhausted",
+        authorityEpoch: deps.kernel.getAuthorityEpoch(), eventType: "collaboration.stalled",
+        eventPayload: { reason: err instanceof UnverifiedModelPricingError ? "unverified_model_pricing" : "budget_exhausted" },
+      });
+      if (err instanceof BudgetExceededError) {
+        const safeErrMsg = scrubSecretPatterns(stepRedactor ? stepRedactor.redactText(err.message) : err.message);
+        return {
+          ok: false, status: 402,
+          body: {
+            error: safeErrMsg,
+            ...(err instanceof UnverifiedModelPricingError ? { code: err.code } : {}),
+            status: "budget_exhausted",
+          },
+        };
+      }
+    } else if (abortController.signal.aborted) {
+      const abortInfo = classifyCollaborationAbortTransition(abortController.signal);
       deps.store.collaborations.transitionStatus({
         runId,
         expectedStatuses: ["planned", "running"],
-        nextStatus: "budget_exhausted",
+        nextStatus: abortInfo.nextStatus,
         authorityEpoch: deps.kernel.getAuthorityEpoch(),
+        eventType: abortInfo.eventType,
+        eventPayload: { reason: abortInfo.reason },
       });
+      return { ok: false, status: 409, body: { error: "CollaborationAborted", reason: abortInfo.reason } };
+    } else {
+      const rateLimit = extractProviderRateLimitSignal(err, effectiveProvider);
+      if (rateLimit) {
+        const cooldown = recordProviderRateLimit(deps, effectiveProvider, rateLimit.retryAfterMs);
+        const observedUsage = latestObservedUsage as ObservedUsageTelemetry | null;
+        const zeroWorkObserved =
+          settlement.updatedSpentUsd === 0 &&
+          bundle.rounds.length === 0 &&
+          (!observedUsage ||
+            (observedUsage.inputTokens === 0 &&
+              observedUsage.outputTokens === 0 &&
+              observedUsage.costUsd === 0));
+        const deferRequeueEligible =
+          params.subtaskExecutionOverride?.deferFailOnRateLimit === true && zeroWorkObserved;
+        if (!deferRequeueEligible && params.markFailedOnError) {
+          deps.store.collaborations.transitionStatus({
+            runId,
+            expectedStatuses: ["planned", "running"],
+            nextStatus: "failed",
+            authorityEpoch: deps.kernel.getAuthorityEpoch(),
+            eventType: "collaboration.stalled",
+            eventPayload: {
+              reason: "provider_rate_limited",
+              rateLimited: true,
+              retryAfterMs: cooldown.remainingMs,
+            },
+          });
+        }
+        const rawMsg = err instanceof Error ? err.message : "ProviderRateLimited";
+        const safeMsg = scrubSecretPatterns(stepRedactor ? stepRedactor.redactText(rawMsg) : rawMsg);
+        return {
+          ok: false,
+          status: 429,
+          body: {
+            error: safeMsg,
+            rateLimited: true,
+            provider: effectiveProvider,
+            retryAfterMs: cooldown.remainingMs,
+            cooldownUntilMs: cooldown.cooldownUntilMs,
+            deferRequeueEligible,
+          },
+        };
+      }
+      if (params.markFailedOnError) {
+        deps.store.collaborations.transitionStatus({
+          runId,
+          expectedStatuses: ["planned", "running"],
+          nextStatus: "failed",
+          authorityEpoch: deps.kernel.getAuthorityEpoch(),
+          eventType: "collaboration.stalled",
+          eventPayload: { reason: "subtask_execution_failed" },
+        });
+      }
     }
     const rawMsg = err instanceof Error ? err.message : "CollaborationStepFailed";
     if (rawMsg.includes("PreSendSecretBlocked")) {

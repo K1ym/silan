@@ -1,4 +1,5 @@
 import crypto from "node:crypto";
+import path from "node:path";
 import { WebSocket } from "ws";
 import {
   RelaySessionControlSchema,
@@ -20,6 +21,8 @@ import {
 } from "./node-monotone-state.ts";
 import {
   createSandboxedArtifactTaskHandler,
+  isSandboxedArtifactTaskKind,
+  STAGED_SPACE_INPUTS_PAYLOAD_KEY,
   type SandboxedArtifactHandlerOptions,
 } from "./sandboxed-artifact-handler.ts";
 import { buildRelayAuthHeaders } from "../relay/relay-auth.ts";
@@ -101,6 +104,7 @@ interface CompletedLeaseFrameCache {
 }
 
 const MAX_COMPLETED_LEASE_CACHE = 64;
+export const MAX_NODE_WORKER_WS_PAYLOAD_BYTES = 8 * 1024 * 1024;
 
 const DEFAULT_TASK_HANDLER: NodeTaskHandler = async (task, ctx) => {
   if (ctx.signal.aborted) throw new Error("LeaseAborted");
@@ -163,17 +167,33 @@ export class ExecutionNodeWorker {
       filePath: opts.stateFilePath,
       nowMs: this.nowMs,
     });
+    const defaultStateDir = opts.stateFilePath ? path.dirname(path.resolve(opts.stateFilePath)) : undefined;
     if (opts.taskHandler) {
       this.taskHandler = opts.taskHandler;
     } else if (opts.allowedRoots && opts.allowedRoots.length > 0) {
       this.taskHandler = createSandboxedArtifactTaskHandler({
+        stateDir: defaultStateDir,
         ...opts.artifactHandlerOptions,
         allowedRoots: opts.allowedRoots,
+        allowMountlessStagedInputs: true,
         nodeId: opts.nodeId,
         nowMs: this.nowMs,
       });
     } else {
-      this.taskHandler = DEFAULT_TASK_HANDLER;
+      const mountlessHandler = createSandboxedArtifactTaskHandler({
+        stateDir: defaultStateDir,
+        ...opts.artifactHandlerOptions,
+        allowedRoots: [],
+        allowMountlessStagedInputs: true,
+        nodeId: opts.nodeId,
+        nowMs: this.nowMs,
+      });
+      this.taskHandler = async (task, ctx) => {
+        if (STAGED_SPACE_INPUTS_PAYLOAD_KEY in task.payload || isSandboxedArtifactTaskKind(task)) {
+          return mountlessHandler(task, ctx);
+        }
+        return DEFAULT_TASK_HANDLER(task, ctx);
+      };
     }
   }
 
@@ -305,8 +325,11 @@ export class ExecutionNodeWorker {
     await new Promise<void>((resolve, reject) => {
       const wsOpts =
         this.transportMode === "standby_relay"
-          ? { headers: buildRelayAuthHeaders(this.identity, "ws", this.identity.pubId, "/ws/relay", this.nowMs()) }
-          : undefined;
+          ? {
+              headers: buildRelayAuthHeaders(this.identity, "ws", this.identity.pubId, "/ws/relay", this.nowMs()),
+              maxPayload: MAX_NODE_WORKER_WS_PAYLOAD_BYTES,
+            }
+          : { maxPayload: MAX_NODE_WORKER_WS_PAYLOAD_BYTES };
       const ws = new WebSocket(targetUrl, wsOpts);
       this.ws = ws;
       const onOpen = () => {

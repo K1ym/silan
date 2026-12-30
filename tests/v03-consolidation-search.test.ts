@@ -10,7 +10,11 @@ import {
 } from "../packages/cognition/src/index.ts";
 import {
   ConsolidationBatchError,
+  deleteMemoryLineageInDb,
+  insertProvenanceEdgesInTx,
+  listVisibleMemoriesPaginatedInDb,
   MemoryProjectionStore,
+  type UpsertMemoryEntryInput,
 } from "../packages/memory/src/index.ts";
 import { NoteStore } from "../packages/notes/src/index.ts";
 
@@ -876,6 +880,255 @@ test("CONS-8 (B-7 regression): Shredding a compartment preserves daily consolida
     store.purgeCompartmentProjection("cmp_ephemeral");
     // Daily spend MUST remain $0.04 after shredding cmp_ephemeral!
     assert.equal(store.getDailyConsolidationSpendUsd(T0), 0.04);
+  } finally {
+    store.close();
+  }
+});
+
+const DAY_MS = 86_400_000;
+const DEFAULT_CONSOLIDATION_BUDGET = {
+  maxCostUsd: 1,
+  dailyCostCapUsd: 1,
+  maxItemsPerRun: 20,
+  costPerItemUsd: 0.001,
+  summaryMinLength: 280,
+  nearDuplicateThreshold: 0.75,
+} as const;
+
+const deliveryContext = { actorId: "human:lev", spaceId: "spc_delivery" };
+const deadline = T0 + DAY_MS;
+const delivery = {
+  compartmentId: "cmp_delivery", scope: "space", spaceId: deliveryContext.spaceId, layer: "L1",
+  title: "收货地点", content: "包裹请寄到单位前台", provenance: "verified", confidence: 0.95,
+} as const;
+const consolidation = {
+  compartmentId: delivery.compartmentId, budget: DEFAULT_CONSOLIDATION_BUDGET, utilityPruning: { enabled: false },
+};
+const longId = "mem_delivery_long";
+const shortId = "mem_delivery_short";
+const writeOrders = [[longId, shortId], [shortId, longId]] as const;
+type DeadlineField = "expiresAtMs" | "validToMs";
+
+function deliveryRecord(id: string, bound: DeadlineField, withSource: boolean): UpsertMemoryEntryInput {
+  const temporary = id === shortId;
+  return {
+    ...delivery, id, lineageId: "lin_" + id,
+    evidenceQuote: temporary ? "今日急件临时备注：包裹请寄到单位前台" : "长期默认收货说明：包裹请寄到单位前台",
+    ...(withSource ? { sourceRef: temporary ? "msg:today_order" : "note:delivery_preference" } : {}),
+    ...(temporary ? { [bound]: deadline } : {}),
+  };
+}
+
+function checkDelivery(
+  store: MemoryProjectionStore, now: number, expected: readonly string[], label: string,
+  bound: DeadlineField = "expiresAtMs", withSource = true,
+) {
+  const ctx = deliveryContext;
+  for (const id of [longId, shortId]) {
+    const entry = store.openMemory(id, ctx);
+    const evidence = store.readMemoryEvidence(id, ctx);
+    if (!expected.includes(id)) {
+      assert.equal(entry, null, label);
+      assert.equal(evidence, null, label);
+      continue;
+    }
+    assert.ok(entry && evidence, label);
+    const record = deliveryRecord(id, bound, withSource);
+    assert.equal(entry.content, record.content, label);
+    assert.equal(entry.validToMs, record.validToMs ?? null, label);
+    assert.equal(entry.expiresAtMs, record.expiresAtMs ?? null, label);
+    assert.equal(evidence.sourceRef ?? null, record.sourceRef ?? null, label);
+  }
+  const query = { query: "单位前台" };
+  const list = listVisibleMemoriesPaginatedInDb(store.getDatabase(), ctx, now);
+  assert.equal(list.total, expected.length, label);
+  const ids = [...expected].sort();
+  assert.deepEqual(list.entries.map(e => e.id).sort(), ids, label);
+  assert.deepEqual(store.assembleL1(128_000, ctx).items.map(e => e.id).sort(), ids, label);
+  assert.deepEqual(store.searchMemory(query, ctx).map(h => h.entry.id).sort(), ids, label);
+  assert.deepEqual(store.searchHybrid(query, ctx).hits.map(h => h.memoryId).sort(), ids, label);
+}
+
+test("CONS-9: consolidation preserves both lifetimes through expiry and SQLite reopen", () => {
+  for (const bound of ["expiresAtMs", "validToMs"] as const) {
+    for (const withSource of [true, false]) {
+      for (const order of writeOrders) {
+        const label = `${bound}, source=${withSource}, first=${order[0]}`;
+        const dir = makeTempDir("silan-delivery-");
+        let now = T0;
+        const open = (name: string) => new MemoryProjectionStore({ dbPath: path.join(dir, name), nowMs: () => now });
+        const control = open("control.sqlite");
+        let store = open("consolidated.sqlite");
+        try {
+          for (const id of order) {
+            const record = deliveryRecord(id, bound, withSource);
+            control.upsertEntry(record);
+            store.upsertEntry(record);
+            now += 1_000;
+          }
+          const { batch } = store.runIdleConsolidation(consolidation);
+          assert.equal(batch.conflictCandidateCount, 0, label);
+          assert.equal(batch.mergedClusterCount, 0, label);
+          for (const at of [now, deadline - 1, deadline, T0 + 2 * DAY_MS]) {
+            now = at;
+            if (now > deadline) {
+              store.close();
+              store = open("consolidated.sqlite");
+            }
+            const expected = now < deadline ? order : [longId];
+            checkDelivery(control, now, expected, `control ${label} at ${at}`, bound, withSource);
+            checkDelivery(store, now, expected, `consolidated ${label} at ${at}`, bound, withSource);
+          }
+        } finally {
+          control.close();
+          store.close();
+          fs.rmSync(dir, { recursive: true, force: true });
+        }
+      }
+    }
+  }
+});
+
+test("CONS-10: retracting one source leaves the other effective only under its own deadline", () => {
+  for (const mode of ["tombstone", "archive", "delete_lineage"]) {
+    for (const order of writeOrders) {
+      for (const target of order) {
+        const label = `${mode}, first=${order[0]}, retract=${target}`;
+        let now = T0;
+        const store = new MemoryProjectionStore({ nowMs: () => now });
+        try {
+          for (const id of order) {
+            store.upsertEntry(deliveryRecord(id, "expiresAtMs", true));
+            now += 1_000;
+          }
+          store.runIdleConsolidation(consolidation);
+          now += 1_000;
+          if (mode === "tombstone") {
+            store.upsertEntry({
+              ...delivery, id: target + "_tomb", lineageId: "lin_" + target, supersededAtMs: now,
+              content: "已撤回", evidenceQuote: "用户撤回该来源",
+            });
+          } else if (mode === "archive") {
+            store.archiveMemory(target, { nowMs: now });
+          } else {
+            deleteMemoryLineageInDb(store.getDatabase(), target, now);
+          }
+          checkDelivery(store, now, [target === longId ? shortId : longId], label);
+          for (const at of [deadline, T0 + 2 * DAY_MS]) {
+            now = at;
+            checkDelivery(store, now, target === longId ? [] : [longId], label);
+          }
+        } finally {
+          store.close();
+        }
+      }
+    }
+  }
+});
+
+test("CONS-10b: independent references and provenance links survive equal-lifetime deduplication", () => {
+  let now = T0;
+  const store = new MemoryProjectionStore({ nowMs: () => now });
+  try {
+    for (const suffix of ["a", "b"]) {
+      store.upsertEntry({
+        ...delivery, id: "mem_ref_" + suffix, evidenceQuote: "寄到单位前台",
+        sourceRef: suffix === "a" ? "note:admin_handbook" : "conv:turn_42",
+      });
+      const upstream = store.upsertEntry({
+        ...delivery, id: "mem_up_" + suffix, layer: "L2",
+        title: "原始备忘", content: "大件统一放一楼驿站货架", evidenceQuote: "原始通知",
+      });
+      const derived = store.upsertEntry({
+        ...delivery, id: "mem_derived_" + suffix,
+        title: "门禁取件约定", content: "大件统一放一楼驿站货架", evidenceQuote: "统一放一楼驿站货架",
+      });
+      insertProvenanceEdgesInTx(store.getDatabase(), [{
+        compartmentId: delivery.compartmentId, srcId: derived.id, srcLineageId: derived.lineageId,
+        dstId: upstream.id, dstCompartmentId: delivery.compartmentId, relation: "derived_from", createdAtMs: now,
+      }]);
+      now += 1_000;
+    }
+    assert.equal(store.runIdleConsolidation(consolidation).batch.mergedClusterCount, 0);
+    for (const prefix of ["mem_ref_", "mem_derived_", "mem_up_"]) {
+      deleteMemoryLineageInDb(store.getDatabase(), prefix + "b", now);
+      assert.ok(store.openMemory(prefix + "a", deliveryContext));
+    }
+    assert.equal(store.openMemory("mem_ref_a", deliveryContext)?.sourceRef, "note:admin_handbook");
+  } finally {
+    store.close();
+  }
+});
+
+test("CONS-11: scheduled starts and temporal roles stay separate, compatible duplicates merge and undo", () => {
+  let now = T0;
+  const store = new MemoryProjectionStore({ nowMs: () => now });
+  const put = (id: string, text: string, options: Partial<UpsertMemoryEntryInput>) =>
+    store.upsertEntry({ ...delivery, id, title: text, content: text, evidenceQuote: text, ...options });
+  try {
+    const contact = "工作日联络统一走值班群";
+    put("mem_now", contact, { validFromMs: T0 });
+    put("mem_later", contact, { recordedAtMs: T0 + 1_000, validFromMs: T0 + 6 * 3_600_000 });
+    const room = "周例会在三楼小会议室召开";
+    put("mem_base", room, { tags: ["temporal:long_term_preference"] });
+    put("mem_once", room, { tags: ["temporal:current_period_exception"], recordedAtMs: T0 + 2_000 });
+    const guest = "来访客人连接二楼访客无线网";
+    const sameSource = { sourceRef: "note:reception_guide", expiresAtMs: T0 + 3 * DAY_MS };
+    put("mem_guest_a", guest, sameSource);
+    put("mem_guest_b", guest, { ...sameSource, recordedAtMs: T0 + 15_000, provenance: "inferred" });
+    const invoice = "报销发票须填写完整统一信用代码";
+    const sameStart = { validFromMs: T0 - DAY_MS };
+    put("mem_invoice_a", invoice, sameStart);
+    put("mem_invoice_b", invoice, { ...sameStart, recordedAtMs: T0 + 20_000, provenance: "claimed" });
+
+    now += 7 * 3_600_000;
+    const run = store.runIdleConsolidation(consolidation);
+    assert.equal(run.batch.mergedClusterCount, 2);
+    for (const id of ["mem_now", "mem_later", "mem_base", "mem_once"]) assert.ok(store.openMemory(id, deliveryContext));
+    const early = store.searchMemory({ query: "值班群", validAtMs: T0 + 2 * 3_600_000 }, deliveryContext);
+    assert.deepEqual(early.map(h => h.entry.id), ["mem_now"]);
+    for (const id of ["mem_guest_b", "mem_invoice_b"]) assert.equal(store.openMemory(id, deliveryContext), null);
+    for (const id of run.mergedSurvivorIds) {
+      const entry = store.openMemory(id, deliveryContext);
+      assert.ok(entry?.tags.includes("consolidated:merged"));
+      if (entry?.content === guest) {
+        assert.equal(entry.sourceRef, sameSource.sourceRef);
+        assert.equal(entry.expiresAtMs, sameSource.expiresAtMs);
+      } else {
+        assert.equal(entry?.content, invoice);
+        assert.equal(entry?.validFromMs, sameStart.validFromMs);
+      }
+    }
+    now += 1_000;
+    assert.equal(store.undoConsolidationBatch(run.batch.batchId).restoredEntryIds.length, 4);
+    for (const id of ["mem_guest_a", "mem_guest_b", "mem_invoice_a", "mem_invoice_b"]) {
+      assert.ok(store.openMemory(id, deliveryContext));
+    }
+  } finally {
+    store.close();
+  }
+});
+
+test("CONS-11b: an inherited ordinary start still permits later deduplication", () => {
+  let now = T0;
+  const store = new MemoryProjectionStore({ nowMs: () => now });
+  const record = { ...delivery, evidenceQuote: "行政补货单", title: "咖啡豆", content: "默认使用中度烘焙咖啡豆" };
+  try {
+    store.upsertEntry(record);
+    now += 2_000;
+    store.upsertEntry(record);
+    now += 1_000;
+    assert.equal(store.runIdleConsolidation(consolidation).batch.mergedClusterCount, 1);
+    now += 5_000;
+    const third = store.upsertEntry({ ...record, provenance: "inferred", confidence: 0.8 });
+    now += 1_000;
+    const temporary = store.upsertEntry({ ...record, expiresAtMs: now + DAY_MS });
+    now += 1_000;
+    const pass2 = store.runIdleConsolidation(consolidation);
+    assert.equal(pass2.batch.mergedClusterCount, 1);
+    assert.equal(store.openMemory(third.id, deliveryContext), null);
+    assert.ok(store.openMemory(temporary.id, deliveryContext));
+    assert.equal(store.openMemory(pass2.mergedSurvivorIds[0]!, deliveryContext)?.validFromMs, T0);
   } finally {
     store.close();
   }

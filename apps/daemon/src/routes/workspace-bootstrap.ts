@@ -1,4 +1,4 @@
-import type { Hono } from "hono";
+import type { Context, Hono } from "hono";
 import {
   SpaceIdSchema,
   SpaceSnapshotResponseSchema,
@@ -14,7 +14,12 @@ import {
   isSpaceCompartmentShredded,
 } from "../runtime/basis.ts";
 import { isIdentifiedHumanOwner } from "../runtime/detached-runs.ts";
-import { PRE_REDACTED_SENTINEL_SPACE_ID, redactBySpaceScope } from "../security/shared-space-policy.ts";
+import {
+  markSharedSpaceResponse,
+  PRE_REDACTED_SENTINEL_SPACE_ID,
+  redactBySpaceScope,
+} from "../security/shared-space-policy.ts";
+import { browseSpaceMountRoot, buildSpaceContents } from "../services/space-contents.ts";
 import {
   buildSpaceSnapshot,
   collectHistoryExclusions,
@@ -23,6 +28,7 @@ import {
 } from "../services/workspace-snapshot.ts";
 import { mergeDetachedConversationSummaries } from "../stores/attempts.ts";
 import { resolveCognitionQueries } from "../stores/cognition-queries.ts";
+import { buildCompartmentShredded410Body } from "../stores/cursor-monotonic.ts";
 import { listVisibleRing0Effects } from "../stores/effects.ts";
 import type { ConversationSummary } from "../stores/settings.ts";
 import {
@@ -78,16 +84,107 @@ function parseBoundedIntQuery(
   return { ok: true, value: n };
 }
 
+function resolveAuthorizedActiveSpaceForContents(
+  c: Context<{ Variables: DaemonVariables }>,
+  deps: RouteSafeDaemonDeps,
+): { ok: true; space: Space } | { ok: false; res: Response } {
+  const auth = c.get("auth");
+  const spaceId = c.req.param("id");
+  if (!spaceId) return { ok: false, res: c.json({ error: "SpaceNotFound" }, 404) };
+  const scope = resolveAuthorizedSpaceId(auth, spaceId);
+  if (!scope.ok) return { ok: false, res: c.json({ error: scope.error }, scope.status) };
+
+  const space = deps.store.getSpace(spaceId);
+  if (!space) return { ok: false, res: c.json({ error: "SpaceNotFound" }, 404) };
+  if (isReservedCompartmentId(space.compartmentId)) {
+    return { ok: false, res: c.json({ error: "ReservedCompartmentId" }, 403) };
+  }
+  markSharedSpaceResponse(c, deps, space.id);
+  if (isSpaceCompartmentShredded(deps, space)) {
+    return {
+      ok: false,
+      res: c.json(
+        buildCompartmentShredded410Body({
+          compartmentId: space.compartmentId,
+          shreddedSpaceId: space.id,
+          snapshotCursor: deps.store.getLatestCursor(),
+        }),
+        410,
+      ),
+    };
+  }
+  if (space.spaceKind === "shared" && deps.sharedSpaces.getSharedSpace(space.id)?.status === "tombstoned") {
+    return {
+      ok: false,
+      res: c.json(
+        {
+          error: `ShareWithdrawn: incremental sync and shared access are blocked for '${space.id}' after share withdrawal`,
+          code: "share_withdrawn",
+          shareWithdrawn: true,
+          incrementalSyncBlocked: true,
+          previouslyDisclosedCannotBeRecalled: true,
+        },
+        409,
+      ),
+    };
+  }
+  if (space.lifecycleState === "archived" || space.status === "dropped") {
+    return { ok: false, res: c.json({ error: `SpaceArchived: wake space '${space.id}' first` }, 409) };
+  }
+  return { ok: true, space };
+}
+
 /**
  * Registers read-only aggregation endpoints that eliminate the frontend hydration request storm:
  * - `GET /api/workspace/bootstrap`: single round-trip global summary + optional active space snapshot
  * - `GET /api/spaces/:id/snapshot`: single round-trip on-demand full space snapshot
+ * - `GET /api/spaces/:id/contents`: lightweight storage-only space directory (lazy mount roots, note & canvas refs)
+ * - `GET /api/spaces/:id/contents/mounts/:mountRef`: on-demand bounded 1-level read-only browse of a snapshot mount root
  * Zero schema changes; strictly honors auth, compartment isolation, archive, and shred invariants.
  */
 export function registerWorkspaceBootstrapRoutes(
   app: Hono<{ Variables: DaemonVariables }>,
   deps: RouteSafeDaemonDeps,
 ): void {
+  app.get("/api/spaces/:id/contents", (c) => {
+    const resolved = resolveAuthorizedActiveSpaceForContents(c, deps);
+    if (!resolved.ok) return resolved.res;
+
+    const rawIncludeArchived = c.req.query("includeArchived");
+    if (
+      rawIncludeArchived !== undefined &&
+      rawIncludeArchived !== "" &&
+      rawIncludeArchived !== "true" &&
+      rawIncludeArchived !== "false"
+    ) {
+      return c.json({ error: "InvalidQuery: includeArchived must be 'true' or 'false'" }, 400);
+    }
+    const includeArchived = rawIncludeArchived === "true";
+
+    return c.json(buildSpaceContents(deps, resolved.space, { includeArchived }));
+  });
+
+  app.get("/api/spaces/:id/contents/mounts/:mountRef", (c) => {
+    const resolved = resolveAuthorizedActiveSpaceForContents(c, deps);
+    if (!resolved.ok) return resolved.res;
+
+    const limitRes = parseBoundedIntQuery(c.req.query("limit"), 100, 1, 200, "limit");
+    if (!limitRes.ok) return c.json({ error: limitRes.error }, 400);
+
+    const outcome = browseSpaceMountRoot(deps, resolved.space, {
+      mountRef: c.req.param("mountRef"),
+      subpath: c.req.query("subpath"),
+      maxEntries: limitRes.value,
+    });
+    if (!outcome.ok) {
+      return c.json(
+        outcome.code ? { error: outcome.error, code: outcome.code } : { error: outcome.error },
+        outcome.status,
+      );
+    }
+    return c.json(outcome.data);
+  });
+
   app.get("/api/spaces/:id/snapshot", (c) => {
     const auth = c.get("auth");
     const spaceId = c.req.param("id");

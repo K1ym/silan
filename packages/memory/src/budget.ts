@@ -1,3 +1,4 @@
+import { extractMemoryTargetRefs } from "./target-ref.ts";
 import {
   L0_MAX_TOKENS,
   L0_MIN_TOKENS,
@@ -11,11 +12,112 @@ import type {
   AssembledL0Result,
   AssembledL1Result,
   L1CatalogItem,
+  MemoryStructuredSignals,
+  MemoryTemporalScope,
   MemoryWindowBudgets,
   ProjectedMemoryEntry,
 } from "./types.ts";
 
 const utf8Encoder = new TextEncoder();
+
+const L1_CATALOG_ITEM_SIGNALS = Symbol("silan.memory.l1CatalogItemSignals");
+
+type L1CatalogItemWithInternalSignals = L1CatalogItem & {
+  readonly [L1_CATALOG_ITEM_SIGNALS]?: MemoryStructuredSignals;
+};
+
+const KNOWN_TEMPORAL_SCOPES: Readonly<Record<string, MemoryTemporalScope>> = {
+  "temporal:current_period_exception": "current_period_exception",
+  "temporal:long_term_preference": "long_term_preference",
+  "temporal:draft_status": "draft_status",
+  "temporal:general_fact": "general_fact",
+};
+
+const STRUCTURED_EXCEPTION_TAGS = new Set([
+  "exception",
+  "exception:current_period",
+  "temporary",
+  "period_exception",
+  "current_period",
+  "例外",
+  "临时",
+  "本期例外",
+]);
+const STRUCTURED_OVERTURN_TAGS = new Set([
+  "overturn",
+  "flip",
+  "flip_condition",
+  "premise",
+  "翻案",
+  "翻案前提",
+  "推翻条件",
+]);
+const STRUCTURED_CONSTRAINT_TAGS = new Set([
+  "constraint",
+  "rule",
+  "policy",
+  "negation",
+  "redline",
+  "约束",
+  "规则",
+  "禁止",
+  "红线",
+]);
+
+/**
+ * Extracts minimal known structured signals from a projected memory entry without
+ * retaining raw tags. Explicit `temporal:*` tags take precedence over companion/legacy tags.
+ */
+export function extractMemoryStructuredSignals(
+  entry: Pick<
+    ProjectedMemoryEntry,
+    "tags" | "pinned" | "validFromMs" | "validToMs" | "expiresAtMs" | "lifecycleState" | "supersededAtMs"
+  >,
+): MemoryStructuredSignals {
+  let explicitTemporal: MemoryTemporalScope | null = null;
+  let fallbackTemporal: MemoryTemporalScope | null = null;
+  let hasExceptionTag = false;
+  let hasOverturnTag = false;
+  let hasConstraintTag = false;
+
+  for (const rawTag of entry.tags ?? []) {
+    const tag = rawTag.trim().toLowerCase();
+    if (!tag) continue;
+    const knownTemporal = KNOWN_TEMPORAL_SCOPES[tag];
+    if (knownTemporal && explicitTemporal === null) {
+      explicitTemporal = knownTemporal;
+    }
+    if (fallbackTemporal === null) {
+      if (tag === "exception:current_period") fallbackTemporal = "current_period_exception";
+      else if (tag === "preference:baseline") fallbackTemporal = "long_term_preference";
+      else if (tag === "status:draft_unsent") fallbackTemporal = "draft_status";
+    }
+    if (STRUCTURED_EXCEPTION_TAGS.has(tag)) hasExceptionTag = true;
+    if (STRUCTURED_OVERTURN_TAGS.has(tag)) hasOverturnTag = true;
+    if (STRUCTURED_CONSTRAINT_TAGS.has(tag)) hasConstraintTag = true;
+  }
+
+  return Object.freeze({
+    temporalScope: explicitTemporal ?? fallbackTemporal,
+    hasExceptionTag,
+    hasOverturnTag,
+    hasConstraintTag,
+    pinned: entry.pinned === true,
+    validFromMs: entry.validFromMs,
+    validToMs: entry.validToMs ?? null,
+    expiresAtMs: entry.expiresAtMs ?? null,
+    targetRef: extractMemoryTargetRefs(entry.tags)[0] ?? null,
+    isActive: entry.lifecycleState !== "archived" && entry.supersededAtMs === null,
+  });
+}
+
+/**
+ * Reads non-enumerable internal structured signals retained on an assembled `L1CatalogItem`.
+ * Returns `undefined` for legacy/manual or JSON-deserialized catalog items.
+ */
+export function readL1CatalogItemSignals(item: L1CatalogItem): MemoryStructuredSignals | undefined {
+  return (item as L1CatalogItemWithInternalSignals)[L1_CATALOG_ITEM_SIGNALS];
+}
 
 function clamp(value: number, min: number, max: number): number {
   return Math.min(max, Math.max(min, value));
@@ -146,7 +248,7 @@ export function assembleL1CatalogWithinBudget(
     }
     const trialText = trialLines.join("\n");
     if (tokenEstimator(trialText) <= budgetTokens) {
-      items.push({
+      const item: L1CatalogItem = {
         id: entry.id,
         lineageId: entry.lineageId,
         revision: entry.revision,
@@ -155,7 +257,14 @@ export function assembleL1CatalogWithinBudget(
         title: entry.title,
         line,
         estimatedTokens: tokenEstimator(line),
+      };
+      Object.defineProperty(item, L1_CATALOG_ITEM_SIGNALS, {
+        value: extractMemoryStructuredSignals(entry),
+        enumerable: false,
+        writable: false,
+        configurable: false,
       });
+      items.push(item);
       lines.push(line);
     } else {
       break;

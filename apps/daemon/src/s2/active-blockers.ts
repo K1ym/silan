@@ -17,7 +17,15 @@ import {
   type Space,
   type WorkspaceGrant,
 } from "../../../../packages/contracts/src/index.ts";
-import type { L1CatalogItem, ProjectedMemoryEntry } from "../../../../packages/memory/src/index.ts";
+import {
+  extractMemoryStructuredSignals,
+  isEntryVisibleForTargetRef,
+  normalizeMemoryTargetRefKey,
+  readL1CatalogItemSignals,
+  type L1CatalogItem,
+  type MemoryStructuredSignals,
+  type ProjectedMemoryEntry,
+} from "../../../../packages/memory/src/index.ts";
 import type { RouteSafeDaemonDeps } from "../types.ts";
 import type { ActiveWorkState } from "./active-work-store.ts";
 
@@ -32,10 +40,6 @@ const CURRENT_PERIOD_EXCEPTION_RX =
 
 const OVERTURN_PREMISE_RX =
   /(?:翻案前提|翻案条件|推翻前提|推翻条件|重评条件|重新评估|前提失效|失效条件|反证触发|触发条件|若.{1,24}(?:则改|则推翻|则重评)|如果.{1,24}(?:则改|则推翻|则重评)|overturn(?:ing)?\s+(?:premise|condition|criterion|rule)|flip\s+(?:condition|premise|if)|revisit\s+if|invalidate[ds]?\s+if|re-?evaluate\s+if|counter-?evidence|reversal\s+condition)/i;
-
-const EXCEPTION_TAGS = new Set(["exception", "temporary", "period_exception", "current_period", "例外", "临时", "本期例外"]);
-const OVERTURN_TAGS = new Set(["overturn", "flip", "flip_condition", "premise", "翻案", "翻案前提", "推翻条件"]);
-const CONSTRAINT_TAGS = new Set(["constraint", "rule", "policy", "negation", "redline", "约束", "规则", "禁止", "红线"]);
 
 export interface SuspendedFiberBlockerView {
   readonly fiberId: string;
@@ -76,6 +80,7 @@ export interface CollectSpaceActiveBlockersInput {
 export interface BuildTurnExternalActiveConstraintsInput {
   readonly spaceId: string;
   readonly nowMs?: number;
+  readonly targetRef?: string | null;
   readonly synthesis?: LivingSynthesis | null;
   readonly l0Entries?: readonly ProjectedMemoryEntry[];
   readonly l1Entries?: readonly ProjectedMemoryEntry[];
@@ -286,29 +291,36 @@ export function collectSpaceActiveBlockers(input: CollectSpaceActiveBlockersInpu
   return out;
 }
 
-function hasAnyTag(tags: readonly string[] | undefined, set: ReadonlySet<string>): boolean {
-  if (!tags || tags.length === 0) return false;
-  return tags.some((t) => set.has(t.trim().toLowerCase()));
-}
-
 function isMemoryStillActive(entry: ProjectedMemoryEntry, nowMs: number | undefined): boolean {
   if (entry.lifecycleState === "archived" || entry.supersededAtMs !== null) return false;
   if (nowMs === undefined) return true;
-  if (entry.validToMs !== null && entry.validToMs < nowMs) return false;
-  if (entry.expiresAtMs !== null && entry.expiresAtMs < nowMs) return false;
+  if (entry.validFromMs > nowMs) return false;
+  if (entry.validToMs !== null && entry.validToMs <= nowMs) return false;
+  if (entry.expiresAtMs !== null && entry.expiresAtMs <= nowMs) return false;
   return true;
+}
+
+function isStructuredSignalsStillActive(signals: MemoryStructuredSignals, nowMs: number | undefined): boolean {
+  if (!signals.isActive) return false;
+  if (nowMs === undefined) return true;
+  if (signals.validFromMs > nowMs) return false;
+  if (signals.validToMs !== null && signals.validToMs <= nowMs) return false;
+  if (signals.expiresAtMs !== null && signals.expiresAtMs <= nowMs) return false;
+  return true;
+}
+
+interface ConstraintRoutingBuckets {
+  exceptions: string[];
+  overturns: string[];
+  constraints: string[];
+  seenExceptions: Set<string>;
+  seenOverturns: Set<string>;
+  seenConstraints: Set<string>;
 }
 
 function classifyAndRouteText(
   text: string,
-  buckets: {
-    exceptions: string[];
-    overturns: string[];
-    constraints: string[];
-    seenExceptions: Set<string>;
-    seenOverturns: Set<string>;
-    seenConstraints: Set<string>;
-  },
+  buckets: ConstraintRoutingBuckets,
   opts?: {
     forceException?: boolean;
     forceOverturn?: boolean;
@@ -331,6 +343,61 @@ function classifyAndRouteText(
     routed = true;
   }
   return routed;
+}
+
+function classifyMemoryWithSignals(
+  text: string,
+  signals: MemoryStructuredSignals | undefined,
+  buckets: ConstraintRoutingBuckets,
+): boolean {
+  const clean = collapseSingleLine(text);
+  if (!clean) return false;
+
+  if (signals?.temporalScope !== null && signals?.temporalScope !== undefined) {
+    let routed = false;
+    if (signals.temporalScope === "current_period_exception") {
+      pushUnique(buckets.exceptions, buckets.seenExceptions, clean);
+      routed = true;
+    }
+    if (signals.hasOverturnTag) {
+      pushUnique(buckets.overturns, buckets.seenOverturns, clean);
+      routed = true;
+    }
+    if (!routed) {
+      const allowHardConstraintCheck =
+        signals.temporalScope === "long_term_preference" || signals.temporalScope === "general_fact";
+      if (
+        signals.hasConstraintTag ||
+        signals.pinned ||
+        (allowHardConstraintCheck && hasNegationOrHardConstraint(clean))
+      ) {
+        pushUnique(buckets.constraints, buckets.seenConstraints, clean);
+        routed = true;
+      }
+    }
+    return routed;
+  }
+
+  if (signals && (signals.hasExceptionTag || signals.hasOverturnTag || signals.hasConstraintTag)) {
+    let routed = false;
+    if (signals.hasExceptionTag) {
+      pushUnique(buckets.exceptions, buckets.seenExceptions, clean);
+      routed = true;
+    }
+    if (signals.hasOverturnTag) {
+      pushUnique(buckets.overturns, buckets.seenOverturns, clean);
+      routed = true;
+    }
+    if (!routed && (signals.hasConstraintTag || signals.pinned)) {
+      pushUnique(buckets.constraints, buckets.seenConstraints, clean);
+      routed = true;
+    }
+    return routed;
+  }
+
+  return classifyAndRouteText(clean, buckets, {
+    forceConstraint: signals?.pinned === true,
+  });
 }
 
 /**
@@ -394,34 +461,31 @@ export function buildTurnExternalActiveConstraints(
   }
 
   // 2. L0 & L1 memory entries (recognize current-period exceptions / restoration, overturn premises, & standing rules).
+  const activeTargetRefKey = normalizeMemoryTargetRefKey(input.targetRef);
   for (const entry of [...(input.l0Entries ?? []), ...(input.l1Entries ?? [])]) {
     if (!isMemoryStillActive(entry, input.nowMs)) continue;
+    if (!isEntryVisibleForTargetRef(entry.tags, input.targetRef)) continue;
     if (entry.scope === "space" && entry.spaceId && entry.spaceId !== input.spaceId) continue;
     const summary = `${collapseSingleLine(entry.title)}: ${collapseSingleLine(entry.content)}`;
-    const isTimeBounded = entry.validToMs !== null || entry.expiresAtMs !== null;
-    const isExceptionTag = hasAnyTag(entry.tags, EXCEPTION_TAGS);
-    const isOverturnTag = hasAnyTag(entry.tags, OVERTURN_TAGS);
-    const isConstraintTag = hasAnyTag(entry.tags, CONSTRAINT_TAGS);
-    classifyAndRouteText(summary, buckets, {
-      forceException: isExceptionTag || (isTimeBounded && CURRENT_PERIOD_EXCEPTION_RX.test(summary)),
-      forceOverturn: isOverturnTag,
-      forceConstraint: isConstraintTag || entry.pinned === true,
-    });
+    classifyMemoryWithSignals(summary, extractMemoryStructuredSignals(entry), buckets);
   }
 
   // 3. L1 catalog compact items (when runtime passes `l1.items` instead of full L1 entries).
   for (const item of input.l1Items ?? []) {
+    if (item.scope === "space" && item.spaceId && item.spaceId !== input.spaceId) continue;
+    const signals = readL1CatalogItemSignals(item);
+    if (signals && !isStructuredSignalsStillActive(signals, input.nowMs)) continue;
+    if (signals?.targetRef && signals.targetRef.toLowerCase() !== activeTargetRefKey) continue;
     const cleanLine = collapseSingleLine(item.line.replace(/^-\s*\[[^\]]+\]\s*(?:\([^)]+\)\s*)?/, ""));
-    classifyAndRouteText(cleanLine, buckets);
+    classifyMemoryWithSignals(cleanLine, signals, buckets);
   }
 
-  // 4. LivingSynthesis lines (humanStated rules, negations, exceptions, overturns, blockers).
+  // 4. LivingSynthesis lines (exceptions, overturns, hard constraints/negations, and section blockers).
+  // `humanStated` is author-provenance edit protection in `reviseSynthesis`, not constraint force.
   if (input.synthesis && input.synthesis.spaceId === input.spaceId) {
     for (const sec of LIVING_SYNTHESIS_SECTIONS) {
       for (const line of input.synthesis[sec]) {
-        const routed = classifyAndRouteText(line.text, buckets, {
-          forceConstraint: line.humanStated === true,
-        });
+        const routed = classifyAndRouteText(line.text, buckets);
         if (!routed && sec === "blockersAndNextStep") {
           pushUnique(blockers, seenBlockers, line.text, MAX_BLOCKER_ITEM_CHARS);
         }

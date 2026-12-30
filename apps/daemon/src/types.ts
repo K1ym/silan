@@ -9,8 +9,10 @@ import type {
   MarginNoteStore,
   PlanStore,
   PlaybookV2Store,
+  PostTurnMemoryJudge,
   PreferenceRecorder,
   S2MessageQueue,
+  SeamsEvolutionStore,
   TensionCardStore,
   TrustCellStore,
   WorkspaceGrantStore,
@@ -144,6 +146,15 @@ export interface DaemonConfig {
   kekRenewalIntervalMs?: number;
   /** Optional F-02.07/F-02.08 idle cognition cruise & quiet margin scheduler options. */
   idleCognition?: IdleCognitionSchedulerOptions;
+  /** Optional trusted in-process post-turn memory judge for controlled local experiments / authorized models. */
+  postTurnMemoryJudge?: PostTurnMemoryJudge;
+    /** Optional timeout (ms) for `postTurnMemoryJudge` (defaults to 30_000ms). */
+  postTurnMemoryJudgeTimeoutMs?: number;
+  /**
+   * Default-ON active-turn semantic memory distillation (`true` by default on production daemons;
+   * injectable `models`/`modelPort` test harnesses default to opt-in unless `autoPostTurnDistill: true`).
+   */
+  autoPostTurnDistill?: boolean;
   kernelConfig?: Partial<Omit<KernelConfig, "dir" | "clock">>;
   spendBudget?: Partial<SpendBudgetConfig>;
   /** Optional injectable pi-ai Models instance (e.g., fauxProvider for deterministic tests/evals). */
@@ -192,6 +203,14 @@ export interface DaemonConfig {
   authorizationMode?: DaemonAuthorizationMode;
   /** Optional A3-2a-1 detached run storage/execution gate; defaults to `false` (zero schema changes when disabled). */
   enableDetachedRuns?: boolean;
+  /** Optional daemon-internal host metrics probe for async subtask elastic admission tests (never caller-supplied). */
+  subtaskHostMetricsProbe?: () => {
+    readonly cpuCount: number;
+    readonly loadAvg1m: number;
+    readonly availableMemMb: number;
+    readonly totalMemMb: number;
+    readonly processRssMb: number;
+  };
   /** Optional OS/desktop screen-lock or idle hook wired to `kekManager.renewUnlockedKeks(...)` (fail-closed lock on lock/idle). */
   onSessionLockSignal?: (notify: (signal: DaemonSessionLockSignal) => void) => (() => void) | void;
   /** Optional v1.0 pre-foundation cross-instance federation options (allowLoopbackPeers defaults to false). */
@@ -302,6 +321,7 @@ export interface DaemonHandle {
   readonly deliberationSearchStore: DeliberationSearchStore;
   readonly planStore: PlanStore;
   readonly playbookStore: PlaybookV2Store;
+  readonly seamsStore: SeamsEvolutionStore;
   readonly trustCellStore: TrustCellStore;
   readonly workspaceGrantStore: WorkspaceGrantStore;
   readonly preferenceRecorder: PreferenceRecorder<DaemonAuthRequest>;
@@ -392,6 +412,7 @@ export interface RouteStorageCoreDeps {
   startupReport: DaemonStartupReport;
   wsHub?: SystemDesktopWsBroadcaster;
   requestControlledShutdown?: () => void;
+  daemonShutdownSignal?: AbortSignal;
   nowMs: () => number;
 }
 
@@ -458,6 +479,10 @@ export interface RouteMemoryWikiDeps {
   backgroundCognitionPort?: BackgroundCognitionInferencePort;
   idleCognitionScheduler?: IdleCognitionScheduler;
   proactiveTriggerService?: ProactiveTriggerService;
+  postTurnMemoryJudge?: PostTurnMemoryJudge;
+  postTurnMemoryJudgeTimeoutMs?: number;
+  autoPostTurnDistill?: boolean;
+  backgroundModelHealthTracker?: import("./services/dynamic-background-model.ts").BackgroundModelHealthTracker;
 }
 
 /** Full internal Memory & Wiki slice (adds raw `MemoryProjectionStore` & `CommitmentStore` for store/service wiring). */
@@ -481,6 +506,7 @@ export interface NotesDeps extends RouteNotesDeps {
 export interface CognitionRuntimeDeps {
   planStore: PlanStore;
   playbookStore: PlaybookV2Store;
+  seamsStore?: SeamsEvolutionStore;
   trustCellStore: TrustCellStore;
   workspaceGrantStore?: WorkspaceGrantStore;
   pendingTrustEffectMeta: Map<string, PendingTrustEffectMeta>;
@@ -504,6 +530,13 @@ export interface S2Deps {
   s2AssetRegistry?: S2AssetRegistry;
   authorizationMode?: DaemonAuthorizationMode;
   enableDetachedRuns?: boolean;
+  subtaskHostMetricsProbe?: () => {
+    readonly cpuCount: number;
+    readonly loadAvg1m: number;
+    readonly availableMemMb: number;
+    readonly totalMemMb: number;
+    readonly processRssMb: number;
+  };
   outboxDeliveryStore?: OutboxDeliveryStore;
   brainExecutorSessions?: BrainExecutorSessionStore;
   activeWorkStore?: ActiveWorkStore;

@@ -92,6 +92,7 @@ export const HybridMemorySearchInputSchema = z.object({
   layers: z.array(MemoryLayerSchema).max(3).optional(),
   scopes: z.array(MemoryScopeSchema).max(5).optional(),
   validAtMs: NonNegativeEpochMsSchema.optional(),
+  targetRef: z.string().trim().min(2).max(48).optional(),
   rrfK: z.number().int().min(1).max(500).default(60),
   expandLinks: z.boolean().default(true),
 }).strict();

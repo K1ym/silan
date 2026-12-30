@@ -20,10 +20,20 @@ export interface ToolSelectionResult {
 }
 
 export interface ClassifyTurnWeightInput {
-  text: string;
+  /**
+   * Optional turn text retained for backwards-compatible caller signatures.
+   * Turn routing is capability/structure-driven and never inspects text for keywords,
+   * length, punctuation, or language.
+   */
+  text?: string;
   hasAttachments?: boolean;
   explicitWeight?: TurnWeight;
   forceHeavy?: boolean;
+  /**
+   * True when the active execution path can dynamically activate deferred authorized tools
+   * within this turn (e.g. S2 loop with `activate_tools` authorized and available).
+   */
+  canActivateTools?: boolean;
 }
 
 const utf8Encoder = new TextEncoder();
@@ -51,30 +61,53 @@ export function estimateToolSchemaTokens(tools: readonly TurnToolDefinition[]): 
   return total;
 }
 
-const GREETING_CLAUSE =
-  "(?:hi|hello|hey|yo|sup|ok|okay|k|yes|yeah|yep|no|nope|sure|thanks|thank you|thx|got it|sounds good|continue|go on|good morning|good night|ping|你好|您好|嗨|哈喽|早|早安|晚安|收到|好的|好|行|嗯|明白|知道了|谢谢|感谢|继续|没问题|确认|可以)";
-
-const GREETING_OR_ACK_RX = new RegExp(
-  `^${GREETING_CLAUSE}(?:[,，!！.。?？~～\\s]+${GREETING_CLAUSE}){0,2}[,，!！.。?？~～\\s]*$`,
-  "i",
-);
-
-const HEAVY_INTENT_RX =
-  /(?:```|https?:\/\/|\/[A-Za-z0-9._-]+\/[A-Za-z0-9._-]+|\.[a-z0-9]{1,5}\b|\b(?:analyze|analyse|refactor|review|compare|calculate|summarize|write|edit|patch|search|read|debug|plan|design|audit|implement|fix|build|test|run|execute|deploy|convert|parse|extract|fetch|translate|schedule|budget|draft|proofread|polish|rewrite|outline)\b|分析|整理|复算|总结|修改|重构|搜索|读取|对比|审计|实现|修复|执行|解析|提取|草拟|核对|生成|翻译|润色|规划|排期|报价|记账|改写|起草|预算|核算|校对)/i;
-
 /**
- * Classifies a user turn into lightweight (pure greeting / quick ack) vs heavyweight (full tools).
- * Short natural-language requests (e.g. "算下本月毛利", "update my notes") route to heavyweight so tools are never silently stripped.
+ * Determines turn weight strictly from explicit options, structural inputs (attachments / forceHeavy),
+ * and whether the active execution path can dynamically activate deferred authorized tools in this turn:
+ * - `explicitWeight` always wins.
+ * - `forceHeavy` or `hasAttachments` selects `"heavyweight"`.
+ * - `canActivateTools: true` prefers `"lightweight"` (budget-bounded core tools + on-demand `activate_tools`).
+ * - Paths without dynamic activation default to `"heavyweight"` so authorized tools remain reachable.
  */
 export function classifyTurnWeight(input: ClassifyTurnWeightInput): TurnWeight {
   if (input.explicitWeight) return input.explicitWeight;
   if (input.forceHeavy || input.hasAttachments) return "heavyweight";
-
-  const trimmed = input.text.trim();
-  if (trimmed.length === 0) return "lightweight";
-  if (GREETING_OR_ACK_RX.test(trimmed)) return "lightweight";
-  if (HEAVY_INTENT_RX.test(trimmed)) return "heavyweight";
+  if (input.canActivateTools) return "lightweight";
   return "heavyweight";
+}
+
+function packCoreToolsUnderBudget(
+  allTools: readonly TurnToolDefinition[],
+  maxTokens: number,
+  reservedTools: readonly TurnToolDefinition[] = [],
+): ToolSelectionResult {
+  const selected: TurnToolDefinition[] = [...reservedTools];
+  let runningTokens = reservedTools.length > 0 ? estimateToolSchemaTokens(reservedTools) : 0;
+  const coreCandidates = allTools
+    .filter((t) => t.tier === "core")
+    .sort((a, b) => (b.priority ?? 0) - (a.priority ?? 0));
+  const dropped: string[] = [];
+
+  for (const tool of coreCandidates) {
+    const cost = estimateToolSchemaTokens([tool]);
+    if (runningTokens + cost < maxTokens) {
+      selected.push(tool);
+      runningTokens += cost;
+    } else {
+      dropped.push(tool.name);
+    }
+  }
+
+  for (const t of allTools) {
+    if (t.tier !== "core") dropped.push(t.name);
+  }
+
+  return {
+    weight: "lightweight",
+    tools: selected,
+    estimatedTokens: runningTokens,
+    droppedToolNames: dropped,
+  };
 }
 
 /**
@@ -98,34 +131,7 @@ export function selectTurnTools(
   }
 
   const maxTokens = opts?.maxLightweightTokens ?? LIGHTWEIGHT_TOOL_SCHEMA_TOKEN_BUDGET;
-  const coreCandidates = allTools
-    .filter((t) => t.tier === "core")
-    .sort((a, b) => (b.priority ?? 0) - (a.priority ?? 0));
-
-  const selected: TurnToolDefinition[] = [];
-  const dropped: string[] = [];
-  let runningTokens = 0;
-
-  for (const tool of coreCandidates) {
-    const cost = estimateToolSchemaTokens([tool]);
-    if (runningTokens + cost < maxTokens) {
-      selected.push(tool);
-      runningTokens += cost;
-    } else {
-      dropped.push(tool.name);
-    }
-  }
-
-  for (const t of allTools) {
-    if (t.tier !== "core") dropped.push(t.name);
-  }
-
-  return {
-    weight,
-    tools: selected,
-    estimatedTokens: runningTokens,
-    droppedToolNames: dropped,
-  };
+  return packCoreToolsUnderBudget(allTools, maxTokens);
 }
 
 /**
@@ -140,35 +146,11 @@ export function selectLightweightToolsWithActivation(params: {
 }): ToolSelectionResult {
   const maxTokens = params.maxLightweightTokens ?? LIGHTWEIGHT_TOOL_SCHEMA_TOKEN_BUDGET;
   const baseAll = params.allTools.filter((t) => t.name !== "activate_tools");
-  const initial = selectTurnTools(baseAll, "lightweight", { maxLightweightTokens: maxTokens });
+  const initial = packCoreToolsUnderBudget(baseAll, maxTokens);
   if (initial.tools.length >= baseAll.length || !params.canActivate || !params.activateTool) {
     return initial;
   }
-  const act = params.activateTool;
-  const selected: TurnToolDefinition[] = [act];
-  let runningTokens = estimateToolSchemaTokens([act]);
-  const coreCandidates = baseAll
-    .filter((t) => t.tier === "core")
-    .sort((a, b) => (b.priority ?? 0) - (a.priority ?? 0));
-  const dropped: string[] = [];
-  for (const tool of coreCandidates) {
-    const cost = estimateToolSchemaTokens([tool]);
-    if (runningTokens + cost < maxTokens) {
-      selected.push(tool);
-      runningTokens += cost;
-    } else {
-      dropped.push(tool.name);
-    }
-  }
-  for (const t of baseAll) {
-    if (t.tier !== "core") dropped.push(t.name);
-  }
-  return {
-    weight: "lightweight",
-    tools: selected,
-    estimatedTokens: runningTokens,
-    droppedToolNames: dropped,
-  };
+  return packCoreToolsUnderBudget(baseAll, maxTokens, [params.activateTool]);
 }
 
 const VOLATILE_TIMESTAMP_PATTERNS: ReadonlyArray<{ label: string; rx: RegExp }> = [
