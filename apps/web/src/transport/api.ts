@@ -20,7 +20,15 @@ import {
 import { createRuntimeApi } from "./runtime-api.ts";
 import { createWorkspaceApi } from "./workspace-api.ts";
 
+export { automationApi } from "./automation-api.ts";
 export { cognitionApi } from "./cognition-api.ts";
+export {
+  connectorsApi,
+  mcpApi,
+  mcpMemoryApi,
+  sharedSpacesApi,
+} from "./connectors-shared-api.ts";
+export { spaceGovernanceApi } from "./space-governance-api.ts";
 export { surfaceTodayApi } from "./surface-today-api.ts";
 export { systemApi } from "./system-api.ts";
 

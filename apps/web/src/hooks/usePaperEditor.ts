@@ -280,6 +280,28 @@ export function usePaperEditor({ onNoteSaved, onNoteDeleted, onToast }: UsePaper
     [scheduleSave],
   );
 
+  const appendTextBlock = useCallback(
+    (content: string) => {
+      const trimmed = content.trim();
+      if (!trimmed) return;
+      const next: PaperBlockItem[] = [
+        ...blocksRef.current,
+        {
+          id: createClientBlockId(),
+          kind: "paragraph",
+          headingLevel: null,
+          content: trimmed,
+          author: "user",
+        },
+      ];
+      setBlocks(next);
+      blocksRef.current = next;
+      scheduleSave(titleRef.current, next);
+      onToast("已将解析内容插入当前文档");
+    },
+    [onToast, scheduleSave],
+  );
+
   const resolveConflict = useCallback(
     async (mode: "keep_mine" | "accept_agent" | "merge_both") => {
       const current = noteRef.current;
@@ -389,6 +411,7 @@ export function usePaperEditor({ onNoteSaved, onNoteDeleted, onToast }: UsePaper
     updateTitle,
     updateBlock,
     addBlock,
+    appendTextBlock,
     deleteBlock,
     resolveConflict,
     deleteActiveNote,

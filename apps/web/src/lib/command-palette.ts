@@ -12,6 +12,11 @@ export interface BuildCommandPaletteInput {
   readonly onCreateCanvas: () => void;
   readonly onSummonSilan: () => void;
   readonly onOpenConversationHistory?: () => void;
+  readonly onOpenSpaceCognition?: () => void;
+  readonly onOpenSpaceAuthority?: () => void;
+  readonly onOpenSpaceAutomation?: () => void;
+  readonly onOpenConnectorsMcp?: () => void;
+  readonly onOpenSharedSpaces?: () => void;
   readonly onOpenSettings: () => void;
   readonly onOpenNote: (note: NoteDocument) => void;
   readonly onOpenNoteById: (noteId: string) => void;
@@ -47,6 +52,11 @@ export function buildCommandPaletteItems({
   onCreateCanvas,
   onSummonSilan,
   onOpenConversationHistory,
+  onOpenSpaceCognition,
+  onOpenSpaceAuthority,
+  onOpenSpaceAutomation,
+  onOpenConnectorsMcp,
+  onOpenSharedSpaces,
   onOpenSettings,
   onOpenNote,
   onOpenNoteById,
@@ -95,6 +105,72 @@ export function buildCommandPaletteItems({
             group: "常用操作",
             icon: "clock" as IconName,
             onSelect: onOpenConversationHistory,
+          },
+        ]
+      : []),
+    ...(onOpenSpaceCognition
+      ? [
+          {
+            id: "cmd:space-cognition",
+            label: "空间态势与复盘",
+            subtitle: activeSpace
+              ? `查看「${activeSpace.name}」活态摘要、结构张力与偏好校准`
+              : "查看空间活态摘要、结构张力与偏好校准",
+            group: "空间治理",
+            icon: "brain" as IconName,
+            onSelect: onOpenSpaceCognition,
+          },
+        ]
+      : []),
+    ...(onOpenSpaceAuthority
+      ? [
+          {
+            id: "cmd:space-authority",
+            label: "空间权限与边界",
+            subtitle: activeSpace
+              ? `管理「${activeSpace.name}」TrustCell、持续授权与生命周期`
+              : "管理空间 TrustCell、持续授权与边界策略",
+            group: "空间治理",
+            icon: "shield" as IconName,
+            onSelect: onOpenSpaceAuthority,
+          },
+        ]
+      : []),
+    ...(onOpenSpaceAutomation
+      ? [
+          {
+            id: "cmd:space-automation",
+            label: "流程与演化台（Playbook / SEAMS）",
+            subtitle: activeSpace
+              ? `管理「${activeSpace.name}」Playbook、SEAMS 演化与主动触发`
+              : "管理 Playbook 配方、SEAMS 演化与联邦收件箱",
+            group: "空间治理",
+            icon: "sliders" as IconName,
+            onSelect: onOpenSpaceAutomation,
+          },
+        ]
+      : []),
+    ...(onOpenConnectorsMcp
+      ? [
+          {
+            id: "cmd:connectors-mcp",
+            label: "连接器与 MCP",
+            subtitle: "邮箱/日历连接器、一键 MCP 工具与对外 Memory MCP",
+            group: "系统与协作",
+            icon: "wrench" as IconName,
+            onSelect: onOpenConnectorsMcp,
+          },
+        ]
+      : []),
+    ...(onOpenSharedSpaces
+      ? [
+          {
+            id: "cmd:shared-spaces",
+            label: "共享空间（E2EE）",
+            subtitle: "3–5 人端到端加密共享空间与 Mode-B 摘录发布",
+            group: "系统与协作",
+            icon: "users" as IconName,
+            onSelect: onOpenSharedSpaces,
           },
         ]
       : []),

@@ -10,8 +10,10 @@ import {
   Icon,
   Input,
   MobileGlassButton,
+  Tooltip,
   type BadgeTone,
 } from "@silan/ui/components";
+import type { SpaceDrawerKind } from "./SpaceGovernanceDrawers.tsx";
 import { extractNoteSnippet, formatRelativeTime } from "../lib/note-ops.ts";
 import {
   silanApi,
@@ -36,6 +38,8 @@ export interface SpaceHomeViewProps {
   readonly onMountFolder: (folderPath: string) => Promise<void>;
   readonly onRefresh: () => void;
   readonly onInspectApproval: () => void;
+  readonly activeDrawer?: SpaceDrawerKind | null;
+  readonly onOpenDrawer?: (drawer: SpaceDrawerKind) => void;
   readonly onOpenConversationHistory?: () => void;
   readonly onOpenSpacesDrawer?: () => void;
   readonly onMobileBackHome?: () => void;
@@ -93,6 +97,8 @@ export function SpaceHomeView({
   onMountFolder,
   onRefresh,
   onInspectApproval,
+  activeDrawer = null,
+  onOpenDrawer,
   onOpenConversationHistory,
   onOpenSpacesDrawer,
   onMobileBackHome,
@@ -145,6 +151,9 @@ export function SpaceHomeView({
   const activityItems = activity?.items ?? [];
 
   const artifactTotal = notes.length + canvases.length;
+  const openHistoryDrawer = onOpenDrawer
+    ? () => onOpenDrawer("history")
+    : onOpenConversationHistory;
 
   return (
     <div className="h-full w-full flex flex-col bg-surface md:bg-studio overflow-hidden">
@@ -209,8 +218,15 @@ export function SpaceHomeView({
                     { id: "new-note", label: "新建动态笔记", icon: "filePlus", onSelect: onCreateNote },
                     { id: "new-canvas", label: "新建无边画布", icon: "layers", onSelect: onCreateCanvas },
                     { id: "mount", label: "挂载本机目录", icon: "folderOpen", onSelect: () => setMounting((v) => !v) },
-                    ...(onOpenConversationHistory
-                      ? [{ id: "history", label: "对话历史", icon: "clock" as const, onSelect: onOpenConversationHistory }]
+                    ...(onOpenDrawer
+                      ? [
+                          { id: "cognition", label: "态势与复盘", icon: "brain" as const, onSelect: () => onOpenDrawer("cognition") },
+                          { id: "authority", label: "权限与边界", icon: "shield" as const, onSelect: () => onOpenDrawer("authority") },
+                          { id: "automation", label: "流程与演化", icon: "sliders" as const, onSelect: () => onOpenDrawer("automation") },
+                        ]
+                      : []),
+                    ...(openHistoryDrawer
+                      ? [{ id: "history", label: "对话历史", icon: "clock" as const, onSelect: openHistoryDrawer }]
                       : []),
                   ]}
                 />
@@ -218,11 +234,56 @@ export function SpaceHomeView({
 
               {/* Desktop/Tablet Actions */}
               <div className="hidden sm:flex items-center gap-2 shrink-0">
-                {onOpenConversationHistory ? (
-                  <Button variant="ghost" size="sm" onClick={onOpenConversationHistory}>
-                    <Icon name="clock" size="sm" />
-                    对话历史
-                  </Button>
+                {onOpenDrawer || openHistoryDrawer ? (
+                  <div className="inline-flex items-center gap-1">
+                    {onOpenDrawer ? (
+                      <>
+                        <Tooltip content="态势与复盘" side="bottom">
+                          <Button
+                            variant={activeDrawer === "cognition" ? "secondary" : "ghost"}
+                            size="icon"
+                            aria-label="态势与复盘"
+                            onClick={() => onOpenDrawer("cognition")}
+                          >
+                            <Icon name="brain" size="sm" />
+                          </Button>
+                        </Tooltip>
+                        <Tooltip content="权限与边界" side="bottom">
+                          <Button
+                            variant={activeDrawer === "authority" ? "secondary" : "ghost"}
+                            size="icon"
+                            aria-label="权限与边界"
+                            onClick={() => onOpenDrawer("authority")}
+                          >
+                            <Icon name="shield" size="sm" />
+                          </Button>
+                        </Tooltip>
+                        <Tooltip content="流程与演化" side="bottom">
+                          <Button
+                            variant={activeDrawer === "automation" ? "secondary" : "ghost"}
+                            size="icon"
+                            aria-label="流程与演化"
+                            onClick={() => onOpenDrawer("automation")}
+                          >
+                            <Icon name="sliders" size="sm" />
+                          </Button>
+                        </Tooltip>
+                      </>
+                    ) : null}
+                    {openHistoryDrawer ? (
+                      <Tooltip content="对话历史" side="bottom">
+                        <Button
+                          variant={activeDrawer === "history" ? "secondary" : "ghost"}
+                          size="icon"
+                          aria-label="对话历史"
+                          onClick={openHistoryDrawer}
+                        >
+                          <Icon name="clock" size="sm" />
+                        </Button>
+                      </Tooltip>
+                    ) : null}
+                    <span aria-hidden="true" className="h-4 w-px bg-hairline mx-1" />
+                  </div>
                 ) : null}
                 <Button variant="ghost" size="sm" onClick={() => setMounting((v) => !v)}>
                   <Icon name="folderOpen" size="sm" />

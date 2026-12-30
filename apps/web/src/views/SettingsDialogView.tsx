@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useMemo, useState } from "react";
 import type {
   FetchedGatewayModelEntry,
   GatewayApiFormat,
@@ -28,7 +28,22 @@ import { BackupPrivacySettingsPanel } from "./BackupPrivacySettingsPanel.tsx";
 import { ImeDevicesSettingsPanel } from "./ImeDevicesSettingsPanel.tsx";
 import { CustomGatewaysPanel, VaultBudgetSettingsPanel } from "./VaultBudgetSettingsPanel.tsx";
 
-type SettingsTab = "model" | "vault" | "devices" | "privacy" | "appearance";
+const LazyConnectorsMcpPanel = lazy(() =>
+  import("./ConnectorsMcpPanel.tsx").then((m) => ({ default: m.ConnectorsMcpPanel })),
+);
+
+const LazySharedSpacesPanel = lazy(() =>
+  import("./SharedSpacesPanel.tsx").then((m) => ({ default: m.SharedSpacesPanel })),
+);
+
+export type SettingsTab =
+  | "model"
+  | "vault"
+  | "connectors"
+  | "shared"
+  | "devices"
+  | "privacy"
+  | "appearance";
 
 export type ThemeChoice = "light" | "dark" | "system";
 
@@ -36,11 +51,15 @@ export interface SettingsDialogViewProps {
   readonly open: boolean;
   readonly onOpenChange: (open: boolean) => void;
   readonly activeSpace: Space | null;
+  readonly spaces?: readonly Space[];
+  readonly activeSpaceId?: string | null;
+  readonly initialTab?: SettingsTab;
   readonly theme: ThemeChoice;
   readonly onThemeChange: (next: ThemeChoice) => void;
   readonly onMountFolder: (spaceId: string, folderPath: string) => Promise<void>;
   readonly onForgetSpace: (spaceId: string) => Promise<void>;
   readonly onSettingsSaved?: () => void;
+  readonly onSpacesChanged?: () => void;
   readonly onLogout?: () => Promise<void>;
   readonly onToast: (msg: string) => void;
 }
@@ -48,6 +67,8 @@ export interface SettingsDialogViewProps {
 const SETTINGS_TABS: readonly TabItem[] = [
   { value: "model", label: "模型与网关", icon: "sparkles" },
   { value: "vault", label: "额度与保险库", icon: "key" },
+  { value: "connectors", label: "连接与 MCP", icon: "wrench" },
+  { value: "shared", label: "共享空间", icon: "users" },
   { value: "devices", label: "设备与节点", icon: "smartphone" },
   { value: "privacy", label: "隐私与备份", icon: "shield" },
   { value: "appearance", label: "外观与系统", icon: "sliders" },
@@ -92,15 +113,19 @@ export function SettingsDialogView({
   open,
   onOpenChange,
   activeSpace,
+  spaces,
+  activeSpaceId,
+  initialTab,
   theme,
   onThemeChange,
   onMountFolder,
   onForgetSpace,
   onSettingsSaved,
+  onSpacesChanged,
   onLogout,
   onToast,
 }: SettingsDialogViewProps) {
-  const [tab, setTab] = useState<SettingsTab>("model");
+  const [tab, setTab] = useState<SettingsTab>(initialTab ?? "model");
   const [settings, setSettings] = useState<RuntimeModelSettings | null>(null);
   const [catalog, setCatalog] = useState<ModelCatalogEntry[]>([]);
   const [upstreamModels, setUpstreamModels] = useState<FetchedGatewayModelEntry[]>([]);
@@ -140,12 +165,22 @@ export function SettingsDialogView({
   }, [activeSpace?.id]);
 
   useEffect(() => {
+    if (open && initialTab) setTab(initialTab);
+  }, [open, initialTab]);
+
+  useEffect(() => {
     if (!open) return;
     setConfirmForget(false);
     setConfirmLock(false);
     setUpstreamModels([]);
     void loadModelState();
   }, [open, loadModelState]);
+
+  const resolvedSpaces = useMemo(
+    () => (spaces && spaces.length > 0 ? spaces : activeSpace ? [activeSpace] : []),
+    [spaces, activeSpace],
+  );
+  const resolvedActiveSpaceId = activeSpaceId ?? activeSpace?.id ?? null;
 
   useEffect(() => {
     if (!open || tab !== "model") return;
@@ -388,6 +423,29 @@ export function SettingsDialogView({
 
         {tab === "vault" ? (
           <VaultBudgetSettingsPanel open={open && tab === "vault"} activeSpace={activeSpace} onSecretsChanged={() => void loadModelState()} onToast={onToast} />
+        ) : null}
+
+        {tab === "connectors" ? (
+          <Suspense fallback={<p className="text-caption text-ink-muted py-6">正在载入连接与 MCP 配置…</p>}>
+            <LazyConnectorsMcpPanel
+              spaces={resolvedSpaces}
+              activeSpaceId={resolvedActiveSpaceId}
+              open={open && tab === "connectors"}
+              onToast={onToast}
+            />
+          </Suspense>
+        ) : null}
+
+        {tab === "shared" ? (
+          <Suspense fallback={<p className="text-caption text-ink-muted py-6">正在载入端到端加密共享空间…</p>}>
+            <LazySharedSpacesPanel
+              personalSpaces={resolvedSpaces}
+              activeSpaceId={resolvedActiveSpaceId}
+              open={open && tab === "shared"}
+              onSharedSpacesChanged={onSpacesChanged}
+              onToast={onToast}
+            />
+          </Suspense>
         ) : null}
 
         {tab === "devices" ? (

@@ -1,8 +1,9 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useMemo, useState } from "react";
 import {
   SurfaceSpecV1Schema,
   type MarginNote,
   type NoteDocument,
+  type Space,
   type SurfaceSpecV1,
 } from "@silan/contracts";
 import {
@@ -32,7 +33,11 @@ import { listMarginNotes } from "../transport/surface-today-api.ts";
 import { RightRailPortal } from "./RightRailPortal.tsx";
 import { SurfaceSpecRunner } from "./SurfaceSpecRunner.tsx";
 
-type InspectorTab = "outline" | "style" | "insert" | "info";
+const LazyNoteCollabPanel = lazy(() =>
+  import("./NoteCollabPanel.tsx").then((m) => ({ default: m.NoteCollabPanel })),
+);
+
+type InspectorTab = "outline" | "style" | "insert" | "collab" | "info";
 
 const MARGIN_TRIGGER_LABELS: Readonly<Record<MarginNote["trigger"], string>> = {
   draft_closed: "成稿复核",
@@ -72,6 +77,7 @@ function parseSurfaceSpecFromBlock(content: string): SurfaceSpecV1 | null {
 export interface PaperStudioViewProps {
   readonly note: NoteDocument;
   readonly spaceName?: string;
+  readonly spaces?: readonly Space[];
   readonly title: string;
   readonly blocks: readonly PaperBlockItem[];
   readonly saveState: "idle" | "saving" | "saved" | "error";
@@ -88,6 +94,9 @@ export interface PaperStudioViewProps {
   readonly onResolveConflict: (mode: "keep_mine" | "accept_agent" | "merge_both") => void;
   readonly onAskSilanAboutBlock: (block: PaperBlockItem) => void;
   readonly onEditorFocus?: () => void;
+  readonly onReloadNote?: (updatedNote?: NoteDocument) => void;
+  readonly onOpenNoteId?: (noteId: string) => void;
+  readonly onInsertTextToNote?: (markdown: string) => void;
   readonly onBack: () => void;
   readonly onDeleteNote: () => void;
   readonly onToast: (msg: string) => void;
@@ -96,6 +105,7 @@ export interface PaperStudioViewProps {
 export function PaperStudioView({
   note,
   spaceName,
+  spaces = [],
   title,
   blocks,
   saveState,
@@ -112,6 +122,9 @@ export function PaperStudioView({
   onResolveConflict,
   onAskSilanAboutBlock,
   onEditorFocus,
+  onReloadNote,
+  onOpenNoteId,
+  onInsertTextToNote,
   onBack,
   onDeleteNote,
   onToast,
@@ -349,23 +362,26 @@ export function PaperStudioView({
           open={showRight}
           onOpenChange={setRightOpen}
           title="文档大纲与样式"
-          width="sm"
+          width={inspectorTab === "collab" ? "md" : "sm"}
         >
           <div className="h-full flex flex-col px-4 pt-4 pb-6 select-none overflow-y-auto">
             <div className="flex items-center justify-between gap-2 pb-1 shrink-0">
-              <Tabs
-                variant="underline"
-                size="sm"
-                ariaLabel="文档检查器"
-                value={inspectorTab}
-                onValueChange={(v) => setInspectorTab(v as InspectorTab)}
-                items={[
-                  { value: "outline", label: "大纲" },
-                  { value: "style", label: "样式" },
-                  { value: "insert", label: "插入" },
-                  { value: "info", label: "信息" },
-                ]}
-              />
+              <div className="min-w-0 overflow-x-auto">
+                <Tabs
+                  variant="underline"
+                  size="sm"
+                  ariaLabel="文档检查器"
+                  value={inspectorTab}
+                  onValueChange={(v) => setInspectorTab(v as InspectorTab)}
+                  items={[
+                    { value: "outline", label: "大纲" },
+                    { value: "style", label: "样式" },
+                    { value: "insert", label: "插入" },
+                    { value: "collab", label: "协作" },
+                    { value: "info", label: "信息" },
+                  ]}
+                />
+              </div>
               <Button
                 variant="ghost"
                 size="icon"
@@ -469,6 +485,22 @@ export function PaperStudioView({
                     </button>
                   ))}
                 </div>
+              ) : inspectorTab === "collab" ? (
+                <Suspense
+                  fallback={
+                    <p className="text-caption text-ink-muted py-4">正在加载文档协同工具…</p>
+                  }
+                >
+                  <LazyNoteCollabPanel
+                    spaceId={note.spaceId}
+                    note={note}
+                    availableSpaces={spaces}
+                    onNoteUpdated={(updated) => onReloadNote?.(updated)}
+                    onOpenNoteId={onOpenNoteId}
+                    onInsertTextToNote={onInsertTextToNote}
+                    onToast={onToast}
+                  />
+                </Suspense>
               ) : (
                 <div className="space-y-4">
                   <div className="rounded-control bg-recessed p-4 space-y-3 text-caption">

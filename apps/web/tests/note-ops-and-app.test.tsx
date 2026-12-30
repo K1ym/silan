@@ -4,7 +4,18 @@ import type { CanvasNode, NoteBlock, NoteDocument, SurfaceSpecV1 } from "@silan/
 import { toInfiniteNode } from "../src/lib/canvas-adapter.ts";
 import { buildCommandPaletteItems } from "../src/lib/command-palette.ts";
 import { buildLosslessNoteEditOps, daemonBlocksToPaper } from "../src/lib/note-ops.ts";
-import { cognitionApi, silanApi, surfaceTodayApi, systemApi } from "../src/transport/api.ts";
+import {
+  automationApi,
+  cognitionApi,
+  connectorsApi,
+  mcpApi,
+  mcpMemoryApi,
+  sharedSpacesApi,
+  silanApi,
+  spaceGovernanceApi,
+  surfaceTodayApi,
+  systemApi,
+} from "../src/transport/api.ts";
 import { PaperStudioView } from "../src/views/PaperStudioView.tsx";
 import { App } from "../src/App.tsx";
 
@@ -184,8 +195,13 @@ describe("App shell", () => {
     });
   });
 
-  it("includes conversation history in CommandPalette and exposes unified transport barrel", () => {
+  it("includes Wave 3/4 governance commands in CommandPalette and exposes unified transport barrel", () => {
     const onOpenConversationHistory = vi.fn();
+    const onOpenSpaceCognition = vi.fn();
+    const onOpenSpaceAuthority = vi.fn();
+    const onOpenSpaceAutomation = vi.fn();
+    const onOpenConnectorsMcp = vi.fn();
+    const onOpenSharedSpaces = vi.fn();
     const items = buildCommandPaletteItems({
       activeSpace: null,
       spaces: [],
@@ -196,6 +212,11 @@ describe("App shell", () => {
       onCreateCanvas: vi.fn(),
       onSummonSilan: vi.fn(),
       onOpenConversationHistory,
+      onOpenSpaceCognition,
+      onOpenSpaceAuthority,
+      onOpenSpaceAutomation,
+      onOpenConnectorsMcp,
+      onOpenSharedSpaces,
       onOpenSettings: vi.fn(),
       onOpenNote: vi.fn(),
       onOpenNoteById: vi.fn(),
@@ -210,10 +231,34 @@ describe("App shell", () => {
     historyItem?.onSelect();
     expect(onOpenConversationHistory).toHaveBeenCalledTimes(1);
 
+    const waveChecks = [
+      ["cmd:space-cognition", "空间态势与复盘", onOpenSpaceCognition],
+      ["cmd:space-authority", "空间权限与边界", onOpenSpaceAuthority],
+      ["cmd:space-automation", "流程与演化台（Playbook / SEAMS）", onOpenSpaceAutomation],
+      ["cmd:connectors-mcp", "连接器与 MCP", onOpenConnectorsMcp],
+      ["cmd:shared-spaces", "共享空间（E2EE）", onOpenSharedSpaces],
+    ] as const;
+
+    for (const [id, label, spy] of waveChecks) {
+      const found = items.find((item) => item.id === id);
+      expect(found, `missing palette command ${id}`).toBeDefined();
+      expect(found?.label).toBe(label);
+      found?.onSelect();
+      expect(spy).toHaveBeenCalledTimes(1);
+    }
+
     expect(typeof silanApi.getAuthSession).toBe("function");
     expect(typeof systemApi.listPrivacyDevices).toBe("function");
     expect(typeof cognitionApi.listMemories).toBe("function");
     expect(typeof surfaceTodayApi.listMarginNotes).toBe("function");
+    expect(typeof spaceGovernanceApi.getSpaceSynthesis).toBe("function");
+    expect(typeof spaceGovernanceApi.listSpaceTrustCells).toBe("function");
+    expect(typeof connectorsApi.listAccounts).toBe("function");
+    expect(typeof mcpApi.listCatalog).toBe("function");
+    expect(typeof mcpMemoryApi.listClients).toBe("function");
+    expect(typeof sharedSpacesApi.listSpaces).toBe("function");
+    expect(typeof automationApi.listPlaybooksV2).toBe("function");
+    expect(typeof automationApi.getSeamsState).toBe("function");
   });
 
   it("forwards surfaceSpec through canvas-adapter and runs surface blocks + margin notes in PaperStudioView", async () => {
@@ -350,6 +395,11 @@ describe("App shell", () => {
         expect(screen.getByText("新报价单已入目录")).toBeTruthy();
       });
       expect(screen.getByText(/300g 哑粉纸单价调整为 22 元/)).toBeTruthy();
+
+      fireEvent.click(screen.getByRole("tab", { name: "协作" }));
+      await waitFor(() => {
+        expect(screen.getByText("服务端导出 Markdown")).toBeTruthy();
+      });
     } finally {
       Object.defineProperty(window, "innerWidth", { configurable: true, writable: true, value: origWidth });
     }
