@@ -1,0 +1,21 @@
+{
+  "compilerOptions": {
+    "target": "ES2023",
+    "lib": ["ES2023", "DOM", "DOM.Iterable"],
+    "module": "ESNext",
+    "moduleResolution": "bundler",
+    "jsx": "react-jsx",
+    "strict": true,
+    "noEmit": true,
+    "isolatedModules": true,
+    "skipLibCheck": true,
+    "allowImportingTsExtensions": true,
+    "verbatimModuleSyntax": true,
+    "paths": {
+      "@silan/ui": ["../../packages/ui/src/index.ts"],
+      "@silan/ui/*": ["../../packages/ui/src/*"],
+      "@silan/contracts": ["../../packages/contracts/src/index.ts"]
+    }
+  },
+  "include": ["src", "tests"]
+}

@@ -83,6 +83,7 @@ export const CANONICAL_UI_LIBRARY_PACKAGES = [
   "class-variance-authority",
   "clsx",
   "date-fns",
+  "konsta",
   "lucide-react",
   "motion",
   "react-day-picker",

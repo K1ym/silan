@@ -1,0 +1,4 @@
+@import "@silan/ui/foundation/tokens.css";
+@import "@silan/ui/foundation/tailwind-theme.css";
+
+@source "../../../packages/ui/src";

@@ -1,0 +1,383 @@
+import { useMemo, useState } from "react";
+import type { NoteDocument } from "@silan/contracts";
+import {
+  Button,
+  FloatingSidePanel,
+  Icon,
+  MobileGlassButton,
+  PaperBlockEditor,
+  Switch,
+  type PaperBlockItem,
+  type PaperBlockKind,
+  type PaperConflictItem,
+} from "@silan/ui";
+import {
+  DOCUMENT_COVER_OPTIONS,
+  getDocumentCoverSrc,
+  type DocumentCoverId,
+} from "../lib/covers.ts";
+import { noteToMarkdown } from "../lib/note-ops.ts";
+import { RightRailPortal } from "./RightRailPortal.tsx";
+
+type InspectorTab = "outline" | "style" | "insert" | "info";
+
+export interface PaperStudioViewProps {
+  readonly note: NoteDocument;
+  readonly spaceName?: string;
+  readonly title: string;
+  readonly blocks: readonly PaperBlockItem[];
+  readonly saveState: "idle" | "saving" | "saved" | "error";
+  readonly conflict: PaperConflictItem | null;
+  readonly coverId: DocumentCoverId;
+  readonly hideRightRail?: boolean;
+  readonly onChangeCover: (cover: DocumentCoverId) => void;
+  readonly onTitleChange: (next: string) => void;
+  readonly onChangeBlock: (blockId: string, content: string) => void;
+  readonly onAddBlock: (kind: PaperBlockKind) => void;
+  readonly onDeleteBlock: (blockId: string) => void;
+  readonly onSaveNow?: () => void;
+  readonly onResolveConflict: (mode: "keep_mine" | "accept_agent" | "merge_both") => void;
+  readonly onAskSilanAboutBlock: (block: PaperBlockItem) => void;
+  readonly onEditorFocus?: () => void;
+  readonly onBack: () => void;
+  readonly onDeleteNote: () => void;
+  readonly onToast: (msg: string) => void;
+}
+
+export function PaperStudioView({
+  note,
+  spaceName,
+  title,
+  blocks,
+  saveState,
+  conflict,
+  coverId,
+  hideRightRail = false,
+  onChangeCover,
+  onTitleChange,
+  onChangeBlock,
+  onAddBlock,
+  onDeleteBlock,
+  onSaveNow,
+  onResolveConflict,
+  onAskSilanAboutBlock,
+  onEditorFocus,
+  onBack,
+  onDeleteNote,
+  onToast,
+}: PaperStudioViewProps) {
+  const [rightOpen, setRightOpen] = useState(() =>
+    typeof window !== "undefined" ? window.innerWidth >= 1280 : true,
+  );
+  const [inspectorTab, setInspectorTab] = useState<InspectorTab>("style");
+  const [widePage, setWidePage] = useState(false);
+
+  const coverSrc = getDocumentCoverSrc(coverId);
+  const activeCover = DOCUMENT_COVER_OPTIONS.find((c) => c.id === coverId);
+
+  const headings = useMemo(
+    () => blocks.filter((b) => b.kind === "heading" && b.content.trim().length > 0),
+    [blocks],
+  );
+
+  const charCount = useMemo(
+    () => blocks.reduce((acc, b) => acc + b.content.length, title.length),
+    [blocks, title],
+  );
+
+  const silanBlockCount = useMemo(
+    () => blocks.filter((b) => b.author === "silan").length,
+    [blocks],
+  );
+
+  const handleCopyMarkdown = () => {
+    const md = noteToMarkdown(title, blocks);
+    void navigator.clipboard?.writeText(md);
+    onToast("已复制 Markdown 原文");
+  };
+
+  const scrollToBlock = (blockId: string) => {
+    const el = document.querySelector(`[data-block-id="${blockId}"]`);
+    el?.scrollIntoView({ behavior: "smooth", block: "center" });
+    if (typeof window !== "undefined" && window.innerWidth < 1024) {
+      setRightOpen(false);
+    }
+  };
+
+  const showRight = rightOpen && !hideRightRail;
+
+  return (
+    <div className="h-full w-full flex bg-surface md:bg-studio text-ink overflow-hidden">
+      {/* Main Column: Desktop Quiet Strip + Muse-Style Borderless Mobile/Foldable Full-Bleed Paper */}
+      <div className="flex-1 min-w-0 h-full flex flex-col relative overflow-hidden">
+        {/* Desktop Only Top Strip */}
+        <header className="hidden md:flex h-12 px-4 items-center justify-between gap-2 shrink-0 select-none">
+          <button
+            type="button"
+            onClick={onBack}
+            className="h-8 px-2 rounded-sm text-ink-secondary hover:text-ink inline-flex items-center gap-2 text-caption font-medium transition-colors cursor-pointer"
+          >
+            <Icon name="arrowLeft" size="md" className="shrink-0" />
+            <span className="truncate max-w-[160px]">{spaceName ?? "空间"}</span>
+          </button>
+
+          <div className="flex items-center gap-2 shrink-0">
+            <span className="text-micro text-ink-muted">
+              {saveState === "saving" ? "保存中…" : `第 ${note.revision} 版`}
+            </span>
+            <Button variant="secondary" size="xs" onClick={handleCopyMarkdown}>
+              <Icon name="copy" size="sm" />
+              复制
+            </Button>
+            {!hideRightRail ? (
+              <button
+                type="button"
+                aria-label="页面样式与大纲"
+                onClick={() => setRightOpen((v) => !v)}
+                className={`size-8 rounded-sm inline-flex items-center justify-center transition-colors cursor-pointer ${
+                  rightOpen ? "bg-surface-active text-ink" : "text-ink-secondary hover:text-ink hover:bg-surface-hover"
+                }`}
+              >
+                <Icon name="panelRight" size="md" />
+              </button>
+            ) : null}
+          </div>
+        </header>
+
+        {/* Genuine Konsta UI v5.6 Liquid Glass Corner Controls on Mobile & Foldable (< md) */}
+        <div className="md:hidden pointer-events-none absolute inset-x-0 top-3 z-20 px-4 sm:px-6 flex items-center justify-between">
+          <div className="pointer-events-auto">
+            <MobileGlassButton ariaLabel="返回空间" onClick={onBack}>
+              <Icon name="arrowLeft" size="md" />
+            </MobileGlassButton>
+          </div>
+          {!hideRightRail ? (
+            <div className="pointer-events-auto">
+              <MobileGlassButton ariaLabel="页面样式与大纲" onClick={() => setRightOpen((v) => !v)}>
+                <Icon name="more" size="md" />
+              </MobileGlassButton>
+            </div>
+          ) : null}
+        </div>
+
+        {/* CENTER STAGE: Pure Floating White Paper on Desktop, Full-Bleed to Top Edge on Mobile */}
+        <div className="flex-1 min-h-0 overflow-y-auto px-0 md:px-4 pt-0 md:pt-1 pb-24 md:pb-32">
+          <div id="silan-paper-top" className="w-full flex justify-center">
+            <article
+              className={`w-full rounded-none md:rounded-card bg-surface overflow-hidden transition-all duration-200 md:shadow-[var(--shadow-paper)] ${
+                widePage ? "max-w-[960px]" : "max-w-[820px]"
+              }`}
+            >
+              {coverSrc ? (
+                <div className="w-full h-[168px] sm:h-[224px] md:h-[200px] overflow-hidden bg-recessed relative">
+                  <img
+                    src={coverSrc}
+                    alt={activeCover ? `${activeCover.credit}《${activeCover.label}》` : "页面古典绘画封面"}
+                    className="w-full h-full object-cover object-center"
+                  />
+                </div>
+              ) : null}
+
+              <div
+                onFocusCapture={() => onEditorFocus?.()}
+                className={`max-w-[620px] md:max-w-none mx-auto px-4 sm:px-8 md:px-12 pb-12 space-y-6 ${
+                  coverSrc ? "pt-6 sm:pt-8" : "pt-16 md:pt-8"
+                }`}
+              >
+                <PaperBlockEditor
+                  title={title}
+                  onTitleChange={onTitleChange}
+                  blocks={blocks}
+                  onChangeBlock={onChangeBlock}
+                  onAddBlock={onAddBlock}
+                  onDeleteBlock={onDeleteBlock}
+                  conflict={conflict}
+                  onResolveConflict={onResolveConflict}
+                  onAskSilanAboutBlock={onAskSilanAboutBlock}
+                />
+              </div>
+            </article>
+          </div>
+        </div>
+      </div>
+
+      {/* DETACHED FLOATING RIGHT COMPANION PANEL */}
+      <RightRailPortal>
+        <FloatingSidePanel
+          open={showRight}
+          onOpenChange={setRightOpen}
+          title="文档大纲与样式"
+          width="sm"
+        >
+        <div className="h-full flex flex-col px-4 pt-4 pb-6 select-none overflow-y-auto">
+          <div className="flex items-center justify-between gap-2 pb-3 border-b border-hairline shrink-0">
+            <div className="flex items-center gap-4 text-caption">
+              {(
+                [
+                  ["outline", "大纲"],
+                  ["style", "样式"],
+                  ["insert", "插入"],
+                  ["info", "信息"],
+                ] as const
+              ).map(([id, label]) => (
+                <button
+                  key={id}
+                  type="button"
+                  onClick={() => setInspectorTab(id)}
+                  className={`cursor-pointer transition-colors ${
+                    inspectorTab === id
+                      ? "text-ink font-semibold"
+                      : "text-ink-muted hover:text-ink-secondary"
+                  }`}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+            <Button
+              variant="ghost"
+              size="icon"
+              aria-label="关闭右侧面板"
+              onClick={() => setRightOpen(false)}
+            >
+              <Icon name="x" size="sm" />
+            </Button>
+          </div>
+
+          <div className="pt-4 space-y-4">
+            {inspectorTab === "outline" ? (
+              <div className="space-y-1">
+                <button
+                  type="button"
+                  onClick={() => {
+                    document.getElementById("silan-paper-top")?.scrollIntoView({ behavior: "smooth" });
+                    if (typeof window !== "undefined" && window.innerWidth < 1024) setRightOpen(false);
+                  }}
+                  className="w-full px-3 py-2 rounded-sm bg-recessed text-left text-caption font-medium text-ink truncate cursor-pointer"
+                >
+                  {title || "文档开头"}
+                </button>
+                {headings.length === 0 ? (
+                  <p className="px-3 pt-2 text-caption text-ink-muted">添加「小节标题」后，这里会自动生成文档大纲。</p>
+                ) : (
+                  headings.map((h) => (
+                    <button
+                      key={h.id}
+                      type="button"
+                      onClick={() => scrollToBlock(h.id)}
+                      className="w-full px-3 py-2 rounded-sm text-left text-caption text-ink-secondary hover:bg-surface-hover hover:text-ink truncate transition-colors cursor-pointer"
+                    >
+                      {h.content}
+                    </button>
+                  ))
+                )}
+              </div>
+            ) : inspectorTab === "style" ? (
+              <div className="space-y-6">
+                <div className="space-y-2">
+                  <div className="text-caption font-medium text-ink-secondary">页顶古典绘画封面</div>
+                  <div className="space-y-2">
+                    {DOCUMENT_COVER_OPTIONS.map((opt) => {
+                      const active = opt.id === coverId;
+                      return (
+                        <button
+                          key={opt.id}
+                          type="button"
+                          onClick={() => onChangeCover(opt.id)}
+                          className={`w-full px-3 py-2 rounded-control text-left text-caption transition-colors flex items-center justify-between gap-2 cursor-pointer ${
+                            active
+                              ? "bg-accent-soft text-accent-text font-medium"
+                              : "bg-recessed text-ink-secondary hover:bg-surface-hover hover:text-ink"
+                          }`}
+                        >
+                          <span className="truncate">{opt.label}</span>
+                          <span className="inline-flex items-center gap-2 text-micro opacity-75 shrink-0">
+                            {opt.credit ? <span>{opt.credit}</span> : null}
+                            {active ? <Icon name="check" size="sm" strokeWidth={2} className="text-accent" /> : null}
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                <div className="flex items-center justify-between py-1">
+                  <span className="text-caption font-medium text-ink-secondary">宽屏纸面</span>
+                  <Switch checked={widePage} onCheckedChange={setWidePage} ariaLabel="宽屏纸面" />
+                </div>
+              </div>
+            ) : inspectorTab === "insert" ? (
+              <div className="space-y-2">
+                {(
+                  [
+                    ["paragraph", "plus", "正文段落"],
+                    ["heading", "fileText", "小节标题"],
+                    ["list", "list", "要点清单"],
+                    ["quote", "quote", "摘要 / 引述"],
+                    ["table", "table", "结构化表格"],
+                    ["surface", "wrench", "个人工具块"],
+                  ] as const
+                ).map(([kind, icon, label]) => (
+                  <button
+                    key={kind}
+                    type="button"
+                    onClick={() => {
+                      onAddBlock(kind);
+                      if (typeof window !== "undefined" && window.innerWidth < 1024) setRightOpen(false);
+                    }}
+                    className="w-full h-10 px-3 rounded-control bg-recessed hover:bg-surface-hover flex items-center gap-3 text-caption text-ink transition-colors cursor-pointer"
+                  >
+                    <Icon name={icon} size="sm" className="text-ink-muted" />
+                    <span>{label}</span>
+                  </button>
+                ))}
+              </div>
+            ) : (
+              <div className="space-y-4">
+                <div className="rounded-control bg-recessed p-4 space-y-3 text-caption">
+                  <div className="flex justify-between">
+                    <span className="text-ink-muted">当前版本</span>
+                    <span className="text-ink font-medium">第 {note.revision} 版</span>
+                  </div>
+                  <div className="flex justify-between">
+                    <span className="text-ink-muted">总字数</span>
+                    <span className="text-ink font-medium">{charCount} 字</span>
+                  </div>
+                  <div className="flex justify-between">
+                    <span className="text-ink-muted">Silan 共写块</span>
+                    <span className="text-ink font-medium">{silanBlockCount} 处</span>
+                  </div>
+                  <div className="flex justify-between">
+                    <span className="text-ink-muted">保存状态</span>
+                    <span className="text-ink font-medium">
+                      {saveState === "saving"
+                        ? "保存中…"
+                        : saveState === "error"
+                          ? "保存未完成"
+                          : "已存于本机"}
+                    </span>
+                  </div>
+                </div>
+
+                <div className="space-y-2">
+                  {onSaveNow ? (
+                    <Button variant="secondary" size="sm" className="w-full justify-center" onClick={onSaveNow}>
+                      立即保存
+                    </Button>
+                  ) : null}
+                  <Button variant="secondary" size="sm" className="w-full justify-center" onClick={handleCopyMarkdown}>
+                    复制 Markdown
+                  </Button>
+                  <Button variant="danger" size="sm" className="w-full justify-center" onClick={onDeleteNote}>
+                    删除此篇文档
+                  </Button>
+                </div>
+              </div>
+            )}
+          </div>
+        </div>
+        </FloatingSidePanel>
+      </RightRailPortal>
+    </div>
+  );
+}

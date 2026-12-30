@@ -1,0 +1,90 @@
+@import "tailwindcss";
+@import "konsta/react/theme.css";
+
+@theme inline {
+  --color-app: var(--color-bg-app);
+  --color-studio: var(--color-bg-studio);
+  --color-surface: var(--color-bg-surface);
+  --color-surface-elevated: var(--color-bg-surface-elevated);
+  --color-surface-hover: var(--color-bg-surface-hover);
+  --color-surface-active: var(--color-bg-surface-active);
+  --color-recessed: var(--color-bg-recessed);
+  --color-search: var(--color-bg-search);
+  --color-sidebar: var(--color-bg-sidebar);
+  --color-overlay: var(--color-bg-overlay);
+  --color-island-surface: var(--color-island-surface);
+  --color-island-surface-hover: var(--color-island-surface-hover);
+  --color-island-border: var(--color-island-border);
+  --color-island-ink: var(--color-island-ink);
+  --color-island-muted: var(--color-island-muted);
+  --color-island-accent: var(--color-island-accent);
+  --color-island-confirm: var(--color-island-confirm);
+  --color-island-danger: var(--color-island-danger);
+  --color-promptbar-surface: var(--color-promptbar-surface);
+  --color-promptbar-surface-hover: var(--color-promptbar-surface-hover);
+  --color-promptbar-ink: var(--color-promptbar-ink);
+  --color-promptbar-muted: var(--color-promptbar-muted);
+
+  --color-ink: var(--color-text-primary);
+  --color-ink-secondary: var(--color-text-secondary);
+  --color-ink-muted: var(--color-text-muted);
+
+  --color-border-hairline: var(--color-border-hairline);
+  --color-hairline: var(--color-border-hairline);
+  --color-subtle: var(--color-border-subtle);
+  --color-strong: var(--color-border-strong);
+  --color-dotted: var(--color-border-dotted);
+  --color-quote-bar: var(--color-quote-bar);
+
+  --color-accent: var(--color-accent-solid);
+  --color-accent-hover: var(--color-accent-hover);
+  --color-accent-soft: var(--color-accent-soft);
+  --color-accent-text: var(--color-accent-text);
+  --color-accent-fg: var(--color-accent-on-solid);
+
+  --color-solid: var(--color-ink-solid);
+  --color-solid-hover: var(--color-ink-solid-hover);
+  --color-solid-fg: var(--color-ink-on-solid);
+
+  --color-confirm: var(--color-confirm-text);
+  --color-confirm-surface: var(--color-confirm-bg);
+  --color-confirm-dot: var(--color-confirm-dot);
+  --color-danger: var(--color-danger-text);
+  --color-danger-surface: var(--color-danger-bg);
+  --color-success: var(--color-success-text);
+  --color-success-surface: var(--color-success-bg);
+  --color-success-dot: var(--color-success-dot);
+
+  --color-callout: var(--color-callout-bg);
+  --color-code: var(--color-code-bg);
+  --color-human-mark: var(--color-human-mark-bg);
+  --color-human-ink: var(--color-human-mark-text);
+
+  --radius-xs: var(--radius-xs);
+  --radius-sm: var(--radius-sm);
+  --radius-md: var(--radius-md);
+  --radius-control: var(--radius-control);
+  --radius-card: var(--radius-card);
+  --radius-sheet: var(--radius-sheet);
+  --radius-frame: var(--radius-frame);
+  --radius-island: var(--radius-island);
+  --radius-pill: var(--radius-pill);
+
+  --text-display: var(--text-display);
+  --text-display--line-height: var(--leading-display);
+  --text-title: var(--text-title);
+  --text-title--line-height: var(--leading-title);
+  --text-heading: var(--text-heading);
+  --text-heading--line-height: var(--leading-heading);
+  --text-body: var(--text-body);
+  --text-body--line-height: var(--leading-body);
+  --text-ui: var(--text-ui);
+  --text-ui--line-height: var(--leading-ui);
+  --text-caption: var(--text-caption);
+  --text-caption--line-height: var(--leading-caption);
+  --text-micro: var(--text-micro);
+  --text-micro--line-height: var(--leading-micro);
+
+  --font-editorial: var(--font-editorial);
+  --font-wordmark: var(--font-wordmark);
+}
