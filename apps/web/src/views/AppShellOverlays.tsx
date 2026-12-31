@@ -1,6 +1,7 @@
 import { lazy, Suspense } from "react";
 import type { Space } from "@silan/contracts";
 import { CommandPalette, type CommandPaletteItem } from "@silan/ui/components";
+import { BetaFeedbackDialog } from "./BetaFeedbackDialog.tsx";
 import type { SettingsTab, ThemeChoice } from "./SettingsDialogView.tsx";
 import { SpaceGovernanceDrawers, type SpaceDrawerKind } from "./SpaceGovernanceDrawers.tsx";
 
@@ -16,6 +17,7 @@ export interface AppShellOverlaysProps {
   readonly activeSpaceId: string | null;
   readonly spaces: readonly Space[];
   readonly labMode: boolean;
+  readonly renderMobileGovernanceDrawers?: boolean;
   readonly activeDrawer: SpaceDrawerKind | null;
   readonly onCloseDrawer: () => void;
   readonly activeConversationId: string | null;
@@ -52,6 +54,9 @@ export interface AppShellOverlaysProps {
   readonly connectedDeviceLabel?: string | null;
   readonly onSwitchDevice?: () => void;
   readonly onSignOutCloud?: () => Promise<void>;
+  readonly feedbackOpen?: boolean;
+  readonly onFeedbackOpenChange?: (open: boolean) => void;
+  readonly currentRouteLabel?: string;
   readonly onToast: (msg: string) => void;
 }
 
@@ -60,6 +65,7 @@ export function AppShellOverlays({
   activeSpaceId,
   spaces,
   labMode,
+  renderMobileGovernanceDrawers = false,
   activeDrawer,
   onCloseDrawer,
   activeConversationId,
@@ -92,26 +98,31 @@ export function AppShellOverlays({
   connectedDeviceLabel,
   onSwitchDevice,
   onSignOutCloud,
+  feedbackOpen = false,
+  onFeedbackOpenChange,
+  currentRouteLabel = "工作区",
   onToast,
 }: AppShellOverlaysProps) {
   return (
     <>
-      <SpaceGovernanceDrawers
-        activeDrawer={activeDrawer}
-        onClose={onCloseDrawer}
-        space={activeSpace}
-        labMode={labMode}
-        activeConversationId={activeConversationId}
-        onSelectConversation={onSelectConversation}
-        onStartNewConversation={onStartNewConversation}
-        onDeletedConversation={onDeletedConversation}
-        onResumeRecovery={onResumeRecovery}
-        onOpenNoteId={onOpenNoteId}
-        onApplyDelegationPrompt={onApplyDelegationPrompt}
-        onSpaceUpdated={onSpaceUpdated}
-        onSpaceImported={onSpaceImported}
-        onToast={onToast}
-      />
+      {renderMobileGovernanceDrawers ? (
+        <SpaceGovernanceDrawers
+          activeDrawer={activeDrawer}
+          onClose={onCloseDrawer}
+          space={activeSpace}
+          labMode={labMode}
+          activeConversationId={activeConversationId}
+          onSelectConversation={onSelectConversation}
+          onStartNewConversation={onStartNewConversation}
+          onDeletedConversation={onDeletedConversation}
+          onResumeRecovery={onResumeRecovery}
+          onOpenNoteId={onOpenNoteId}
+          onApplyDelegationPrompt={onApplyDelegationPrompt}
+          onSpaceUpdated={onSpaceUpdated}
+          onSpaceImported={onSpaceImported}
+          onToast={onToast}
+        />
+      ) : null}
 
       {quickCaptureOpen ? (
         <Suspense fallback={null}>
@@ -160,6 +171,15 @@ export function AppShellOverlays({
             onToast={onToast}
           />
         </Suspense>
+      ) : null}
+
+      {onFeedbackOpenChange ? (
+        <BetaFeedbackDialog
+          open={feedbackOpen}
+          onOpenChange={onFeedbackOpenChange}
+          currentRouteLabel={currentRouteLabel}
+          onToast={onToast}
+        />
       ) : null}
     </>
   );

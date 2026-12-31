@@ -19,7 +19,26 @@ import {
   sanitizeCanvasNodeInput,
   sanitizeCanvasPatchOperation,
 } from "./canvas-api.ts";
-import { createRuntimeApi } from "./runtime-api.ts";
+import {
+  createRuntimeApi,
+  type FeedbackBundleSubmissionInput,
+  type FeedbackBundleSubmissionResult,
+  type ModelsStatusProviderView,
+  type ModelsStatusView,
+  type ParseTurnAttachmentsResult,
+  type ParsedAttachmentPreviewItem,
+  type UpgradeSharedSpaceResult,
+  type WorkQueueCompletedItem,
+  type WorkQueueRunningItem,
+  type WorkQueueSnapshot,
+  type WorkQueueWaitingItem,
+} from "./runtime-api.ts";
+import type {
+  ExtendedTurnStreamEvent,
+  RuntimeAllowedImageMime,
+  RuntimeSubAgentStreamUpdate,
+  RuntimeTurnAttachmentPayload,
+} from "./runtime-stream.ts";
 import { createWorkspaceApi } from "./workspace-api.ts";
 
 export { automationApi } from "./automation-api.ts";
@@ -83,6 +102,7 @@ export {
   type SilanEndpointTarget,
   type SilanHttpClient,
 };
+export { deriveSubAgentFromToolStep, isSubAgentToolName } from "./runtime-stream.ts";
 
 export type {
   AuthSessionStatus,
@@ -120,6 +140,24 @@ export type {
   WikiPageItem,
   WsTicketResponse,
 } from "./types.ts";
+
+export type {
+  ExtendedTurnStreamEvent,
+  FeedbackBundleSubmissionInput,
+  FeedbackBundleSubmissionResult,
+  ModelsStatusProviderView,
+  ModelsStatusView,
+  ParseTurnAttachmentsResult,
+  ParsedAttachmentPreviewItem,
+  RuntimeAllowedImageMime,
+  RuntimeSubAgentStreamUpdate,
+  RuntimeTurnAttachmentPayload,
+  UpgradeSharedSpaceResult,
+  WorkQueueCompletedItem,
+  WorkQueueRunningItem,
+  WorkQueueSnapshot,
+  WorkQueueWaitingItem,
+};
 
 export const silanApi = {
   ...createAuthApi(defaultHttpClient),

@@ -12,7 +12,11 @@ import type {
   WorkspaceGrantRevokeProposal,
 } from "@silan/contracts";
 import { SilanApiError, buildQueryString, clampInt, type SilanHttpClient } from "./http.ts";
-import { executeRuntimeTurnStream } from "./runtime-stream.ts";
+import {
+  executeRuntimeTurnStream,
+  type ExtendedTurnStreamEvent,
+  type RuntimeTurnAttachmentPayload,
+} from "./runtime-stream.ts";
 import type {
   ListMemoriesParams,
   MemoryItemView,
@@ -21,8 +25,108 @@ import type {
   S2FiberDetail,
   S2ResumeResult,
   TurnExecutionResult,
-  TurnStreamEvent,
 } from "./types.ts";
+import type { DiagnosticLogEntry } from "../lib/diagnostics-collector.ts";
+
+export interface WorkQueueRunningItem {
+  readonly id: string;
+  readonly title: string;
+  readonly detail?: string;
+  readonly actorLabel?: string;
+  readonly spaceId?: string | null;
+  readonly startedAtMs: number;
+  readonly deviceLabel?: string;
+}
+
+export interface WorkQueueWaitingItem {
+  readonly id: string;
+  readonly fiberId?: string;
+  readonly title: string;
+  readonly scopeText?: string;
+  readonly spaceId?: string | null;
+  readonly updatedAtMs: number;
+}
+
+export interface WorkQueueCompletedItem {
+  readonly id: string;
+  readonly title: string;
+  readonly outcomeLabel?: string;
+  readonly spaceId?: string | null;
+  readonly targetNoteId?: string;
+  readonly targetCanvasId?: string;
+  readonly completedAtMs: number;
+}
+
+export interface WorkQueueSnapshot {
+  readonly generatedAtMs: number;
+  readonly running: readonly WorkQueueRunningItem[];
+  readonly waitingConfirmation: readonly WorkQueueWaitingItem[];
+  readonly recentCompleted: readonly WorkQueueCompletedItem[];
+}
+
+export interface UpgradeSharedSpaceResult {
+  readonly spaceId: string;
+  readonly sharedSpaceId?: string;
+  readonly inviteCode: string;
+  readonly inviteLink?: string;
+  readonly upgraded: boolean;
+}
+
+export interface FeedbackBundleSubmissionInput {
+  readonly kind: "bug" | "suggestion";
+  readonly title: string;
+  readonly description: string;
+  readonly routeTag: string;
+  readonly includeDiagnostics: boolean;
+  readonly diagnostics?: readonly DiagnosticLogEntry[];
+  readonly screenshot?: {
+    readonly filename: string;
+    readonly mimeType: string;
+    readonly dataBase64: string;
+  } | null;
+  readonly clientMeta?: {
+    readonly userAgent?: string;
+    readonly viewport?: string;
+    readonly timestampIso: string;
+  };
+}
+
+export interface FeedbackBundleSubmissionResult {
+  readonly ok: boolean;
+  readonly bundleId: string;
+  readonly savedPath: string;
+  readonly createdAtMs: number;
+}
+
+export interface ModelsStatusProviderView {
+  readonly providerId: string;
+  readonly label: string;
+  readonly configured: boolean;
+  readonly isCustomGateway?: boolean;
+  readonly models: ReadonlyArray<{
+    readonly id: string;
+    readonly label: string;
+    readonly reasoning?: boolean;
+  }>;
+}
+
+export interface ModelsStatusView {
+  readonly defaultProvider: string | null;
+  readonly defaultModelId: string | null;
+  readonly providers: readonly ModelsStatusProviderView[];
+}
+
+export interface ParsedAttachmentPreviewItem {
+  readonly kind: "image" | "table" | "pdf" | "text";
+  readonly filename?: string;
+  readonly summary?: string;
+}
+
+export interface ParseTurnAttachmentsResult {
+  readonly attachments: readonly ParsedAttachmentPreviewItem[];
+  readonly imageCount: number;
+  readonly dynamicContextBlock: string;
+}
 
 function deriveFiberScopeText(fiber: Record<string, unknown>): string {
   const grantProposal =
@@ -203,11 +307,15 @@ export function createRuntimeApi(http: SilanHttpClient) {
       spaceId: string;
       conversationId?: string;
       prompt: string;
+      provider?: string;
+      providerId?: string;
+      modelId?: string;
       thinkingEffort?: "off" | "low" | "medium" | "high";
+      attachments?: readonly RuntimeTurnAttachmentPayload[];
       detachOnDisconnect?: boolean;
       clientRequestId?: string;
       signal?: AbortSignal;
-      onStreamEvent?: (ev: TurnStreamEvent) => void;
+      onStreamEvent?: (ev: ExtendedTurnStreamEvent) => void;
     }): Promise<TurnExecutionResult> {
       return executeRuntimeTurnStream({
         ...input,
@@ -216,6 +324,213 @@ export function createRuntimeApi(http: SilanHttpClient) {
         headers: http.headers(true),
         createError: (message, status, code, body) => new SilanApiError(message, status, code, body),
       });
+    },
+
+    // --- Prompt Bar Multimodal Attachments ---
+    async parseAttachments(
+      attachments: readonly RuntimeTurnAttachmentPayload[],
+    ): Promise<ParseTurnAttachmentsResult> {
+      const raw = await http.fetchJson<Record<string, unknown>>("/api/attachments/parse", {
+        method: "POST",
+        body: JSON.stringify({ attachments: [...attachments] }),
+      });
+      const rawItems = Array.isArray(raw.attachments) ? raw.attachments : [];
+      const items: ParsedAttachmentPreviewItem[] = rawItems.map((entry) => {
+        const rec = entry && typeof entry === "object" ? (entry as Record<string, unknown>) : {};
+        const kindRaw = rec.kind;
+        const kind: ParsedAttachmentPreviewItem["kind"] =
+          kindRaw === "image" || kindRaw === "table" || kindRaw === "pdf" ? kindRaw : "text";
+        const summary =
+          kind === "table" && typeof rec.rowCount === "number"
+            ? `${rec.rowCount} 行表格`
+            : kind === "pdf" && typeof rec.byteLength === "number"
+              ? `${Math.max(1, Math.round(rec.byteLength / 1024))} KB PDF`
+              : kind === "image" && typeof rec.byteLength === "number"
+                ? `${Math.max(1, Math.round(rec.byteLength / 1024))} KB 图片`
+                : typeof rec.originalChars === "number"
+                  ? `${rec.originalChars} 字`
+                  : undefined;
+        return {
+          kind,
+          filename: typeof rec.filename === "string" ? rec.filename : undefined,
+          summary,
+        };
+      });
+      return {
+        attachments: items,
+        imageCount: typeof raw.imageCount === "number" ? raw.imageCount : 0,
+        dynamicContextBlock:
+          typeof raw.dynamicContextBlock === "string" ? raw.dynamicContextBlock : "",
+      };
+    },
+
+    // --- Muse-Style Live Work Queue (`GET /api/work-queue`) ---
+    async getWorkQueue(opts?: { spaceId?: string }): Promise<WorkQueueSnapshot> {
+      const qs = buildQueryString({ spaceId: opts?.spaceId });
+      const raw = await http.fetchJson<Record<string, unknown>>(`/api/work-queue${qs}`);
+      const now = typeof raw.generatedAtMs === "number" ? raw.generatedAtMs : Date.now();
+      const rawRunning = Array.isArray(raw.running)
+        ? raw.running
+        : Array.isArray(raw.executing)
+          ? raw.executing
+          : [];
+      const rawWaiting = Array.isArray(raw.waitingConfirmation)
+        ? raw.waitingConfirmation
+        : Array.isArray(raw.pendingApprovals)
+          ? raw.pendingApprovals
+          : Array.isArray(raw.waiting)
+            ? raw.waiting
+            : [];
+      const rawCompleted = Array.isArray(raw.recentCompleted)
+        ? raw.recentCompleted
+        : Array.isArray(raw.completed)
+          ? raw.completed
+          : [];
+
+      return {
+        generatedAtMs: now,
+        running: rawRunning
+          .filter((r): r is Record<string, unknown> => Boolean(r && typeof r === "object"))
+          .map((r, idx) => ({
+            id: String(r.id ?? r.runId ?? `run_${idx}`),
+            title: String(r.title ?? r.objective ?? r.summary ?? "正在执行任务"),
+            detail: typeof r.detail === "string" ? r.detail : undefined,
+            actorLabel:
+              typeof r.actorLabel === "string"
+                ? r.actorLabel
+                : typeof r.botName === "string"
+                  ? r.botName
+                  : undefined,
+            spaceId: typeof r.spaceId === "string" ? r.spaceId : null,
+            startedAtMs: typeof r.startedAtMs === "number" ? r.startedAtMs : now,
+            deviceLabel: typeof r.deviceLabel === "string" ? r.deviceLabel : "本机",
+          })),
+        waitingConfirmation: rawWaiting
+          .filter((w): w is Record<string, unknown> => Boolean(w && typeof w === "object"))
+          .map((w, idx) => ({
+            id: String(w.id ?? w.fiberId ?? `wait_${idx}`),
+            fiberId: typeof w.fiberId === "string" ? w.fiberId : typeof w.id === "string" ? w.id : undefined,
+            title: String(w.title ?? w.label ?? w.summary ?? "待确认操作"),
+            scopeText: typeof w.scopeText === "string" ? w.scopeText : undefined,
+            spaceId: typeof w.spaceId === "string" ? w.spaceId : null,
+            updatedAtMs: typeof w.updatedAtMs === "number" ? w.updatedAtMs : now,
+          })),
+        recentCompleted: rawCompleted
+          .filter((c): c is Record<string, unknown> => Boolean(c && typeof c === "object"))
+          .map((c, idx) => ({
+            id: String(c.id ?? c.entryId ?? `done_${idx}`),
+            title: String(c.title ?? c.headline ?? c.label ?? "后台协作已完成"),
+            outcomeLabel: typeof c.outcomeLabel === "string" ? c.outcomeLabel : undefined,
+            spaceId: typeof c.spaceId === "string" ? c.spaceId : null,
+            targetNoteId: typeof c.targetNoteId === "string" ? c.targetNoteId : undefined,
+            targetCanvasId: typeof c.targetCanvasId === "string" ? c.targetCanvasId : undefined,
+            completedAtMs:
+              typeof c.completedAtMs === "number"
+                ? c.completedAtMs
+                : typeof c.occurredAtMs === "number"
+                  ? c.occurredAtMs
+                  : now,
+          })),
+      };
+    },
+
+    // --- Personal Space Direct Invite -> Auto-Upgrade to Shared Space ---
+    async upgradeSpaceToShared(
+      spaceId: string,
+      input?: { readonly role?: "editor" | "viewer"; readonly note?: string },
+    ): Promise<UpgradeSharedSpaceResult> {
+      const raw = await http.fetchJson<Record<string, unknown>>(
+        `/api/spaces/${encodeURIComponent(spaceId)}/upgrade-shared`,
+        {
+          method: "POST",
+          body: JSON.stringify(input ?? {}),
+        },
+      );
+      const inviteObj =
+        raw.invite && typeof raw.invite === "object" ? (raw.invite as Record<string, unknown>) : null;
+      const inviteCode =
+        (typeof raw.inviteCode === "string" && raw.inviteCode) ||
+        (typeof raw.inviteToken === "string" && raw.inviteToken) ||
+        (typeof inviteObj?.code === "string" && inviteObj.code) ||
+        (typeof inviteObj?.token === "string" && inviteObj.token) ||
+        "";
+      const inviteLink =
+        (typeof raw.inviteLink === "string" && raw.inviteLink) ||
+        (typeof raw.inviteUrl === "string" && raw.inviteUrl) ||
+        (typeof inviteObj?.url === "string" && inviteObj.url) ||
+        undefined;
+      return {
+        spaceId: typeof raw.spaceId === "string" ? raw.spaceId : spaceId,
+        sharedSpaceId: typeof raw.sharedSpaceId === "string" ? raw.sharedSpaceId : undefined,
+        inviteCode,
+        inviteLink,
+        upgraded: raw.upgraded !== false,
+      };
+    },
+
+    // --- Models Status Cascade (`GET /api/models/status`) ---
+    async getModelsStatus(): Promise<ModelsStatusView | null> {
+      const raw = await http.fetchJson<Record<string, unknown>>("/api/models/status");
+      if (!raw || typeof raw !== "object" || !Array.isArray(raw.providers)) return null;
+      const providers: ModelsStatusProviderView[] = raw.providers
+        .filter((p): p is Record<string, unknown> => Boolean(p && typeof p === "object"))
+        .map((p) => {
+          const providerId = String(p.providerId ?? p.id ?? "");
+          const modelsRaw = Array.isArray(p.models) ? p.models : [];
+          return {
+            providerId,
+            label: String(p.label ?? p.displayName ?? providerId),
+            configured: p.configured !== false,
+            isCustomGateway: p.isCustomGateway === true,
+            models: modelsRaw
+              .map((m) => {
+                if (typeof m === "string") return { id: m, label: m };
+                if (m && typeof m === "object") {
+                  const mr = m as Record<string, unknown>;
+                  const id = String(mr.id ?? mr.modelId ?? "");
+                  return {
+                    id,
+                    label: String(mr.label ?? mr.name ?? mr.displayName ?? id),
+                    reasoning: mr.reasoning === true,
+                  };
+                }
+                return { id: "", label: "" };
+              })
+              .filter((m) => m.id.length > 0),
+          };
+        })
+        .filter((p) => p.providerId.length > 0);
+
+      return {
+        defaultProvider: typeof raw.defaultProvider === "string" ? raw.defaultProvider : null,
+        defaultModelId: typeof raw.defaultModelId === "string" ? raw.defaultModelId : null,
+        providers,
+      };
+    },
+
+    // --- Beta Feedback & Diagnostic Bundle (`POST /api/system/feedback-bundle`) ---
+    async submitFeedbackBundle(
+      input: FeedbackBundleSubmissionInput,
+    ): Promise<FeedbackBundleSubmissionResult> {
+      const raw = await http.fetchJson<Record<string, unknown>>("/api/system/feedback-bundle", {
+        method: "POST",
+        body: JSON.stringify(input),
+      });
+      const savedPath =
+        (typeof raw.savedPath === "string" && raw.savedPath) ||
+        (typeof raw.bundleDir === "string" && raw.bundleDir) ||
+        (typeof raw.directoryPath === "string" && raw.directoryPath) ||
+        (typeof raw.path === "string" && raw.path) ||
+        "";
+      return {
+        ok: raw.ok !== false,
+        bundleId:
+          (typeof raw.bundleId === "string" && raw.bundleId) ||
+          (typeof raw.id === "string" && raw.id) ||
+          `fb_${Date.now().toString(36)}`,
+        savedPath,
+        createdAtMs: typeof raw.createdAtMs === "number" ? raw.createdAtMs : Date.now(),
+      };
     },
 
     steerRun(

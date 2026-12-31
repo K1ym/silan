@@ -1,3 +1,7 @@
+import {
+  recordDiagnosticHttpError,
+  recordDiagnosticStreamError,
+} from "../lib/diagnostics-collector.ts";
 import type {
   TurnCitationView,
   TurnExecutionResult,
@@ -5,18 +9,65 @@ import type {
   TurnToolCallView,
 } from "./api.ts";
 
+export type RuntimeAllowedImageMime = "image/png" | "image/jpeg" | "image/webp" | "image/gif";
+
+export type RuntimeTurnAttachmentPayload =
+  | {
+      readonly kind: "image";
+      readonly mimeType: RuntimeAllowedImageMime;
+      readonly dataBase64: string;
+      readonly filename?: string;
+    }
+  | {
+      readonly kind: "table";
+      readonly format?: "csv" | "tsv";
+      readonly text: string;
+      readonly filename?: string;
+      readonly maxPreviewRows?: number;
+    }
+  | {
+      readonly kind: "pdf";
+      readonly dataBase64: string;
+      readonly filename?: string;
+      readonly maxChars?: number;
+    }
+  | {
+      readonly kind: "text";
+      readonly format?: "text" | "markdown";
+      readonly text: string;
+      readonly filename?: string;
+      readonly maxChars?: number;
+    };
+
+export interface RuntimeSubAgentStreamUpdate {
+  readonly type: "subagent_update";
+  readonly id: string;
+  readonly agentName: string;
+  readonly role?: string;
+  readonly objective: string;
+  readonly status: "running" | "done" | "error";
+  readonly summary?: string;
+  readonly durationMs?: number;
+}
+
+export type ExtendedTurnStreamEvent = TurnStreamEvent | RuntimeSubAgentStreamUpdate;
+
 export interface RuntimeTurnRequest {
   readonly spaceId: string;
   readonly conversationId?: string;
   readonly prompt: string;
+  readonly provider?: string;
+  readonly providerId?: string;
+  readonly modelId?: string;
   readonly thinkingEffort?: "off" | "low" | "medium" | "high";
+  readonly attachments?: readonly RuntimeTurnAttachmentPayload[];
   readonly detachOnDisconnect?: boolean;
   readonly clientRequestId?: string;
   readonly signal?: AbortSignal;
   readonly url?: string;
   readonly credentials?: RequestCredentials;
   readonly headers: HeadersInit;
-  readonly onStreamEvent?: (ev: TurnStreamEvent) => void;
+  readonly onStreamEvent?: (ev: ExtendedTurnStreamEvent) => void;
   readonly createError: (message: string, status: number, code?: string, body?: unknown) => Error;
 }
 
@@ -45,6 +96,25 @@ function normalizeCitations(rawList: unknown): TurnCitationView[] {
   return out;
 }
 
+function findMatchingStreamCallId(
+  map: Map<string, TurnToolCallView>,
+  rawCallId: unknown,
+  toolName: string,
+  preferRunningOnly: boolean,
+): string {
+  if (typeof rawCallId === "string" && rawCallId.trim()) {
+    return rawCallId.trim();
+  }
+  const entries = [...map.values()];
+  for (let i = entries.length - 1; i >= 0; i -= 1) {
+    const item = entries[i]!;
+    if (item.toolName === toolName && (!preferRunningOnly || item.status === "running")) {
+      return item.callId;
+    }
+  }
+  return `tc_${map.size}`;
+}
+
 function mergeToolCallArray(
   map: Map<string, TurnToolCallView>,
   rawList: unknown,
@@ -53,12 +123,17 @@ function mergeToolCallArray(
   rawList.forEach((item, idx) => {
     if (!item || typeof item !== "object") return;
     const rec = item as Record<string, unknown>;
-    const callId =
-      typeof rec.callId === "string"
-        ? rec.callId
-        : typeof rec.id === "string"
-          ? rec.id
-          : `tc_${idx}`;
+    const toolName =
+      (typeof rec.toolName === "string" && rec.toolName.trim()) ||
+      (typeof rec.name === "string" && rec.name.trim()) ||
+      "tool";
+    const explicitId =
+      typeof rec.callId === "string" && rec.callId.trim()
+        ? rec.callId.trim()
+        : typeof rec.id === "string" && rec.id.trim()
+          ? rec.id.trim()
+          : null;
+    const callId = explicitId ?? findMatchingStreamCallId(map, null, toolName, false) ?? `tc_${idx}`;
     const prev = map.get(callId);
     const statusRaw = typeof rec.status === "string" ? rec.status : prev?.status ?? "ok";
     const status: TurnToolCallView["status"] =
@@ -76,11 +151,7 @@ function mergeToolCallArray(
         : undefined;
     map.set(callId, {
       callId,
-      toolName:
-        (typeof rec.toolName === "string" && rec.toolName) ||
-        (typeof rec.name === "string" && rec.name) ||
-        prev?.toolName ||
-        "tool",
+      toolName: toolName !== "tool" ? toolName : (prev?.toolName ?? "tool"),
       status,
       effectClass,
       durationMs: typeof rec.durationMs === "number" ? rec.durationMs : prev?.durationMs,
@@ -104,7 +175,6 @@ function normalizeToolCalls(
   const map = new Map<string, TurnToolCallView>();
   for (const tc of streamed ?? []) map.set(tc.callId, tc);
 
-  // Merge non-streaming toolCalls from modelResult, s2Trace, and top-level payloads.
   mergeToolCallArray(map, modelResult?.toolCalls);
   mergeToolCallArray(map, raw.toolCalls);
   mergeToolCallArray(map, s2Trace?.toolCalls);
@@ -134,7 +204,12 @@ function extractModifiedNoteIds(
     for (const call of s2Trace.toolCalls) {
       if (!call || typeof call !== "object") continue;
       const rec = call as Record<string, unknown>;
-      if (rec.toolName === "note_patch_blocks" && rec.status === "ok" && typeof rec.noteId === "string" && rec.noteId.trim()) {
+      if (
+        (rec.toolName === "note_patch_blocks" || rec.toolName === "note_create") &&
+        rec.status === "ok" &&
+        typeof rec.noteId === "string" &&
+        rec.noteId.trim()
+      ) {
         ids.add(rec.noteId.trim());
       }
     }
@@ -162,6 +237,59 @@ function extractBatchIds(
   }
   push(raw.batchId);
   return ids;
+}
+
+export function isSubAgentToolName(toolName: string): boolean {
+  return (
+    toolName.startsWith("subtask_") ||
+    toolName.startsWith("subagent_") ||
+    toolName.startsWith("collaboration_") ||
+    toolName === "bot_delegate" ||
+    toolName === "delegate_subtask"
+  );
+}
+
+export function deriveSubAgentFromToolStep(
+  callId: string,
+  toolName: string,
+  status: TurnToolCallView["status"],
+  args?: Record<string, unknown>,
+  outputPreview?: string,
+  durationMs?: number,
+): RuntimeSubAgentStreamUpdate | null {
+  if (!isSubAgentToolName(toolName)) return null;
+  const agentName =
+    (typeof args?.botName === "string" && args.botName.trim()) ||
+    (typeof args?.agentName === "string" && args.agentName.trim()) ||
+    (typeof args?.role === "string" && args.role.trim()) ||
+    (typeof args?.handle === "string" && `@${args.handle.trim()}`) ||
+    "子智能体协作者";
+  const role =
+    typeof args?.role === "string" && args.role.trim()
+      ? args.role.trim()
+      : typeof args?.discipline === "string" && args.discipline.trim()
+        ? args.discipline.trim()
+        : undefined;
+  const objective =
+    (typeof args?.objective === "string" && args.objective.trim()) ||
+    (typeof args?.task === "string" && args.task.trim()) ||
+    (typeof args?.prompt === "string" && args.prompt.trim()) ||
+    (typeof args?.goal === "string" && args.goal.trim()) ||
+    (typeof args?.title === "string" && args.title.trim()) ||
+    "执行子任务协作分析";
+  const mappedStatus: RuntimeSubAgentStreamUpdate["status"] =
+    status === "running" ? "running" : status === "ok" ? "done" : "error";
+
+  return {
+    type: "subagent_update",
+    id: callId,
+    agentName,
+    role,
+    objective,
+    status: mappedStatus,
+    summary: outputPreview,
+    durationMs,
+  };
 }
 
 export function normalizeTurnPayload(
@@ -220,7 +348,6 @@ export function normalizeTurnPayload(
     raw.fallback === true ||
     raw.mode === "local_fallback";
 
-  // Extract real cost strictly from `modelResult.spendRecord?.costUsd` (with `modelResult.usage?.costUsd` fallback).
   const spendRecord =
     modelResult?.spendRecord && typeof modelResult.spendRecord === "object"
       ? (modelResult.spendRecord as Record<string, unknown>)
@@ -263,7 +390,6 @@ export function normalizeTurnPayload(
     costLabel = "费用未知";
   }
 
-  // Real daemon emits `suspendedFiberId: string | null` (top-level and inside `s2Trace`).
   const rawSuspendedFiberId =
     typeof raw.suspendedFiberId === "string" && raw.suspendedFiberId.trim().length > 0
       ? raw.suspendedFiberId.trim()
@@ -335,12 +461,17 @@ export function normalizeTurnPayload(
 }
 
 /**
- * Executes `POST /api/runtime/turn` using canonical `prompt` (NEVER `userMessage`) with `stream: true`.
- * Parses real daemon SSE frames (`meta`, `thinking_delta`, `text_delta`, `tool_start/call/update/end`,
- * `s2_status`, `done`, `error`) and handles non-streaming JSON responses identically.
+ * Executes `POST /api/runtime/turn` using canonical `prompt` with `stream: true`.
+ * Forwards selected `provider` (from `provider` or `providerId`), `modelId`, `thinkingEffort`,
+ * and structured `attachments`, with deterministic `callId` normalization and sub-agent stream updates.
  */
 export async function executeRuntimeTurnStream(input: RuntimeTurnRequest): Promise<TurnExecutionResult> {
-  const res = await fetch(input.url ?? "/api/runtime/turn", {
+  const targetUrl = input.url ?? "/api/runtime/turn";
+  const resolvedProvider = (input.provider ?? input.providerId)?.trim();
+  const resolvedModelId = input.modelId?.trim();
+  const hasAttachments = Boolean(input.attachments && input.attachments.length > 0);
+
+  const res = await fetch(targetUrl, {
     method: "POST",
     credentials: input.credentials ?? "same-origin",
     signal: input.signal,
@@ -348,7 +479,10 @@ export async function executeRuntimeTurnStream(input: RuntimeTurnRequest): Promi
     body: JSON.stringify({
       spaceId: input.spaceId,
       ...(input.conversationId ? { conversationId: input.conversationId } : {}),
+      ...(resolvedProvider ? { provider: resolvedProvider } : {}),
+      ...(resolvedModelId ? { modelId: resolvedModelId } : {}),
       ...(input.thinkingEffort ? { thinkingEffort: input.thinkingEffort } : {}),
+      ...(hasAttachments ? { hasAttachments: true, attachments: [...input.attachments!] } : {}),
       ...(input.detachOnDisconnect ? { detachOnDisconnect: true } : {}),
       ...(input.clientRequestId ? { clientRequestId: input.clientRequestId } : {}),
       prompt: input.prompt,
@@ -374,6 +508,13 @@ export async function executeRuntimeTurnStream(input: RuntimeTurnRequest): Promi
       (typeof parsed?.code === "string" && parsed.code) ||
       (typeof parsed?.error === "string" && parsed.error) ||
       undefined;
+    recordDiagnosticHttpError({
+      method: "POST",
+      url: targetUrl,
+      status: res.status,
+      message: msg,
+      code,
+    });
     throw input.createError(msg, res.status, code, parsed);
   }
 
@@ -425,14 +566,32 @@ export async function executeRuntimeTurnStream(input: RuntimeTurnRequest): Promi
       if (thinkStartMs !== null && thinkEndMs === null) thinkEndMs = Date.now();
       streamedReply += data.delta;
       input.onStreamEvent?.({ type: "text_delta", delta: data.delta });
-    } else if (eventName === "tool_start" && typeof data.callId === "string") {
-      const toolName = typeof data.toolName === "string" ? data.toolName : "tool";
-      streamedTools.set(data.callId, { callId: data.callId, toolName, status: "running" });
-      input.onStreamEvent?.({ type: "tool_start", callId: data.callId, toolName });
-    } else if (eventName === "tool_call" && data.toolCall && typeof data.toolCall === "object") {
-      const tc = data.toolCall as Record<string, unknown>;
-      const callId = typeof tc.id === "string" ? tc.id : `tc_${streamedTools.size}`;
-      const toolName = typeof tc.name === "string" ? tc.name : "tool";
+    } else if (eventName === "tool_start") {
+      const toolName =
+        (typeof data.toolName === "string" && data.toolName.trim()) ||
+        (typeof data.name === "string" && data.name.trim()) ||
+        "tool";
+      const callId = findMatchingStreamCallId(streamedTools, data.callId ?? data.id, toolName, true);
+      streamedTools.set(callId, { callId, toolName, status: "running" });
+      input.onStreamEvent?.({ type: "tool_start", callId, toolName });
+      const sub = deriveSubAgentFromToolStep(callId, toolName, "running");
+      if (sub) input.onStreamEvent?.(sub);
+    } else if (eventName === "tool_call") {
+      const tc =
+        data.toolCall && typeof data.toolCall === "object"
+          ? (data.toolCall as Record<string, unknown>)
+          : data;
+      const toolName =
+        (typeof tc.name === "string" && tc.name.trim()) ||
+        (typeof tc.toolName === "string" && tc.toolName.trim()) ||
+        (typeof data.toolName === "string" && data.toolName.trim()) ||
+        "tool";
+      const callId = findMatchingStreamCallId(
+        streamedTools,
+        tc.callId ?? tc.id ?? data.callId ?? data.id,
+        toolName,
+        true,
+      );
       const args =
         tc.arguments && typeof tc.arguments === "object"
           ? (tc.arguments as Record<string, unknown>)
@@ -446,40 +605,111 @@ export async function executeRuntimeTurnStream(input: RuntimeTurnRequest): Promi
         outputPreview: prev?.outputPreview,
       });
       input.onStreamEvent?.({ type: "tool_call", callId, toolName, arguments: args });
-    } else if (eventName === "tool_update" && typeof data.callId === "string" && typeof data.delta === "string") {
-      const prev = streamedTools.get(data.callId);
-      const toolName = typeof data.toolName === "string" ? data.toolName : (prev?.toolName ?? "tool");
-      streamedTools.set(data.callId, {
-        ...(prev ?? { callId: data.callId, toolName, status: "running" }),
-        outputPreview: `${prev?.outputPreview ?? ""}${data.delta}`.slice(0, 1200),
+      const sub = deriveSubAgentFromToolStep(callId, toolName, prev?.status ?? "running", args, prev?.outputPreview);
+      if (sub) input.onStreamEvent?.(sub);
+    } else if (eventName === "tool_update" && typeof data.delta === "string") {
+      const rawToolName = typeof data.toolName === "string" && data.toolName.trim() ? data.toolName.trim() : "tool";
+      const callId = findMatchingStreamCallId(streamedTools, data.callId ?? data.id, rawToolName, true);
+      const prev = streamedTools.get(callId);
+      const toolName = rawToolName !== "tool" ? rawToolName : (prev?.toolName ?? "tool");
+      const nextPreview = `${prev?.outputPreview ?? ""}${data.delta}`.slice(0, 1200);
+      streamedTools.set(callId, {
+        ...(prev ?? { callId, toolName, status: "running" }),
+        outputPreview: nextPreview,
       });
-      input.onStreamEvent?.({ type: "tool_update", callId: data.callId, toolName, delta: data.delta });
-    } else if (eventName === "tool_end" && typeof data.callId === "string") {
-      const prev = streamedTools.get(data.callId);
-      const toolName = typeof data.toolName === "string" ? data.toolName : (prev?.toolName ?? "tool");
+      input.onStreamEvent?.({ type: "tool_update", callId, toolName, delta: data.delta });
+      const sub = deriveSubAgentFromToolStep(callId, toolName, prev?.status ?? "running", prev?.arguments, nextPreview);
+      if (sub) input.onStreamEvent?.(sub);
+    } else if (eventName === "tool_end") {
+      const rawToolName = typeof data.toolName === "string" && data.toolName.trim() ? data.toolName.trim() : "tool";
+      const callId = findMatchingStreamCallId(streamedTools, data.callId ?? data.id, rawToolName, true);
+      const prev = streamedTools.get(callId);
+      const toolName = rawToolName !== "tool" ? rawToolName : (prev?.toolName ?? "tool");
       const statusRaw = typeof data.status === "string" ? data.status : "ok";
       const status: TurnToolCallView["status"] =
         statusRaw === "ok" || statusRaw === "error" || statusRaw === "blocked" || statusRaw === "suspended"
           ? statusRaw
           : "ok";
       const durationMs = typeof data.durationMs === "number" ? data.durationMs : prev?.durationMs;
-      streamedTools.set(data.callId, { ...(prev ?? { callId: data.callId, toolName }), status, durationMs });
-      input.onStreamEvent?.({ type: "tool_end", callId: data.callId, toolName, status, durationMs });
+      const outputPreview =
+        typeof data.outputPreview === "string" && data.outputPreview.trim()
+          ? data.outputPreview
+          : prev?.outputPreview;
+      streamedTools.set(callId, {
+        ...(prev ?? { callId, toolName }),
+        status,
+        durationMs,
+        ...(outputPreview ? { outputPreview } : {}),
+      });
+      input.onStreamEvent?.({ type: "tool_end", callId, toolName, status, durationMs });
+      const sub = deriveSubAgentFromToolStep(callId, toolName, status, prev?.arguments, outputPreview, durationMs);
+      if (sub) input.onStreamEvent?.(sub);
+    } else if (
+      eventName === "subtask_start" ||
+      eventName === "subtask_update" ||
+      eventName === "subtask_end" ||
+      eventName.startsWith("collaboration.")
+    ) {
+      const id =
+        (typeof data.subtaskId === "string" && data.subtaskId) ||
+        (typeof data.collaborationId === "string" && data.collaborationId) ||
+        (typeof data.id === "string" && data.id) ||
+        `sub_${Date.now().toString(36)}`;
+      const status: RuntimeSubAgentStreamUpdate["status"] =
+        eventName === "subtask_end" || eventName === "collaboration.completed"
+          ? data.status === "error" || data.status === "failed"
+            ? "error"
+            : "done"
+          : eventName === "collaboration.stalled" ||
+              eventName === "collaboration.cancelled" ||
+              eventName === "collaboration.revoked" ||
+              data.status === "error"
+            ? "error"
+            : "running";
+      input.onStreamEvent?.({
+        type: "subagent_update",
+        id,
+        agentName:
+          (typeof data.agentName === "string" && data.agentName) ||
+          (typeof data.botName === "string" && data.botName) ||
+          "协作者",
+        role: typeof data.role === "string" ? data.role : undefined,
+        objective:
+          (typeof data.objective === "string" && data.objective) ||
+          (typeof data.goal === "string" && data.goal) ||
+          (typeof data.summary === "string" && data.summary) ||
+          "协作执行子任务",
+        status,
+        summary:
+          (typeof data.resultSummary === "string" && data.resultSummary) ||
+          (typeof data.outputPreview === "string" && data.outputPreview) ||
+          undefined,
+        durationMs: typeof data.durationMs === "number" ? data.durationMs : undefined,
+      });
     } else if (eventName === "s2_status" && typeof data.detail === "string") {
       input.onStreamEvent?.({ type: "s2_status", detail: data.detail });
     } else if (eventName === "done") {
       streamState.donePayload = data;
     } else if (eventName === "error") {
+      const errMessage =
+        (typeof data.message === "string" && data.message) ||
+        (typeof data.error === "string" && data.error) ||
+        "流式响应中断";
+      const errStatus = typeof data.status === "number" ? data.status : 500;
+      const errCode =
+        (typeof data.code === "string" && data.code) ||
+        (typeof data.error === "string" && data.error) ||
+        undefined;
+      recordDiagnosticStreamError({
+        url: targetUrl,
+        message: errMessage,
+        code: errCode,
+        status: errStatus,
+      });
       streamState.error = {
-        message:
-          (typeof data.message === "string" && data.message) ||
-          (typeof data.error === "string" && data.error) ||
-          "流式响应中断",
-        status: typeof data.status === "number" ? data.status : 500,
-        code:
-          (typeof data.code === "string" && data.code) ||
-          (typeof data.error === "string" && data.error) ||
-          undefined,
+        message: errMessage,
+        status: errStatus,
+        code: errCode,
         body: data,
       };
     }

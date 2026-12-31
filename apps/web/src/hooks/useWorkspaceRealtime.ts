@@ -111,6 +111,9 @@ export interface UseWorkspaceRealtimeOptions {
   readonly onActiveNoteDeleted: () => void;
   readonly onCanvasUpdated: (canvas: CanvasDocument) => void;
   readonly onActiveCanvasDeleted: () => void;
+  readonly onBotsChanged?: () => Promise<void> | void;
+  readonly onWorkQueueEvent?: (ev: DaemonEvent) => void;
+  readonly onCollaborationEvent?: (ev: DaemonEvent) => void;
   readonly onToast: (msg: string) => void;
 }
 
@@ -212,6 +215,37 @@ export function useWorkspaceRealtime(options: UseWorkspaceRealtimeOptions): void
       }
 
       if (
+        ev.type === "bot.created" ||
+        ev.type === "bot.updated" ||
+        ev.type === "bot.archived" ||
+        ev.type === "bot.woken"
+      ) {
+        void cur.onBotsChanged?.();
+        return;
+      }
+
+      if (ev.type.startsWith("collaboration.")) {
+        cur.onCollaborationEvent?.(ev);
+        cur.onWorkQueueEvent?.(ev);
+        if (!ev.spaceId || cur.activeSpace?.id === ev.spaceId) {
+          scheduleSpaceRefresh();
+        }
+        return;
+      }
+
+      if (
+        ev.type === "s2.run_started" ||
+        ev.type === "s2.run_updated" ||
+        ev.type === "s2.run_settled"
+      ) {
+        cur.onWorkQueueEvent?.(ev);
+        if (ev.type === "s2.run_settled" && (!ev.spaceId || cur.activeSpace?.id === ev.spaceId)) {
+          scheduleSpaceRefresh();
+        }
+        return;
+      }
+
+      if (
         ev.type === "effect.prepared" ||
         ev.type === "s2.fiber_suspended" ||
         ev.type === "s2.fiber_resumed" ||
@@ -220,6 +254,7 @@ export function useWorkspaceRealtime(options: UseWorkspaceRealtimeOptions): void
         ev.type === "commitment.created" ||
         ev.type === "commitment.updated"
       ) {
+        cur.onWorkQueueEvent?.(ev);
         if (ev.type === "effect.prepared" || ev.type === "s2.fiber_suspended") {
           cur.onToast("有新的操作等待你确认");
         }

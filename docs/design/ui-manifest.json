@@ -531,6 +531,11 @@
           "required": false
         },
         {
+          "name": "attachments",
+          "type": "readonly SilanDockAttachment[]",
+          "required": false
+        },
+        {
           "name": "busyAction",
           "type": "boolean",
           "required": false
@@ -549,6 +554,11 @@
           "name": "draft",
           "type": "string",
           "required": true
+        },
+        {
+          "name": "embedded",
+          "type": "boolean",
+          "required": false
         },
         {
           "name": "hideMobileBar",
@@ -578,6 +588,11 @@
         {
           "name": "onApproveWithGrant",
           "type": "( id: string, reason?: string, grantDecision?: ApprovalGrantDecision, ) => void",
+          "required": false
+        },
+        {
+          "name": "onAttachFiles",
+          "type": "(files: readonly File[]) => void",
           "required": false
         },
         {
@@ -613,6 +628,21 @@
         {
           "name": "onOpenArtifact",
           "type": "(artifactId: string) => void",
+          "required": false
+        },
+        {
+          "name": "onRemoveAttachment",
+          "type": "(attachmentId: string) => void",
+          "required": false
+        },
+        {
+          "name": "onSelectModel",
+          "type": "(modelId: string) => void",
+          "required": false
+        },
+        {
+          "name": "onSelectProvider",
+          "type": "(providerId: string) => void",
           "required": false
         },
         {
@@ -657,6 +687,21 @@
         },
         {
           "name": "placeholder",
+          "type": "string",
+          "required": false
+        },
+        {
+          "name": "providerOptions",
+          "type": "readonly SilanPromptProviderOption[]",
+          "required": false
+        },
+        {
+          "name": "selectedModelId",
+          "type": "string",
+          "required": false
+        },
+        {
+          "name": "selectedProviderId",
           "type": "string",
           "required": false
         },
