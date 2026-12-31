@@ -15,12 +15,14 @@ import type {
   SilanDockApproval,
   SilanDockProps,
   SilanDockReceipt,
+  SilanDockReceiptArtifact,
   SilanDockTurn,
   ToolCallStepItem,
 } from "@silan/ui/ai";
 import {
   deriveSubAgentFromToolStep,
   stripRawToolJsonFromProse,
+  type ExtendedTurnStreamEvent,
   type ReadFileView,
   type RuntimeAllowedImageMime,
   type RuntimeTurnAttachmentPayload,
@@ -51,30 +53,22 @@ function mapBackendPresetToHorizon(preset: string): ApprovalGrantHorizon | null 
   return null;
 }
 
-function inferGrantHorizon(
-  term: NonNullable<S2FiberDetail["grantProposal"]>["term"],
-): ApprovalGrantHorizon {
+function inferGrantHorizon(term: NonNullable<S2FiberDetail["grantProposal"]>["term"]): ApprovalGrantHorizon {
   if (term.kind === "until_revoked") return "until_revoked";
-  const remainingHours = (term.expiresAtMs - Date.now()) / 3_600_000;
-  return remainingHours <= 36 ? "24h" : "7d";
+  return (term.expiresAtMs - Date.now()) / 3_600_000 <= 36 ? "24h" : "7d";
 }
 
 function readCandidateScope(
   candidate: S2FiberDetail["entrustmentScopeCandidate"],
 ): { readonly mountRoot: string; readonly digest: string } | null {
   if (!candidate || typeof candidate !== "object") return null;
-  const mountRoot =
-    typeof candidate.canonicalMountRoot === "string" ? candidate.canonicalMountRoot.trim() : "";
-  const digest =
-    typeof candidate.scopeDigestSha256 === "string" ? candidate.scopeDigestSha256.trim() : "";
-  if (!mountRoot || !digest) return null;
-  return { mountRoot, digest };
+  const mountRoot = typeof candidate.canonicalMountRoot === "string" ? candidate.canonicalMountRoot.trim() : "";
+  const digest = typeof candidate.scopeDigestSha256 === "string" ? candidate.scopeDigestSha256.trim() : "";
+  return mountRoot && digest ? { mountRoot, digest } : null;
 }
 
 function buildUiGrantProposal(detail: S2FiberDetail): ApprovalGrantProposal | undefined {
-  if (detail.approvalHorizon?.kind === "irreversible_immediate" || detail.kind === "mcp_effect") {
-    return undefined;
-  }
+  if (detail.approvalHorizon?.kind === "irreversible_immediate" || detail.kind === "mcp_effect") return undefined;
 
   const mappedPresets: ApprovalGrantHorizon[] = [];
   if (detail.allowInPlaceTermOverride && detail.allowedTermOverridePresets?.length) {
@@ -86,17 +80,14 @@ function buildUiGrantProposal(detail: S2FiberDetail): ApprovalGrantProposal | un
 
   if (detail.grantProposal) {
     const defaultHorizon = inferGrantHorizon(detail.grantProposal.term);
-    let allowedPresets: ApprovalGrantHorizon[];
-    if (mappedPresets.length > 0) {
-      allowedPresets = mappedPresets.includes(defaultHorizon)
-        ? mappedPresets
-        : [...mappedPresets, defaultHorizon];
-    } else {
-      allowedPresets =
-        detail.explicitOnceEligible === false
+    const allowedPresets: ApprovalGrantHorizon[] =
+      mappedPresets.length > 0
+        ? mappedPresets.includes(defaultHorizon)
+          ? mappedPresets
+          : [...mappedPresets, defaultHorizon]
+        : detail.explicitOnceEligible === false
           ? [defaultHorizon]
           : ["once", defaultHorizon];
-    }
     return {
       scopeLabel: detail.grantProposal.canonicalMountRoot,
       description: "允许 Silan 对此挂载目录执行可逆批量文件改稿，随时可在权限面板撤销。",
@@ -105,9 +96,7 @@ function buildUiGrantProposal(detail: S2FiberDetail): ApprovalGrantProposal | un
     };
   }
 
-  const candidate = detail.allowInPlaceTermOverride
-    ? readCandidateScope(detail.entrustmentScopeCandidate)
-    : null;
+  const candidate = detail.allowInPlaceTermOverride ? readCandidateScope(detail.entrustmentScopeCandidate) : null;
   if (candidate) {
     const allowedPresets: ApprovalGrantHorizon[] =
       mappedPresets.length > 0
@@ -122,7 +111,6 @@ function buildUiGrantProposal(detail: S2FiberDetail): ApprovalGrantProposal | un
       allowedPresets,
     };
   }
-
   return undefined;
 }
 
@@ -131,48 +119,31 @@ export function buildWorkspaceGrantDecision(
   decision?: ApprovalGrantDecision,
 ): WorkspaceGrantDecision | undefined {
   if (!approval) return undefined;
-
   if (approval.grantRevokeProposal) {
-    return {
-      mode: "revoke",
-      proposalDigestSha256: approval.grantRevokeProposal.proposalDigestSha256,
-    };
+    return { mode: "revoke", proposalDigestSha256: approval.grantRevokeProposal.proposalDigestSha256 };
   }
-
   if (!decision) return undefined;
 
   const rawProposal = approval.rawGrantProposal;
   const candidate = readCandidateScope(approval.entrustmentScopeCandidate);
-
   if (decision.mode === "once") {
-    if (!rawProposal) return undefined;
-    return {
-      mode: "once",
-      proposalDigestSha256: rawProposal.proposalDigestSha256,
-    };
+    return rawProposal ? { mode: "once", proposalDigestSha256: rawProposal.proposalDigestSha256 } : undefined;
   }
 
-  const allowedPresets = approval.allowedTermOverridePresets;
   const hasPreset = (preset: WorkspaceGrantEntrustOverridePreset): boolean =>
-    Boolean(allowedPresets && allowedPresets.includes(preset));
+    Boolean(approval.allowedTermOverridePresets?.includes(preset));
 
-  const buildOverride = (): {
-    readonly overrideTerm:
-      | { readonly kind: "until_revoked" }
-      | { readonly kind: "finite"; readonly expiresAtMs: number };
-    readonly selectedPreset?: WorkspaceGrantEntrustOverridePreset;
-  } => {
+  const buildOverride = () => {
     if (decision.horizon === "until_revoked") {
       return {
-        overrideTerm: { kind: "until_revoked" },
-        ...(hasPreset("until_revoked") ? { selectedPreset: "until_revoked" } : {}),
+        overrideTerm: { kind: "until_revoked" as const },
+        ...(hasPreset("until_revoked") ? { selectedPreset: "until_revoked" as const } : {}),
       };
     }
     const durationMs = decision.horizon === "24h" ? 24 * 3_600_000 : 7 * 24 * 3_600_000;
-    const preset: WorkspaceGrantEntrustOverridePreset =
-      decision.horizon === "24h" ? "today" : "7d";
+    const preset: WorkspaceGrantEntrustOverridePreset = decision.horizon === "24h" ? "today" : "7d";
     return {
-      overrideTerm: { kind: "finite", expiresAtMs: Date.now() + durationMs },
+      overrideTerm: { kind: "finite" as const, expiresAtMs: Date.now() + durationMs },
       ...(hasPreset(preset) ? { selectedPreset: preset } : {}),
     };
   };
@@ -181,15 +152,9 @@ export function buildWorkspaceGrantDecision(
     const proposedHorizon = inferGrantHorizon(rawProposal.term);
     const sameAsProposal =
       (decision.horizon === "until_revoked" && rawProposal.term.kind === "until_revoked") ||
-      (approval.allowInPlaceTermOverride !== true) ||
+      approval.allowInPlaceTermOverride !== true ||
       decision.horizon === proposedHorizon;
-
-    if (sameAsProposal) {
-      return {
-        mode: "entrust",
-        proposalDigestSha256: rawProposal.proposalDigestSha256,
-      };
-    }
+    if (sameAsProposal) return { mode: "entrust", proposalDigestSha256: rawProposal.proposalDigestSha256 };
     const override = buildOverride();
     return {
       mode: "entrust",
@@ -208,7 +173,6 @@ export function buildWorkspaceGrantDecision(
       ...(override.selectedPreset ? { selectedPreset: override.selectedPreset } : {}),
     };
   }
-
   return undefined;
 }
 
@@ -245,27 +209,155 @@ export function fiberDetailToApproval(detail: S2FiberDetail): SilanDockApprovalD
   };
 }
 
-/**
- * Strips internal system context wrappers (`[SituationFrame ...]`, `<SituationFrame>...</SituationFrame>`,
- * `[CurrentViewContext: ...]`, and view-attachment prefixes) when hydrating persisted turns so internal
- * metadata blocks never leak into visible chat bubbles.
- */
 export function stripInternalPromptFraming(raw: string): string {
   if (!raw) return "";
-  let out = raw;
-  out = out.replace(/^\s*<SituationFrame\b[^>]*>[\s\S]*?<\/SituationFrame>\s*/gi, "");
-  out = out.replace(/^\s*\[SituationFrame\][\s\S]*?\[\/SituationFrame\]\s*/gi, "");
-  out = out.replace(
-    /^\s*\[(?:SituationFrame|CurrentViewContext|ViewContext|SystemContext)\b[^\n]*\n(?:[^\n]+\n)*?\n+(?=\S)/i,
-    "",
-  );
-  out = out.replace(
-    /^(?:\s*\[(?:SituationFrame|CurrentViewContext|ViewContext|SystemContext)\b[^\]]*\]\s*)+/gi,
-    "",
-  );
-  out = out.replace(/^\s*\[当前正在(?:查看|只读浏览)[^\]]+\]\s*/g, "");
-  const trimmed = out.trim();
-  return trimmed.length > 0 ? trimmed : raw.trim();
+  const out = raw
+    .replace(/^\s*<SituationFrame\b[^>]*>[\s\S]*?<\/SituationFrame>\s*/gi, "")
+    .replace(/^\s*\[SituationFrame\][\s\S]*?\[\/SituationFrame\]\s*/gi, "")
+    .replace(/^\s*\[(?:SituationFrame|CurrentViewContext|ViewContext|SystemContext)\b[^\n]*\n(?:[^\n]+\n)*?\n+(?=\S)/i, "")
+    .replace(/^(?:\s*\[(?:SituationFrame|CurrentViewContext|ViewContext|SystemContext)\b[^\]]*\]\s*)+/gi, "")
+    .replace(/^\s*\[当前正在(?:查看|只读浏览)[^\]]+\]\s*/g, "")
+    .trim();
+  return out.length > 0 ? out : raw.trim();
+}
+
+const GENERIC_TITLES = new Set(["", "笔记", "画布", "协作者", "打开", "打开已更新笔记", "打开笔记", "已更新笔记"]);
+
+function isGenericArtifactTitle(title: string | undefined): boolean {
+  return !title || GENERIC_TITLES.has(title.trim());
+}
+
+function parseJsonRecord(raw: string | undefined): Record<string, unknown> | null {
+  if (!raw) return null;
+  const trimmed = raw.trim();
+  const tryParse = (str: string) => {
+    try {
+      const parsed = JSON.parse(str) as unknown;
+      return parsed && typeof parsed === "object" && !Array.isArray(parsed)
+        ? (parsed as Record<string, unknown>)
+        : null;
+    } catch {
+      return null;
+    }
+  };
+  const direct = tryParse(trimmed);
+  if (direct) return direct;
+  const firstBrace = trimmed.indexOf("{");
+  const lastBrace = trimmed.lastIndexOf("}");
+  return firstBrace !== -1 && lastBrace > firstBrace
+    ? tryParse(trimmed.slice(firstBrace, lastBrace + 1))
+    : null;
+}
+
+function pickStr(rec: Record<string, unknown> | null | undefined, ...keys: string[]): string | undefined {
+  if (!rec) return undefined;
+  for (const k of keys) {
+    const v = rec[k];
+    if (typeof v === "string" && v.trim()) return v.trim();
+  }
+  return undefined;
+}
+
+function nestedObj(parent: Record<string, unknown> | null, ...keys: string[]): Record<string, unknown> | null {
+  for (const k of keys) {
+    const val = parent?.[k];
+    if (val && typeof val === "object" && !Array.isArray(val)) return val as Record<string, unknown>;
+  }
+  return null;
+}
+
+const TOOL_ARTIFACT_KIND: Readonly<Record<string, "note" | "canvas" | "bot">> = {
+  note_create: "note",
+  create_note: "note",
+  note_patch_blocks: "note",
+  note_append: "note",
+  note_update: "note",
+  edit_note: "note",
+  batch_coedit: "note",
+  canvas_create: "canvas",
+  create_canvas: "canvas",
+  canvas_patch: "canvas",
+  patch_canvas: "canvas",
+  canvas_update: "canvas",
+  bot_create: "bot",
+  create_bot: "bot",
+  bot_update: "bot",
+};
+
+const KIND_DEFAULT_TITLE: Readonly<Record<"note" | "canvas" | "bot", string>> = {
+  note: "笔记",
+  canvas: "画布",
+  bot: "协作者",
+};
+
+export function resolveTurnArtifactChips(params: {
+  readonly seedArtifacts?: readonly SilanDockReceiptArtifact[];
+  readonly toolCalls?: readonly ToolCallStepItem[];
+  readonly modifiedNoteIds?: readonly string[];
+  readonly fallbackSpaceId?: string;
+}): SilanDockReceiptArtifact[] {
+  const { seedArtifacts = [], toolCalls = [], modifiedNoteIds = [], fallbackSpaceId } = params;
+  const byKey = new Map<string, SilanDockReceiptArtifact>();
+
+  const upsert = (cand: SilanDockReceiptArtifact) => {
+    const key = `${cand.kind}:${cand.id}`;
+    const prev = byKey.get(key);
+    const spaceId = cand.spaceId ?? prev?.spaceId ?? (cand.kind !== "bot" ? fallbackSpaceId : undefined);
+    const title = prev ? (!isGenericArtifactTitle(cand.title) ? cand.title : prev.title) : cand.title;
+    byKey.set(key, { id: cand.id, kind: cand.kind, title, ...(spaceId ? { spaceId } : {}) });
+  };
+
+  for (const seed of seedArtifacts) {
+    if (seed.id) upsert(seed);
+  }
+
+  const orphanNoteTitles: string[] = [];
+  for (const tc of toolCalls) {
+    const kind = tc.status === "ok" ? TOOL_ARTIFACT_KIND[tc.toolName] : undefined;
+    if (!kind) continue;
+    const args = tc.arguments;
+    const out = parseJsonRecord(tc.outputPreview);
+    const inner = nestedObj(out, kind, "data", "result");
+    const idKey = kind === "note" ? "noteId" : kind === "canvas" ? "canvasId" : "botId";
+    const id = pickStr(inner, idKey, "id") ?? pickStr(out, idKey, "id") ?? pickStr(args, idKey, "id");
+    const realTitle =
+      pickStr(inner, "title", "name", "noteTitle", "canvasTitle", "botName") ??
+      pickStr(out, "title", "name", "noteTitle", "canvasTitle", "botName") ??
+      pickStr(args, "title", "name", "noteTitle", "canvasTitle", "botName");
+    const spaceId =
+      pickStr(inner, "spaceId") ??
+      pickStr(out, "spaceId") ??
+      pickStr(args, "spaceId") ??
+      (kind !== "bot" ? fallbackSpaceId : undefined);
+
+    if (id) {
+      upsert({
+        id,
+        kind,
+        title: realTitle && !isGenericArtifactTitle(realTitle) ? realTitle : KIND_DEFAULT_TITLE[kind],
+        ...(spaceId ? { spaceId } : {}),
+      });
+    } else if (kind === "note" && realTitle && !isGenericArtifactTitle(realTitle)) {
+      orphanNoteTitles.push(realTitle);
+    }
+  }
+
+  modifiedNoteIds.forEach((noteId, idx) => {
+    if (!noteId) return;
+    const title =
+      (modifiedNoteIds.length === 1 && orphanNoteTitles.length === 1 ? orphanNoteTitles[0] : orphanNoteTitles[idx]) ??
+      "笔记";
+    upsert({ id: noteId, kind: "note", title, ...(fallbackSpaceId ? { spaceId: fallbackSpaceId } : {}) });
+  });
+
+  if (orphanNoteTitles.length === 1) {
+    const notes = [...byKey.values()].filter((a) => a.kind === "note");
+    if (notes.length === 1 && isGenericArtifactTitle(notes[0]!.title)) {
+      upsert({ ...notes[0]!, title: orphanNoteTitles[0]! });
+    }
+  }
+
+  return [...byKey.values()];
 }
 
 export function persistedTurnsToDockTurns(
@@ -282,53 +374,39 @@ export function persistedTurnsToDockTurns(
       readonly subAgents?: SilanDockTurn["subAgents"];
     };
     const userId = `${turn.id}:user`;
-    out.push({
-      id: userId,
-      renderKey: userId,
-      role: "user",
-      content: stripInternalPromptFraming(turn.userPrompt),
-    });
+    out.push({ id: userId, renderKey: userId, role: "user", content: stripInternalPromptFraming(turn.userPrompt) });
     const isRecoveredTurn =
-      recoveredApproval &&
-      (recoveredApproval.turnId
-        ? recoveredApproval.turnId === turn.id
-        : idx === items.length - 1);
-    const touchedNotes = turn.touchedNotes ?? [];
-    const artifacts = touchedNotes.map((n) => {
-      const noteRec = n as unknown as {
-        readonly noteId: string;
-        readonly title?: string;
-        readonly spaceId?: string;
-      };
+      recoveredApproval && (recoveredApproval.turnId ? recoveredApproval.turnId === turn.id : idx === items.length - 1);
+
+    const seedArtifacts: SilanDockReceiptArtifact[] = (turn.touchedNotes ?? []).map((n) => {
+      const rec = n as unknown as { readonly noteId: string; readonly title?: string; readonly spaceId?: string };
       return {
-        id: noteRec.noteId,
+        id: rec.noteId,
         kind: "note" as const,
-        title: (typeof noteRec.title === "string" && noteRec.title.trim()) || "笔记",
-        ...(typeof noteRec.spaceId === "string" && noteRec.spaceId.trim()
-          ? { spaceId: noteRec.spaceId.trim() }
-          : {}),
+        title: typeof rec.title === "string" && !isGenericArtifactTitle(rec.title) ? rec.title.trim() : "笔记",
+        ...(typeof rec.spaceId === "string" && rec.spaceId.trim() ? { spaceId: rec.spaceId.trim() } : {}),
       };
     });
+    const artifacts = resolveTurnArtifactChips({ seedArtifacts, toolCalls: ext.toolCalls });
+    const first = artifacts[0];
     const receipt: SilanDockReceipt | undefined =
-      !isRecoveredTurn && artifacts.length > 0
+      !isRecoveredTurn && first
         ? {
             id: `rcpt_${turn.id}`,
             status: "done",
             headline: `已更新 ${artifacts.length} 份内容`,
             detail: "已保存至本机。",
-            artifactId: artifacts[0]!.id,
-            artifactKind: "note",
-            artifactSpaceId: artifacts[0]!.spaceId,
-            artifactLabel: "打开",
+            artifactId: first.id,
+            artifactKind: first.kind,
+            artifactSpaceId: first.spaceId,
+            artifactLabel: !isGenericArtifactTitle(first.title) ? first.title : "打开",
             artifacts,
           }
         : undefined;
 
     let derivedSubAgents: DockSubAgentItem[] = [];
     if (ext.subAgents && ext.subAgents.length > 0) {
-      for (const item of ext.subAgents) {
-        derivedSubAgents = upsertDockSubAgent(derivedSubAgents, item);
-      }
+      for (const item of ext.subAgents) derivedSubAgents = upsertDockSubAgent(derivedSubAgents, item);
     } else {
       for (const tc of ext.toolCalls ?? []) {
         const sub = deriveSubAgentFromToolStep(
@@ -360,9 +438,7 @@ export function persistedTurnsToDockTurns(
       role: "assistant",
       content: stripRawToolJsonFromProse(stripInternalPromptFraming(turn.assistantReply)),
       ...(ext.thinking ? { thinking: ext.thinking } : {}),
-      ...(typeof ext.thinkingDurationMs === "number"
-        ? { thinkingDurationMs: ext.thinkingDurationMs }
-        : {}),
+      ...(typeof ext.thinkingDurationMs === "number" ? { thinkingDurationMs: ext.thinkingDurationMs } : {}),
       ...(ext.toolCalls && ext.toolCalls.length > 0 ? { toolCalls: ext.toolCalls } : {}),
       ...(derivedSubAgents.length > 0 ? { subAgents: derivedSubAgents } : {}),
       citations: (turn.citations ?? []).map((c) => ({
@@ -402,8 +478,7 @@ export function applyThemeChoice(theme: ThemeChoice): void {
   if (theme === "dark" || theme === "light") {
     root.setAttribute("data-theme", theme);
   } else {
-    const prefersDark = window.matchMedia("(prefers-color-scheme: dark)").matches;
-    root.setAttribute("data-theme", prefersDark ? "dark" : "light");
+    root.setAttribute("data-theme", window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light");
   }
 }
 
@@ -415,11 +490,10 @@ export function normalizeApprovalDiffs(
     | readonly ({ readonly target?: string; readonly path?: string; readonly diff: string })[]
     | undefined;
   if (!rawDiffs || rawDiffs.length === 0) return approval;
-  const mapped: ApprovalSlipDiff[] = rawDiffs.map((d) => ({
-    path: d.path ?? d.target,
-    diff: d.diff,
-  }));
-  return { ...approval, unifiedDiffs: mapped };
+  return {
+    ...approval,
+    unifiedDiffs: rawDiffs.map((d): ApprovalSlipDiff => ({ path: d.path ?? d.target, diff: d.diff })),
+  };
 }
 
 export interface DockContextInput {
@@ -463,51 +537,16 @@ export function buildDockContext({
   }
   if (activeFilePath && fileView) {
     const name = fileView.path.split("/").pop() ?? fileView.path;
-    return {
-      label: `本机原件 · ${name}`,
-      prefix: `[当前正在只读浏览本机挂载原件「${fileView.path}」]`,
-    };
+    return { label: `本机原件 · ${name}`, prefix: `[当前正在只读浏览本机挂载原件「${fileView.path}」]` };
   }
-  if (destination === "chat") {
-    return {
-      label: undefined,
-      prefix: null,
-    };
-  }
-  if (destination === "today") {
-    return {
-      label: "今天",
-      prefix: null,
-    };
-  }
-  if (destination === "artifacts") {
-    return {
-      label: "成果",
-      prefix: null,
-    };
-  }
-  if (destination === "knowledge") {
-    return {
-      label: "知识库",
-      prefix: null,
-    };
-  }
-  if (destination === "bots") {
-    return {
-      label: "协作",
-      prefix: null,
-    };
-  }
-  if (destination === "shared-spaces") {
-    return {
-      label: "共享空间",
-      prefix: null,
-    };
-  }
-  return {
-    label: undefined,
-    prefix: null,
+  const destLabel: Partial<Record<PrimaryDestination, string>> = {
+    today: "今天",
+    artifacts: "成果",
+    knowledge: "知识库",
+    bots: "协作",
+    "shared-spaces": "共享空间",
   };
+  return { label: destLabel[destination], prefix: null };
 }
 
 export type DockAttachmentChip = NonNullable<SilanDockProps["attachments"]>[number];
@@ -542,36 +581,22 @@ export async function fileToAttachmentPayload(file: File): Promise<{
 }> {
   const lowerName = file.name.toLowerCase();
   const mime = file.type.toLowerCase();
-
   if (mime === "image/png" || mime === "image/jpeg" || mime === "image/webp" || mime === "image/gif") {
     const buf = await file.arrayBuffer();
     return {
       kind: "image",
-      payload: {
-        kind: "image",
-        mimeType: mime as RuntimeAllowedImageMime,
-        dataBase64: arrayBufferToBase64(buf),
-        filename: file.name,
-      },
+      payload: { kind: "image", mimeType: mime as RuntimeAllowedImageMime, dataBase64: arrayBufferToBase64(buf), filename: file.name },
     };
   }
   if (mime === "application/pdf" || lowerName.endsWith(".pdf")) {
     const buf = await file.arrayBuffer();
-    return {
-      kind: "pdf",
-      payload: { kind: "pdf", dataBase64: arrayBufferToBase64(buf), filename: file.name },
-    };
+    return { kind: "pdf", payload: { kind: "pdf", dataBase64: arrayBufferToBase64(buf), filename: file.name } };
   }
   if (lowerName.endsWith(".csv") || lowerName.endsWith(".tsv") || mime === "text/csv") {
     const text = await file.text();
     return {
       kind: "table",
-      payload: {
-        kind: "table",
-        format: lowerName.endsWith(".tsv") ? "tsv" : "csv",
-        text,
-        filename: file.name,
-      },
+      payload: { kind: "table", format: lowerName.endsWith(".tsv") ? "tsv" : "csv", text, filename: file.name },
     };
   }
   const text = await file.text();
@@ -598,6 +623,60 @@ export function upsertDockToolStep(
   return next;
 }
 
+export function applyStreamEventToAssistantTurn(cur: SilanDockTurn, ev: ExtendedTurnStreamEvent): SilanDockTurn {
+  if (ev.type === "meta") {
+    return ev.citations && ev.citations.length > 0 ? { ...cur, citations: ev.citations } : cur;
+  }
+  if (ev.type === "thinking_delta") {
+    return { ...cur, thinking: `${cur.thinking ?? ""}${ev.delta}`, thinkingStreaming: true };
+  }
+  if (ev.type === "text_delta") {
+    return { ...cur, thinkingStreaming: false, content: `${cur.content}${ev.delta}` };
+  }
+  if (ev.type === "tool_start") {
+    return { ...cur, toolCalls: upsertDockToolStep(cur.toolCalls, ev.callId, { toolName: ev.toolName, status: "running" }) };
+  }
+  if (ev.type === "tool_call") {
+    return { ...cur, toolCalls: upsertDockToolStep(cur.toolCalls, ev.callId, { toolName: ev.toolName, arguments: ev.arguments }) };
+  }
+  if (ev.type === "tool_update") {
+    const existing = cur.toolCalls?.find((x) => x.callId === ev.callId);
+    return {
+      ...cur,
+      toolCalls: upsertDockToolStep(cur.toolCalls, ev.callId, {
+        toolName: ev.toolName,
+        outputPreview: `${existing?.outputPreview ?? ""}${ev.delta}`.slice(0, 1200),
+      }),
+    };
+  }
+  if (ev.type === "tool_end") {
+    return {
+      ...cur,
+      toolCalls: upsertDockToolStep(cur.toolCalls, ev.callId, {
+        toolName: ev.toolName,
+        status: ev.status,
+        durationMs: ev.durationMs,
+      }),
+    };
+  }
+  if (ev.type === "subagent_update") {
+    return {
+      ...cur,
+      subAgents: upsertDockSubAgent(cur.subAgents, {
+        id: ev.id,
+        runId: ev.runId,
+        agentName: ev.agentName,
+        role: ev.role,
+        objective: ev.objective,
+        status: ev.status,
+        summary: ev.summary,
+        durationMs: ev.durationMs,
+      }),
+    };
+  }
+  return cur;
+}
+
 function isRealtimeCollabId(id: string): boolean {
   return id.startsWith("sub_") || id.startsWith("col_") || id.startsWith("collab_");
 }
@@ -615,23 +694,15 @@ export function upsertDockSubAgent(
   item: DockSubAgentItem,
 ): DockSubAgentItem[] {
   const next = [...(list ?? [])];
-  const normalizedItem: DockSubAgentItem = {
-    ...item,
-    agentName: cleanCollaboratorName(item.agentName),
-  };
+  const normalizedItem: DockSubAgentItem = { ...item, agentName: cleanCollaboratorName(item.agentName) };
 
   let idx = next.findIndex(
     (x) =>
       x.id === normalizedItem.id ||
-      Boolean(
-        normalizedItem.runId &&
-          (x.id === normalizedItem.runId || x.runId === normalizedItem.runId),
-      ) ||
+      Boolean(normalizedItem.runId && (x.id === normalizedItem.runId || x.runId === normalizedItem.runId)) ||
       Boolean(x.runId && x.runId === normalizedItem.id),
   );
 
-  // Correlate tool-call step (e.g. `call_sub_1`) with WS `collaboration.*` event (`sub_...` / `col_...`)
-  // before `tool_end` reveals `runId`, preventing 2 duplicate cards for 1 collaborator run.
   if (idx === -1 && next.length > 0) {
     const incomingIsCollab = isRealtimeCollabId(normalizedItem.id);
     idx = next.findIndex((x) => {
@@ -663,8 +734,7 @@ export function upsertDockSubAgent(
     ...normalizedItem,
     id: prev.id,
     runId: normalizedItem.runId ?? prev.runId,
-    agentName:
-      normalizedItem.agentName !== "协作者" ? normalizedItem.agentName : prev.agentName,
+    agentName: normalizedItem.agentName !== "协作者" ? normalizedItem.agentName : prev.agentName,
     objective:
       normalizedItem.objective &&
       normalizedItem.objective !== "执行协作任务" &&
@@ -680,25 +750,11 @@ export function upsertDockSubAgent(
 
 export function parseRealtimeCollaborationSubAgent(ev: DaemonEvent): DockSubAgentItem | null {
   if (!ev.type.startsWith("collaboration.")) return null;
-  const payload =
-    ev.payload && typeof ev.payload === "object" ? (ev.payload as Record<string, unknown>) : {};
+  const payload = ev.payload && typeof ev.payload === "object" ? (ev.payload as Record<string, unknown>) : {};
   const runId =
-    (typeof payload.runId === "string" && payload.runId.trim()) ||
-    (typeof payload.subtaskId === "string" && payload.subtaskId.trim()) ||
-    (typeof payload.collaborationId === "string" && payload.collaborationId.trim()) ||
-    (typeof ev.entityId === "string" && ev.entityId.trim()) ||
-    undefined;
+    pickStr(payload, "runId", "subtaskId", "collaborationId") ??
+    (typeof ev.entityId === "string" && ev.entityId.trim() ? ev.entityId.trim() : undefined);
   const id = runId || `collab_${ev.cursor}`;
-  const agentName = cleanCollaboratorName(
-    (typeof payload.botName === "string" && payload.botName) ||
-      (typeof payload.agentName === "string" && payload.agentName) ||
-      "协作者",
-  );
-  const objective =
-    (typeof payload.objective === "string" && payload.objective) ||
-    (typeof payload.goal === "string" && payload.goal) ||
-    (typeof payload.topic === "string" && payload.topic) ||
-    "执行协作任务";
   const status: DockSubAgentItem["status"] =
     ev.type === "collaboration.completed"
       ? "done"
@@ -708,18 +764,14 @@ export function parseRealtimeCollaborationSubAgent(ev: DaemonEvent): DockSubAgen
           ev.type === "collaboration.evidence_rejected"
         ? "error"
         : "running";
-  const summary =
-    (typeof payload.summary === "string" && payload.summary) ||
-    (typeof payload.outcomeSummary === "string" && payload.outcomeSummary) ||
-    undefined;
   return {
     id,
     ...(runId ? { runId } : {}),
-    agentName,
+    agentName: cleanCollaboratorName(pickStr(payload, "botName", "agentName") ?? "协作者"),
     role: typeof payload.role === "string" ? payload.role : undefined,
-    objective,
+    objective: pickStr(payload, "objective", "goal", "topic") ?? "执行协作任务",
     status,
-    summary,
+    summary: pickStr(payload, "summary", "outcomeSummary"),
   };
 }
 
@@ -727,20 +779,22 @@ export function buildTurnExecutionReceipt(
   res: TurnExecutionResult,
   fallbackSpaceId?: string,
 ): SilanDockReceipt | null {
-  const artifacts =
-    res.touchedArtifacts && res.touchedArtifacts.length > 0
-      ? res.touchedArtifacts.map((art) => ({
-          id: art.id,
-          kind: art.kind,
-          title: art.title,
-          ...(art.spaceId ?? fallbackSpaceId ? { spaceId: art.spaceId ?? fallbackSpaceId } : {}),
-        }))
-      : res.modifiedNoteIds.map((noteId) => ({
-          id: noteId,
-          kind: "note" as const,
-          title: "笔记",
-          ...(fallbackSpaceId ? { spaceId: fallbackSpaceId } : {}),
-        }));
+  const seedArtifacts: SilanDockReceiptArtifact[] = (res.touchedArtifacts ?? []).map((art) => {
+    const resolvedSpaceId = art.spaceId ?? (art.kind !== "bot" ? fallbackSpaceId : undefined);
+    return {
+      id: art.id,
+      kind: art.kind,
+      title: art.title,
+      ...(resolvedSpaceId ? { spaceId: resolvedSpaceId } : {}),
+    };
+  });
+
+  const artifacts = resolveTurnArtifactChips({
+    seedArtifacts,
+    toolCalls: res.toolCalls,
+    modifiedNoteIds: res.modifiedNoteIds,
+    fallbackSpaceId,
+  });
 
   if (artifacts.length > 0) {
     const first = artifacts[0]!;
@@ -752,26 +806,16 @@ export function buildTurnExecutionReceipt(
       artifactId: first.id,
       artifactKind: first.kind,
       artifactSpaceId: first.spaceId,
-      artifactLabel: "打开",
+      artifactLabel: !isGenericArtifactTitle(first.title) ? first.title : "打开",
       artifacts,
       undoable: Boolean(res.batchId),
     };
   }
   if (res.isLocalFallback) {
-    return {
-      id: `rcpt_${Date.now().toString(36)}`,
-      status: "unknown",
-      headline: "仅整理了本机上下文",
-      detail: "未配置云端模型密钥，原稿未被修改。",
-    };
+    return { id: `rcpt_${Date.now().toString(36)}`, status: "unknown", headline: "仅整理了本机上下文", detail: "未配置云端模型密钥，原稿未被修改。" };
   }
   if (res.status === "waiting") {
-    return {
-      id: `rcpt_${Date.now().toString(36)}`,
-      status: "done",
-      headline: "等待你确认后继续",
-      detail: "确认前不会写入磁盘或外发。",
-    };
+    return { id: `rcpt_${Date.now().toString(36)}`, status: "done", headline: "等待你确认后继续", detail: "确认前不会写入磁盘或外发。" };
   }
   if (res.status === "interrupted" || res.status === "unknown") {
     return {
@@ -781,7 +825,6 @@ export function buildTurnExecutionReceipt(
       detail: "本次处理未完成，原稿保持不变。",
     };
   }
-  // Pure chat reply with 0 created/modified artifacts -> render ZERO gray disclaimer receipt box!
   return null;
 }
 
@@ -801,19 +844,17 @@ export function buildFiberResumeOutcome(
     res.actionStatus === "revoked";
 
   const resumeArtifacts = (res.touchedNotes ?? []).map((n) => {
-    const rec = n as unknown as {
-      readonly noteId: string;
-      readonly title?: string;
-      readonly spaceId?: string;
-    };
+    const rec = n as unknown as { readonly noteId: string; readonly title?: string; readonly spaceId?: string };
+    const title = typeof rec.title === "string" && !isGenericArtifactTitle(rec.title) ? rec.title.trim() : "笔记";
     return {
       id: rec.noteId,
       kind: "note" as const,
-      title: (typeof rec.title === "string" && rec.title.trim()) || "笔记",
+      title,
       ...(rec.spaceId ?? fallbackSpaceId ? { spaceId: rec.spaceId ?? fallbackSpaceId } : {}),
     };
   });
 
+  const first = resumeArtifacts[0];
   const receipt: SilanDockReceipt = !approve
     ? {
         id: `res_${Date.now().toString(36)}`,
@@ -827,10 +868,10 @@ export function buildFiberResumeOutcome(
           status: "done",
           headline: res.twoLineReceipt?.actionLine ?? "已按确认执行",
           detail: res.twoLineReceipt?.remainingLine ?? "动作已提交并刷新原稿。",
-          artifactId: resumeArtifacts[0]?.id,
-          artifactKind: resumeArtifacts[0]?.kind,
-          artifactSpaceId: resumeArtifacts[0]?.spaceId,
-          artifactLabel: resumeArtifacts[0] ? "打开" : undefined,
+          artifactId: first?.id,
+          artifactKind: first?.kind,
+          artifactSpaceId: first?.spaceId,
+          artifactLabel: first ? (!isGenericArtifactTitle(first.title) ? first.title : "打开") : undefined,
           ...(resumeArtifacts.length > 0 ? { artifacts: resumeArtifacts } : {}),
           undoable: Boolean(res.batchId),
         }

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type {
   DaemonEvent,
   WorkspaceConversationSummary,
@@ -14,6 +14,7 @@ import type {
   SilanThinkingEffort,
 } from "@silan/ui";
 import {
+  applyStreamEventToAssistantTurn,
   buildFiberResumeOutcome,
   buildTurnExecutionReceipt,
   buildWorkspaceGrantDecision,
@@ -24,7 +25,6 @@ import {
   parseRealtimeCollaborationSubAgent,
   persistedTurnsToDockTurns,
   upsertDockSubAgent,
-  upsertDockToolStep,
   type DockAttachmentChip,
   type SilanDockApprovalDetail,
 } from "../lib/dock-context.ts";
@@ -38,8 +38,33 @@ import {
 
 export type { SilanDockApprovalDetail };
 
+const CONV_TITLES_STORAGE_KEY = "silan.conv.titles.v1";
+
+function loadTitleOverrides(): Record<string, string> {
+  try {
+    const parsed = JSON.parse(localStorage.getItem(CONV_TITLES_STORAGE_KEY) ?? "null") as unknown;
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return {};
+    const out: Record<string, string> = {};
+    for (const [k, v] of Object.entries(parsed as Record<string, unknown>)) {
+      if (typeof v === "string" && v.trim()) out[k] = v.trim();
+    }
+    return out;
+  } catch { return {}; }
+}
+
+function saveTitleOverrides(overrides: Readonly<Record<string, string>>): void {
+  try { localStorage.setItem(CONV_TITLES_STORAGE_KEY, JSON.stringify(overrides)); } catch { /* ignore */ }
+}
+
 interface PendingDockAttachment extends DockAttachmentChip {
   readonly payload?: RuntimeTurnAttachmentPayload;
+}
+
+interface RunPromptExecutionOptions {
+  readonly baseTurns?: readonly SilanDockTurn[];
+  readonly preserveUserTurn?: boolean;
+  readonly overrideProviderId?: string;
+  readonly overrideModelId?: string;
 }
 
 export interface DecideApprovalOptions {
@@ -51,7 +76,6 @@ export interface DecideApprovalOptions {
 export interface UseSilanDockOptions {
   readonly activeSpaceId: string | null;
   readonly usePersonalGlobalChat?: boolean;
-  /** Gate initial `/conversations` fetch until desktop bootstrap auth exchange completes (`0` startup 401s). */
   readonly authReady?: boolean;
   readonly contextLabel: string | null;
   readonly contextPromptPrefix?: string | null;
@@ -79,7 +103,9 @@ export function useSilanDock({
   const [selectedModelId, setSelectedModelId] = useState<string>("");
   const [thinkingEffort, setThinkingEffort] = useState<SilanThinkingEffort>("medium");
   const [pendingAttachments, setPendingAttachments] = useState<PendingDockAttachment[]>([]);
-  const [conversations, setConversations] = useState<WorkspaceConversationSummary[]>([]);
+  const [globalConversations, setGlobalConversations] = useState<WorkspaceConversationSummary[]>([]);
+  const [spaceConversations, setSpaceConversations] = useState<WorkspaceConversationSummary[]>([]);
+  const [titleOverrides, setTitleOverrides] = useState<Record<string, string>>(loadTitleOverrides);
   const [activeConversationId, setActiveConversationId] = useState<string | undefined>(undefined);
   const [turns, setTurns] = useState<SilanDockTurn[]>([]);
   const [tasks, setTasks] = useState<SilanDockTask[]>([]);
@@ -94,14 +120,37 @@ export function useSilanDock({
   fallbackSpaceIdRef.current = activeSpaceId;
 
   const resolvedSpaceIdRef = useRef<string | null>(primarySpaceKey);
+  const convSpaceMapRef = useRef<Map<string, string>>(new Map());
   const abortRef = useRef<AbortController | null>(null);
   const activeRunIdRef = useRef<string | null>(null);
   const latestBatchIdRef = useRef<string | null>(null);
-  const conversationsRef = useRef<WorkspaceConversationSummary[]>(conversations);
-  conversationsRef.current = conversations;
   const loadSeqRef = useRef(0);
   const resolveModelLabelRef = useRef(resolveModelLabel);
   resolveModelLabelRef.current = resolveModelLabel;
+
+  const baseConversations =
+    globalConversations.length > 0 || primarySpaceKey === "personal"
+      ? globalConversations
+      : spaceConversations;
+
+  const conversations = useMemo(
+    () =>
+      baseConversations.map((c) => {
+        const custom = titleOverrides[c.conversationId];
+        return custom ? { ...c, preview: custom } : c;
+      }),
+    [baseConversations, titleOverrides],
+  );
+
+  const conversationsRef = useRef<WorkspaceConversationSummary[]>(conversations);
+  conversationsRef.current = conversations;
+
+  const registerConvSpace = useCallback(
+    (spaceId: string, list: readonly WorkspaceConversationSummary[]) => {
+      for (const item of list) convSpaceMapRef.current.set(item.conversationId, spaceId);
+    },
+    [],
+  );
 
   const hydrateConversation = useCallback(async (spaceId: string, convId: string, seq: number) => {
     const turnsRes = await silanApi.listTurns(spaceId, convId, { includeRecovery: true });
@@ -139,18 +188,10 @@ export function useSilanDock({
         recoveredApproval ? { turnId: recoveryTurnId, approval: recoveredApproval } : null,
       ),
     );
-
-    if (recoveredApproval) {
-      setActiveApproval(recoveredApproval);
-      setLatestReceipt(null);
-      setStatus("waiting");
-      setStatusSummary("有操作待确认");
-    } else {
-      setActiveApproval(null);
-      setLatestReceipt(null);
-      setStatus("idle");
-      setStatusSummary(undefined);
-    }
+    setActiveApproval(recoveredApproval);
+    setLatestReceipt(null);
+    setStatus(recoveredApproval ? "waiting" : "idle");
+    setStatusSummary(recoveredApproval ? "有操作待确认" : undefined);
   }, []);
 
   const refreshConversations = useCallback(async () => {
@@ -158,13 +199,34 @@ export function useSilanDock({
     if (!spaceId) return;
     try {
       const res = await silanApi.listConversations(spaceId);
-      if (resolvedSpaceIdRef.current !== spaceId) return;
-      setConversations(res.conversations ?? []);
+      const list = res.conversations ?? [];
+      registerConvSpace(spaceId, list);
+      if (spaceId === "personal") setGlobalConversations(list);
+      else if (resolvedSpaceIdRef.current === spaceId) setSpaceConversations(list);
     } catch (err) {
       if (resolvedSpaceIdRef.current !== spaceId) return;
       setError(err instanceof Error ? err.message : "无法读取对话列表");
     }
-  }, []);
+  }, [registerConvSpace]);
+
+  useEffect(() => {
+    if (!authReady || primarySpaceKey === "personal") return;
+    let active = true;
+    void silanApi
+      .listConversations("personal")
+      .then((res) => {
+        if (!active) return;
+        const list = res.conversations ?? [];
+        registerConvSpace("personal", list);
+        if (list.length > 0) setGlobalConversations(list);
+      })
+      .catch(() => {
+        // Fallback cleanly to spaceConversations on space-only mock harnesses
+      });
+    return () => {
+      active = false;
+    };
+  }, [authReady, primarySpaceKey, registerConvSpace]);
 
   useEffect(() => {
     const seq = ++loadSeqRef.current;
@@ -174,7 +236,7 @@ export function useSilanDock({
     latestBatchIdRef.current = null;
     resolvedSpaceIdRef.current = primarySpaceKey;
 
-    setConversations([]);
+    if (primarySpaceKey !== "personal") setSpaceConversations([]);
     setActiveConversationId(undefined);
     setTurns([]);
     setActiveApproval(null);
@@ -191,6 +253,7 @@ export function useSilanDock({
     setLoadingHistory(true);
     void (async () => {
       let targetSpace = primarySpaceKey;
+      let usedPersonalFallback = false;
       try {
         let res: { spaceId: string; conversations: WorkspaceConversationSummary[] };
         try {
@@ -199,6 +262,7 @@ export function useSilanDock({
           const fallback = fallbackSpaceIdRef.current;
           if (targetSpace === "personal" && fallback && fallback !== "personal") {
             targetSpace = fallback;
+            usedPersonalFallback = true;
             resolvedSpaceIdRef.current = fallback;
             res = await silanApi.listConversations(fallback);
           } else if (targetSpace === "personal") {
@@ -209,7 +273,12 @@ export function useSilanDock({
         }
         if (loadSeqRef.current !== seq || resolvedSpaceIdRef.current !== targetSpace) return;
         const list = res.conversations ?? [];
-        setConversations(list);
+        registerConvSpace(targetSpace, list);
+        if (targetSpace === "personal") setGlobalConversations(list);
+        else {
+          setSpaceConversations(list);
+          if (usedPersonalFallback) setGlobalConversations(list);
+        }
         if (list.length > 0) await hydrateConversation(targetSpace, list[0]!.conversationId, seq);
       } catch (err) {
         if (loadSeqRef.current !== seq) return;
@@ -218,12 +287,13 @@ export function useSilanDock({
         if (loadSeqRef.current === seq) setLoadingHistory(false);
       }
     })();
-  }, [authReady, hydrateConversation, primarySpaceKey]);
+  }, [authReady, hydrateConversation, primarySpaceKey, registerConvSpace]);
 
   const selectConversation = useCallback(
     async (convId: string) => {
-      const spaceId = resolvedSpaceIdRef.current ?? fallbackSpaceIdRef.current ?? "personal";
-      resolvedSpaceIdRef.current = spaceId;
+      const owningSpace =
+        convSpaceMapRef.current.get(convId) ?? resolvedSpaceIdRef.current ?? fallbackSpaceIdRef.current ?? "personal";
+      resolvedSpaceIdRef.current = owningSpace;
       abortRef.current?.abort();
       abortRef.current = null;
       activeRunIdRef.current = null;
@@ -231,7 +301,7 @@ export function useSilanDock({
       setLoadingHistory(true);
       setError(null);
       try {
-        await hydrateConversation(spaceId, convId, seq);
+        await hydrateConversation(owningSpace, convId, seq);
       } catch (err) {
         if (loadSeqRef.current === seq) {
           const msg = err instanceof Error ? err.message : "切换对话失败";
@@ -247,19 +317,29 @@ export function useSilanDock({
 
   const deleteConversation = useCallback(
     async (convId: string) => {
-      const spaceId = resolvedSpaceIdRef.current ?? fallbackSpaceIdRef.current ?? "personal";
+      const owningSpace =
+        convSpaceMapRef.current.get(convId) ?? resolvedSpaceIdRef.current ?? fallbackSpaceIdRef.current ?? "personal";
       setBusyAction(true);
       setError(null);
       try {
-        await silanApi.deleteConversation(spaceId, convId);
-        if (resolvedSpaceIdRef.current !== spaceId) return;
-        const remaining = conversationsRef.current.filter((c) => c.conversationId !== convId);
-        const nextActiveId = remaining[0]?.conversationId;
-        conversationsRef.current = remaining;
-        setConversations(remaining);
+        await silanApi.deleteConversation(owningSpace, convId);
+        convSpaceMapRef.current.delete(convId);
+        setGlobalConversations((prev) => prev.filter((c) => c.conversationId !== convId));
+        setSpaceConversations((prev) => prev.filter((c) => c.conversationId !== convId));
+        setTitleOverrides((prev) => {
+          if (!(convId in prev)) return prev;
+          const next = { ...prev };
+          delete next[convId];
+          saveTitleOverrides(next);
+          return next;
+        });
+
+        const nextActive = conversationsRef.current.filter((c) => c.conversationId !== convId)[0];
         if (activeConversationId === convId) {
-          if (nextActiveId) {
-            await hydrateConversation(spaceId, nextActiveId, ++loadSeqRef.current);
+          if (nextActive) {
+            const nextSpace = convSpaceMapRef.current.get(nextActive.conversationId) ?? owningSpace;
+            resolvedSpaceIdRef.current = nextSpace;
+            await hydrateConversation(nextSpace, nextActive.conversationId, ++loadSeqRef.current);
           } else {
             setActiveConversationId(undefined);
             setTurns([]);
@@ -288,13 +368,7 @@ export function useSilanDock({
         const sizeSummary = formatAttachmentSize(file.size);
         setPendingAttachments((prev) => [
           ...prev,
-          {
-            id: attId,
-            filename: file.name,
-            kind: inferAttachmentKindFromFile(file),
-            status: "parsing",
-            summary: sizeSummary,
-          },
+          { id: attId, filename: file.name, kind: inferAttachmentKindFromFile(file), status: "parsing", summary: sizeSummary },
         ]);
 
         try {
@@ -307,9 +381,7 @@ export function useSilanDock({
             if (err instanceof SilanApiError && err.status === 400) throw err;
           }
           setPendingAttachments((prev) =>
-            prev.map((item) =>
-              item.id === attId ? { ...item, kind, status: "ready", summary: parsedSummary, payload } : item,
-            ),
+            prev.map((item) => (item.id === attId ? { ...item, kind, status: "ready", summary: parsedSummary, payload } : item)),
           );
         } catch (err) {
           const msg = err instanceof Error ? err.message : "解析附件失败";
@@ -327,29 +399,26 @@ export function useSilanDock({
     setPendingAttachments((prev) => prev.filter((a) => a.id !== attachmentId));
   }, []);
 
-  const fetchAndBuildApproval = useCallback(
-    async (spaceId: string, fiberId: string): Promise<SilanDockApprovalDetail> => {
-      try {
-        const detail = await silanApi.getFiberDetail(spaceId, fiberId);
-        if (detail.batchId) latestBatchIdRef.current = detail.batchId;
-        return fiberDetailToApproval(detail);
-      } catch (err) {
-        const errMsg = err instanceof Error ? err.message : "无法获取待确认操作详情";
-        setError(errMsg);
-        return {
-          id: fiberId,
-          title: "操作需要你确认",
-          summary: `无法读取详细改动内容（${errMsg}）`,
-          scopeText: "请刷新后核对再确认",
-          status: "unknown",
-        };
-      }
-    },
-    [],
-  );
+  const fetchAndBuildApproval = useCallback(async (spaceId: string, fiberId: string): Promise<SilanDockApprovalDetail> => {
+    try {
+      const detail = await silanApi.getFiberDetail(spaceId, fiberId);
+      if (detail.batchId) latestBatchIdRef.current = detail.batchId;
+      return fiberDetailToApproval(detail);
+    } catch (err) {
+      const errMsg = err instanceof Error ? err.message : "无法获取待确认操作详情";
+      setError(errMsg);
+      return {
+        id: fiberId,
+        title: "操作需要你确认",
+        summary: `无法读取详细改动内容（${errMsg}）`,
+        scopeText: "请刷新后核对再确认",
+        status: "unknown",
+      };
+    }
+  }, []);
 
-  const submitPrompt = useCallback(
-    async (rawText: string) => {
+  const executePromptTurn = useCallback(
+    async (rawText: string, options?: RunPromptExecutionOptions) => {
       const readyAttachments = pendingAttachments.filter(
         (a): a is PendingDockAttachment & { readonly payload: RuntimeTurnAttachmentPayload } =>
           a.status === "ready" && Boolean(a.payload),
@@ -360,38 +429,50 @@ export function useSilanDock({
       let turnSpaceId = resolvedSpaceIdRef.current ?? fallbackSpaceIdRef.current ?? "personal";
       resolvedSpaceIdRef.current = turnSpaceId;
 
+      const effectiveProviderId =
+        options?.overrideProviderId !== undefined ? options.overrideProviderId : selectedProviderId;
+      const effectiveModelId =
+        options?.overrideModelId !== undefined ? options.overrideModelId : selectedModelId;
       const fullPrompt =
         contextAttached && contextPromptPrefix ? `${contextPromptPrefix}\n\n${promptText}` : promptText;
 
-      const userTurnId = `u_${Date.now().toString(36)}`;
-      const assistantTurnId = `a_${Date.now().toString(36)}`;
-      const taskId = `tsk_${Date.now().toString(36)}`;
+      const nowSlug = `${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 5)}`;
+      const userTurnId = `u_${nowSlug}`;
+      const assistantTurnId = `a_${nowSlug}`;
+      const taskId = `tsk_${nowSlug}`;
       const attachmentNames = readyAttachments.map((a) => a.filename);
       const attachmentPayloads = readyAttachments.map((a) => a.payload);
 
       setError(null);
-      setDraft("");
-      setPendingAttachments([]);
-      setTurns((prev) => [
-        ...prev,
-        {
-          id: userTurnId,
-          renderKey: userTurnId,
-          role: "user",
-          content: promptText,
-          ...(attachmentNames.length > 0 ? { attachmentNames } : {}),
-        },
-        {
-          id: assistantTurnId,
-          renderKey: assistantTurnId,
-          role: "assistant",
-          content: "",
-          thinking: "",
-          thinkingStreaming: false,
-          toolCalls: [],
-          subAgents: [],
-        },
-      ]);
+      if (!options?.baseTurns) {
+        setDraft("");
+        setPendingAttachments([]);
+      }
+
+      const emptyAssistant: SilanDockTurn = {
+        id: assistantTurnId,
+        renderKey: assistantTurnId,
+        role: "assistant",
+        content: "",
+        thinking: "",
+        thinkingStreaming: false,
+        toolCalls: [],
+        subAgents: [],
+      };
+      const appended: SilanDockTurn[] = options?.preserveUserTurn
+        ? [emptyAssistant]
+        : [
+            {
+              id: userTurnId,
+              renderKey: userTurnId,
+              role: "user",
+              content: promptText,
+              ...(attachmentNames.length > 0 ? { attachmentNames } : {}),
+            },
+            emptyAssistant,
+          ];
+
+      setTurns((prev) => [...(options?.baseTurns ?? prev), ...appended]);
       setStatus("running");
       setStatusSummary(promptText.slice(0, 18));
       setActiveApproval(null);
@@ -419,66 +500,16 @@ export function useSilanDock({
       const handleStreamEvent = (ev: ExtendedTurnStreamEvent) => {
         if (resolvedSpaceIdRef.current !== turnSpaceId) return;
         if (ev.type === "meta") {
-          if (ev.conversationId) setActiveConversationId(ev.conversationId);
-          if (ev.runId) activeRunIdRef.current = ev.runId;
-          if (ev.citations && ev.citations.length > 0) {
-            updateAssistantTurn((t) => ({ ...t, citations: ev.citations }));
+          if (ev.conversationId) {
+            convSpaceMapRef.current.set(ev.conversationId, turnSpaceId);
+            setActiveConversationId(ev.conversationId);
           }
-        } else if (ev.type === "thinking_delta") {
-          updateAssistantTurn((t) => ({
-            ...t,
-            thinking: `${t.thinking ?? ""}${ev.delta}`,
-            thinkingStreaming: true,
-          }));
-        } else if (ev.type === "text_delta") {
-          updateAssistantTurn((t) => ({ ...t, thinkingStreaming: false, content: `${t.content}${ev.delta}` }));
-        } else if (ev.type === "tool_start") {
-          updateAssistantTurn((t) => ({
-            ...t,
-            toolCalls: upsertDockToolStep(t.toolCalls, ev.callId, { toolName: ev.toolName, status: "running" }),
-          }));
-        } else if (ev.type === "tool_call") {
-          updateAssistantTurn((t) => ({
-            ...t,
-            toolCalls: upsertDockToolStep(t.toolCalls, ev.callId, { toolName: ev.toolName, arguments: ev.arguments }),
-          }));
-        } else if (ev.type === "tool_update") {
-          updateAssistantTurn((t) => {
-            const existing = t.toolCalls?.find((x) => x.callId === ev.callId);
-            return {
-              ...t,
-              toolCalls: upsertDockToolStep(t.toolCalls, ev.callId, {
-                toolName: ev.toolName,
-                outputPreview: `${existing?.outputPreview ?? ""}${ev.delta}`.slice(0, 1200),
-              }),
-            };
-          });
-        } else if (ev.type === "tool_end") {
-          updateAssistantTurn((t) => ({
-            ...t,
-            toolCalls: upsertDockToolStep(t.toolCalls, ev.callId, {
-              toolName: ev.toolName,
-              status: ev.status,
-              durationMs: ev.durationMs,
-            }),
-          }));
-        } else if (ev.type === "subagent_update") {
-          updateAssistantTurn((t) => ({
-            ...t,
-            subAgents: upsertDockSubAgent(t.subAgents, {
-              id: ev.id,
-              runId: ev.runId,
-              agentName: ev.agentName,
-              role: ev.role,
-              objective: ev.objective,
-              status: ev.status,
-              summary: ev.summary,
-              durationMs: ev.durationMs,
-            }),
-          }));
+          if (ev.runId) activeRunIdRef.current = ev.runId;
         } else if (ev.type === "s2_status") {
           setStatusSummary(ev.detail.slice(0, 22));
+          return;
         }
+        updateAssistantTurn((cur) => applyStreamEventToAssistantTurn(cur, ev));
       };
 
       const executeTurnForSpace = (spaceIdToRun: string) =>
@@ -486,8 +517,8 @@ export function useSilanDock({
           spaceId: spaceIdToRun,
           conversationId: activeConversationId,
           prompt: fullPrompt,
-          ...(selectedProviderId ? { providerId: selectedProviderId } : {}),
-          ...(selectedModelId ? { modelId: selectedModelId } : {}),
+          ...(effectiveProviderId ? { providerId: effectiveProviderId } : {}),
+          ...(effectiveModelId ? { modelId: effectiveModelId } : {}),
           thinkingEffort,
           ...(attachmentPayloads.length > 0 ? { attachments: attachmentPayloads } : {}),
           signal: controller.signal,
@@ -517,6 +548,7 @@ export function useSilanDock({
 
         if (resolvedSpaceIdRef.current !== turnSpaceId) return;
 
+        convSpaceMapRef.current.set(res.conversationId, turnSpaceId);
         setActiveConversationId(res.conversationId);
         activeRunIdRef.current = res.runId ?? null;
         if (res.batchId) latestBatchIdRef.current = res.batchId;
@@ -530,10 +562,7 @@ export function useSilanDock({
           if (resolvedSpaceIdRef.current !== turnSpaceId) return;
         }
 
-        const receipt = buildTurnExecutionReceipt(
-          res,
-          turnSpaceId !== "personal" ? turnSpaceId : undefined,
-        );
+        const receipt = buildTurnExecutionReceipt(res, turnSpaceId !== "personal" ? turnSpaceId : undefined);
         const displayCostLabel =
           res.costKnown && res.costUsd !== null && !res.isLocalFallback
             ? res.costLabel
@@ -549,18 +578,7 @@ export function useSilanDock({
 
         updateAssistantTurn((cur) => {
           let mergedSubAgents = [...(cur.subAgents ?? [])];
-          for (const sub of derivedSubAgents) {
-            mergedSubAgents = upsertDockSubAgent(mergedSubAgents, {
-              id: sub.id,
-              runId: sub.runId,
-              agentName: sub.agentName,
-              role: sub.role,
-              objective: sub.objective,
-              status: sub.status,
-              summary: sub.summary,
-              durationMs: sub.durationMs,
-            });
-          }
+          for (const sub of derivedSubAgents) mergedSubAgents = upsertDockSubAgent(mergedSubAgents, sub);
           return {
             id: res.turnId ?? assistantTurnId,
             renderKey: cur.renderKey ?? assistantTurnId,
@@ -649,6 +667,8 @@ export function useSilanDock({
       thinkingEffort,
     ],
   );
+
+  const submitPrompt = useCallback(async (rawText: string) => executePromptTurn(rawText), [executePromptTurn]);
 
   const applyRealtimeCollaborationEvent = useCallback((ev: DaemonEvent) => {
     const item = parseRealtimeCollaborationSubAgent(ev);
@@ -771,12 +791,7 @@ export function useSilanDock({
   turnsRef.current = turns;
 
   const approveWithGrant = useCallback(
-    async (
-      approvalId: string,
-      reason?: string,
-      grantDecision?: ApprovalGrantDecision,
-      continueRun = true,
-    ) => {
+    async (approvalId: string, reason?: string, grantDecision?: ApprovalGrantDecision, continueRun = true) => {
       const targetDetail =
         (activeApprovalRef.current?.id === approvalId
           ? activeApprovalRef.current
@@ -837,78 +852,72 @@ export function useSilanDock({
     setMode("sheet");
   }, []);
 
-  const renameConversation = useCallback(
-    async (convId: string, nextTitle: string) => {
-      const trimmed = nextTitle.trim();
-      if (!trimmed) return;
-      setConversations((prev) =>
-        prev.map((c) => (c.conversationId === convId ? { ...c, preview: trimmed } : c)),
-      );
-    },
-    [],
-  );
+  const renameConversation = useCallback(async (convId: string, nextTitle: string) => {
+    const trimmed = nextTitle.trim();
+    if (!trimmed || !convId) return;
+    setTitleOverrides((prev) => {
+      const next = { ...prev, [convId]: trimmed };
+      saveTitleOverrides(next);
+      return next;
+    });
+    setGlobalConversations((prev) => prev.map((c) => (c.conversationId === convId ? { ...c, preview: trimmed } : c)));
+    setSpaceConversations((prev) => prev.map((c) => (c.conversationId === convId ? { ...c, preview: trimmed } : c)));
+  }, []);
 
   const editAndResendTurn = useCallback(
-    async (_turnId: string, nextContent: string) => {
+    async (turnId: string, nextContent: string) => {
       const trimmed = nextContent.trim();
       if (!trimmed) return;
-      await submitPrompt(trimmed);
+      abortRef.current?.abort();
+      abortRef.current = null;
+      const curTurns = turnsRef.current;
+      const cutIdx = curTurns.findIndex((t) => t.id === turnId || t.renderKey === turnId);
+      const baseTurns = cutIdx >= 0 ? curTurns.slice(0, cutIdx) : curTurns;
+      await executePromptTurn(trimmed, { baseTurns });
     },
-    [submitPrompt],
+    [executePromptTurn],
   );
 
   const regenerateTurn = useCallback(
-    async (_turnId: string, overrideProviderId?: string, overrideModelId?: string) => {
+    async (turnId: string, overrideProviderId?: string, overrideModelId?: string) => {
+      abortRef.current?.abort();
+      abortRef.current = null;
       if (overrideProviderId !== undefined) setSelectedProviderId(overrideProviderId);
       if (overrideModelId !== undefined) setSelectedModelId(overrideModelId);
-      const lastUser = [...turns].reverse().find((t) => t.role === "user");
-      if (lastUser?.content) await submitPrompt(lastUser.content);
+
+      const curTurns = turnsRef.current;
+      const targetIdx = curTurns.findIndex((t) => t.id === turnId || t.renderKey === turnId);
+      const searchStart = targetIdx >= 0 ? targetIdx : curTurns.length - 1;
+      let userIdx = -1;
+      for (let i = searchStart; i >= 0; i -= 1) {
+        if (curTurns[i]?.role === "user") {
+          userIdx = i;
+          break;
+        }
+      }
+      if (userIdx === -1 || !curTurns[userIdx]!.content.trim()) return;
+
+      await executePromptTurn(curTurns[userIdx]!.content, {
+        baseTurns: curTurns.slice(0, userIdx + 1),
+        preserveUserTurn: true,
+        overrideProviderId,
+        overrideModelId,
+      });
     },
-    [submitPrompt, turns],
+    [executePromptTurn],
   );
 
   return {
-    mode,
-    setMode,
-    status,
-    statusSummary,
-    contextAttached,
+    mode, setMode, status, statusSummary, contextAttached,
     toggleContext: () => setContextAttached((v) => !v),
-    draft,
-    setDraft,
-    selectedProviderId,
-    setSelectedProviderId,
-    selectedModelId,
-    setSelectedModelId,
-    thinkingEffort,
-    setThinkingEffort,
+    draft, setDraft, selectedProviderId, setSelectedProviderId,
+    selectedModelId, setSelectedModelId, thinkingEffort, setThinkingEffort,
     attachments: pendingAttachments as readonly DockAttachmentChip[],
-    attachFiles,
-    removeAttachment,
-    conversations,
-    activeConversationId,
-    selectConversation,
-    startNewConversation,
-    deleteConversation,
-    renameConversation,
-    refreshConversations,
-    loadingHistory,
-    error,
-    turns,
-    tasks,
-    activeApproval,
-    latestReceipt,
-    busyAction,
-    submitPrompt,
-    editAndResendTurn,
-    regenerateTurn,
-    applyRealtimeCollaborationEvent,
-    steer,
-    stop,
-    decideApproval,
-    approveWithGrant,
-    undoReceipt,
-    clearConversation: startNewConversation,
-    askAboutSelection,
+    attachFiles, removeAttachment, conversations, activeConversationId,
+    selectConversation, startNewConversation, deleteConversation, renameConversation,
+    refreshConversations, loadingHistory, error, turns, tasks, activeApproval,
+    latestReceipt, busyAction, submitPrompt, editAndResendTurn, regenerateTurn,
+    applyRealtimeCollaborationEvent, steer, stop, decideApproval, approveWithGrant,
+    undoReceipt, clearConversation: startNewConversation, askAboutSelection,
   };
 }

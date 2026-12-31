@@ -70,13 +70,13 @@ export function ReasoningTrace({
         setOpen(next);
       }}
       className={cn("group/reasoning", className)}
-      triggerClassName="inline-flex items-center gap-2 py-1 text-caption text-ink-muted hover:text-ink transition-colors select-none"
+      triggerClassName="h-6 text-micro text-ink-muted hover:text-ink-secondary inline-flex items-center gap-1.5 transition-colors cursor-pointer select-none"
       trigger={
         <>
           <Icon
-            name="sparkles"
-            size="sm"
-            className={cn("shrink-0", isStreaming ? "text-accent" : "opacity-75")}
+            name="brain"
+            size={12}
+            className={cn("shrink-0", isStreaming ? "text-accent" : "text-ink-muted")}
           />
           {isStreaming ? (
             <span className="silan-shimmer font-medium">正在思考…</span>
@@ -86,18 +86,18 @@ export function ReasoningTrace({
             </span>
           )}
           <Icon
-            name="chevronDown"
-            size="sm"
+            name="chevronRight"
+            size={12}
             className={cn(
-              "shrink-0 opacity-65 transition-transform duration-150",
-              open && "rotate-180",
+              "shrink-0 opacity-70 transition-transform duration-150",
+              open && "rotate-90",
             )}
           />
         </>
       }
-      panelClassName="pt-2 pb-1"
+      panelClassName="pt-0.5 pb-1"
     >
-      <div className="border-l border-subtle pl-4 text-caption text-ink-secondary space-y-2 max-h-[168px] overflow-y-auto">
+      <div className="rounded-none border-l-2 border-hairline pl-3 my-1.5 text-caption text-ink-secondary space-y-1.5 max-h-[168px] overflow-y-auto">
         {content.trim() ? (
           <Streamdown plugins={REASONING_PLUGINS} isAnimating={isStreaming}>
             {content}

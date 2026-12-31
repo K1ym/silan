@@ -26,6 +26,42 @@ function artifactChipIcon(kind: HonestReceiptArtifactChip["kind"]): IconName {
   return "fileText";
 }
 
+function ArtifactChipItem({
+  artifact,
+  onOpenArtifact,
+  onSelectArtifact,
+}: {
+  readonly artifact: HonestReceiptArtifactChip;
+  readonly onOpenArtifact?: () => void;
+  readonly onSelectArtifact?: (artifact: HonestReceiptArtifactChip) => void;
+}) {
+  const clickable = Boolean(onSelectArtifact || onOpenArtifact);
+
+  if (!clickable) {
+    return (
+      <span className="h-7 px-2.5 rounded-sm border border-hairline bg-surface inline-flex items-center gap-1.5 text-micro font-medium text-ink">
+        <Icon name={artifactChipIcon(artifact.kind)} size="sm" className="text-accent shrink-0" />
+        <span className="truncate max-w-[240px]">{artifact.title}</span>
+      </span>
+    );
+  }
+
+  return (
+    <button
+      type="button"
+      onClick={() => {
+        if (onSelectArtifact) onSelectArtifact(artifact);
+        else onOpenArtifact?.();
+      }}
+      className="h-7 px-2.5 rounded-sm border border-hairline bg-surface hover:bg-surface-hover hover:border-subtle inline-flex items-center gap-1.5 text-micro font-medium text-ink transition-colors cursor-pointer"
+    >
+      <Icon name={artifactChipIcon(artifact.kind)} size="sm" className="text-accent shrink-0" />
+      <span className="truncate max-w-[240px]">{artifact.title}</span>
+      <Icon name="externalLink" size={12} className="text-ink-muted shrink-0" />
+    </button>
+  );
+}
+
 export function HonestReceipt({
   status,
   headline,
@@ -38,45 +74,21 @@ export function HonestReceipt({
 }: HonestReceiptProps) {
   if (status === "done" && artifacts && artifacts.length > 0 && !onUndo) {
     return (
-      <div className="flex flex-wrap items-center gap-2" aria-label="已生成或更新的内容">
-        {artifacts.map((art) => {
-          const clickable = Boolean(onSelectArtifact || onOpenArtifact);
-          const chipInner = (
-            <>
-              <Icon name={artifactChipIcon(art.kind)} size="sm" className="text-accent shrink-0" />
-              <span className="font-medium text-ink truncate max-w-[240px]">{art.title}</span>
-              {clickable && art.kind !== "bot" ? (
-                <span className="text-micro text-accent-text shrink-0">· 打开</span>
-              ) : null}
-            </>
-          );
-          return clickable && art.kind !== "bot" ? (
-            <button
-              key={`${art.kind}:${art.id}`}
-              type="button"
-              onClick={() => {
-                if (onSelectArtifact) onSelectArtifact(art);
-                else onOpenArtifact?.();
-              }}
-              className="h-8 px-3 rounded-control bg-surface border border-hairline hover:bg-surface-hover inline-flex items-center gap-2 text-caption transition-colors cursor-pointer"
-            >
-              {chipInner}
-            </button>
-          ) : (
-            <span
-              key={`${art.kind}:${art.id}`}
-              className="h-8 px-3 rounded-control bg-recessed inline-flex items-center gap-2 text-caption"
-            >
-              {chipInner}
-            </span>
-          );
-        })}
+      <div className="flex flex-wrap items-center gap-1.5" aria-label="已生成或更新的内容">
+        {artifacts.map((art) => (
+          <ArtifactChipItem
+            key={`${art.kind}:${art.id}`}
+            artifact={art}
+            onOpenArtifact={onOpenArtifact}
+            onSelectArtifact={onSelectArtifact}
+          />
+        ))}
       </div>
     );
   }
 
   return (
-    <div className="rounded-card bg-recessed px-4 py-3 space-y-2">
+    <div className="rounded-card bg-recessed px-3.5 py-2.5 space-y-2">
       <div className="flex items-center justify-between gap-2">
         <div className="flex items-center gap-2 min-w-0">
           <Icon
@@ -89,7 +101,7 @@ export function HonestReceipt({
           />
           <span className="text-caption font-medium text-ink truncate">{headline}</span>
         </div>
-        <div className="flex items-center gap-2 shrink-0">
+        <div className="flex items-center gap-1.5 shrink-0">
           {(!artifacts || artifacts.length === 0) && onOpenArtifact && artifactLabel ? (
             <Button variant="ghost" size="xs" onClick={onOpenArtifact}>
               {artifactLabel}
@@ -105,21 +117,14 @@ export function HonestReceipt({
       </div>
       {detail ? <p className="text-caption text-ink-secondary pl-6">{detail}</p> : null}
       {artifacts && artifacts.length > 0 ? (
-        <div className="pl-6 pt-1 flex flex-wrap items-center gap-2">
+        <div className="pl-6 pt-0.5 flex flex-wrap items-center gap-1.5">
           {artifacts.map((art) => (
-            <button
+            <ArtifactChipItem
               key={`${art.kind}:${art.id}`}
-              type="button"
-              onClick={() => {
-                if (onSelectArtifact) onSelectArtifact(art);
-                else onOpenArtifact?.();
-              }}
-              className="h-7 px-2.5 rounded-sm bg-surface border border-hairline hover:bg-surface-hover inline-flex items-center gap-1.5 text-micro font-medium text-ink transition-colors cursor-pointer"
-            >
-              <Icon name={artifactChipIcon(art.kind)} size="sm" className="text-accent shrink-0" />
-              <span className="truncate max-w-[200px]">{art.title}</span>
-              {art.kind !== "bot" ? <span className="text-accent-text shrink-0">· 打开</span> : null}
-            </button>
+              artifact={art}
+              onOpenArtifact={onOpenArtifact}
+              onSelectArtifact={onSelectArtifact}
+            />
           ))}
         </div>
       ) : null}

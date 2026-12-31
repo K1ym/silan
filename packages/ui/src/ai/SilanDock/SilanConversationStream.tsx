@@ -1,12 +1,11 @@
 import { useEffect, useMemo, useState } from "react";
 import { Streamdown, type CodeHighlighterPlugin } from "streamdown";
 import { cjk } from "@streamdown/cjk";
-import { StickToBottom } from "use-stick-to-bottom";
+import { StickToBottom, useStickToBottomContext } from "use-stick-to-bottom";
 import { Icon } from "../../components/Icon/Icon.tsx";
 import { cn } from "../../lib/cn.ts";
-import { BaseCollapsible } from "../../primitives/BaseCollapsible.tsx";
 import { ApprovalSlip, type ApprovalGrantDecision } from "../ApprovalSlip/ApprovalSlip.tsx";
-import { BotAvatar, normalizeSilanBotStatus, type SilanBotRole } from "../BotAvatar/BotAvatar.tsx";
+import { BotAvatar, normalizeSilanBotStatus } from "../BotAvatar/BotAvatar.tsx";
 import {
   HonestReceipt,
   type HonestReceiptArtifactChip,
@@ -18,8 +17,14 @@ import type {
   SilanDockStatus,
   SilanDockTask,
   SilanDockTurn,
-  SilanSubAgentItem,
+  SilanPromptProviderOption,
 } from "./SilanDock.tsx";
+import {
+  AssistantTurnActionToolbar,
+  SubAgentCollaborationRow,
+  UserTurnActionToolbar,
+  UserTurnInlineEditor,
+} from "./TurnActionToolbar.tsx";
 
 const BASE_STREAMDOWN_PLUGINS = { cjk };
 let cachedCodePlugin: CodeHighlighterPlugin | null = null;
@@ -45,115 +50,26 @@ const STATUS_CN: Readonly<Record<SilanDockStatus, string>> = {
   unknown: "状态未知",
 };
 
-function resolveBotRole(rawRole?: string): SilanBotRole {
-  if (
-    rawRole === "researcher" ||
-    rawRole === "writer" ||
-    rawRole === "planner" ||
-    rawRole === "verifier" ||
-    rawRole === "coder" ||
-    rawRole === "core"
-  ) {
-    return rawRole;
-  }
-  if (!rawRole) return "researcher";
-  const lower = rawRole.toLowerCase();
-  if (lower.includes("write") || lower.includes("edit") || lower.includes("文")) return "writer";
-  if (lower.includes("plan") || lower.includes("策")) return "planner";
-  if (lower.includes("verif") || lower.includes("review") || lower.includes("审")) return "verifier";
-  if (lower.includes("code") || lower.includes("dev")) return "coder";
-  return "researcher";
-}
+const PAGE_STARTER_PROMPTS: readonly string[] = [
+  "帮我整理一份企划提纲",
+  "把零散想法梳理成清晰笔记",
+  "拆解接下来的行动清单",
+];
 
-function sanitizeCollaboratorText(raw: string, fallback: string): string {
-  const cleaned = raw
-    .replace(/\[(?:sub_[a-zA-Z0-9_-]+|col_[a-zA-Z0-9_-]+|S2|internal|subagent)\]/gi, "")
-    .replace(/子智能体协作者|异步子代理|子智能体/g, "协作者")
-    .trim();
-  return cleaned || fallback;
-}
-
-function SubAgentCollaborationCard({ item }: { readonly item: SilanSubAgentItem }) {
-  const [expanded, setExpanded] = useState(false);
-  const role = resolveBotRole(item.role);
-  const hasSummary = Boolean(item.summary && item.summary.trim().length > 0);
-  const displayTitle = sanitizeCollaboratorText(item.agentName, "协作者");
-  const displayObjective = sanitizeCollaboratorText(item.objective, "执行协作任务");
-  const statusLabel =
-    item.status === "running" ? "协作执行中" : item.status === "done" ? "已完成" : "异常";
-
-  return (
-    <div
-      className="rounded-card bg-recessed p-3.5 space-y-2"
-      aria-label={`协作者：${displayTitle}`}
-    >
-      <div className="flex items-start justify-between gap-3">
-        <div className="flex items-center gap-2.5 min-w-0">
-          <BotAvatar
-            role={role}
-            size={24}
-            status={item.status === "running" ? "running" : "idle"}
-            decorative
-          />
-          <div className="min-w-0">
-            <div className="flex items-center gap-1.5 min-w-0">
-              <span className="text-caption font-semibold text-ink truncate">
-                {displayTitle}
-              </span>
-              {item.roleLabel ? (
-                <span className="text-micro text-ink-muted truncate">· {item.roleLabel}</span>
-              ) : null}
-            </div>
-            <p className="text-caption text-ink-secondary line-clamp-2">{displayObjective}</p>
-          </div>
-        </div>
-
-        <span
-          className={cn(
-            "text-micro px-2 py-0.5 rounded-pill font-medium shrink-0",
-            item.status === "running" && "bg-accent-soft text-accent-text",
-            item.status === "done" && "bg-success-surface text-success",
-            item.status === "error" && "bg-danger-surface text-danger",
-          )}
-        >
-          {statusLabel}
-        </span>
-      </div>
-
-      {hasSummary ? (
-        <BaseCollapsible
-          open={expanded}
-          onOpenChange={setExpanded}
-          triggerClassName="inline-flex items-center gap-1 text-micro font-medium text-ink-muted hover:text-ink transition-colors cursor-pointer select-none"
-          trigger={
-            <>
-              <span>{expanded ? "收起协作结论" : "查看协作结论"}</span>
-              <Icon
-                name="chevronDown"
-                size="sm"
-                className={cn("transition-transform", expanded && "rotate-180")}
-              />
-            </>
-          }
-          panelClassName="pt-2"
-        >
-          <div className="rounded-control bg-surface p-3 text-caption text-ink-secondary whitespace-pre-wrap break-words max-h-48 overflow-y-auto">
-            {item.summary}
-          </div>
-        </BaseCollapsible>
-      ) : null}
-    </div>
-  );
-}
+const DOCKED_STARTER_PROMPTS: readonly string[] = [
+  "梳理当前重点",
+  "提炼下一步行动",
+  "检查遗漏与风险",
+];
 
 function TaskGroupCard({ task }: { readonly task: SilanDockTask }) {
   return (
-    <div className="rounded-card bg-recessed p-4 space-y-2">
+    <div className="rounded-card bg-recessed p-3.5 space-y-2">
       <div className="flex items-center justify-between gap-2">
         <span className="text-ui font-medium text-ink truncate">{task.title}</span>
         <span
           className={cn(
-            "text-micro px-2 py-1 rounded-pill font-medium shrink-0",
+            "text-micro px-2 py-0.5 rounded-pill font-medium shrink-0",
             task.status === "waiting" && "bg-confirm-surface text-confirm",
             task.status === "running" && "bg-accent-soft text-accent-text",
             task.status === "done" && "bg-success-surface text-success",
@@ -181,6 +97,57 @@ function TaskGroupCard({ task }: { readonly task: SilanDockTask }) {
   );
 }
 
+function StreamScrollCapsule({
+  hasTurns,
+  status,
+  onScrolledChange,
+}: {
+  readonly hasTurns: boolean;
+  readonly status: SilanDockStatus;
+  readonly onScrolledChange?: (scrolled: boolean) => void;
+}) {
+  const { isAtBottom, scrollToBottom, scrollRef } = useStickToBottomContext();
+
+  useEffect(() => {
+    if (!onScrolledChange) return;
+    const el = scrollRef.current;
+    if (!el) return;
+    const syncScrollState = () => {
+      onScrolledChange(el.scrollTop > 8);
+    };
+    syncScrollState();
+    el.addEventListener("scroll", syncScrollState, { passive: true });
+    return () => el.removeEventListener("scroll", syncScrollState);
+  }, [onScrolledChange, scrollRef]);
+
+  if (isAtBottom || !hasTurns) return null;
+
+  return (
+    <div className="absolute bottom-3 left-1/2 -translate-x-1/2 z-20 pointer-events-none">
+      <button
+        type="button"
+        onClick={() => {
+          void scrollToBottom();
+        }}
+        style={{ boxShadow: "var(--shadow-popover)" }}
+        className="pointer-events-auto h-7 px-3 rounded-pill bg-surface hover:bg-surface-hover text-caption font-medium text-ink inline-flex items-center gap-1.5 cursor-pointer transition-colors select-none whitespace-nowrap"
+      >
+        {status === "running" ? (
+          <>
+            <span className="size-1.5 rounded-pill bg-accent animate-pulse shrink-0" />
+            <span>生成中 · 回到底部</span>
+          </>
+        ) : (
+          <>
+            <Icon name="arrowDown" size="sm" className="text-ink-secondary shrink-0" />
+            <span>回到底部</span>
+          </>
+        )}
+      </button>
+    </div>
+  );
+}
+
 export interface SilanConversationStreamProps {
   readonly isPage: boolean;
   readonly panelTab: "chat" | "queue";
@@ -191,7 +158,18 @@ export interface SilanConversationStreamProps {
   readonly shortContextLabel?: string;
   readonly busyAction: boolean;
   readonly copiedTurnId: string | null;
+  readonly providerOptions?: readonly SilanPromptProviderOption[];
+  readonly quickPrompts?: readonly string[];
+  readonly onSelectQuickPrompt?: (prompt: string) => void;
+  readonly onScrolledChange?: (scrolled: boolean) => void;
   readonly onCopyTurn: (turnId: string, content: string) => void;
+  readonly onEditUserTurn?: (turnId: string, nextContent: string) => void;
+  readonly onRegenerateTurn?: (
+    turnId: string,
+    overrideProviderId?: string,
+    overrideModelId?: string,
+  ) => void;
+  readonly onSaveTurnAsNote?: (content: string, turnId: string) => void;
   readonly onDecideApproval?: (id: string, approve: boolean, note?: string) => void;
   readonly onApproveWithGrant?: (
     id: string,
@@ -209,7 +187,6 @@ export interface SilanConversationStreamProps {
     spaceId?: string,
   ) => void;
   readonly onUndoReceipt?: (receiptId: string) => void;
-  readonly hasCopyHandler: boolean;
 }
 
 export function SilanConversationStream({
@@ -222,17 +199,24 @@ export function SilanConversationStream({
   shortContextLabel,
   busyAction,
   copiedTurnId,
+  providerOptions,
+  quickPrompts,
+  onSelectQuickPrompt,
+  onScrolledChange,
   onCopyTurn,
+  onEditUserTurn,
+  onRegenerateTurn,
+  onSaveTurnAsNote,
   onDecideApproval,
   onApproveWithGrant,
   onApproveAndContinue,
   onOpenArtifact,
   onUndoReceipt,
-  hasCopyHandler,
 }: SilanConversationStreamProps) {
+  const [editingTurnId, setEditingTurnId] = useState<string | null>(null);
+
   const lastTurn = turns[turns.length - 1];
-  const hasStreamingAssistantTail =
-    status === "running" && lastTurn?.role === "assistant";
+  const hasStreamingAssistantTail = status === "running" && lastTurn?.role === "assistant";
   const hasActiveToolMutation =
     status === "running" &&
     Boolean(
@@ -240,9 +224,21 @@ export function SilanConversationStream({
         lastTurn?.subAgents?.some((sa) => sa.status === "running"),
     );
   const liveBotStatus = normalizeSilanBotStatus(status);
-  const turnAvatarSize = isPage ? 24 : 20;
+
+  const latestCompletedAssistantIndex = useMemo(() => {
+    for (let i = turns.length - 1; i >= 0; i -= 1) {
+      const candidate = turns[i]!;
+      const isStreamingCandidate = i === turns.length - 1 && status === "running";
+      if (candidate.role === "assistant" && !isStreamingCandidate) return i;
+    }
+    return -1;
+  }, [status, turns]);
+
   const hasFencedCode = useMemo(
-    () => turns.some((t) => t.role === "assistant" && (t.content.includes("```") || t.content.includes("~~~"))),
+    () =>
+      turns.some(
+        (t) => t.role === "assistant" && (t.content.includes("```") || t.content.includes("~~~")),
+      ),
     [turns],
   );
   const [codePlugin, setCodePlugin] = useState<CodeHighlighterPlugin | null>(() => cachedCodePlugin);
@@ -270,24 +266,33 @@ export function SilanConversationStream({
     [tasks],
   );
 
+  const resolvedStarters =
+    quickPrompts && quickPrompts.length > 0
+      ? quickPrompts
+      : isPage
+        ? PAGE_STARTER_PROMPTS
+        : DOCKED_STARTER_PROMPTS;
+
   return (
     <StickToBottom
-      className="flex-1 min-h-0 overflow-y-auto relative"
+      className="flex-1 min-h-0 relative overflow-hidden"
       resize={hasActiveToolMutation ? "instant" : "smooth"}
       initial="instant"
     >
       <StickToBottom.Content
         className={
           isPage
-            ? "max-w-[740px] mx-auto px-4 sm:px-8 pt-6 pb-8 space-y-6"
-            : "p-4 space-y-6"
+            ? "max-w-[700px] mx-auto px-5 py-6 space-y-6"
+            : "px-3.5 py-3 space-y-4"
         }
       >
         {panelTab === "queue" ? (
           tasks.length === 0 ? (
             <div className="py-12 text-center space-y-2">
               <div className="text-ui font-medium text-ink-secondary">思岚当前处于待命状态</div>
-              <p className="text-micro text-ink-muted">正在执行的委托、待确认事项与近期完成结果会呈现在这里。</p>
+              <p className="text-micro text-ink-muted">
+                正在执行的委托、待确认事项与近期完成结果会呈现在这里。
+              </p>
             </div>
           ) : (
             <div className="space-y-5" aria-label="思岚正在做什么">
@@ -322,15 +327,61 @@ export function SilanConversationStream({
             </div>
           )
         ) : turns.length === 0 ? (
-          <div className="py-12 text-center space-y-2">
-            <div className="flex justify-center">
-              <BotAvatar role="core" size={44} status={liveBotStatus} decorative />
+          isPage ? (
+            <div className="pt-16 pb-8 flex flex-col items-center text-center space-y-5">
+              <BotAvatar role="core" size={36} status={liveBotStatus} decorative />
+              <div className="space-y-1.5">
+                <h1 className="text-title font-medium text-ink tracking-tight">
+                  有什么想一起推进的？
+                </h1>
+                <p className="font-editorial text-caption text-ink-muted">Silan，暂且这么叫你。</p>
+              </div>
+              {onSelectQuickPrompt && resolvedStarters.length > 0 ? (
+                <div
+                  className="flex flex-wrap items-center justify-center gap-2 max-w-[540px]"
+                  aria-label="快捷开场提示"
+                >
+                  {resolvedStarters.map((prompt) => (
+                    <button
+                      key={prompt}
+                      type="button"
+                      onClick={() => onSelectQuickPrompt(prompt)}
+                      className="h-7 px-3 rounded-sm border border-hairline bg-surface hover:bg-surface-hover hover:border-subtle text-micro text-ink-secondary hover:text-ink inline-flex items-center transition-colors cursor-pointer select-none"
+                    >
+                      {prompt}
+                    </button>
+                  ))}
+                </div>
+              ) : null}
             </div>
-            <div className="text-ui font-medium text-ink">思岚已就绪</div>
-            <p className="text-micro text-ink-muted">
-              {shortContextLabel ? `正在同步「${shortContextLabel}」` : "随时可以开始"}
-            </p>
-          </div>
+          ) : (
+            <div className="py-8 flex flex-col items-center text-center space-y-3">
+              <BotAvatar role="core" size={26} status={liveBotStatus} decorative />
+              <div className="space-y-1">
+                <div className="text-caption font-medium text-ink">有什么想一起推进的？</div>
+                {shortContextLabel ? (
+                  <p className="text-micro text-ink-muted">正在关联「{shortContextLabel}」</p>
+                ) : null}
+              </div>
+              {onSelectQuickPrompt && resolvedStarters.length > 0 ? (
+                <div
+                  className="flex flex-wrap items-center justify-center gap-1.5 pt-1"
+                  aria-label="快捷操作提示"
+                >
+                  {resolvedStarters.map((prompt) => (
+                    <button
+                      key={prompt}
+                      type="button"
+                      onClick={() => onSelectQuickPrompt(prompt)}
+                      className="h-[26px] rounded-sm border border-hairline bg-surface hover:bg-surface-hover px-2.5 text-micro text-ink-secondary hover:text-ink inline-flex items-center transition-colors cursor-pointer select-none"
+                    >
+                      {prompt}
+                    </button>
+                  ))}
+                </div>
+              ) : null}
+            </div>
+          )
         ) : (
           <>
             {turns.map((turn, idx) => {
@@ -342,41 +393,58 @@ export function SilanConversationStream({
                     ? "thinking"
                     : liveBotStatus
                   : "idle";
+
               return (
                 <div key={turn.renderKey ?? turn.id}>
                   {turn.role === "user" ? (
-                    <div className="flex justify-end">
-                      <div
-                        className={cn(
-                          "bg-recessed text-ink rounded-card space-y-2",
-                          isPage
-                            ? "max-w-[82%] px-4 py-3 text-body"
-                            : "max-w-[86%] px-3 py-2 text-ui",
-                        )}
-                      >
-                        {turn.attachmentNames && turn.attachmentNames.length > 0 ? (
-                          <div className="flex flex-wrap items-center gap-1.5">
-                            {turn.attachmentNames.map((name, aIdx) => (
-                              <span
-                                key={`${name}_${aIdx}`}
-                                className="inline-flex items-center gap-1 px-2 py-0.5 rounded-sm bg-surface text-micro text-ink-secondary"
-                              >
-                                <Icon name="paperclip" size="sm" />
-                                <span className="truncate max-w-[180px]">{name}</span>
-                              </span>
-                            ))}
+                    <div className="group/user-turn flex flex-col items-end">
+                      {turn.attachmentNames && turn.attachmentNames.length > 0 ? (
+                        <div className="flex flex-wrap items-center justify-end gap-1.5 mb-1.5 max-w-[78%]">
+                          {turn.attachmentNames.map((name, aIdx) => (
+                            <span
+                              key={`${name}_${aIdx}`}
+                              className="h-6 rounded-sm bg-surface border border-hairline px-2 text-micro text-ink-secondary inline-flex items-center gap-1"
+                            >
+                              <Icon name="paperclip" size={12} className="shrink-0 text-ink-muted" />
+                              <span className="truncate max-w-[180px]">{name}</span>
+                            </span>
+                          ))}
+                        </div>
+                      ) : null}
+
+                      {editingTurnId === turn.id && onEditUserTurn ? (
+                        <UserTurnInlineEditor
+                          initialValue={turn.content}
+                          onCancel={() => setEditingTurnId(null)}
+                          onCommit={(nextContent) => {
+                            setEditingTurnId(null);
+                            onEditUserTurn(turn.id, nextContent);
+                          }}
+                        />
+                      ) : (
+                        <>
+                          <div className="max-w-[78%] rounded-sheet rounded-br-xs bg-recessed px-3.5 py-2.5 text-ui text-ink leading-[1.62] whitespace-pre-wrap break-words">
+                            {turn.content}
                           </div>
-                        ) : null}
-                        <div className="whitespace-pre-wrap break-words">{turn.content}</div>
-                      </div>
+                          <UserTurnActionToolbar
+                            copied={copiedTurnId === turn.id}
+                            onCopy={() => onCopyTurn(turn.id, turn.content)}
+                            onStartEdit={
+                              onEditUserTurn && status !== "running"
+                                ? () => setEditingTurnId(turn.id)
+                                : undefined
+                            }
+                          />
+                        </>
+                      )}
                     </div>
                   ) : (
-                    <div className="flex items-start gap-3">
-                      <div className="pt-1 shrink-0">
-                        <BotAvatar role="core" size={turnAvatarSize} status={turnBotStatus} decorative />
+                    <div className="group/assistant-turn flex items-start gap-3">
+                      <div className="mt-[3px] shrink-0">
+                        <BotAvatar role="core" size={22} status={turnBotStatus} decorative />
                       </div>
-                      <div className="flex-1 min-w-0 space-y-3">
-                        {/* 1. Calm Steady ReasoningTrace */}
+                      <div className="min-w-0 flex-1 space-y-2.5">
+                        {/* 1. ReasoningTrace */}
                         {turn.thinking || turn.thinkingStreaming ? (
                           <ReasoningTrace
                             content={turn.thinking ?? ""}
@@ -385,27 +453,24 @@ export function SilanConversationStream({
                           />
                         ) : null}
 
-                        {/* 2. Vertical ToolTrace Timeline */}
+                        {/* 2. ToolTrace */}
                         {turn.toolCalls && turn.toolCalls.length > 0 ? (
                           <ToolTrace steps={turn.toolCalls} />
                         ) : null}
 
-                        {/* 2.5 Dedicated Sub-Agent Collaboration Cards */}
+                        {/* 3. Sleek Sub-Agent Collaborator Rows */}
                         {turn.subAgents && turn.subAgents.length > 0 ? (
-                          <div className="space-y-2.5">
+                          <div className="space-y-1.5">
                             {turn.subAgents.map((sub) => (
-                              <SubAgentCollaborationCard key={sub.id} item={sub} />
+                              <SubAgentCollaborationRow key={sub.id} item={sub} />
                             ))}
                           </div>
                         ) : null}
 
-                        {/* 3. Streamdown Editorial Markdown + Lazy Shiki Code Highlighting */}
+                        {/* 4. Streamdown Editorial Prose */}
                         {turn.content ? (
                           <div className={isPage ? "silan-prose-page" : "silan-prose"}>
-                            <Streamdown
-                              plugins={streamdownPlugins}
-                              isAnimating={isTurnStreaming}
-                            >
+                            <Streamdown plugins={streamdownPlugins} isAnimating={isTurnStreaming}>
                               {turn.content}
                             </Streamdown>
                           </div>
@@ -413,7 +478,7 @@ export function SilanConversationStream({
                           !turn.thinkingStreaming &&
                           !(turn.toolCalls && turn.toolCalls.length > 0) &&
                           !(turn.subAgents && turn.subAgents.length > 0) ? (
-                          <div className="min-h-7 flex items-center gap-2 text-caption text-ink-muted py-1">
+                          <div className="min-h-7 flex items-center gap-2 text-caption text-ink-muted py-0.5">
                             <span className="flex items-center gap-1 h-4" aria-hidden="true">
                               <span className="silan-wave-bar" />
                               <span className="silan-wave-bar" />
@@ -426,41 +491,12 @@ export function SilanConversationStream({
                           </div>
                         ) : null}
 
-                        {/* 4. SourceCitations */}
+                        {/* 5. SourceCitations */}
                         {turn.citations && turn.citations.length > 0 ? (
                           <SourceCitations items={turn.citations} />
                         ) : null}
 
-                        {/* 5. ApprovalSlip */}
-                        {turn.approval && (onDecideApproval || onApproveWithGrant) ? (
-                          <ApprovalSlip
-                            id={turn.approval.id}
-                            title={turn.approval.title}
-                            summary={turn.approval.summary}
-                            scopeText={turn.approval.scopeText}
-                            actorLabel={turn.approval.actorLabel}
-                            status={turn.approval.status}
-                            unifiedDiffs={turn.approval.unifiedDiffs}
-                            grantProposal={turn.approval.grantProposal}
-                            busy={busyAction}
-                            onApprove={(note) => onDecideApproval?.(turn.approval!.id, true, note)}
-                            onApproveWithGrant={
-                              onApproveWithGrant
-                                ? (reason, grantDecision) =>
-                                    onApproveWithGrant(turn.approval!.id, reason, grantDecision)
-                                : undefined
-                            }
-                            onApproveAndContinue={
-                              onApproveAndContinue
-                                ? (note, grantDecision) =>
-                                    onApproveAndContinue(turn.approval!.id, note, grantDecision)
-                                : undefined
-                            }
-                            onReject={(note) => onDecideApproval?.(turn.approval!.id, false, note)}
-                          />
-                        ) : null}
-
-                        {/* 6. HonestReceipt (Artifact chips or actionable interrupted/fallback notice) */}
+                        {/* 6. HonestReceipt */}
                         {turn.receipt ? (
                           <HonestReceipt
                             status={turn.receipt.status}
@@ -492,22 +528,50 @@ export function SilanConversationStream({
                           />
                         ) : null}
 
-                        {/* 7. Quiet Action & Provenance Footer */}
-                        {!isTurnStreaming && (turn.content || turn.modelLabel || turn.costLabel) ? (
-                          <div className="flex items-center gap-2 pt-1 text-micro text-ink-muted">
-                            {turn.content && hasCopyHandler ? (
-                              <button
-                                type="button"
-                                onClick={() => onCopyTurn(turn.id, turn.content)}
-                                className="inline-flex items-center gap-1 px-2 py-1 -ml-2 rounded-sm hover:bg-surface-hover hover:text-ink transition-colors cursor-pointer"
-                              >
-                                <Icon name={copiedTurnId === turn.id ? "check" : "copy"} size="sm" />
-                                <span>{copiedTurnId === turn.id ? "已复制" : "复制"}</span>
-                              </button>
-                            ) : null}
-                            {turn.modelLabel ? <span>{turn.modelLabel}</span> : null}
-                            {turn.costLabel ? <span>· {turn.costLabel}</span> : null}
-                          </div>
+                        {/* 7. ApprovalSlip */}
+                        {turn.approval && (onDecideApproval || onApproveWithGrant) ? (
+                          <ApprovalSlip
+                            id={turn.approval.id}
+                            title={turn.approval.title}
+                            summary={turn.approval.summary}
+                            scopeText={turn.approval.scopeText}
+                            actorLabel={turn.approval.actorLabel}
+                            status={turn.approval.status}
+                            unifiedDiffs={turn.approval.unifiedDiffs}
+                            grantProposal={turn.approval.grantProposal}
+                            busy={busyAction}
+                            onApprove={(note) => onDecideApproval?.(turn.approval!.id, true, note)}
+                            onApproveWithGrant={
+                              onApproveWithGrant
+                                ? (reason, grantDecision) =>
+                                    onApproveWithGrant(turn.approval!.id, reason, grantDecision)
+                                : undefined
+                            }
+                            onApproveAndContinue={
+                              onApproveAndContinue
+                                ? (note, grantDecision) =>
+                                    onApproveAndContinue(turn.approval!.id, note, grantDecision)
+                                : undefined
+                            }
+                            onReject={(note) => onDecideApproval?.(turn.approval!.id, false, note)}
+                          />
+                        ) : null}
+
+                        {/* 8. Assistant Hover Turn Action Bar */}
+                        {!isTurnStreaming ? (
+                          <AssistantTurnActionToolbar
+                            turnId={turn.id}
+                            content={turn.content}
+                            copied={copiedTurnId === turn.id}
+                            isLatestCompleted={idx === latestCompletedAssistantIndex}
+                            isRunning={status === "running"}
+                            modelLabel={turn.modelLabel}
+                            costLabel={turn.costLabel}
+                            providerOptions={providerOptions}
+                            onCopy={() => onCopyTurn(turn.id, turn.content)}
+                            onRegenerateTurn={onRegenerateTurn}
+                            onSaveTurnAsNote={onSaveTurnAsNote}
+                          />
                         ) : null}
                       </div>
                     </div>
@@ -518,7 +582,7 @@ export function SilanConversationStream({
 
             {status === "running" && !hasStreamingAssistantTail ? (
               <div className="flex items-center gap-3">
-                <BotAvatar role="core" size={turnAvatarSize} status={liveBotStatus} decorative />
+                <BotAvatar role="core" size={22} status={liveBotStatus} decorative />
                 <div className="min-h-7 flex items-center gap-2 text-caption text-ink-muted">
                   <span className="flex items-center gap-1 h-4" aria-hidden="true">
                     <span className="silan-wave-bar" />
@@ -535,6 +599,14 @@ export function SilanConversationStream({
           </>
         )}
       </StickToBottom.Content>
+
+      {panelTab === "chat" ? (
+        <StreamScrollCapsule
+          hasTurns={turns.length > 0}
+          status={status}
+          onScrolledChange={onScrolledChange}
+        />
+      ) : null}
     </StickToBottom>
   );
 }

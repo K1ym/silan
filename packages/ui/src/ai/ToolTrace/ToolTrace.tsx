@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Icon, type IconName } from "../../components/Icon/Icon.tsx";
 import { cn } from "../../lib/cn.ts";
 import { BaseCollapsible } from "../../primitives/BaseCollapsible.tsx";
@@ -110,39 +110,45 @@ function formatDuration(ms?: number): string | null {
   return `${(ms / 1000).toFixed(1)}s`;
 }
 
-function formatJsonPreview(value: unknown): string {
-  if (value === null || value === undefined) return "";
-  if (typeof value === "string") return value;
-  try {
-    return JSON.stringify(value, null, 2);
-  } catch {
-    return String(value);
-  }
+function summarizeArgumentEntries(args: Record<string, unknown>): ReadonlyArray<readonly [string, string]> {
+  return Object.entries(args)
+    .filter(([, val]) => val !== undefined && val !== null && val !== "")
+    .slice(0, 6)
+    .map(([key, val]) => {
+      if (typeof val === "string") {
+        const compact = val.replace(/\s+/g, " ").trim();
+        return [key, compact.length > 96 ? `${compact.slice(0, 96)}…` : compact] as const;
+      }
+      if (typeof val === "number" || typeof val === "boolean") {
+        return [key, String(val)] as const;
+      }
+      try {
+        const serialized = JSON.stringify(val);
+        return [key, serialized.length > 96 ? `${serialized.slice(0, 96)}…` : serialized] as const;
+      } catch {
+        return [key, String(val)] as const;
+      }
+    });
 }
 
-function ToolStepRow({
-  step,
-  isLast,
-}: {
-  readonly step: ToolCallStepItem;
-  readonly isLast: boolean;
-}) {
+function ToolStepRow({ step }: { readonly step: ToolCallStepItem }) {
   const [open, setOpen] = useState(step.status === "error");
   const displayLabel = step.label ?? formatHumanToolLabel(step.toolName);
+  const semanticIcon: IconName = TOOL_LABEL_MAP[step.toolName]?.icon ?? "wrench";
   const duration = formatDuration(step.durationMs);
-  const hasDetails = Boolean(
-    (step.arguments && Object.keys(step.arguments).length > 0) ||
-      step.outputPreview ||
-      step.errorText,
+  const argEntries = useMemo(
+    () => (step.arguments ? summarizeArgumentEntries(step.arguments) : []),
+    [step.arguments],
   );
+  const hasDetails = Boolean(argEntries.length > 0 || step.outputPreview || step.errorText);
 
   const statusGlyph =
     step.status === "running" ? (
       <Icon name="loader" size="sm" className="text-accent animate-spin shrink-0" />
     ) : step.status === "ok" ? (
-      <Icon name="checkCircle" size="sm" className="text-success shrink-0" />
+      <Icon name={semanticIcon} size="sm" className="text-ink-muted shrink-0" />
     ) : step.status === "suspended" ? (
-      <span className="inline-block h-2 w-2 rounded-pill bg-confirm-dot shrink-0" />
+      <span className="inline-block size-2 rounded-pill bg-confirm-dot shrink-0" />
     ) : (
       <Icon name="alert" size="sm" className="text-danger shrink-0" />
     );
@@ -157,107 +163,144 @@ function ToolStepRow({
           if (hasDetails) setOpen(next);
         }}
         triggerClassName={cn(
-          "w-full min-h-7 flex items-center justify-between gap-2 py-1 text-left text-caption transition-colors select-none",
-          hasDetails ? "cursor-pointer text-ink-secondary hover:text-ink" : "cursor-default text-ink-secondary",
+          "min-h-6 inline-flex items-center gap-1.5 py-0.5 text-left text-caption transition-colors select-none max-w-full",
+          hasDetails
+            ? "cursor-pointer text-ink-secondary hover:text-ink"
+            : "cursor-default text-ink-secondary",
         )}
         trigger={
           <>
-            <span className="flex items-center gap-2 min-w-0">
-              <span className="relative inline-flex size-4 items-center justify-center shrink-0">
-                <span className={cn("transition-opacity", hasDetails && "group-hover/step:opacity-0")}>
-                  {statusGlyph}
-                </span>
-                {hasDetails ? (
-                  <Icon
-                    name="chevronDown"
-                    size="sm"
-                    className={cn(
-                      "absolute opacity-0 transition-all group-hover/step:opacity-100",
-                      open && "rotate-180",
-                    )}
-                  />
-                ) : null}
-              </span>
-              <span className={cn("truncate", step.status === "running" && "silan-shimmer font-medium")}>
-                {displayLabel}
-              </span>
-              {showRiskTag ? (
-                <span className="text-micro px-2 py-1 rounded-pill bg-confirm-surface text-confirm shrink-0">
-                  需确认
-                </span>
-              ) : null}
+            {statusGlyph}
+            <span className={cn("truncate", step.status === "running" && "silan-shimmer font-medium")}>
+              {displayLabel}
             </span>
-
-            <span className="flex items-center gap-2 text-micro text-ink-muted tabular-nums shrink-0">
-              {step.status === "suspended" ? (
-                <span className="text-confirm">待确认</span>
-              ) : step.status === "blocked" ? (
-                <span className="text-danger">已拦截</span>
-              ) : step.status === "error" ? (
-                <span className="text-danger">未完成</span>
-              ) : duration ? (
+            {showRiskTag ? (
+              <span className="text-micro px-1.5 py-0.5 rounded-pill bg-confirm-surface text-confirm shrink-0">
+                需确认
+              </span>
+            ) : null}
+            {step.status === "suspended" ? (
+              <span className="text-micro text-confirm shrink-0">· 待确认</span>
+            ) : step.status === "blocked" ? (
+              <span className="text-micro text-danger shrink-0">· 已拦截</span>
+            ) : step.status === "error" ? (
+              <span className="text-micro text-danger shrink-0">· 未完成</span>
+            ) : duration ? (
+              <span className="inline-flex items-center gap-1 text-micro text-ink-muted tabular-nums shrink-0">
+                <span aria-hidden="true">·</span>
                 <span>{duration}</span>
-              ) : null}
-            </span>
+              </span>
+            ) : null}
+            {hasDetails ? (
+              <Icon
+                name="chevronDown"
+                size={12}
+                className={cn(
+                  "text-ink-muted opacity-70 transition-transform duration-150 shrink-0",
+                  open && "rotate-180",
+                )}
+              />
+            ) : null}
           </>
         }
-        panelClassName="pt-1 pb-2"
+        panelClassName="pt-0.5 pb-1"
       >
         {hasDetails ? (
-          <div className="grid grid-cols-[16px_minmax(0,1fr)] gap-x-2">
-            <div className="flex justify-center">
-              <div className={cn("w-px h-full", isLast ? "bg-transparent" : "bg-hairline")} />
-            </div>
-            <div className="rounded-control bg-recessed p-3 space-y-2 text-micro">
-              <div className="flex items-center justify-between text-micro text-ink-muted">
-                <span style={{ fontFamily: "var(--font-mono)" }}>{step.toolName}</span>
-                {duration ? <span className="tabular-nums">{duration}</span> : null}
+          <div className="rounded-none border-l border-subtle pl-3 ml-2 my-1 space-y-1.5 text-micro">
+            {argEntries.length > 0 ? (
+              <div className="space-y-0.5 text-ink-muted">
+                {argEntries.map(([k, v]) => (
+                  <div key={k} className="flex items-baseline gap-1.5 min-w-0">
+                    <span className="shrink-0 text-ink-muted" style={{ fontFamily: "var(--font-mono)" }}>
+                      {k}:
+                    </span>
+                    <span className="text-ink-secondary break-all">{v}</span>
+                  </div>
+                ))}
               </div>
+            ) : null}
 
-              {step.arguments && Object.keys(step.arguments).length > 0 ? (
-                <pre
-                  className="rounded-sm bg-code px-3 py-2 text-micro text-ink-secondary overflow-x-auto max-h-36 whitespace-pre-wrap break-words"
-                  style={{ fontFamily: "var(--font-mono)" }}
-                >
-                  {formatJsonPreview(step.arguments)}
-                </pre>
-              ) : null}
+            {step.outputPreview ? (
+              <div className="text-ink-secondary max-h-36 overflow-y-auto whitespace-pre-wrap break-words">
+                {step.outputPreview}
+              </div>
+            ) : null}
 
-              {step.outputPreview ? (
-                <div className="rounded-sm bg-surface px-3 py-2 text-micro text-ink-secondary max-h-40 overflow-y-auto whitespace-pre-wrap break-words">
-                  {step.outputPreview}
-                </div>
-              ) : null}
-
-              {step.errorText ? (
-                <div className="rounded-sm bg-danger-surface px-3 py-2 text-micro text-danger">
-                  {step.errorText}
-                </div>
-              ) : null}
-            </div>
+            {step.errorText ? (
+              <div className="text-danger whitespace-pre-wrap break-words">{step.errorText}</div>
+            ) : null}
           </div>
         ) : null}
       </BaseCollapsible>
-
-      {!isLast ? (
-        <div className="grid grid-cols-[16px_minmax(0,1fr)] gap-x-2">
-          <div className="flex justify-center">
-            <div className="w-px h-2 bg-hairline" />
-          </div>
-        </div>
-      ) : null}
     </div>
   );
 }
 
 export function ToolTrace({ steps, className }: ToolTraceProps) {
+  const isCompletedMultiBatch =
+    steps.length >= 2 && steps.every((step) => step.status === "ok");
+  const [batchExpanded, setBatchExpanded] = useState(!isCompletedMultiBatch);
+  const userToggledRef = useRef(false);
+
+  useEffect(() => {
+    if (userToggledRef.current) return;
+    setBatchExpanded(!isCompletedMultiBatch);
+  }, [isCompletedMultiBatch]);
+
+  const totalDurationLabel = useMemo(() => {
+    let hasAny = false;
+    let sum = 0;
+    for (const step of steps) {
+      if (typeof step.durationMs === "number" && step.durationMs >= 0) {
+        hasAny = true;
+        sum += step.durationMs;
+      }
+    }
+    return hasAny ? formatDuration(sum) : null;
+  }, [steps]);
+
   if (steps.length === 0) return null;
 
   return (
-    <div className={cn("py-1", className)} aria-label="执行步骤">
-      {steps.map((step, idx) => (
-        <ToolStepRow key={step.callId} step={step} isLast={idx === steps.length - 1} />
-      ))}
+    <div className={cn("space-y-0.5", className)} aria-label="执行步骤">
+      {isCompletedMultiBatch ? (
+        <button
+          type="button"
+          aria-expanded={batchExpanded}
+          onClick={() => {
+            userToggledRef.current = true;
+            setBatchExpanded((prev) => !prev);
+          }}
+          className="h-[26px] inline-flex items-center gap-1.5 text-micro text-ink-muted hover:text-ink-secondary transition-colors cursor-pointer select-none"
+        >
+          <Icon name="wrench" size="sm" className="text-ink-muted shrink-0" />
+          <span>
+            已完成 {steps.length} 项工作区操作
+            {totalDurationLabel ? ` · ${totalDurationLabel}` : ""}
+          </span>
+          <Icon
+            name="chevronRight"
+            size={12}
+            className={cn(
+              "text-ink-muted transition-transform duration-150 shrink-0",
+              batchExpanded && "rotate-90",
+            )}
+          />
+        </button>
+      ) : null}
+
+      {!isCompletedMultiBatch || batchExpanded ? (
+        <div
+          className={cn(
+            "space-y-0.5",
+            isCompletedMultiBatch && "rounded-none border-l border-hairline pl-2.5 ml-1.5",
+          )}
+        >
+          {steps.map((step) => (
+            <ToolStepRow key={step.callId} step={step} />
+          ))}
+        </div>
+      ) : null}
     </div>
   );
 }
