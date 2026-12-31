@@ -1,6 +1,7 @@
 import type { ReactNode } from "react";
 import { Glass, KonstaProvider } from "konsta/react";
 import { cn } from "../../lib/cn.ts";
+import { useIsDarkTheme } from "../../lib/useIsDarkTheme.ts";
 
 export interface MobileGlassButtonProps {
   readonly ariaLabel: string;
@@ -18,8 +19,10 @@ export function MobileGlassButton({
   children,
   className,
 }: MobileGlassButtonProps) {
+  const isDark = useIsDarkTheme();
+
   return (
-    <KonstaProvider theme="ios" dark={false}>
+    <KonstaProvider theme="ios" dark={isDark}>
       <Glass
         className={cn(
           "size-10 rounded-pill inline-flex items-center justify-center transition-colors",

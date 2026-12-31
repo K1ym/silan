@@ -4,6 +4,7 @@ import type {
   WorkspaceGrantDecision,
 } from "@silan/contracts";
 import type {
+  ApprovalGrantDecision,
   SilanDockApproval,
   SilanDockMode,
   SilanDockReceipt,
@@ -14,6 +15,7 @@ import type {
   ToolCallStepItem,
 } from "@silan/ui";
 import {
+  buildWorkspaceGrantDecision,
   fiberDetailToApproval,
   persistedTurnsToDockTurns,
   type SilanDockApprovalDetail,
@@ -693,6 +695,32 @@ export function useSilanDock({
     [activeSpaceId, fetchAndBuildApproval, onArtifactsChanged, onToast],
   );
 
+  const activeApprovalRef = useRef<SilanDockApprovalDetail | null>(activeApproval);
+  activeApprovalRef.current = activeApproval;
+  const turnsRef = useRef<SilanDockTurn[]>(turns);
+  turnsRef.current = turns;
+
+  const approveWithGrant = useCallback(
+    async (
+      approvalId: string,
+      reason?: string,
+      grantDecision?: ApprovalGrantDecision,
+    ) => {
+      const targetDetail =
+        (activeApprovalRef.current?.id === approvalId
+          ? activeApprovalRef.current
+          : (turnsRef.current.find((t) => t.approval?.id === approvalId)?.approval as
+              | SilanDockApprovalDetail
+              | undefined)) ?? null;
+      const workspaceDecision = buildWorkspaceGrantDecision(targetDetail, grantDecision);
+      await decideApproval(approvalId, true, {
+        reason,
+        grantDecision: workspaceDecision,
+      });
+    },
+    [decideApproval],
+  );
+
   const undoReceipt = useCallback(
     async (receiptId: string) => {
       if (!activeSpaceId) return;
@@ -767,6 +795,7 @@ export function useSilanDock({
     steer,
     stop,
     decideApproval,
+    approveWithGrant,
     undoReceipt,
     clearConversation,
     askAboutSelection,

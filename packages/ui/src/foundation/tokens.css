@@ -240,8 +240,8 @@
 
     /* ── Velvet Forget-Me-Not Product Welcome Stage (Extracted Hero Atmosphere, Zero Glass Box) ── */
     --color-welcome-bg: #0E319E;
-    --color-welcome-veil-desktop: linear-gradient(90deg, rgba(7, 22, 76, 0.88) 0%, rgba(10, 34, 118, 0.74) 38%, rgba(16, 54, 174, 0.28) 62%, rgba(22, 76, 224, 0.04) 84%), linear-gradient(180deg, rgba(7, 22, 76, 0.56) 0%, rgba(7, 22, 76, 0.16) 14%, rgba(7, 22, 76, 0) 26%, rgba(7, 22, 76, 0) 80%, rgba(7, 22, 76, 0.42) 100%);
-    --color-welcome-veil-mobile: linear-gradient(0deg, #071958 0%, rgba(10, 32, 112, 0.92) 38%, rgba(14, 48, 158, 0.56) 58%, rgba(22, 76, 224, 0.08) 78%, rgba(7, 22, 76, 0.34) 100%);
+    --color-welcome-veil-desktop: radial-gradient(ellipse 38% 24% at 96% 0%, rgba(7, 22, 76, 0.62) 0%, rgba(7, 22, 76, 0) 100%), linear-gradient(90deg, rgba(7, 22, 76, 0.88) 0%, rgba(10, 34, 118, 0.74) 38%, rgba(16, 54, 174, 0.28) 62%, rgba(22, 76, 224, 0.04) 84%), linear-gradient(180deg, rgba(7, 22, 76, 0.68) 0%, rgba(7, 22, 76, 0.34) 11%, rgba(7, 22, 76, 0) 24%, rgba(7, 22, 76, 0) 80%, rgba(7, 22, 76, 0.42) 100%);
+    --color-welcome-veil-mobile: linear-gradient(0deg, #071958 0%, rgba(10, 32, 112, 0.92) 38%, rgba(14, 48, 158, 0.56) 58%, rgba(22, 76, 224, 0.12) 76%, rgba(7, 22, 76, 0.54) 90%, rgba(7, 22, 76, 0.74) 100%);
     --color-welcome-ink: #FFFFFF;
     --color-welcome-ink-soft: rgba(242, 247, 255, 0.88);
     --color-welcome-ink-muted: rgba(228, 238, 255, 0.72);
@@ -256,7 +256,7 @@
     --color-welcome-cta-idle-fg: rgba(242, 247, 255, 0.76);
     --color-welcome-error-bg: rgba(153, 27, 27, 0.82);
     --color-welcome-error-border: rgba(255, 255, 255, 0.28);
-    --shadow-welcome-heading: 0 6px 28px rgba(6, 18, 66, 0.36);
+    --shadow-welcome-heading: 0 1px 4px rgba(6, 18, 66, 0.68), 0 6px 26px rgba(6, 18, 66, 0.42);
   }
 
   [data-theme="dark"] {
@@ -266,7 +266,7 @@
     --color-bg-app: #12151F;
     --color-bg-studio: #171B26;
     --color-bg-surface: #1C202E;
-    --color-bg-surface-elevated: #232838;
+    --color-bg-surface-elevated: #2A3042;
     --color-bg-surface-hover: #252B3C;
     --color-bg-surface-active: #2D3448;
     --color-bg-recessed: #222736;
@@ -306,9 +306,9 @@
     --color-border-glass: rgba(210, 224, 255, 0.13);
     --color-canvas-dot: rgba(210, 224, 255, 0.14);
 
-    --color-ink-solid: #F2F4F9;
-    --color-ink-solid-hover: #FFFFFF;
-    --color-ink-on-solid: #12151F;
+    --color-ink-solid: #2555D4;
+    --color-ink-solid-hover: #3567EB;
+    --color-ink-on-solid: #FFFFFF;
 
     --color-accent-solid: #2F6BFF;
     --color-accent-hover: #477EFF;
@@ -1156,7 +1156,6 @@
   .silan-flow .react-flow__controls {
     border-radius: var(--radius-control);
     overflow: hidden;
-    border: 1px solid var(--color-border-hairline);
     box-shadow: var(--shadow-card);
   }
 

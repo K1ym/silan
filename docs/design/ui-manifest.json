@@ -289,6 +289,11 @@
           "required": false
         },
         {
+          "name": "grantProposal",
+          "type": "ApprovalGrantProposal",
+          "required": false
+        },
+        {
           "name": "id",
           "type": "string",
           "required": true
@@ -301,6 +306,11 @@
         {
           "name": "onApproveAndContinue",
           "type": "(note?: string) => void",
+          "required": false
+        },
+        {
+          "name": "onApproveWithGrant",
+          "type": "(reason?: string, grantDecision?: ApprovalGrantDecision) => void",
           "required": false
         },
         {
@@ -566,6 +576,11 @@
           "required": false
         },
         {
+          "name": "onApproveWithGrant",
+          "type": "( id: string, reason?: string, grantDecision?: ApprovalGrantDecision, ) => void",
+          "required": false
+        },
+        {
           "name": "onClearConversation",
           "type": "() => void",
           "required": false
@@ -631,6 +646,16 @@
           "required": false
         },
         {
+          "name": "pageHeaderExtra",
+          "type": "ReactNode",
+          "required": false
+        },
+        {
+          "name": "pageHeaderSpaceLabel",
+          "type": "string",
+          "required": false
+        },
+        {
           "name": "placeholder",
           "type": "string",
           "required": false
@@ -661,7 +686,9 @@
           "required": true
         }
       ],
-      "slots": [],
+      "slots": [
+        "pageHeaderExtra"
+      ],
       "examples": [
         {
           "name": "SilanDockExample",
@@ -778,6 +805,11 @@
           "required": false
         },
         {
+          "name": "headerAction",
+          "type": "ReactNode",
+          "required": false
+        },
+        {
           "name": "icon",
           "type": "IconName",
           "required": false
@@ -796,6 +828,11 @@
           "name": "onClick",
           "type": "() => void",
           "required": true
+        },
+        {
+          "name": "onSpaceClick",
+          "type": "() => void",
+          "required": false
         },
         {
           "name": "rimTone",
@@ -833,7 +870,9 @@
           "required": false
         }
       ],
-      "slots": [],
+      "slots": [
+        "headerAction"
+      ],
       "examples": [
         {
           "name": "ArtifactCardExample",
@@ -1227,7 +1266,7 @@
         },
         {
           "name": "width",
-          "type": "\"md\" | \"lg\"",
+          "type": "\"md\" | \"lg\" | \"xl\"",
           "required": false
         }
       ],

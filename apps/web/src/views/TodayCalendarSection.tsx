@@ -219,7 +219,7 @@ export function TodayCalendarSection({
         />
       ) : null}
 
-      <div className="grid grid-cols-7 gap-1 text-center">
+      <div className={`grid grid-cols-7 text-center ${compact ? "gap-1" : "gap-2"}`}>
         {WEEKDAY_HEADERS.map((label) => (
           <div key={label} className="py-1 text-micro font-medium text-ink-muted">
             {label}
@@ -245,9 +245,7 @@ export function TodayCalendarSection({
               aria-pressed={isSelected}
               aria-current={isToday ? "date" : undefined}
               onClick={() => handleDateClick(cell.dateKey)}
-              className={`rounded-sm flex flex-col items-center justify-center gap-1 transition-colors cursor-pointer tabular-nums ${
-                compact ? "py-1" : "py-2"
-              } ${
+              className={`w-9 h-9 mx-auto rounded-pill flex flex-col items-center justify-center transition-colors cursor-pointer tabular-nums ${
                 isSelected
                   ? "bg-accent text-accent-fg font-semibold"
                   : isToday
@@ -258,7 +256,7 @@ export function TodayCalendarSection({
               }`}
             >
               <span className="text-caption leading-none">{cell.dayNum}</span>
-              <span className="h-2 inline-flex items-center justify-center gap-1">
+              <span className="mt-1 h-1 inline-flex items-center justify-center gap-1">
                 {hasNote ? (
                   <span
                     aria-hidden="true"
@@ -277,18 +275,14 @@ export function TodayCalendarSection({
         })}
       </div>
 
-      <div className="pt-2 border-t border-hairline flex flex-wrap items-center justify-between gap-2">
+      <div className="pt-3 mt-1 border-t border-hairline flex flex-wrap items-center justify-between gap-3">
         <div className="flex flex-wrap items-center gap-2 min-w-0">
           <span className="text-micro font-medium text-ink tabular-nums">{activeDate}</span>
-          {activeSummary?.hasNote ? (
-            <Badge tone="accent" size="xs">
-              已有每日页
-            </Badge>
-          ) : (
+          {loading ? (
             <Badge tone="neutral" size="xs">
-              {loading ? "加载中" : "未创建"}
+              加载中
             </Badge>
-          )}
+          ) : null}
           {activeSummary && activeSummary.followupCount > 0 ? (
             <Badge tone="confirm" size="xs">
               {activeSummary.followupCount} 项跟进

@@ -1,22 +1,23 @@
-import { useMemo, useState } from "react";
+import { useMemo } from "react";
 import type { CanvasDocument, NoteDocument, Space } from "@silan/contracts";
-import {
-  Badge,
-  Button,
-  CollapsibleSection,
-  Drawer,
-  Icon,
-  Input,
-  Tooltip,
-} from "@silan/ui/components";
+import { Badge, Drawer, Icon, Tooltip } from "@silan/ui/components";
 import { SilanLogo } from "@silan/ui/brand";
 import type { SilanLiveStatus } from "@silan/ui/foundation";
 import type { ThemeChoice } from "./SettingsDialogView.tsx";
+import { SidebarSpacesSection } from "./SidebarSpacesSection.tsx";
 
-export type PrimaryDestination = "chat" | "today" | "bots" | "knowledge" | "space";
+export type PrimaryDestination =
+  | "chat"
+  | "today"
+  | "artifacts"
+  | "knowledge"
+  | "bots"
+  | "shared-spaces"
+  | "space";
 
 export interface AppSidebarProps {
   readonly spaces: readonly Space[];
+  readonly archivedSpaces?: readonly Space[];
   readonly activeSpace: Space | null;
   readonly destination: PrimaryDestination;
   readonly allNotes: readonly NoteDocument[];
@@ -27,6 +28,7 @@ export interface AppSidebarProps {
   readonly pendingCount: number;
   readonly silanStatus?: SilanLiveStatus;
   readonly modelLabel?: string;
+  readonly modelConfigured?: boolean;
   readonly theme?: ThemeChoice;
   readonly collapsedDesktop: boolean;
   readonly mobileOpen: boolean;
@@ -36,9 +38,11 @@ export interface AppSidebarProps {
   readonly onSelectDestination: (dest: PrimaryDestination) => void;
   readonly onSelectSpace: (spaceId: string) => void;
   readonly onCreateSpace: (name: string) => Promise<void>;
+  readonly onWakeSpace?: (spaceId: string) => Promise<void>;
   readonly onCreateNote?: (spaceId?: string) => void;
   readonly onOpenNote: (noteId: string) => void;
   readonly onOpenCanvas: (canvasId: string) => void;
+  readonly onViewAllSpaceArtifacts?: (spaceId: string) => void;
   readonly onOpenSearch: () => void;
   readonly onOpenSettings: () => void;
 }
@@ -51,18 +55,6 @@ function formatShortModel(label?: string): string {
     .replace(/-(\d+)-(\d+)$/, " $1.$2");
 }
 
-function SpaceAvatarTile({ active }: { readonly active: boolean }) {
-  return (
-    <span
-      className={`size-6 rounded-sm inline-flex items-center justify-center shrink-0 ${
-        active ? "bg-accent-soft text-accent" : "bg-recessed text-ink-secondary"
-      }`}
-    >
-      <Icon name={active ? "folderOpen" : "folder"} size="sm" />
-    </span>
-  );
-}
-
 function isWikiNote(note: NoteDocument): boolean {
   return Boolean(
     note.tags?.includes("wiki") || note.pageKind === "wiki" || note.spaceId === "personal",
@@ -71,6 +63,7 @@ function isWikiNote(note: NoteDocument): boolean {
 
 export function AppSidebar({
   spaces,
+  archivedSpaces = [],
   activeSpace,
   destination,
   allNotes,
@@ -81,6 +74,7 @@ export function AppSidebar({
   pendingCount,
   silanStatus = "idle",
   modelLabel,
+  modelConfigured = false,
   theme = "light",
   collapsedDesktop,
   mobileOpen,
@@ -90,59 +84,82 @@ export function AppSidebar({
   onSelectDestination,
   onSelectSpace,
   onCreateSpace,
+  onWakeSpace,
   onCreateNote,
   onOpenNote,
   onOpenCanvas,
+  onViewAllSpaceArtifacts,
   onOpenSearch,
   onOpenSettings,
 }: AppSidebarProps) {
-  const [spacesExpanded, setSpacesExpanded] = useState(true);
-  const [expandedSpaceIds, setExpandedSpaceIds] = useState<Record<string, boolean>>(() => {
-    const init: Record<string, boolean> = { personal: false };
-    if (activeSpace) init[activeSpace.id] = true;
-    return init;
-  });
-  const [creatingSpace, setCreatingSpace] = useState(false);
-  const [newSpaceName, setNewSpaceName] = useState("");
-  const [submittingSpace, setSubmittingSpace] = useState(false);
-
   const todayDayNum = useMemo(() => new Date().getDate(), []);
-
-  const toggleSpaceTree = (spaceId: string) => {
-    setExpandedSpaceIds((prev) => ({ ...prev, [spaceId]: !prev[spaceId] }));
-  };
-
-  const handleCreateSpace = async (e: React.FormEvent) => {
-    e.preventDefault();
-    const trimmed = newSpaceName.trim();
-    if (!trimmed) return;
-    setSubmittingSpace(true);
-    try {
-      await onCreateSpace(trimmed);
-      setNewSpaceName("");
-      setCreatingSpace(false);
-      onMobileOpenChange(false);
-    } finally {
-      setSubmittingSpace(false);
-    }
-  };
-
-  const wikiNotes = useMemo(() => allNotes.filter(isWikiNote), [allNotes]);
-  // Derive pinned items strictly from persisted `pinned` tags — zero synthetic slicing.
+  const wikiCount = useMemo(() => allNotes.filter(isWikiNote).length, [allNotes]);
+  const totalArtifacts = allNotes.length + allCanvases.length;
   const pinnedNotes = useMemo(
     () => allNotes.filter((n) => n.tags?.includes("pinned")),
     [allNotes],
   );
   const isDark = theme === "dark";
+  const inStudio = Boolean(activeNoteId || activeCanvasId);
 
-  const isChatActive = destination === "chat" && !activeNoteId && !activeCanvasId;
-  const isTodayActive = destination === "today" && !activeNoteId && !activeCanvasId;
-  const isBotsActive = destination === "bots" && !activeNoteId && !activeCanvasId;
-  const isKnowledgeActive = destination === "knowledge" && !activeNoteId && !activeCanvasId;
+  const isChatActive = destination === "chat" && !inStudio;
+  const isTodayActive = destination === "today" && !inStudio;
+  const isArtifactsActive = destination === "artifacts" && !inStudio;
+  const isKnowledgeActive = destination === "knowledge" && !inStudio;
+  const isBotsActive = destination === "bots" && !inStudio;
+  const isSharedActive = destination === "shared-spaces" && !inStudio;
+
+  const navBtnClass = (active: boolean) =>
+    `w-full h-8 px-2 rounded-sm flex items-center justify-between gap-2 text-caption transition-colors cursor-pointer ${
+      active
+        ? "bg-recessed text-ink font-semibold"
+        : "text-ink-secondary hover:bg-surface-hover hover:text-ink"
+    }`;
+
+  const renderChatTrailing = () => {
+    if (silanStatus === "running") {
+      return (
+        <span className="flex items-center gap-1 h-3 shrink-0" aria-hidden="true">
+          <span className="silan-wave-bar" />
+          <span className="silan-wave-bar" />
+          <span className="silan-wave-bar" />
+        </span>
+      );
+    }
+    if (silanStatus === "waiting" || pendingCount > 0) {
+      return (
+        <Badge tone="confirm" size="xs" dot className="tabular-nums">
+          {pendingCount > 0 ? `${pendingCount} 待确认` : "待确认"}
+        </Badge>
+      );
+    }
+    return null;
+  };
+
+  const modelStatusButton = (closeAfter?: boolean) => (
+    <button
+      type="button"
+      onClick={() => {
+        onOpenSettings();
+        if (closeAfter) onMobileOpenChange(false);
+      }}
+      className="h-8 px-2 rounded-sm hover:bg-surface-hover flex items-center gap-2 min-w-0 text-micro text-ink-muted hover:text-ink transition-colors cursor-pointer"
+    >
+      <span
+        className={`size-2 rounded-pill shrink-0 ${
+          modelConfigured ? "bg-success-dot" : "bg-ink-muted/40"
+        }`}
+        aria-hidden="true"
+      />
+      <span className="truncate">
+        {modelConfigured ? formatShortModel(modelLabel) : "未配置模型"}
+      </span>
+    </button>
+  );
 
   const desktopExpandedRail = (
     <div className="h-full w-full flex flex-col bg-surface select-none">
-      {/* Craft macOS 26 Header: Brand Mark + Quick New Note & Collapse Toggle */}
+      {/* Header: Brand Mark + Quick New Note & Collapse Toggle */}
       <div className="px-4 pt-4 pb-2 flex items-center justify-between gap-2 shrink-0">
         <button
           type="button"
@@ -181,7 +198,7 @@ export function AppSidebar({
         </div>
       </div>
 
-      {/* Tactile Full-Width Search & Command Trigger */}
+      {/* Full-Width Search & Command Trigger */}
       <div className="px-3 pb-3 shrink-0">
         <button
           type="button"
@@ -191,7 +208,7 @@ export function AppSidebar({
         >
           <span className="inline-flex items-center gap-2 min-w-0">
             <Icon name="search" size="sm" className="shrink-0" />
-            <span className="truncate">搜索或指令…</span>
+            <span className="truncate">搜索…</span>
           </span>
           <span className="text-micro text-ink-muted shrink-0">⌘K</span>
         </button>
@@ -199,43 +216,17 @@ export function AppSidebar({
 
       {/* Zone 1: Primary OS Destinations */}
       <nav aria-label="主导航" className="px-3 pb-3 space-y-1 shrink-0">
-        <button
-          type="button"
-          onClick={() => onSelectDestination("chat")}
-          className={`w-full h-8 px-2 rounded-sm flex items-center justify-between gap-2 text-caption transition-colors cursor-pointer ${
-            isChatActive
-              ? "bg-recessed text-ink font-semibold"
-              : "text-ink-secondary hover:bg-surface-hover hover:text-ink"
-          }`}
-        >
+        <button type="button" onClick={() => onSelectDestination("chat")} className={navBtnClass(isChatActive)}>
           <span className="flex items-center gap-2 min-w-0">
             <span className="size-6 inline-flex items-center justify-center shrink-0">
               <SilanLogo variant="cobalt" size={18} decorative />
             </span>
             <span className="truncate">Silan 对话</span>
           </span>
-          {silanStatus === "running" ? (
-            <span className="flex items-center gap-1 h-3 shrink-0" aria-hidden="true">
-              <span className="silan-wave-bar" />
-              <span className="silan-wave-bar" />
-              <span className="silan-wave-bar" />
-            </span>
-          ) : silanStatus === "waiting" ? (
-            <Badge tone="confirm" size="xs" dot>
-              待确认
-            </Badge>
-          ) : null}
+          {renderChatTrailing()}
         </button>
 
-        <button
-          type="button"
-          onClick={() => onSelectDestination("today")}
-          className={`w-full h-8 px-2 rounded-sm flex items-center justify-between gap-2 text-caption transition-colors cursor-pointer ${
-            isTodayActive
-              ? "bg-recessed text-ink font-semibold"
-              : "text-ink-secondary hover:bg-surface-hover hover:text-ink"
-          }`}
-        >
+        <button type="button" onClick={() => onSelectDestination("today")} className={navBtnClass(isTodayActive)}>
           <span className="flex items-center gap-2 min-w-0">
             <span
               aria-hidden="true"
@@ -247,27 +238,42 @@ export function AppSidebar({
             </span>
             <span className="truncate">今天</span>
           </span>
-          {pendingCount > 0 ? (
-            <Badge tone="accent" size="xs" className="tabular-nums">
-              {pendingCount}
+        </button>
+
+        <button type="button" onClick={() => onSelectDestination("artifacts")} className={navBtnClass(isArtifactsActive)}>
+          <span className="flex items-center gap-2 min-w-0">
+            <span className="size-6 inline-flex items-center justify-center shrink-0">
+              <Icon name="layoutGrid" size="md" className={isArtifactsActive ? "text-accent" : "opacity-80"} />
+            </span>
+            <span className="truncate">成果</span>
+          </span>
+          {totalArtifacts > 0 ? (
+            <Badge tone="neutral" size="xs" className="tabular-nums">
+              {totalArtifacts}
             </Badge>
           ) : null}
         </button>
 
-        <button
-          type="button"
-          onClick={() => onSelectDestination("bots")}
-          className={`w-full h-8 px-2 rounded-sm flex items-center justify-between gap-2 text-caption transition-colors cursor-pointer ${
-            isBotsActive
-              ? "bg-recessed text-ink font-semibold"
-              : "text-ink-secondary hover:bg-surface-hover hover:text-ink"
-          }`}
-        >
+        <button type="button" onClick={() => onSelectDestination("knowledge")} className={navBtnClass(isKnowledgeActive)}>
+          <span className="flex items-center gap-2 min-w-0">
+            <span className="size-6 inline-flex items-center justify-center shrink-0">
+              <Icon name="bookMarked" size="md" className={isKnowledgeActive ? "text-accent" : "opacity-80"} />
+            </span>
+            <span className="truncate">知识库</span>
+          </span>
+          {wikiCount > 0 ? (
+            <Badge tone="neutral" size="xs" className="tabular-nums">
+              {wikiCount}
+            </Badge>
+          ) : null}
+        </button>
+
+        <button type="button" onClick={() => onSelectDestination("bots")} className={navBtnClass(isBotsActive)}>
           <span className="flex items-center gap-2 min-w-0">
             <span className="size-6 inline-flex items-center justify-center shrink-0">
               <Icon name="bot" size="md" className={isBotsActive ? "text-accent" : "opacity-80"} />
             </span>
-            <span className="truncate">Bot</span>
+            <span className="truncate">协作者</span>
           </span>
           {botCount > 0 ? (
             <Badge tone="neutral" size="xs" className="tabular-nums">
@@ -275,11 +281,19 @@ export function AppSidebar({
             </Badge>
           ) : null}
         </button>
+
+        <button type="button" onClick={() => onSelectDestination("shared-spaces")} className={navBtnClass(isSharedActive)}>
+          <span className="flex items-center gap-2 min-w-0">
+            <span className="size-6 inline-flex items-center justify-center shrink-0">
+              <Icon name="users" size="md" className={isSharedActive ? "text-accent" : "opacity-80"} />
+            </span>
+            <span className="truncate">共享空间</span>
+          </span>
+        </button>
       </nav>
 
       {/* Scrollable Middle: Pinned Quick-Return + Expandable Spaces */}
       <div className="flex-1 min-h-0 overflow-y-auto px-3 pb-3 space-y-4">
-        {/* Zone 2: Persisted Pinned Artifacts (Only Rendered When Real `pinned` Tags Exist) */}
         {pinnedNotes.length > 0 ? (
           <section aria-label="置顶成果" className="pt-3 border-t border-hairline space-y-1">
             <div className="px-2 py-1 text-micro font-semibold text-ink-muted">置顶</div>
@@ -306,240 +320,33 @@ export function AppSidebar({
           </section>
         ) : null}
 
-        {/* Zone 3: Expandable Spaces Tree (Built-In Knowledge Base + Dynamic Project Spaces) */}
-        <div className="pt-3 border-t border-hairline">
-          <CollapsibleSection
-            open={spacesExpanded}
-            onOpenChange={setSpacesExpanded}
-            triggerClassName="w-full px-2 py-1 flex items-center justify-between text-micro font-semibold text-ink-muted hover:text-ink transition-colors"
-            trigger={
-              <>
-                <span className="inline-flex items-center gap-1">
-                  <Icon name={spacesExpanded ? "chevronDown" : "chevronRight"} size="sm" />
-                  <span>空间</span>
-                </span>
-                <span
-                  role="button"
-                  tabIndex={0}
-                  aria-label="新建空间"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    setSpacesExpanded(true);
-                    setCreatingSpace((v) => !v);
-                  }}
-                  onKeyDown={(e) => {
-                    if (e.key === "Enter" || e.key === " ") {
-                      e.preventDefault();
-                      e.stopPropagation();
-                      setSpacesExpanded(true);
-                      setCreatingSpace((v) => !v);
-                    }
-                  }}
-                  className="size-6 rounded-sm inline-flex items-center justify-center text-ink-muted hover:text-ink hover:bg-surface-hover"
-                >
-                  <Icon name="plus" size="sm" />
-                </span>
-              </>
-            }
-            panelClassName="pt-1 space-y-1"
-          >
-            {creatingSpace ? (
-              <form onSubmit={(e) => void handleCreateSpace(e)} className="px-1 pb-2 flex items-center gap-2">
-                <div className="flex-1 min-w-0">
-                  <Input
-                    size="sm"
-                    aria-label="新空间名称"
-                    value={newSpaceName}
-                    onValueChange={setNewSpaceName}
-                    placeholder="新空间名称…"
-                    autoFocus
-                  />
-                </div>
-                <Button type="submit" variant="primary" size="xs" disabled={submittingSpace}>
-                  建
-                </Button>
-              </form>
-            ) : null}
-
-            {/* Built-In Personal Knowledge Space */}
-            <div className="space-y-1">
-              <div
-                className={`group flex items-center h-8 rounded-sm transition-colors ${
-                  isKnowledgeActive
-                    ? "bg-recessed text-ink font-semibold"
-                    : "text-ink-secondary hover:bg-surface-hover hover:text-ink"
-                }`}
-              >
-                <button
-                  type="button"
-                  aria-label="展开或收起知识库"
-                  onClick={() => toggleSpaceTree("personal")}
-                  className="size-6 inline-flex items-center justify-center text-ink-muted hover:text-ink shrink-0 cursor-pointer"
-                >
-                  <Icon name={expandedSpaceIds.personal ? "chevronDown" : "chevronRight"} size="sm" />
-                </button>
-                <button
-                  type="button"
-                  onClick={() => onSelectDestination("knowledge")}
-                  className="flex-1 min-w-0 h-8 pr-2 flex items-center justify-between gap-2 text-left text-caption cursor-pointer"
-                >
-                  <span className="flex items-center gap-2 min-w-0">
-                    <span className="size-6 rounded-sm bg-accent-soft text-accent inline-flex items-center justify-center shrink-0">
-                      <Icon name="bookMarked" size="sm" />
-                    </span>
-                    <span className="truncate">知识库</span>
-                  </span>
-                  {wikiNotes.length > 0 ? (
-                    <Badge tone="neutral" size="xs" className="tabular-nums">
-                      {wikiNotes.length}
-                    </Badge>
-                  ) : null}
-                </button>
-              </div>
-
-              {expandedSpaceIds.personal ? (
-                <div className="ml-3 pl-3 border-l border-hairline space-y-1">
-                  {wikiNotes.slice(0, 5).map((note) => (
-                    <button
-                      key={note.id}
-                      type="button"
-                      onClick={() => onOpenNote(note.id)}
-                      className={`w-full h-8 px-2 rounded-sm flex items-center gap-2 text-left text-caption transition-colors cursor-pointer ${
-                        activeNoteId === note.id
-                          ? "bg-recessed text-ink font-medium"
-                          : "text-ink-muted hover:bg-surface-hover hover:text-ink"
-                      }`}
-                    >
-                      <Icon name="bookOpen" size="sm" className="shrink-0 opacity-75" />
-                      <span className="truncate">{note.title || "未命名词条"}</span>
-                    </button>
-                  ))}
-                </div>
-              ) : null}
-            </div>
-
-            {/* Project Spaces with Semantic Folder Tile & Hover Quick-Add */}
-            {spaces.map((space) => {
-              const isActiveSpace =
-                destination === "space" && activeSpace?.id === space.id && !activeNoteId && !activeCanvasId;
-              const isExpanded = Boolean(expandedSpaceIds[space.id]);
-              const sNotes = allNotes.filter((n) => n.spaceId === space.id);
-              const sCanvases = allCanvases.filter((c) => c.spaceId === space.id);
-              const artifactCount = sNotes.length + sCanvases.length;
-
-              return (
-                <div key={space.id} className="space-y-1">
-                  <div
-                    className={`group flex items-center h-8 rounded-sm transition-colors ${
-                      isActiveSpace
-                        ? "bg-recessed text-ink font-semibold"
-                        : "text-ink-secondary hover:bg-surface-hover hover:text-ink"
-                    }`}
-                  >
-                    <button
-                      type="button"
-                      aria-label={`展开或收起 ${space.name}`}
-                      onClick={() => toggleSpaceTree(space.id)}
-                      className="size-6 inline-flex items-center justify-center text-ink-muted hover:text-ink shrink-0 cursor-pointer"
-                    >
-                      <Icon name={isExpanded ? "chevronDown" : "chevronRight"} size="sm" />
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        onSelectSpace(space.id);
-                        setExpandedSpaceIds((prev) => ({ ...prev, [space.id]: true }));
-                      }}
-                      className="flex-1 min-w-0 h-8 pr-1 flex items-center gap-2 text-left text-caption cursor-pointer"
-                    >
-                      <SpaceAvatarTile active={isActiveSpace || isExpanded} />
-                      <span className="truncate flex-1">{space.name}</span>
-                    </button>
-                    <div className="pr-2 shrink-0 flex items-center">
-                      {onCreateNote ? (
-                        <Tooltip content={`在「${space.name}」新建笔记`} side="right">
-                          <button
-                            type="button"
-                            aria-label={`在 ${space.name} 新建笔记`}
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              onCreateNote(space.id);
-                            }}
-                            className="hidden group-hover:inline-flex size-6 rounded-sm items-center justify-center text-ink-muted hover:text-ink hover:bg-surface-active cursor-pointer"
-                          >
-                            <Icon name="plus" size="sm" />
-                          </button>
-                        </Tooltip>
-                      ) : null}
-                      <span
-                        className={`text-micro text-ink-muted tabular-nums ${
-                          onCreateNote ? "group-hover:hidden" : ""
-                        }`}
-                      >
-                        {artifactCount}
-                      </span>
-                    </div>
-                  </div>
-
-                  {isExpanded ? (
-                    <div className="ml-3 pl-3 border-l border-hairline space-y-1">
-                      {sNotes.slice(0, 8).map((note) => (
-                        <button
-                          key={note.id}
-                          type="button"
-                          onClick={() => onOpenNote(note.id)}
-                          className={`w-full h-8 px-2 rounded-sm flex items-center gap-2 text-left text-caption transition-colors cursor-pointer ${
-                            activeNoteId === note.id
-                              ? "bg-recessed text-ink font-medium"
-                              : "text-ink-muted hover:bg-surface-hover hover:text-ink"
-                          }`}
-                        >
-                          <Icon
-                            name={isWikiNote(note) ? "bookOpen" : "fileText"}
-                            size="sm"
-                            className="shrink-0 opacity-75"
-                          />
-                          <span className="truncate">{note.title || "未命名笔记"}</span>
-                        </button>
-                      ))}
-                      {sCanvases.slice(0, 6).map((canvas) => (
-                        <button
-                          key={canvas.id}
-                          type="button"
-                          onClick={() => onOpenCanvas(canvas.id)}
-                          className={`w-full h-8 px-2 rounded-sm flex items-center gap-2 text-left text-caption transition-colors cursor-pointer ${
-                            activeCanvasId === canvas.id
-                              ? "bg-recessed text-ink font-medium"
-                              : "text-ink-muted hover:bg-surface-hover hover:text-ink"
-                          }`}
-                        >
-                          <Icon name="layers" size="sm" className="shrink-0 opacity-75" />
-                          <span className="truncate">{canvas.title || "未命名画布"}</span>
-                        </button>
-                      ))}
-                      {artifactCount === 0 ? (
-                        <div className="px-2 py-1 text-micro text-ink-muted">空空间</div>
-                      ) : null}
-                    </div>
-                  ) : null}
-                </div>
-              );
-            })}
-          </CollapsibleSection>
-        </div>
+        <SidebarSpacesSection
+          variant="desktop"
+          spaces={spaces}
+          archivedSpaces={archivedSpaces}
+          activeSpace={activeSpace}
+          destination={destination}
+          allNotes={allNotes}
+          allCanvases={allCanvases}
+          activeNoteId={activeNoteId}
+          activeCanvasId={activeCanvasId}
+          onSelectSpace={onSelectSpace}
+          onCreateSpace={onCreateSpace}
+          onWakeSpace={onWakeSpace}
+          onCreateNote={onCreateNote}
+          onOpenNote={onOpenNote}
+          onOpenCanvas={onOpenCanvas}
+          onViewAllSpaceArtifacts={onViewAllSpaceArtifacts}
+        />
       </div>
 
-      {/* Zone 4: Craft × Agentic OS Bottom Utility Bar */}
+      {/* Zone 4: Bottom Utility Bar */}
       <div className="px-3 py-2 border-t border-hairline flex items-center justify-between gap-2 shrink-0">
-        <Tooltip content="查看本机运行时与模型配置" side="top">
-          <button
-            type="button"
-            onClick={onOpenSettings}
-            className="h-8 px-2 rounded-sm hover:bg-surface-hover flex items-center gap-2 min-w-0 text-micro text-ink-muted hover:text-ink transition-colors cursor-pointer"
-          >
-            <span className="size-2 rounded-pill bg-success-dot shrink-0" aria-hidden="true" />
-            <span className="truncate">{formatShortModel(modelLabel)}</span>
-          </button>
+        <Tooltip
+          content={modelConfigured ? "查看本机运行时与模型配置" : "前往「设置 → 模型与服务」配置模型"}
+          side="top"
+        >
+          {modelStatusButton(false)}
         </Tooltip>
 
         <div className="flex items-center gap-1 shrink-0">
@@ -570,7 +377,7 @@ export function AppSidebar({
     </div>
   );
 
-  /* Compact Collapsed Floating Icon Dock (48px — Zero Overlap With Page Headers!) */
+  /* Compact Collapsed Floating Icon Dock (48px) */
   const desktopCollapsedRail = (
     <aside
       aria-label="主侧栏"
@@ -620,11 +427,14 @@ export function AppSidebar({
             type="button"
             aria-label="Silan 对话"
             onClick={() => onSelectDestination("chat")}
-            className={`size-8 rounded-sm inline-flex items-center justify-center transition-colors cursor-pointer ${
+            className={`relative size-8 rounded-sm inline-flex items-center justify-center transition-colors cursor-pointer ${
               isChatActive ? "bg-recessed" : "hover:bg-surface-hover"
             }`}
           >
             <SilanLogo variant="cobalt" size={18} decorative />
+            {pendingCount > 0 || silanStatus === "waiting" ? (
+              <span aria-hidden="true" className="absolute top-1 right-1 size-2 rounded-pill bg-confirm-dot" />
+            ) : null}
           </button>
         </Tooltip>
         <Tooltip content="今天" side="right">
@@ -632,7 +442,7 @@ export function AppSidebar({
             type="button"
             aria-label="今天"
             onClick={() => onSelectDestination("today")}
-            className={`relative size-8 rounded-sm inline-flex items-center justify-center transition-colors cursor-pointer ${
+            className={`size-8 rounded-sm inline-flex items-center justify-center transition-colors cursor-pointer ${
               isTodayActive ? "bg-recessed" : "hover:bg-surface-hover"
             }`}
           >
@@ -644,21 +454,18 @@ export function AppSidebar({
             >
               {todayDayNum}
             </span>
-            {pendingCount > 0 ? (
-              <span aria-hidden="true" className="absolute top-1 right-1 size-2 rounded-pill bg-accent" />
-            ) : null}
           </button>
         </Tooltip>
-        <Tooltip content="Bot" side="right">
+        <Tooltip content="成果" side="right">
           <button
             type="button"
-            aria-label="Bot"
-            onClick={() => onSelectDestination("bots")}
+            aria-label="成果"
+            onClick={() => onSelectDestination("artifacts")}
             className={`size-8 rounded-sm inline-flex items-center justify-center transition-colors cursor-pointer ${
-              isBotsActive ? "bg-recessed text-accent" : "text-ink-secondary hover:bg-surface-hover hover:text-ink"
+              isArtifactsActive ? "bg-recessed text-accent" : "text-ink-secondary hover:bg-surface-hover hover:text-ink"
             }`}
           >
-            <Icon name="bot" size="md" />
+            <Icon name="layoutGrid" size="md" />
           </button>
         </Tooltip>
         <Tooltip content="知识库" side="right">
@@ -671,6 +478,30 @@ export function AppSidebar({
             }`}
           >
             <Icon name="bookMarked" size="md" />
+          </button>
+        </Tooltip>
+        <Tooltip content="协作者" side="right">
+          <button
+            type="button"
+            aria-label="协作者"
+            onClick={() => onSelectDestination("bots")}
+            className={`size-8 rounded-sm inline-flex items-center justify-center transition-colors cursor-pointer ${
+              isBotsActive ? "bg-recessed text-accent" : "text-ink-secondary hover:bg-surface-hover hover:text-ink"
+            }`}
+          >
+            <Icon name="bot" size="md" />
+          </button>
+        </Tooltip>
+        <Tooltip content="共享空间" side="right">
+          <button
+            type="button"
+            aria-label="共享空间"
+            onClick={() => onSelectDestination("shared-spaces")}
+            className={`size-8 rounded-sm inline-flex items-center justify-center transition-colors cursor-pointer ${
+              isSharedActive ? "bg-recessed text-accent" : "text-ink-secondary hover:bg-surface-hover hover:text-ink"
+            }`}
+          >
+            <Icon name="users" size="md" />
           </button>
         </Tooltip>
       </nav>
@@ -702,9 +533,14 @@ export function AppSidebar({
     </aside>
   );
 
+  const selectFromSheet = (dest: PrimaryDestination) => {
+    onSelectDestination(dest);
+    onMobileOpenChange(false);
+  };
+
+  /* Tablet (768–1023px) & Mobile Complete Navigation Sheet — Zero Black Hole! */
   const mobileSheetBody = (
     <div className="w-full flex flex-col bg-surface select-none pb-[max(16px,env(safe-area-inset-bottom))]">
-      {/* Mobile Bottom Sheet Header: Search + Settings */}
       <div className="px-4 pt-2 pb-3 flex items-center gap-2 shrink-0">
         <button
           type="button"
@@ -715,171 +551,159 @@ export function AppSidebar({
           className="flex-1 min-w-0 h-10 px-4 rounded-pill bg-recessed text-ink-muted hover:text-ink flex items-center gap-2 text-caption transition-colors cursor-pointer"
         >
           <Icon name="search" size="md" className="shrink-0" />
-          <span className="truncate">搜索文档、画布或指令…</span>
-        </button>
-        <button
-          type="button"
-          aria-label="设置"
-          onClick={() => {
-            onOpenSettings();
-            onMobileOpenChange(false);
-          }}
-          className="size-10 rounded-pill bg-recessed text-ink-secondary hover:text-ink inline-flex items-center justify-center shrink-0 transition-colors cursor-pointer"
-        >
-          <Icon name="settings" size="md" />
+          <span className="truncate">搜索…</span>
         </button>
       </div>
 
-      {/* Expandable Spaces & Built-in Knowledge Space */}
-      <div className="flex-1 min-h-0 overflow-y-auto px-4 pb-2 space-y-3">
-        <div className="flex items-center justify-between">
-          <span className="text-micro font-semibold text-ink-muted">切换空间</span>
+      <div className="flex-1 min-h-0 overflow-y-auto px-4 pb-3 space-y-4">
+        <nav aria-label="快捷导航" className="grid grid-cols-2 gap-2">
           <button
             type="button"
-            onClick={() => setCreatingSpace((v) => !v)}
-            className="inline-flex items-center gap-1 h-8 px-3 rounded-pill bg-recessed text-micro font-medium text-ink-secondary hover:text-ink transition-colors cursor-pointer"
-          >
-            <Icon name="plus" size="sm" />
-            <span>新建空间</span>
-          </button>
-        </div>
-
-        {creatingSpace ? (
-          <form onSubmit={(e) => void handleCreateSpace(e)} className="flex items-center gap-2">
-            <div className="flex-1 min-w-0">
-              <Input
-                aria-label="输入新空间名称"
-                value={newSpaceName}
-                onValueChange={setNewSpaceName}
-                placeholder="输入新空间名称…"
-                autoFocus
-              />
-            </div>
-            <Button type="submit" variant="primary" size="md" disabled={submittingSpace}>
-              创建
-            </Button>
-          </form>
-        ) : null}
-
-        <div className="space-y-1">
-          {/* Pinned Knowledge Space */}
-          <button
-            type="button"
-            onClick={() => {
-              onSelectDestination("knowledge");
-              onMobileOpenChange(false);
-            }}
-            className={`w-full min-h-12 px-4 rounded-control flex items-center justify-between gap-3 text-left transition-colors cursor-pointer ${
-              isKnowledgeActive
-                ? "bg-accent-soft text-accent-text font-semibold"
-                : "bg-recessed/70 text-ink hover:bg-surface-hover"
+            onClick={() => selectFromSheet("chat")}
+            className={`min-h-11 px-3 rounded-control flex items-center justify-between gap-2 text-left text-caption transition-colors cursor-pointer ${
+              isChatActive ? "bg-accent-soft text-accent-text font-semibold" : "bg-recessed/70 text-ink hover:bg-surface-hover"
             }`}
           >
-            <span className="flex items-center gap-3 min-w-0">
-              <Icon name="bookMarked" size="md" className="text-accent shrink-0" />
-              <span className="text-body truncate">知识库</span>
+            <span className="inline-flex items-center gap-2 min-w-0">
+              <SilanLogo variant="cobalt" size={16} decorative className="shrink-0" />
+              <span className="truncate">Silan 对话</span>
             </span>
-            <Badge tone="neutral" size="xs" className="tabular-nums">
-              {wikiNotes.length} 词条
-            </Badge>
+            {pendingCount > 0 ? (
+              <Badge tone="confirm" size="xs" dot className="tabular-nums">
+                {pendingCount}
+              </Badge>
+            ) : null}
           </button>
 
-          {/* Project Spaces with Quick Artifact Tree */}
-          {spaces.map((space) => {
-            const isActiveSpace =
-              destination === "space" && activeSpace?.id === space.id && !activeNoteId && !activeCanvasId;
-            const isExpanded = Boolean(expandedSpaceIds[space.id]);
-            const sNotes = allNotes.filter((n) => n.spaceId === space.id);
-            const sCanvases = allCanvases.filter((c) => c.spaceId === space.id);
-            const artifactCount = sNotes.length + sCanvases.length;
+          <button
+            type="button"
+            onClick={() => selectFromSheet("today")}
+            className={`min-h-11 px-3 rounded-control flex items-center gap-2 text-left text-caption transition-colors cursor-pointer ${
+              isTodayActive ? "bg-accent-soft text-accent-text font-semibold" : "bg-recessed/70 text-ink hover:bg-surface-hover"
+            }`}
+          >
+            <span
+              aria-hidden="true"
+              className={`size-5 rounded-sm inline-flex items-center justify-center text-micro font-semibold tabular-nums shrink-0 ${
+                isTodayActive ? "bg-accent text-accent-fg" : "bg-accent-soft text-accent-text"
+              }`}
+            >
+              {todayDayNum}
+            </span>
+            <span className="truncate">今天</span>
+          </button>
 
-            return (
-              <div key={space.id} className="space-y-1">
-                <div
-                  className={`flex items-center rounded-control transition-colors ${
-                    isActiveSpace
-                      ? "bg-accent-soft text-accent-text font-semibold"
-                      : "text-ink hover:bg-surface-hover"
-                  }`}
-                >
-                  <button
-                    type="button"
-                    onClick={() => {
-                      onSelectSpace(space.id);
-                      setExpandedSpaceIds((prev) => ({ ...prev, [space.id]: true }));
-                      onMobileOpenChange(false);
-                    }}
-                    className="flex-1 min-w-0 min-h-12 pl-4 pr-2 flex items-center gap-3 text-left cursor-pointer"
-                  >
-                    <SpaceAvatarTile active={isActiveSpace} />
-                    <span className="text-body truncate flex-1">{space.name}</span>
-                    {isActiveSpace ? (
-                      <Icon name="check" size="md" strokeWidth={2} className="text-accent shrink-0" />
-                    ) : artifactCount > 0 ? (
-                      <Badge tone="neutral" size="xs" className="tabular-nums">
-                        {artifactCount}
-                      </Badge>
-                    ) : null}
-                  </button>
-                  {artifactCount > 0 ? (
-                    <button
-                      type="button"
-                      aria-label={`展开或收起 ${space.name}`}
-                      onClick={() => toggleSpaceTree(space.id)}
-                      className="size-11 inline-flex items-center justify-center text-ink-muted hover:text-ink shrink-0 cursor-pointer"
-                    >
-                      <Icon name={isExpanded ? "chevronDown" : "chevronRight"} size="md" />
-                    </button>
-                  ) : null}
-                </div>
+          <button
+            type="button"
+            onClick={() => selectFromSheet("artifacts")}
+            className={`min-h-11 px-3 rounded-control flex items-center justify-between gap-2 text-left text-caption transition-colors cursor-pointer ${
+              isArtifactsActive ? "bg-accent-soft text-accent-text font-semibold" : "bg-recessed/70 text-ink hover:bg-surface-hover"
+            }`}
+          >
+            <span className="inline-flex items-center gap-2 min-w-0">
+              <Icon name="layoutGrid" size="sm" className="text-accent shrink-0" />
+              <span className="truncate">成果</span>
+            </span>
+            {totalArtifacts > 0 ? (
+              <Badge tone="neutral" size="xs" className="tabular-nums">
+                {totalArtifacts}
+              </Badge>
+            ) : null}
+          </button>
 
-                {isExpanded && artifactCount > 0 ? (
-                  <div className="pl-8 pr-2 pb-1 space-y-1">
-                    {sNotes.slice(0, 6).map((note) => (
-                      <button
-                        key={note.id}
-                        type="button"
-                        onClick={() => {
-                          onOpenNote(note.id);
-                          onMobileOpenChange(false);
-                        }}
-                        className={`w-full min-h-10 px-3 rounded-sm flex items-center gap-2 text-left text-caption transition-colors cursor-pointer ${
-                          activeNoteId === note.id
-                            ? "bg-recessed text-ink font-medium"
-                            : "text-ink-secondary hover:bg-surface-hover hover:text-ink"
-                        }`}
-                      >
-                        <Icon
-                          name={isWikiNote(note) ? "bookOpen" : "fileText"}
-                          size="sm"
-                          className="shrink-0 opacity-70"
-                        />
-                        <span className="truncate">{note.title || "未命名笔记"}</span>
-                      </button>
-                    ))}
-                    {sCanvases.slice(0, 4).map((canvas) => (
-                      <button
-                        key={canvas.id}
-                        type="button"
-                        onClick={() => {
-                          onOpenCanvas(canvas.id);
-                          onMobileOpenChange(false);
-                        }}
-                        className={`w-full min-h-10 px-3 rounded-sm flex items-center gap-2 text-left text-caption transition-colors cursor-pointer ${
-                          activeCanvasId === canvas.id
-                            ? "bg-recessed text-ink font-medium"
-                            : "text-ink-secondary hover:bg-surface-hover hover:text-ink"
-                        }`}
-                      >
-                        <Icon name="layers" size="sm" className="shrink-0 opacity-70" />
-                        <span className="truncate">{canvas.title || "未命名画布"}</span>
-                      </button>
-                    ))}
-                  </div>
-                ) : null}
-              </div>
-            );
-          })}
+          <button
+            type="button"
+            onClick={() => selectFromSheet("knowledge")}
+            className={`min-h-11 px-3 rounded-control flex items-center justify-between gap-2 text-left text-caption transition-colors cursor-pointer ${
+              isKnowledgeActive ? "bg-accent-soft text-accent-text font-semibold" : "bg-recessed/70 text-ink hover:bg-surface-hover"
+            }`}
+          >
+            <span className="inline-flex items-center gap-2 min-w-0">
+              <Icon name="bookMarked" size="sm" className="text-accent shrink-0" />
+              <span className="truncate">知识库</span>
+            </span>
+            {wikiCount > 0 ? (
+              <Badge tone="neutral" size="xs" className="tabular-nums">
+                {wikiCount}
+              </Badge>
+            ) : null}
+          </button>
+
+          <button
+            type="button"
+            onClick={() => selectFromSheet("bots")}
+            className={`min-h-11 px-3 rounded-control flex items-center justify-between gap-2 text-left text-caption transition-colors cursor-pointer ${
+              isBotsActive ? "bg-accent-soft text-accent-text font-semibold" : "bg-recessed/70 text-ink hover:bg-surface-hover"
+            }`}
+          >
+            <span className="inline-flex items-center gap-2 min-w-0">
+              <Icon name="bot" size="sm" className="text-accent shrink-0" />
+              <span className="truncate">协作者</span>
+            </span>
+            {botCount > 0 ? (
+              <Badge tone="neutral" size="xs" className="tabular-nums">
+                {botCount}
+              </Badge>
+            ) : null}
+          </button>
+
+          <button
+            type="button"
+            onClick={() => selectFromSheet("shared-spaces")}
+            className={`min-h-11 px-3 rounded-control flex items-center gap-2 text-left text-caption transition-colors cursor-pointer ${
+              isSharedActive ? "bg-accent-soft text-accent-text font-semibold" : "bg-recessed/70 text-ink hover:bg-surface-hover"
+            }`}
+          >
+            <Icon name="users" size="sm" className="text-accent shrink-0" />
+            <span className="truncate">共享空间</span>
+          </button>
+        </nav>
+
+        <SidebarSpacesSection
+          variant="sheet"
+          spaces={spaces}
+          archivedSpaces={archivedSpaces}
+          activeSpace={activeSpace}
+          destination={destination}
+          allNotes={allNotes}
+          allCanvases={allCanvases}
+          activeNoteId={activeNoteId}
+          activeCanvasId={activeCanvasId}
+          onSelectSpace={onSelectSpace}
+          onCreateSpace={onCreateSpace}
+          onWakeSpace={onWakeSpace}
+          onOpenNote={onOpenNote}
+          onOpenCanvas={onOpenCanvas}
+          onViewAllSpaceArtifacts={onViewAllSpaceArtifacts}
+          onCloseSheet={() => onMobileOpenChange(false)}
+        />
+      </div>
+
+      <div className="px-4 pt-3 border-t border-hairline flex items-center justify-between gap-2 shrink-0">
+        {modelStatusButton(true)}
+        <div className="flex items-center gap-1 shrink-0">
+          {onToggleTheme ? (
+            <button
+              type="button"
+              aria-label={isDark ? "切换到浅色主题" : "切换到深色主题"}
+              onClick={onToggleTheme}
+              className="size-9 rounded-sm text-ink-muted hover:text-ink hover:bg-surface-hover inline-flex items-center justify-center transition-colors cursor-pointer"
+            >
+              <Icon name={isDark ? "sun" : "moon"} size="sm" />
+            </button>
+          ) : null}
+          <button
+            type="button"
+            aria-label="打开设置"
+            onClick={() => {
+              onOpenSettings();
+              onMobileOpenChange(false);
+            }}
+            className="h-9 px-3 rounded-sm text-caption text-ink-secondary hover:text-ink hover:bg-surface-hover inline-flex items-center gap-1 transition-colors cursor-pointer"
+          >
+            <Icon name="settings" size="sm" />
+            <span>设置</span>
+          </button>
         </div>
       </div>
     </div>
@@ -904,7 +728,7 @@ export function AppSidebar({
         onOpenChange={onMobileOpenChange}
         side="bottom"
         title="切换空间与导航"
-        popupClassName="w-full max-w-[560px] max-h-[80%] rounded-t-card bg-surface outline-none flex flex-col overflow-hidden"
+        popupClassName="w-full max-w-[560px] max-h-[82%] rounded-t-card bg-surface outline-none flex flex-col overflow-hidden"
       >
         {mobileSheetBody}
       </Drawer>

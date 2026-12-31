@@ -152,9 +152,9 @@ function ZoomControls() {
   const { zoom } = useViewport();
 
   return (
-    <Panel position="bottom-right" className="hidden md:block">
+    <Panel position="top-right" className="hidden md:block">
       <div
-        className="flex items-center gap-0.5 rounded-control bg-surface border border-hairline p-1"
+        className="flex items-center gap-1 rounded-control bg-surface p-1"
         style={{ boxShadow: "var(--shadow-card)" }}
       >
         <Button
@@ -166,7 +166,7 @@ function ZoomControls() {
         >
           <Icon name="zoomOut" size="sm" />
         </Button>
-        <span className="px-1.5 text-micro text-ink-muted tabular-nums select-none min-w-[42px] text-center">
+        <span className="px-2 text-micro text-ink-muted tabular-nums select-none min-w-[44px] text-center">
           {Math.round(zoom * 100)}%
         </span>
         <Button

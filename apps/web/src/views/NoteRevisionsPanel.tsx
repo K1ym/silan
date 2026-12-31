@@ -30,6 +30,7 @@ export interface NoteRevisionsPanelProps {
   readonly onNoteRestored?: (updatedNote: NoteDocument) => void;
   readonly onRefreshNote?: () => void | Promise<void>;
   readonly onJumpToBlock?: (blockId: string) => void;
+  readonly onOpenCanvas?: (spaceId: string, canvasId: string) => void;
   readonly onToast?: (msg: string) => void;
 }
 
@@ -71,6 +72,24 @@ function formatRevisionTime(ms: number): string {
   return `${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
 }
 
+function localizeChangeSummary(summary: string | null | undefined): string | null {
+  if (!summary) return null;
+  const trimmed = summary.trim();
+  if (!trimmed) return null;
+  const lower = trimmed.toLowerCase();
+  if (lower === "created note" || lower === "create note") return "创建了笔记";
+  if (lower === "updated note" || lower === "edited note") return "更新了笔记";
+  if (lower === "imported markdown") return "导入了 Markdown";
+  if (lower === "batch commit") return "批量协作更新";
+  if (lower === "batch undo") return "撤回了协作改动";
+  const restoreMatch = /^restored(?:\s+note)?\s+from\s+revision\s+#?(\d+)$/i.exec(trimmed);
+  if (restoreMatch) return `恢复自第 ${restoreMatch[1]} 版`;
+  const editOpsMatch = /^applied\s+(\d+)\s+edit\s+op(?:eration)?s?$/i.exec(trimmed);
+  if (editOpsMatch) return `应用了 ${editOpsMatch[1]} 处编辑`;
+  if (/^(?:updated|edited)\s+block(?:\s+from\s+canvas)?$/i.test(trimmed)) return "更新了段落内容";
+  return trimmed;
+}
+
 function summarizeBlockLabel(kind: NoteBlockKind, content: string, index: number): string {
   const clean = content.replace(/\s+/g, " ").trim();
   const preview = clean.length > 28 ? `${clean.slice(0, 28)}…` : clean || "空白段落";
@@ -89,6 +108,7 @@ export function NoteRevisionsPanel({
   onNoteRestored,
   onRefreshNote,
   onJumpToBlock,
+  onOpenCanvas,
   onToast,
 }: NoteRevisionsPanelProps) {
   const [revisions, setRevisions] = useState<NoteRevisionSummary[]>([]);
@@ -272,6 +292,11 @@ export function NoteRevisionsPanel({
     [sortedBlocks],
   );
 
+  const handleCopyBlockText = (text: string, label = "该段落内容") => {
+    void navigator.clipboard?.writeText(text);
+    onToast?.(`已复制${label}`);
+  };
+
   const diff = detail?.diff ?? null;
   const hasAnyDiff =
     diff !== null &&
@@ -317,7 +342,6 @@ export function NoteRevisionsPanel({
           compact
           icon="clock"
           title="暂无历史快照"
-          description="保存编辑或协作修改后，每个版本快照都会按时间顺序记录在此。"
         />
       ) : (
         <div className="space-y-2">
@@ -365,8 +389,8 @@ export function NoteRevisionsPanel({
                     {item.restoredFromRevision !== null ? (
                       <span className="tabular-nums">恢复自 v{item.restoredFromRevision}</span>
                     ) : null}
-                    {item.changeSummary ? (
-                      <span className="truncate">{item.changeSummary}</span>
+                    {localizeChangeSummary(item.changeSummary) ? (
+                      <span className="truncate">{localizeChangeSummary(item.changeSummary)}</span>
                     ) : null}
                   </div>
                 </button>
@@ -455,12 +479,24 @@ export function NoteRevisionsPanel({
               ) : null}
 
               {diff?.titleChanged ? (
-                <DiffView
-                  title="标题变化"
-                  before={diff.previousTitle ?? ""}
-                  after={diff.nextTitle ?? detail.revision.title}
-                  granularity="word"
-                />
+                <div className="space-y-1">
+                  <div className="flex justify-end">
+                    <Button
+                      variant="ghost"
+                      size="xs"
+                      onClick={() => handleCopyBlockText(diff.nextTitle ?? detail.revision.title, "标题文本")}
+                    >
+                      <Icon name="copy" size="sm" />
+                      复制标题
+                    </Button>
+                  </div>
+                  <DiffView
+                    title="标题变化"
+                    before={diff.previousTitle ?? ""}
+                    after={diff.nextTitle ?? detail.revision.title}
+                    granularity="word"
+                  />
+                </div>
               ) : null}
 
               {diff && !hasAnyDiff ? (
@@ -468,24 +504,47 @@ export function NoteRevisionsPanel({
               ) : null}
 
               {diff?.modified.map((item) => (
-                <DiffView
-                  key={`mod-${item.blockId}`}
-                  title={`修改 · ${BLOCK_KIND_LABELS[item.kind]} #${item.position + 1}`}
-                  before={item.previousContent}
-                  after={item.content}
-                  granularity="word"
-                />
+                <div key={`mod-${item.blockId}`} className="space-y-1">
+                  <div className="flex justify-end">
+                    <Button
+                      variant="ghost"
+                      size="xs"
+                      aria-label={`复制修改段落 #${item.position + 1}`}
+                      onClick={() => handleCopyBlockText(item.content, `段落 #${item.position + 1}`)}
+                    >
+                      <Icon name="copy" size="sm" />
+                      复制此块
+                    </Button>
+                  </div>
+                  <DiffView
+                    title={`修改 · ${BLOCK_KIND_LABELS[item.kind]} #${item.position + 1}`}
+                    before={item.previousContent}
+                    after={item.content}
+                    granularity="word"
+                  />
+                </div>
               ))}
 
               {diff?.added.map((item) => (
                 <div key={`add-${item.blockId}`} className="rounded-sm bg-success-surface p-2 space-y-1">
-                  <div className="flex items-center gap-2">
-                    <Badge tone="success" size="xs">
-                      新增 · {BLOCK_KIND_LABELS[item.kind]} #{item.position + 1}
-                    </Badge>
-                    <span className="text-micro text-ink-muted">
-                      {item.author === "silan" ? "Silan" : "你"}
-                    </span>
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-2 min-w-0">
+                      <Badge tone="success" size="xs">
+                        新增 · {BLOCK_KIND_LABELS[item.kind]} #{item.position + 1}
+                      </Badge>
+                      <span className="text-micro text-ink-muted">
+                        {item.author === "silan" ? "Silan" : "你"}
+                      </span>
+                    </div>
+                    <Button
+                      variant="ghost"
+                      size="xs"
+                      aria-label={`复制新增段落 #${item.position + 1}`}
+                      onClick={() => handleCopyBlockText(item.content, `新增段落 #${item.position + 1}`)}
+                    >
+                      <Icon name="copy" size="sm" />
+                      复制
+                    </Button>
                   </div>
                   <p className="text-micro text-ink whitespace-pre-wrap break-words">
                     {item.content || "（空白段落）"}
@@ -495,13 +554,24 @@ export function NoteRevisionsPanel({
 
               {diff?.removed.map((item) => (
                 <div key={`rem-${item.blockId}`} className="rounded-sm bg-danger-surface p-2 space-y-1">
-                  <div className="flex items-center gap-2">
-                    <Badge tone="danger" size="xs">
-                      移除 · {BLOCK_KIND_LABELS[item.kind]} #{item.previousPosition + 1}
-                    </Badge>
-                    <span className="text-micro text-ink-muted">
-                      {item.author === "silan" ? "Silan" : "你"}
-                    </span>
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-2 min-w-0">
+                      <Badge tone="danger" size="xs">
+                        移除 · {BLOCK_KIND_LABELS[item.kind]} #{item.previousPosition + 1}
+                      </Badge>
+                      <span className="text-micro text-ink-muted">
+                        {item.author === "silan" ? "Silan" : "你"}
+                      </span>
+                    </div>
+                    <Button
+                      variant="ghost"
+                      size="xs"
+                      aria-label={`复制移除段落 #${item.previousPosition + 1}`}
+                      onClick={() => handleCopyBlockText(item.content, `移除段落 #${item.previousPosition + 1}`)}
+                    >
+                      <Icon name="copy" size="sm" />
+                      复制
+                    </Button>
                   </div>
                   <p className="text-micro text-ink whitespace-pre-wrap break-words line-through">
                     {item.content || "（空白段落）"}
@@ -633,7 +703,7 @@ export function NoteRevisionsPanel({
         </div>
 
         {sortedBlocks.length === 0 ? (
-          <p className="text-micro text-ink-muted">当前文档暂无可查询引用的段落。</p>
+          <p className="text-micro text-ink-muted">暂无段落</p>
         ) : (
           <>
             <SelectField
@@ -652,7 +722,7 @@ export function NoteRevisionsPanel({
             ) : loadingRefs ? (
               <p className="text-micro text-ink-muted">正在查询画布引用…</p>
             ) : blockRefs.length === 0 ? (
-              <p className="text-micro text-ink-muted">此段落尚未被任何无边画布实时引用。</p>
+              <p className="text-micro text-ink-muted">暂无画布引用</p>
             ) : (
               <div className="divide-y divide-hairline">
                 {blockRefs.map((ref) => (
@@ -660,18 +730,41 @@ export function NoteRevisionsPanel({
                     key={`${ref.canvasId}-${ref.nodeId}`}
                     className="py-2 flex items-center justify-between gap-2"
                   >
-                    <div className="min-w-0 space-y-1">
-                      <div className="text-caption font-medium text-ink truncate">
-                        {ref.canvasTitle}
-                      </div>
+                    <div className="min-w-0 space-y-1 flex-1">
+                      {onOpenCanvas ? (
+                        <button
+                          type="button"
+                          onClick={() => onOpenCanvas(ref.spaceId, ref.canvasId)}
+                          className="text-caption font-medium text-ink hover:text-accent text-left truncate block w-full transition-colors cursor-pointer"
+                        >
+                          {ref.canvasTitle}
+                        </button>
+                      ) : (
+                        <div className="text-caption font-medium text-ink truncate">
+                          {ref.canvasTitle}
+                        </div>
+                      )}
                       <div className="flex items-center gap-2 text-micro text-ink-muted">
                         <span>{CANVAS_NODE_TYPE_LABELS[ref.nodeType]}</span>
                         <span className="tabular-nums">节点 v{ref.nodeRevision}</span>
                       </div>
                     </div>
-                    <span className="text-micro text-ink-muted font-mono tabular-nums shrink-0">
-                      {formatRevisionTime(ref.updatedAtMs)}
-                    </span>
+                    <div className="flex items-center gap-2 shrink-0">
+                      <span className="text-micro text-ink-muted font-mono tabular-nums">
+                        {formatRevisionTime(ref.updatedAtMs)}
+                      </span>
+                      {onOpenCanvas ? (
+                        <Button
+                          variant="ghost"
+                          size="xs"
+                          aria-label={`打开画布 ${ref.canvasTitle}`}
+                          onClick={() => onOpenCanvas(ref.spaceId, ref.canvasId)}
+                        >
+                          <Icon name="externalLink" size="sm" />
+                          打开
+                        </Button>
+                      ) : null}
+                    </div>
                   </div>
                 ))}
               </div>

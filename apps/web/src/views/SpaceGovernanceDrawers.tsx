@@ -30,6 +30,7 @@ export interface SpaceGovernanceDrawersProps {
   readonly activeDrawer: SpaceDrawerKind | null;
   readonly onClose: () => void;
   readonly space: Space | null;
+  readonly labMode?: boolean;
   readonly activeConversationId: string | null;
   readonly onSelectConversation: (
     conversationId: string,
@@ -86,6 +87,7 @@ export function SpaceGovernanceDrawers({
   activeDrawer,
   onClose,
   space,
+  labMode = false,
   activeConversationId,
   onSelectConversation,
   onStartNewConversation,
@@ -98,10 +100,24 @@ export function SpaceGovernanceDrawers({
   onToast,
 }: SpaceGovernanceDrawersProps) {
   const [automationTab, setAutomationTab] = useState<SpaceAutomationTab>("playbooks");
+  const effectiveAutomationTab: SpaceAutomationTab =
+    !labMode && automationTab === "seams" ? "playbooks" : automationTab;
 
   const handleOpenChange = (next: boolean) => {
     if (!next) onClose();
   };
+
+  const automationDrawerTitle = labMode ? "流程、演化与自动化" : "常用流程与计划";
+  const automationTabs = labMode
+    ? [
+        { value: "playbooks", label: "常用流程与配方" },
+        { value: "seams", label: "SEAMS 演化" },
+        { value: "proactive", label: "提醒与联邦" },
+      ]
+    : [
+        { value: "playbooks", label: "常用流程与配方" },
+        { value: "proactive", label: "主动提醒与计划" },
+      ];
 
   return (
     <>
@@ -119,12 +135,13 @@ export function SpaceGovernanceDrawers({
       />
 
       {activeDrawer === "cognition" ? (
-        <Suspense fallback={<DrawerLoadingFallback title="空间认知态势" onClose={onClose} />}>
+        <Suspense fallback={<DrawerLoadingFallback title="空间摘要与复盘" onClose={onClose} />}>
           <LazySpaceCognitionDrawer
             open
             onOpenChange={handleOpenChange}
             spaceId={space?.id ?? null}
             spaceName={space?.name}
+            labMode={labMode}
             hasMountedFolders={(space?.mountedFolders?.length ?? 0) > 0}
             onOpenNoteId={(noteId) => {
               onClose();
@@ -154,22 +171,17 @@ export function SpaceGovernanceDrawers({
       <FloatingSidePanel
         open={activeDrawer === "automation"}
         onOpenChange={handleOpenChange}
-        title={space ? `${space.name} · 流程、演化与自动化` : "流程、演化与自动化"}
+        title={space ? `${space.name} · ${automationDrawerTitle}` : automationDrawerTitle}
         width="lg"
       >
         {activeDrawer === "automation" ? (
           <div className="h-full flex flex-col min-h-0">
             <header className="px-4 py-3 border-b border-hairline flex items-center justify-between gap-2 shrink-0">
-              <div className="min-w-0">
-                <h2 className="text-heading font-semibold text-ink truncate">流程、演化与自动化</h2>
-                {space?.name ? (
-                  <p className="text-micro text-ink-muted truncate">{space.name}</p>
-                ) : null}
-              </div>
+              <h2 className="text-heading font-semibold text-ink truncate">{automationDrawerTitle}</h2>
               <Button
                 variant="ghost"
                 size="icon"
-                aria-label="关闭流程与演化抽屉"
+                aria-label="关闭流程与计划抽屉"
                 onClick={onClose}
               >
                 <Icon name="x" size="sm" />
@@ -180,29 +192,27 @@ export function SpaceGovernanceDrawers({
               <Tabs
                 variant="underline"
                 size="sm"
-                ariaLabel="流程与演化分组"
-                value={automationTab}
+                className="shrink-0 whitespace-nowrap"
+                ariaLabel="流程与计划分组"
+                value={effectiveAutomationTab}
                 onValueChange={(next) => setAutomationTab(next as SpaceAutomationTab)}
-                items={[
-                  { value: "playbooks", label: "Playbook 与配方" },
-                  { value: "seams", label: "P2 SEAMS 演化" },
-                  { value: "proactive", label: "主动触发与联邦" },
-                ]}
+                items={automationTabs}
               />
             </div>
 
             <div className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden">
               <Suspense fallback={<PanelLoadingFallback />}>
-                {automationTab === "playbooks" ? (
+                {effectiveAutomationTab === "playbooks" ? (
                   <LazyPlaybooksRecipesPanel
                     space={space}
+                    labMode={labMode}
                     onToast={onToast}
                     onSpaceImported={onSpaceImported}
                   />
-                ) : automationTab === "seams" ? (
-                  <LazySeamsEvolutionPanel space={space} onToast={onToast} />
+                ) : effectiveAutomationTab === "seams" && labMode ? (
+                  <LazySeamsEvolutionPanel space={space} labMode={labMode} onToast={onToast} />
                 ) : (
-                  <LazyProactivePlansPanel space={space} onToast={onToast} />
+                  <LazyProactivePlansPanel space={space} labMode={labMode} onToast={onToast} />
                 )}
               </Suspense>
             </div>

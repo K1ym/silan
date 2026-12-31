@@ -25,7 +25,7 @@ const tabItemVariants = cva("font-medium transition-colors", {
       ].join(" "),
       pill: [
         "rounded-pill text-ink-secondary hover:text-ink",
-        "data-[active]:bg-surface data-[active]:text-ink data-[active]:shadow-[var(--shadow-card)]",
+        "data-[active]:bg-surface-elevated data-[active]:text-ink data-[active]:shadow-[var(--shadow-card)]",
       ].join(" "),
     },
     size: {

@@ -39,7 +39,7 @@ export function XyflowCardNode({
         "group relative w-full h-full flex flex-col rounded-card bg-surface text-left transition-shadow",
         selected
           ? "ring-2 ring-accent shadow-[var(--shadow-card-hover)]"
-          : "border border-hairline shadow-[var(--shadow-card)] hover:shadow-[var(--shadow-card-hover)]",
+          : "shadow-[var(--shadow-card)] hover:shadow-[var(--shadow-card-hover)]",
       )}
     >
       {canEdit ? (
@@ -90,7 +90,7 @@ export function XyflowCardNode({
       </div>
 
       {/* Interactive content slot: native text selection, focus, scrolling, and SurfaceSpecV1 controls */}
-      <div className="nodrag nowheel nopan flex-1 min-h-0 overflow-auto px-4 pb-3.5 select-text cursor-auto">
+      <div className="nodrag nowheel nopan flex-1 min-h-0 overflow-auto px-4 pb-4 select-text cursor-auto">
         {data.renderNode(data.canvasNode, { selected })}
       </div>
     </div>

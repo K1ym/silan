@@ -1,58 +1,26 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
-  SurfaceSpecV1Schema,
-  type CanvasDocument,
-  type CanvasPatchOp,
-  type NoteBlock,
-  type NoteDocument,
+  SurfaceSpecV1Schema, type CanvasDocument, type CanvasNode, type CanvasPatchOp,
+  type ImportJsonCanvasHttpBody, type JsonCanvas10File, type NoteBlock, type NoteDocument,
   type PatchNoteBlockResponse,
 } from "@silan/contracts";
+import { Badge, Button, ErrorBanner, Icon, Input, MobileGlassButton, Textarea } from "@silan/ui/components";
 import {
-  Badge,
-  Button,
-  ErrorBanner,
-  Icon,
-  Input,
-  MobileGlassButton,
-  Textarea,
-} from "@silan/ui/components";
-import {
-  InfiniteCanvas,
-  type InfiniteCanvasConnection,
-  type InfiniteCanvasNode,
-  type InfiniteCanvasNodeMove,
-  type InfiniteCanvasNodeResize,
-  type InfiniteCanvasReconnect,
+  InfiniteCanvas, type InfiniteCanvasConnection, type InfiniteCanvasNode,
+  type InfiniteCanvasNodeMove, type InfiniteCanvasNodeResize, type InfiniteCanvasReconnect,
   type InfiniteCanvasSelectionDelete,
 } from "@silan/ui/patterns";
 import {
-  DEGRADED_TRANSCLUSION_LABELS,
-  TRANSCLUSION_SYNC_EVENT,
-  applyPatchedBlockToTransclusions,
-  applyServerBlockSnapshotToTransclusion,
-  buildCiteNoteUpsertOp,
-  buildConnectEdgeOp,
-  buildDeleteSelectionOps,
-  buildEdgeLabelOp,
-  buildGroupLabelOp,
-  buildGroupNodeUpsertOp,
-  buildMoveNodesOps,
-  buildReconnectEdgeOp,
-  buildRefNotesRevisionSignature,
-  buildResizeNodeOp,
-  buildTextNodeUpsertOp,
-  getSafeExternalHref,
-  shouldReloadCanvasForTransclusionSync,
-  toInfiniteEdges,
-  toInfiniteNode,
-  type CanvasNodeCardData,
-  type TransclusionSyncEventDetail,
+  DEGRADED_TRANSCLUSION_LABELS, TRANSCLUSION_SYNC_EVENT, applyPatchedBlockToTransclusions,
+  applyServerBlockSnapshotToTransclusion, buildCiteNoteUpsertOp, buildConnectEdgeOp,
+  buildDeleteSelectionOps, buildEdgeLabelOp, buildGroupLabelOp, buildGroupNodeUpsertOp,
+  buildMoveNodesOps, buildReconnectEdgeOp, buildRefNotesRevisionSignature, buildResizeNodeOp,
+  buildTextNodeUpsertOp, getSafeExternalHref, shouldReloadCanvasForTransclusionSync,
+  toInfiniteEdges, toInfiniteNode, type CanvasNodeCardData, type TransclusionSyncEventDetail,
 } from "../lib/canvas-adapter.ts";
 import { silanApi, type CanvasRefNoteSummary } from "../transport/api.ts";
 import {
-  extractTransclusionConflict,
-  type CanvasBlockTransclusion,
-  type CanvasTransclusionConflictPayload,
+  extractTransclusionConflict, type CanvasBlockTransclusion, type CanvasTransclusionConflictPayload,
 } from "../transport/canvas-api.ts";
 import { isHumanBlockProtectedError } from "../transport/note-revisions-api.ts";
 import { CanvasInspectorPanel } from "./CanvasInspectorPanel.tsx";
@@ -87,17 +55,19 @@ function TransclusionNodeCard({
   if (tr && tr.status !== "resolved") {
     const info = DEGRADED_TRANSCLUSION_LABELS[tr.status];
     return (
-      <div className="space-y-2">
-        <div className="flex items-center justify-between gap-2">
+      <div className="h-full min-h-0 flex flex-col">
+        <div className="shrink-0 flex items-center justify-between gap-2 pb-2">
           <span className="inline-flex items-center gap-1 text-micro font-medium text-ink-muted">
             <Icon name={tr.status === "access_denied" ? "lock" : "alertTriangle"} size="sm" />
             <span>实时段落引用</span>
           </span>
           <Badge tone={tr.status === "access_denied" ? "danger" : "confirm"} size="xs">{info.badge}</Badge>
         </div>
-        {data.title ? <div className="text-ui font-semibold text-ink line-clamp-2">{data.title}</div> : null}
-        <p className="text-caption text-ink-secondary leading-relaxed">{info.detail}</p>
-        <div className="nodrag nowheel nopan flex items-center gap-2 pt-1">
+        <div className="min-h-0 flex-1 overflow-y-auto space-y-2">
+          {data.title ? <div className="text-ui font-semibold text-ink line-clamp-2">{data.title}</div> : null}
+          <p className="text-caption text-ink-secondary leading-relaxed">{info.detail}</p>
+        </div>
+        <div className="nodrag nowheel nopan shrink-0 border-t border-hairline pt-2 mt-2 flex items-center gap-2">
           {tr.status === "missing_block" && data.refNoteId ? (
             <Button variant="secondary" size="xs" onClick={() => onOpenNote(data.refNoteId!)}>打开原稿</Button>
           ) : null}
@@ -135,84 +105,76 @@ function TransclusionNodeCard({
   };
 
   return (
-    <div className="space-y-2">
-      <div className="flex items-center justify-between gap-2">
+    <div className="h-full min-h-0 flex flex-col">
+      <div className="shrink-0 space-y-2 pb-2">
         <div className="flex items-center gap-2 min-w-0">
           <Icon name="link" size="sm" className="text-accent shrink-0" />
           <span className="text-micro font-medium text-ink-secondary truncate">
             {tr ? tr.noteTitle : (data.title ?? "实时段落引用")}
           </span>
         </div>
-        {data.refNoteId ? (
-          <button
-            type="button"
-            onClick={(e) => { e.stopPropagation(); onOpenNote(data.refNoteId!); }}
-            className="text-micro font-medium text-accent-text hover:underline cursor-pointer shrink-0"
-          >
-            打开原稿 →
-          </button>
+
+        {tr ? (
+          <div className="flex flex-wrap items-center gap-2">
+            <Badge tone={tr.author === "silan" ? "accent" : "neutral"} size="xs">
+              {tr.author === "silan" ? "Silan" : "你"}
+            </Badge>
+            <Badge tone="neutral" size="xs" className="tabular-nums">段落 v{tr.blockRevision}</Badge>
+          </div>
         ) : null}
       </div>
 
-      {tr ? (
-        <div className="flex flex-wrap items-center gap-2">
-          <Badge tone={tr.author === "silan" ? "accent" : "neutral"} size="xs">
-            {tr.author === "silan" ? "Silan" : "你"}
-          </Badge>
-          <Badge tone="neutral" size="xs" className="tabular-nums">段落 v{tr.blockRevision}</Badge>
-          <span className="text-micro text-ink-muted tabular-nums">笔记第 {tr.noteRevision} 版</span>
-        </div>
-      ) : null}
-
       {editing ? (
-        <div className="nodrag nowheel nopan space-y-2">
-          <Textarea aria-label="编辑引用段落原文" variant="surface" rows={4} value={draft} onValueChange={setDraft} />
-          {editError ? <ErrorBanner title="写回失败" message={editError} onDismiss={() => setEditError(null)} /> : null}
-          {conflict ? (
-            <div className="rounded-control bg-confirm-surface p-3 space-y-2">
-              <div className="text-micro font-semibold text-confirm">
-                原段落已被更新（最新段落 v{conflict.actualBlockRevision ?? "?"}）
-              </div>
-              {conflict.currentBlock ? (
-                <div className="rounded-sm bg-surface p-2 text-micro text-ink whitespace-pre-wrap break-words">
-                  {conflict.currentBlock.content}
+        <div className="nodrag nowheel nopan flex-1 min-h-0 flex flex-col">
+          <div className="min-h-0 flex-1 overflow-y-auto space-y-2 pr-1">
+            <Textarea aria-label="编辑引用段落原文" variant="surface" rows={4} value={draft} onValueChange={setDraft} />
+            {editError ? <ErrorBanner title="写回失败" message={editError} onDismiss={() => setEditError(null)} /> : null}
+            {conflict ? (
+              <div className="rounded-control bg-confirm-surface p-3 space-y-2">
+                <div className="text-micro font-semibold text-confirm">
+                  原段落已被更新（最新段落 v{conflict.actualBlockRevision ?? "?"}）
                 </div>
-              ) : null}
-              <div className="flex flex-wrap items-center gap-2">
-                <Button
-                  variant="secondary"
-                  size="xs"
-                  disabled={savingEdit}
-                  onClick={() => {
-                    if (conflict.currentBlock) {
-                      onAdoptServerBlock(nodeId, conflict.currentBlock, conflict.actualRevision);
-                      setDraft(conflict.currentBlock.content);
-                    } else {
-                      void onReloadCanvas();
+                {conflict.currentBlock ? (
+                  <div className="rounded-sm bg-surface p-2 text-micro text-ink whitespace-pre-wrap break-words">
+                    {conflict.currentBlock.content}
+                  </div>
+                ) : null}
+                <div className="flex flex-wrap items-center gap-2">
+                  <Button
+                    variant="secondary"
+                    size="xs"
+                    disabled={savingEdit}
+                    onClick={() => {
+                      if (conflict.currentBlock) {
+                        onAdoptServerBlock(nodeId, conflict.currentBlock, conflict.actualRevision);
+                        setDraft(conflict.currentBlock.content);
+                      } else {
+                        void onReloadCanvas();
+                      }
+                      setConflict(null);
+                      setEditing(false);
+                    }}
+                  >
+                    采用最新原文
+                  </Button>
+                  <Button
+                    variant="primary"
+                    size="xs"
+                    disabled={savingEdit || !conflict.actualBlockRevision}
+                    onClick={() =>
+                      void submitWriteThrough(
+                        conflict.actualBlockRevision ?? tr?.blockRevision ?? 1,
+                        conflict.actualRevision,
+                      )
                     }
-                    setConflict(null);
-                    setEditing(false);
-                  }}
-                >
-                  采用最新原文
-                </Button>
-                <Button
-                  variant="primary"
-                  size="xs"
-                  disabled={savingEdit || !conflict.actualBlockRevision}
-                  onClick={() =>
-                    void submitWriteThrough(
-                      conflict.actualBlockRevision ?? tr?.blockRevision ?? 1,
-                      conflict.actualRevision,
-                    )
-                  }
-                >
-                  {savingEdit ? "写回中…" : "重试覆盖"}
-                </Button>
+                  >
+                    {savingEdit ? "写回中…" : "重试覆盖"}
+                  </Button>
+                </div>
               </div>
-            </div>
-          ) : null}
-          <div className="flex items-center gap-2">
+            ) : null}
+          </div>
+          <div className="shrink-0 border-t border-hairline pt-2 mt-2 flex items-center gap-2">
             <Button
               variant="primary"
               size="xs"
@@ -232,10 +194,25 @@ function TransclusionNodeCard({
           </div>
         </div>
       ) : (
-        <div className="space-y-2">
-          <p className="text-caption text-ink whitespace-pre-wrap break-words leading-relaxed">{data.body}</p>
-          {tr ? (
-            <div className="nodrag nowheel nopan flex items-center justify-end pt-2 border-t border-hairline">
+        <>
+          <div className="nodrag nowheel nopan min-h-0 flex-1 overflow-y-auto pr-1">
+            <p className="text-caption text-ink whitespace-pre-wrap break-words leading-relaxed">{data.body}</p>
+          </div>
+          <div className="nodrag nowheel nopan shrink-0 border-t border-hairline pt-2 mt-2 flex items-center justify-between gap-2">
+            {data.refNoteId ? (
+              <Button
+                variant="ghost"
+                size="xs"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onOpenNote(data.refNoteId!);
+                }}
+              >
+                <Icon name="externalLink" size="sm" />
+                打开原稿
+              </Button>
+            ) : <span />}
+            {tr ? (
               <Button
                 variant="secondary"
                 size="xs"
@@ -244,8 +221,69 @@ function TransclusionNodeCard({
                 <Icon name="pencil" size="sm" />
                 编辑原文
               </Button>
-            </div>
-          ) : null}
+            ) : null}
+          </div>
+        </>
+      )}
+    </div>
+  );
+}
+
+interface EditableTextNodeCardProps {
+  readonly data: CanvasNodeCardData;
+  readonly saving: boolean;
+  readonly onSaveText: (rawNode: CanvasNode, nextText: string) => Promise<void>;
+}
+
+function EditableTextNodeCard({ data, saving, onSaveText }: EditableTextNodeCardProps) {
+  const [editing, setEditing] = useState(false);
+  const [draft, setDraft] = useState(data.body);
+  const [submitting, setSubmitting] = useState(false);
+
+  useEffect(() => {
+    if (!editing) setDraft(data.body);
+  }, [data.body, editing]);
+
+  const startEdit = () => {
+    setDraft(data.body);
+    setEditing(true);
+  };
+
+  const handleSave = async () => {
+    setSubmitting(true);
+    try {
+      await onSaveText(data.rawNode, draft);
+      setEditing(false);
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  return (
+    <div className="h-full min-h-0 flex flex-col">
+      {!editing ? (
+        <div className="shrink-0 flex justify-end pb-1">
+          <Button variant="ghost" size="xs" onClick={startEdit}><Icon name="pencil" size="sm" />编辑</Button>
+        </div>
+      ) : null}
+
+      {editing ? (
+        <div className="nodrag nowheel nopan flex-1 min-h-0 flex flex-col">
+          <div className="min-h-0 flex-1 overflow-y-auto pr-1">
+            <Textarea aria-label="编辑画布卡片文字" variant="surface" rows={4} value={draft} onValueChange={setDraft} />
+          </div>
+          <div className="shrink-0 border-t border-hairline pt-2 mt-2 flex items-center justify-end gap-2">
+            <Button variant="ghost" size="xs" disabled={submitting || saving} onClick={() => { setEditing(false); setDraft(data.body); }}>取消</Button>
+            <Button variant="primary" size="xs" disabled={submitting || saving} onClick={() => void handleSave()}>{submitting ? "保存中…" : "保存"}</Button>
+          </div>
+        </div>
+      ) : (
+        <div
+          onDoubleClick={startEdit}
+          title="双击编辑卡片内容"
+          className="min-h-0 flex-1 overflow-y-auto text-ui text-ink whitespace-pre-wrap break-words cursor-text"
+        >
+          {data.body || "空白卡片（双击编辑）"}
         </div>
       )}
     </div>
@@ -257,8 +295,11 @@ export interface CanvasWorkspaceViewProps {
   readonly spaceName?: string;
   readonly canvas: CanvasDocument;
   readonly notes: readonly NoteDocument[];
+  readonly pinned?: boolean;
   readonly hideRightRail?: boolean;
+  readonly onTogglePin?: () => void;
   readonly onCanvasUpdated: (next: CanvasDocument) => void;
+  readonly onCanvasImported?: (imported: CanvasDocument) => void;
   readonly onCanvasDeleted?: (canvasId: string) => void;
   readonly onOpenNote: (noteId: string) => void;
   readonly onBack: () => void;
@@ -266,8 +307,8 @@ export interface CanvasWorkspaceViewProps {
 }
 
 export function CanvasWorkspaceView({
-  spaceId, spaceName, canvas, notes, hideRightRail = false,
-  onCanvasUpdated, onCanvasDeleted, onOpenNote, onBack, onToast,
+  spaceId, spaceName, canvas, notes, pinned = false, hideRightRail = false,
+  onTogglePin, onCanvasUpdated, onCanvasImported, onCanvasDeleted, onOpenNote, onBack, onToast,
 }: CanvasWorkspaceViewProps) {
   const notesById = useMemo(() => new Map(notes.map((n) => [n.id, n])), [notes]);
   const [title, setTitle] = useState(canvas.title);
@@ -284,6 +325,17 @@ export function CanvasWorkspaceView({
   const canvasRef = useRef(canvas);
   canvasRef.current = canvas;
   const instanceIdRef = useRef(`cv_inst_${Math.random().toString(36).slice(2, 10)}`);
+
+  useEffect(() => {
+    if (typeof window === "undefined" || typeof window.matchMedia !== "function") return;
+    const mq = window.matchMedia("(min-width: 1024px)");
+    const onChange = () => {
+      if (!mq.matches) setRightOpen(false);
+    };
+    if (!mq.matches && window.innerWidth < 1024) setRightOpen(false);
+    mq.addEventListener("change", onChange);
+    return () => mq.removeEventListener("change", onChange);
+  }, []);
 
   const reloadCanvas = useCallback(async () => {
     setCanvasError(null);
@@ -349,8 +401,12 @@ export function CanvasWorkspaceView({
   useEffect(() => { setTitle(canvas.title); }, [canvas.title]);
 
   const infiniteNodes = useMemo(
-    () => (canvas.nodes ?? []).map((n) => toInfiniteNode(n, notesById, refNotes, transclusions)),
-    [canvas.nodes, notesById, refNotes, transclusions],
+    () =>
+      (canvas.nodes ?? []).map((n) => ({
+        ...toInfiniteNode(n, notesById, refNotes, transclusions),
+        selected: n.id === selectedNodeId,
+      })),
+    [canvas.nodes, notesById, refNotes, selectedNodeId, transclusions],
   );
   const infiniteEdges = useMemo(() => toInfiniteEdges(canvas.edges ?? []), [canvas.edges]);
 
@@ -374,6 +430,27 @@ export function CanvasWorkspaceView({
       }
     },
     [spaceId, onCanvasUpdated, onToast, reloadCanvas],
+  );
+
+  const handleSaveTextNode = useCallback(
+    async (rawNode: CanvasNode, nextText: string) => {
+      if (rawNode.type !== "text") return;
+      const op: CanvasPatchOp = {
+        op: "upsert_node",
+        node: {
+          id: rawNode.id,
+          type: "text",
+          x: rawNode.x,
+          y: rawNode.y,
+          width: rawNode.width,
+          height: rawNode.height,
+          ...(rawNode.color ? { color: rawNode.color } : {}),
+          text: nextText,
+        },
+      };
+      await applyCanvasPatch([op], "已保存卡片内容");
+    },
+    [applyCanvasPatch],
   );
 
   const handleAddTextNode = useCallback(
@@ -459,13 +536,37 @@ export function CanvasWorkspaceView({
       anchor.click();
       anchor.remove();
       URL.revokeObjectURL(url);
-      onToast("已导出 JSON Canvas (.canvas) 文件");
+      onToast("已导出通用画布 (.canvas) 文件");
     } catch (err) {
       const msg = err instanceof Error ? err.message : "导出失败";
       setCanvasError(msg);
       onToast(`导出失败：${msg}`);
     }
   }, [spaceId, canvas.id, canvas.title, onToast]);
+
+  const handleImportCanvas = useCallback(async (file: File) => {
+    setCanvasError(null);
+    try {
+      const parsed = JSON.parse(await file.text()) as unknown;
+      if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+        throw new Error("文件内容不是有效的通用画布格式");
+      }
+      const rec = parsed as Record<string, unknown>;
+      const fallbackTitle = file.name.replace(/\.canvas$/i, "").trim() || "导入画布";
+      const payload: ImportJsonCanvasHttpBody =
+        rec.canvas && typeof rec.canvas === "object" && !Array.isArray(rec.canvas)
+          ? { title: typeof rec.title === "string" ? rec.title : fallbackTitle, canvas: rec.canvas as JsonCanvas10File }
+          : { title: fallbackTitle, canvas: parsed as JsonCanvas10File };
+      const res = await silanApi.importCanvas(spaceId, payload);
+      if (onCanvasImported) onCanvasImported(res.canvas);
+      else onCanvasUpdated(res.canvas);
+      onToast(`已导入通用画布「${res.canvas.title}」`);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : "导入通用画布失败";
+      setCanvasError(msg);
+      onToast(`导入失败：${msg}`);
+    }
+  }, [onCanvasImported, onCanvasUpdated, onToast, spaceId]);
 
   const handleDeleteCanvas = useCallback(async () => {
     setCanvasError(null);
@@ -503,19 +604,21 @@ export function CanvasWorkspaceView({
           );
         }
         return (
-          <div className="space-y-2">
-            <div className="flex items-center justify-between gap-2">
-              <span className="inline-flex items-center gap-1 text-micro font-medium text-ink-muted">
-                <Icon name="fileText" size="sm" /><span>引用动态笔记</span>
-              </span>
+          <div className="h-full min-h-0 flex flex-col">
+            <div className="shrink-0 flex items-center justify-between gap-2 pb-2">
+              <div className="inline-flex items-center gap-2 min-w-0">
+                <Icon name="fileText" size="sm" className="text-ink-muted shrink-0" />
+                {data.title ? <span className="text-ui font-semibold text-ink truncate">{data.title}</span> : null}
+              </div>
               {data.refNoteId ? (
                 <button type="button" onClick={(e) => { e.stopPropagation(); onOpenNote(data.refNoteId!); }} className="text-micro font-medium text-accent-text hover:underline cursor-pointer shrink-0">
                   打开原稿 →
                 </button>
               ) : null}
             </div>
-            {data.title ? <div className="text-ui font-semibold text-ink line-clamp-2">{data.title}</div> : null}
-            <p className="text-caption text-ink-secondary whitespace-pre-wrap break-words line-clamp-4">{data.body}</p>
+            <div className="min-h-0 flex-1 overflow-y-auto">
+              <p className="text-caption text-ink-secondary whitespace-pre-wrap break-words">{data.body}</p>
+            </div>
           </div>
         );
       }
@@ -523,10 +626,10 @@ export function CanvasWorkspaceView({
       if (node.kind === "file") {
         return (
           <div className="space-y-2">
-            <div className="inline-flex items-center gap-1 text-micro font-medium text-ink-muted">
-              <Icon name="file" size="sm" /><span>引用文件</span>
+            <div className="flex items-center gap-2 min-w-0">
+              <Icon name="file" size="sm" className="text-ink-muted shrink-0" />
+              <div className="text-ui font-semibold text-ink truncate">{data.title ?? data.filePath}</div>
             </div>
-            <div className="text-ui font-semibold text-ink truncate">{data.title ?? data.filePath}</div>
             <p className="text-micro font-mono text-ink-muted break-all">{data.body}</p>
           </div>
         );
@@ -537,16 +640,16 @@ export function CanvasWorkspaceView({
         return (
           <div className="space-y-2">
             <div className="flex items-center justify-between gap-2">
-              <span className="inline-flex items-center gap-1 text-micro font-medium text-ink-muted">
-                <Icon name="link" size="sm" /><span>外部链接</span>
-              </span>
+              <div className="flex items-center gap-2 min-w-0">
+                <Icon name="link" size="sm" className="text-ink-muted shrink-0" />
+                <div className="text-ui font-semibold text-ink truncate">{data.title}</div>
+              </div>
               {safeHref ? (
                 <a href={safeHref} target="_blank" rel="noopener noreferrer" onClick={(e) => e.stopPropagation()} className="text-micro font-medium text-accent-text hover:underline inline-flex items-center gap-1 shrink-0">
                   <span>访问</span><Icon name="externalLink" size={12} />
                 </a>
               ) : null}
             </div>
-            <div className="text-ui font-semibold text-ink truncate">{data.title}</div>
             <p className="text-micro text-ink-muted break-all line-clamp-2">{data.body}</p>
           </div>
         );
@@ -567,10 +670,10 @@ export function CanvasWorkspaceView({
         }
         return (
           <div className="space-y-2">
-            <div className="inline-flex items-center gap-1 text-micro font-medium text-accent-text">
-              <Icon name="wrench" size="sm" /><span>工具视图</span>
+            <div className="flex items-center gap-2 min-w-0">
+              <Icon name="wrench" size="sm" className="text-accent-text shrink-0" />
+              {data.title ? <div className="text-ui font-semibold text-ink truncate">{data.title}</div> : null}
             </div>
-            {data.title ? <div className="text-ui font-semibold text-ink">{data.title}</div> : null}
             {data.surfaceSummary ? <p className="text-caption text-ink-secondary">{data.surfaceSummary}</p> : null}
             <p className="text-micro text-ink-muted whitespace-pre-wrap break-words line-clamp-4">{data.body}</p>
           </div>
@@ -578,15 +681,14 @@ export function CanvasWorkspaceView({
       }
 
       return (
-        <div className="space-y-2">
-          <div className="inline-flex items-center gap-1 text-micro font-medium text-ink-muted">
-            <Icon name="layers" size="sm" /><span>画布卡片</span>
-          </div>
-          <div className="text-ui text-ink whitespace-pre-wrap break-words">{data.body || "空白卡片"}</div>
-        </div>
+        <EditableTextNodeCard
+          data={data}
+          saving={saving}
+          onSaveText={handleSaveTextNode}
+        />
       );
     },
-    [canvas.id, canvas.revision, handleAdoptServerBlock, handleTransclusionPatched, onOpenNote, onToast, reloadCanvas, spaceId],
+    [canvas.id, canvas.revision, handleAdoptServerBlock, handleSaveTextNode, handleTransclusionPatched, onOpenNote, onToast, reloadCanvas, saving, spaceId],
   );
 
   const showRight = rightOpen && !hideRightRail;
@@ -614,6 +716,21 @@ export function CanvasWorkspaceView({
             <Badge tone="neutral" size="xs" className="tabular-nums">
               {saving ? "保存中…" : `第 ${canvas.revision} 版 · ${canvas.nodes.length} 节点`}
             </Badge>
+            {onTogglePin ? (
+              <button
+                type="button"
+                aria-label={pinned ? "取消置顶" : "置顶画布"}
+                title={pinned ? "取消置顶" : "置顶画布"}
+                onClick={onTogglePin}
+                className={`size-8 rounded-sm inline-flex items-center justify-center transition-colors cursor-pointer ${
+                  pinned
+                    ? "bg-accent-soft text-accent-text"
+                    : "text-ink-secondary hover:text-ink hover:bg-surface-hover"
+                }`}
+              >
+                <Icon name="pin" size="md" />
+              </button>
+            ) : null}
             {!hideRightRail ? (
               <button
                 type="button" aria-label="添加卡片与画布设置"
@@ -668,7 +785,8 @@ export function CanvasWorkspaceView({
         onAddTextNode={handleAddTextNode} onAddGroup={handleAddGroup} onCiteNote={handleCiteNote}
         onDeleteNode={(nodeId) => handleDeleteSelection({ nodeIds: [nodeId], edgeIds: [] })}
         onOpenNote={onOpenNote} onShowGridChange={setShowGrid}
-        onExportCanvas={handleExportCanvas} onDeleteCanvas={handleDeleteCanvas}
+        onExportCanvas={handleExportCanvas} onImportCanvas={handleImportCanvas}
+        onDeleteCanvas={handleDeleteCanvas}
       />
     </div>
   );

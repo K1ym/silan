@@ -12,6 +12,7 @@ export interface BaseDrawerProps {
   readonly description?: string;
   readonly children: ReactNode;
   readonly popupClassName?: string;
+  readonly hideHandle?: boolean;
 }
 
 const SWIPE_BY_SIDE: Readonly<Record<BaseDrawerSide, "left" | "right" | "down">> = {
@@ -40,6 +41,7 @@ export function BaseDrawer({
   description,
   children,
   popupClassName,
+  hideHandle = false,
 }: BaseDrawerProps) {
   return (
     <BaseUiDrawer.Root
@@ -61,9 +63,9 @@ export function BaseDrawer({
                 {description}
               </BaseUiDrawer.Description>
             ) : null}
-            {side === "bottom" ? (
+            {side === "bottom" && !hideHandle ? (
               <div className="flex justify-center pt-2 pb-1 shrink-0" aria-hidden="true">
-                <span className="h-1 w-8 rounded-pill bg-border-strong" />
+                <span className="h-1 w-10 rounded-pill bg-strong" />
               </div>
             ) : null}
             <BaseUiDrawer.Content className="flex-1 min-h-0 flex flex-col overflow-hidden">

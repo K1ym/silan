@@ -10,10 +10,13 @@ import {
   Icon,
   Input,
   MobileGlassButton,
-  Tooltip,
   type BadgeTone,
 } from "@silan/ui/components";
 import type { SpaceDrawerKind } from "./SpaceGovernanceDrawers.tsx";
+import {
+  formatActivityActionLabel,
+  formatActivityVersionLabel,
+} from "../lib/activity-labels.ts";
 import { extractNoteSnippet, formatRelativeTime } from "../lib/note-ops.ts";
 import {
   silanApi,
@@ -38,6 +41,8 @@ export interface SpaceHomeViewProps {
   readonly onMountFolder: (folderPath: string) => Promise<void>;
   readonly onRefresh: () => void;
   readonly onInspectApproval: () => void;
+  readonly onOpenQuickCapture?: () => void;
+  readonly labMode?: boolean;
   readonly activeDrawer?: SpaceDrawerKind | null;
   readonly onOpenDrawer?: (drawer: SpaceDrawerKind) => void;
   readonly onOpenConversationHistory?: () => void;
@@ -97,6 +102,8 @@ export function SpaceHomeView({
   onMountFolder,
   onRefresh,
   onInspectApproval,
+  onOpenQuickCapture,
+  labMode = false,
   activeDrawer = null,
   onOpenDrawer,
   onOpenConversationHistory,
@@ -154,14 +161,47 @@ export function SpaceHomeView({
   const openHistoryDrawer = onOpenDrawer
     ? () => onOpenDrawer("history")
     : onOpenConversationHistory;
+  const managementActive =
+    activeDrawer === "cognition" || activeDrawer === "authority" || activeDrawer === "automation";
+  const managementMenuItems = onOpenDrawer
+    ? [
+        {
+          id: "cognition",
+          label: "空间摘要与复盘",
+          icon: "brain" as const,
+          onSelect: () => onOpenDrawer("cognition"),
+        },
+        {
+          id: "authority",
+          label: "权限与边界",
+          icon: "shield" as const,
+          onSelect: () => onOpenDrawer("authority"),
+        },
+        {
+          id: "automation",
+          label: labMode ? "常用流程与配方 · 实验室：演化与自动化" : "常用流程与配方",
+          icon: "sliders" as const,
+          onSelect: () => onOpenDrawer("automation"),
+        },
+      ]
+    : [];
+
+  const compactManagementMenuItems = [
+    { id: "new-canvas", label: "新建无边画布", icon: "layers" as const, onSelect: onCreateCanvas },
+    ...(onOpenQuickCapture
+      ? [{ id: "quick-capture", label: "快速录入", icon: "sparkles" as const, onSelect: onOpenQuickCapture }]
+      : []),
+    { id: "mount", label: "挂载本机目录", icon: "folderOpen" as const, onSelect: () => setMounting((v) => !v) },
+    ...managementMenuItems,
+  ];
 
   return (
     <div className="h-full w-full flex flex-col bg-surface md:bg-studio overflow-hidden">
       <div className="flex-1 min-h-0 px-0 md:p-3 flex">
         <div className="flex-1 min-h-0 overflow-y-auto rounded-none md:rounded-card bg-surface md:shadow-[var(--shadow-paper)]">
-          <div className="max-w-[1120px] mx-auto px-4 sm:px-8 pt-6 sm:pt-8 pb-24 md:pb-32 space-y-6 sm:space-y-8">
+          <div className="@container max-w-[1120px] mx-auto px-4 sm:px-8 pt-6 sm:pt-8 pb-24 md:pb-32 space-y-6 sm:space-y-8">
             {/* Clean Left-Aligned Craft Header */}
-            <header className="flex items-start sm:items-center justify-between gap-3">
+            <header className="flex items-start md:items-center justify-between gap-3">
               <div className="min-w-0 flex items-center gap-3">
                 {onMobileBackHome ? (
                   <div className="md:hidden shrink-0">
@@ -186,15 +226,15 @@ export function SpaceHomeView({
                     </h1>
                   </div>
                   {space.description ? (
-                    <p className="hidden sm:block text-caption text-ink-muted mt-1 line-clamp-1">
+                    <p className="hidden md:block text-caption text-ink-muted mt-1 line-clamp-1">
                       {space.description}
                     </p>
                   ) : null}
                 </div>
               </div>
 
-              {/* Mobile: Compact + & Base UI Overflow Menu */}
-              <div className="flex sm:hidden items-center gap-2 shrink-0">
+              {/* Mobile & Foldable (< 768px): Compact + & Overflow Menu (Aligned Strictly With md:hidden Back Button) */}
+              <div className="flex md:hidden items-center gap-2 shrink-0">
                 <button
                   type="button"
                   aria-label="新建动态笔记"
@@ -217,14 +257,11 @@ export function SpaceHomeView({
                   items={[
                     { id: "new-note", label: "新建动态笔记", icon: "filePlus", onSelect: onCreateNote },
                     { id: "new-canvas", label: "新建无边画布", icon: "layers", onSelect: onCreateCanvas },
-                    { id: "mount", label: "挂载本机目录", icon: "folderOpen", onSelect: () => setMounting((v) => !v) },
-                    ...(onOpenDrawer
-                      ? [
-                          { id: "cognition", label: "态势与复盘", icon: "brain" as const, onSelect: () => onOpenDrawer("cognition") },
-                          { id: "authority", label: "权限与边界", icon: "shield" as const, onSelect: () => onOpenDrawer("authority") },
-                          { id: "automation", label: "流程与演化", icon: "sliders" as const, onSelect: () => onOpenDrawer("automation") },
-                        ]
+                    ...(onOpenQuickCapture
+                      ? [{ id: "quick-capture", label: "快速录入", icon: "sparkles" as const, onSelect: onOpenQuickCapture }]
                       : []),
+                    { id: "mount", label: "挂载本机目录", icon: "folderOpen", onSelect: () => setMounting((v) => !v) },
+                    ...managementMenuItems,
                     ...(openHistoryDrawer
                       ? [{ id: "history", label: "对话历史", icon: "clock" as const, onSelect: openHistoryDrawer }]
                       : []),
@@ -232,71 +269,86 @@ export function SpaceHomeView({
                 />
               </div>
 
-              {/* Desktop/Tablet Actions */}
-              <div className="hidden sm:flex items-center gap-2 shrink-0">
-                {onOpenDrawer || openHistoryDrawer ? (
-                  <div className="inline-flex items-center gap-1">
-                    {onOpenDrawer ? (
-                      <>
-                        <Tooltip content="态势与复盘" side="bottom">
-                          <Button
-                            variant={activeDrawer === "cognition" ? "secondary" : "ghost"}
-                            size="icon"
-                            aria-label="态势与复盘"
-                            onClick={() => onOpenDrawer("cognition")}
-                          >
-                            <Icon name="brain" size="sm" />
-                          </Button>
-                        </Tooltip>
-                        <Tooltip content="权限与边界" side="bottom">
-                          <Button
-                            variant={activeDrawer === "authority" ? "secondary" : "ghost"}
-                            size="icon"
-                            aria-label="权限与边界"
-                            onClick={() => onOpenDrawer("authority")}
-                          >
-                            <Icon name="shield" size="sm" />
-                          </Button>
-                        </Tooltip>
-                        <Tooltip content="流程与演化" side="bottom">
-                          <Button
-                            variant={activeDrawer === "automation" ? "secondary" : "ghost"}
-                            size="icon"
-                            aria-label="流程与演化"
-                            onClick={() => onOpenDrawer("automation")}
-                          >
-                            <Icon name="sliders" size="sm" />
-                          </Button>
-                        </Tooltip>
-                      </>
-                    ) : null}
-                    {openHistoryDrawer ? (
-                      <Tooltip content="对话历史" side="bottom">
-                        <Button
-                          variant={activeDrawer === "history" ? "secondary" : "ghost"}
-                          size="icon"
-                          aria-label="对话历史"
-                          onClick={openHistoryDrawer}
-                        >
-                          <Icon name="clock" size="sm" />
+              {/* Desktop/Tablet (>= 768px) Container-Aware Labeled Actions */}
+              <div className="hidden md:block shrink-0">
+                {/* Compact strip (< @3xl container, e.g. 820px tablet or right drawer open) */}
+                <div className="flex @3xl:hidden items-center justify-end gap-1.5">
+                  {openHistoryDrawer ? (
+                    <Button
+                      variant={activeDrawer === "history" ? "secondary" : "ghost"}
+                      size="sm"
+                      onClick={openHistoryDrawer}
+                      className="whitespace-nowrap"
+                    >
+                      <Icon name="clock" size="sm" />
+                      对话历史
+                    </Button>
+                  ) : null}
+                  <DropdownMenu
+                    align="end"
+                    trigger={
+                      <Button
+                        variant={managementActive || mounting ? "secondary" : "ghost"}
+                        size="sm"
+                        className="whitespace-nowrap"
+                      >
+                        <Icon name="sliders" size="sm" />
+                        空间管理
+                        <Icon name="chevronDown" size="sm" />
+                      </Button>
+                    }
+                    items={compactManagementMenuItems}
+                  />
+                  <Button variant="solid" size="sm" onClick={onCreateNote} className="whitespace-nowrap">
+                    <Icon name="plus" size="sm" />
+                    新建笔记
+                  </Button>
+                </div>
+
+                {/* Full wide strip (>= @3xl container) */}
+                <div className="hidden @3xl:flex flex-wrap items-center justify-end gap-1.5">
+                  {onOpenQuickCapture ? (
+                    <Button variant="ghost" size="sm" onClick={onOpenQuickCapture}>
+                      <Icon name="sparkles" size="sm" />
+                      快速录入
+                    </Button>
+                  ) : null}
+                  {openHistoryDrawer ? (
+                    <Button
+                      variant={activeDrawer === "history" ? "secondary" : "ghost"}
+                      size="sm"
+                      onClick={openHistoryDrawer}
+                    >
+                      <Icon name="clock" size="sm" />
+                      对话历史
+                    </Button>
+                  ) : null}
+                  {managementMenuItems.length > 0 ? (
+                    <DropdownMenu
+                      align="end"
+                      trigger={
+                        <Button variant={managementActive ? "secondary" : "ghost"} size="sm">
+                          <Icon name="sliders" size="sm" />
+                          空间管理
+                          <Icon name="chevronDown" size="sm" />
                         </Button>
-                      </Tooltip>
-                    ) : null}
-                    <span aria-hidden="true" className="h-4 w-px bg-hairline mx-1" />
-                  </div>
-                ) : null}
-                <Button variant="ghost" size="sm" onClick={() => setMounting((v) => !v)}>
-                  <Icon name="folderOpen" size="sm" />
-                  挂载目录
-                </Button>
-                <Button variant="ghost" size="sm" onClick={onCreateCanvas}>
-                  <Icon name="layers" size="sm" />
-                  新建画布
-                </Button>
-                <Button variant="solid" size="sm" onClick={onCreateNote}>
-                  <Icon name="plus" size="sm" />
-                  新建笔记
-                </Button>
+                      }
+                      items={managementMenuItems}
+                    />
+                  ) : null}
+                  <Button variant="ghost" size="sm" onClick={() => setMounting((v) => !v)}>
+                    <Icon name="folderOpen" size="sm" />
+                    挂载目录
+                  </Button>
+                  <Button variant="ghost" size="sm" onClick={onCreateCanvas}>
+                    <Icon name="layers" size="sm" />
+                    新建画布
+                  </Button>
+                  <Button variant="solid" size="sm" onClick={onCreateNote}>
+                    <Icon name="plus" size="sm" />
+                    新建笔记
+                  </Button>
+                </div>
               </div>
             </header>
 
@@ -320,7 +372,7 @@ export function SpaceHomeView({
                     aria-label="本机目录绝对路径"
                     value={mountInput}
                     onValueChange={setMountInput}
-                    placeholder="输入本机绝对目录路径（仅引用原处文件，不复制）…"
+                    placeholder="输入本机目录绝对路径…"
                   />
                 </div>
                 <div className="flex items-center gap-2 justify-end shrink-0">
@@ -342,14 +394,11 @@ export function SpaceHomeView({
                     key={item.id}
                     className="rounded-control bg-recessed px-4 py-3 flex items-center justify-between gap-3"
                   >
-                    <div className="flex items-center sm:items-start gap-3 min-w-0">
+                    <div className="flex items-center gap-3 min-w-0">
                       <Badge tone="confirm" size="xs" dot>
                         待确认
                       </Badge>
-                      <div className="min-w-0">
-                        <div className="text-caption sm:text-ui font-medium text-ink truncate sm:line-clamp-2">{item.label}</div>
-                        <div className="hidden sm:block text-micro text-ink-muted mt-0.5">批准前不会写入或外发</div>
-                      </div>
+                      <div className="text-caption sm:text-ui font-medium text-ink truncate">{item.label}</div>
                     </div>
                     <Button variant="secondary" size="xs" className="shrink-0" onClick={onInspectApproval}>
                       查看
@@ -371,8 +420,8 @@ export function SpaceHomeView({
               </section>
             ) : null}
 
-            {/* Space Artifacts */}
-            <section aria-label="空间成果" className="space-y-3">
+            {/* Space Artifacts (Container-Responsive Grid Reflows Smoothly Alongside Right Drawers) */}
+            <section aria-label="空间成果" className="@container space-y-3">
               <div className="flex items-center justify-between">
                 <h2 className="text-caption font-semibold text-ink-muted">成果</h2>
                 <Badge tone="neutral" size="xs" className="tabular-nums">
@@ -386,8 +435,7 @@ export function SpaceHomeView({
                 <div className="rounded-card bg-recessed">
                   <EmptyState
                     icon="layers"
-                    title="空间已就绪，按需打开工具即可开始"
-                    description="想写方案时新建动态笔记，想并排梳理关系时打开无边画布，也可以直接在底部唤起 Silan 一起整理。"
+                    title="空间已就绪"
                     action={
                       <Button variant="solid" size="sm" onClick={onCreateNote}>
                         新建动态笔记
@@ -401,7 +449,7 @@ export function SpaceHomeView({
                   />
                 </div>
               ) : (
-                <div className="grid grid-cols-2 gap-3 md:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 sm:gap-4">
+                <div className="grid grid-cols-1 @sm:grid-cols-2 @2xl:grid-cols-3 @4xl:grid-cols-4 gap-3 sm:gap-4">
                   {notes.map((note) => (
                     <ArtifactCard
                       key={note.id}
@@ -567,6 +615,8 @@ export function SpaceHomeView({
                   {activityItems.map((item) => {
                     const actorBadge = getActorBadge(item);
                     const outcomeBadge = getOutcomeBadge(item.outcome);
+                    const actionLabel = formatActivityActionLabel(item);
+                    const versionLabel = formatActivityVersionLabel(item.target.observedVersion);
                     const targetNote =
                       item.target.kind === "note"
                         ? notes.find((n) => n.id === item.target.id)
@@ -589,14 +639,16 @@ export function SpaceHomeView({
                               {outcomeBadge.label}
                             </Badge>
                             <span className="text-ui font-medium text-ink truncate">
-                              {item.target.label ?? `${item.category}.${item.action}`}
+                              {item.target.label ?? actionLabel}
                             </span>
                           </div>
-                          <p className="text-micro text-ink-muted">
-                            {item.category} · {item.action}
-                            {item.target.observedVersion ? ` · ${item.target.observedVersion}` : ""}
-                            {item.target.superseded ? "（已有更新版本）" : ""}
-                          </p>
+                          {item.target.label || versionLabel || item.target.superseded ? (
+                            <p className="text-micro text-ink-muted">
+                              {item.target.label ? actionLabel : null}
+                              {versionLabel ? `${item.target.label ? " · " : ""}${versionLabel}` : ""}
+                              {item.target.superseded ? "（已有更新版本）" : ""}
+                            </p>
+                          ) : null}
                         </div>
                         <div className="flex items-center gap-2 shrink-0">
                           <span className="text-micro text-ink-muted">

@@ -126,38 +126,40 @@ export function KnowledgeSpaceView({
         <div className="flex-1 min-h-0 overflow-y-auto rounded-none md:rounded-card bg-surface md:shadow-[var(--shadow-paper)]">
           <div className="max-w-[1120px] mx-auto px-4 sm:px-8 pt-6 sm:pt-8 pb-24 md:pb-32 space-y-6">
             <header className="flex items-center justify-between gap-3">
-              <div className="min-w-0">
-                <h1 className="text-display font-semibold text-ink tracking-tight">知识库</h1>
-                <p className="hidden sm:block text-caption text-ink-muted mt-1">
-                  统一管理个人 Wiki 编译、网页剪藏与全生命周期记忆治理
-                </p>
-              </div>
-              <button
-                type="button"
-                aria-label="新建知识词条"
-                onClick={onCreateWikiNote}
-                className="sm:hidden size-10 rounded-pill bg-recessed text-ink hover:bg-surface-hover inline-flex items-center justify-center shrink-0 transition-colors cursor-pointer"
-              >
-                <Icon name="plus" size="md" strokeWidth={2} />
-              </button>
-              <Button variant="solid" size="sm" className="hidden sm:inline-flex shrink-0" onClick={onCreateWikiNote}>
-                <Icon name="plus" size="sm" />
-                新建词条
-              </Button>
+              <h1 className="text-display font-semibold text-ink tracking-tight">知识库</h1>
+              {tab === "wiki" ? (
+                <>
+                  <button
+                    type="button"
+                    aria-label="新建词条"
+                    onClick={onCreateWikiNote}
+                    className="sm:hidden size-10 rounded-pill bg-recessed text-ink hover:bg-surface-hover inline-flex items-center justify-center shrink-0 transition-colors cursor-pointer"
+                  >
+                    <Icon name="plus" size="md" strokeWidth={2} />
+                  </button>
+                  <Button variant="solid" size="sm" className="hidden sm:inline-flex shrink-0" onClick={onCreateWikiNote}>
+                    <Icon name="plus" size="sm" />
+                    新建词条
+                  </Button>
+                </>
+              ) : null}
             </header>
 
-            <Tabs
-              ariaLabel="知识库视图"
-              variant="pill"
-              size="md"
-              value={tab}
-              onValueChange={(next) => setTab(next as KnowledgeTab)}
-              items={[
-                { value: "wiki", label: "Wiki 工作台", icon: "bookOpen", count: wikiCount > 0 ? wikiCount : undefined },
-                { value: "clips", label: "网页剪藏", icon: "bookmark", count: clips.length },
-                { value: "memory", label: "记忆治理", icon: "brain", count: memoryCount },
-              ]}
-            />
+            <div className="min-w-0 overflow-x-auto pb-1">
+              <Tabs
+                ariaLabel="知识库视图"
+                variant="pill"
+                size="md"
+                className="shrink-0 whitespace-nowrap"
+                value={tab}
+                onValueChange={(next) => setTab(next as KnowledgeTab)}
+                items={[
+                  { value: "wiki", label: "Wiki 工作台", icon: "bookOpen", count: wikiCount > 0 ? wikiCount : undefined },
+                  { value: "clips", label: "网页剪藏", icon: "bookmark", count: clips.length },
+                  { value: "memory", label: "记忆治理", icon: "brain", count: memoryCount },
+                ]}
+              />
+            </div>
 
             {tab === "wiki" ? (
               <WikiWorkbenchPanel
@@ -175,11 +177,10 @@ export function KnowledgeSpaceView({
                   <EmptyState
                     icon="bookmark"
                     title="请先创建一个空间"
-                    description="网页剪藏需要归属到一个真实工作空间，创建空间后即可保存只读网页素材。"
                   />
                 ) : (
                   <>
-                    <form onSubmit={(e) => void handleClipSubmit(e)} className="space-y-3">
+                    <form onSubmit={(e) => void handleClipSubmit(e)}>
                       <div className="flex flex-col sm:flex-row gap-2">
                         <div className="flex-1 min-w-0">
                           <Input
@@ -212,9 +213,6 @@ export function KnowledgeSpaceView({
                           {clipping ? "剪藏中…" : "剪藏素材"}
                         </Button>
                       </div>
-                      <p className="text-micro text-ink-muted">
-                        剪藏素材默认只读并做内容去重，归属到「{spaceNameMap.get(clipSpaceId) ?? "当前空间"}」，不会自动外发。
-                      </p>
                     </form>
 
                     {clipsError ? (
@@ -232,7 +230,6 @@ export function KnowledgeSpaceView({
                       <EmptyState
                         icon="bookmark"
                         title="该空间还没有网页剪藏"
-                        description="粘贴任意网页链接，Silan 会将其提取为干净的只读 Markdown 素材留存本机。"
                       />
                     ) : (
                       <div className="divide-y divide-hairline border-t border-hairline">
@@ -264,9 +261,6 @@ export function KnowledgeSpaceView({
                                 ) : null}
                               </div>
                               <div className="flex flex-wrap items-center gap-2 text-micro text-ink-muted">
-                                <Badge tone="neutral" size="xs">
-                                  只读剪藏
-                                </Badge>
                                 {clip.deduplicated ? (
                                   <Badge tone="accent" size="xs">
                                     已去重

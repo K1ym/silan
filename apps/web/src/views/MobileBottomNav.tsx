@@ -14,9 +14,8 @@ export interface MobileBottomNavProps {
 }
 
 /**
- * Craft iOS 26 × Konsta UI v5.6 real Liquid Glass icon-only split bottom dock:
- * Left floating Konsta <Tabbar icons> + <ToolbarPane> with genuine iOS 26 sliding glass thumb;
- * right detached circular Konsta <Glass> orb for Silan.
+ * Craft iOS 26 × Konsta UI v5.6 real Liquid Glass split bottom dock:
+ * Pending approval indicator attaches strictly to the Silan orb rather than "今天".
  */
 export function MobileBottomNav({
   destination,
@@ -28,13 +27,17 @@ export function MobileBottomNav({
 }: MobileBottomNavProps) {
   const tabs: readonly MobileGlassDockTab[] = [
     { id: "space", label: "首页", icon: "home" },
-    { id: "today", label: "今天", icon: "calendar", badgeDot: pendingCount > 0 },
+    { id: "today", label: "今天", icon: "calendar" },
     { id: "knowledge", label: "知识库", icon: "bookMarked" },
-    { id: "bots", label: "Bot", icon: "bot" },
+    { id: "bots", label: "协作者", icon: "bot" },
   ];
 
   const actionStatus =
-    silanStatus === "waiting" ? "waiting" : silanStatus === "running" ? "running" : "idle";
+    silanStatus === "waiting" || pendingCount > 0
+      ? "waiting"
+      : silanStatus === "running"
+        ? "running"
+        : "idle";
 
   return (
     <MobileGlassDock
@@ -48,7 +51,7 @@ export function MobileBottomNav({
           onSelectDestination(next);
         }
       }}
-      actionAriaLabel="Silan 对话"
+      actionAriaLabel={pendingCount > 0 ? `Silan 对话（${pendingCount} 项待确认）` : "Silan 对话"}
       actionContent={<SilanLogo variant="cobalt" size={24} decorative />}
       actionStatus={actionStatus}
       onActionClick={onOpenSilan}

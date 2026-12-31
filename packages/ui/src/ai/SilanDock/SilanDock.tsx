@@ -1,11 +1,17 @@
-import { useEffect, useState } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { Glass, KonstaProvider } from "konsta/react";
 import { AnimatePresence, motion } from "motion/react";
 import { Button } from "../../components/Button/Button.tsx";
 import { Icon } from "../../components/Icon/Icon.tsx";
 import { cn } from "../../lib/cn.ts";
+import { useIsDarkTheme } from "../../lib/useIsDarkTheme.ts";
 import { BaseDrawer } from "../../primitives/BaseDrawer.tsx";
-import { ApprovalSlip, type ApprovalSlipDiff } from "../ApprovalSlip/ApprovalSlip.tsx";
+import {
+  ApprovalSlip,
+  type ApprovalGrantDecision,
+  type ApprovalGrantProposal,
+  type ApprovalSlipDiff,
+} from "../ApprovalSlip/ApprovalSlip.tsx";
 import { BotAvatar, normalizeSilanBotStatus } from "../BotAvatar/BotAvatar.tsx";
 import type { SourceCitationItem } from "../SourceCitations/SourceCitations.tsx";
 import type { ToolCallStepItem } from "../ToolTrace/ToolTrace.tsx";
@@ -24,6 +30,7 @@ export interface SilanDockApproval {
   readonly actorLabel?: string;
   readonly status: "pending" | "approved" | "rejected" | "unknown";
   readonly unifiedDiffs?: readonly ApprovalSlipDiff[];
+  readonly grantProposal?: ApprovalGrantProposal;
 }
 
 export interface SilanDockReceipt {
@@ -83,10 +90,17 @@ export interface SilanDockProps {
   readonly placeholder?: string;
   readonly busyAction?: boolean;
   readonly hideMobileBar?: boolean;
+  readonly pageHeaderExtra?: ReactNode;
+  readonly pageHeaderSpaceLabel?: string;
   readonly onSubmit: (prompt: string) => void;
   readonly onSteer?: (instruction: string) => void;
   readonly onStop?: () => void;
   readonly onDecideApproval?: (id: string, approve: boolean, note?: string) => void;
+  readonly onApproveWithGrant?: (
+    id: string,
+    reason?: string,
+    grantDecision?: ApprovalGrantDecision,
+  ) => void;
   readonly onApproveAndContinue?: (id: string, note?: string) => void;
   readonly onOpenArtifact?: (artifactId: string) => void;
   readonly onUndoReceipt?: (receiptId: string) => void;
@@ -112,22 +126,23 @@ const EFFORT_LABEL: Readonly<Record<SilanThinkingEffort, string>> = {
   high: "深思考",
 };
 
-function useIsDesktopMd(): boolean {
-  const [isDesktop, setIsDesktop] = useState(() => {
+function useMediaMinWidth(minWidthPx: number): boolean {
+  const query = `(min-width: ${minWidthPx}px)`;
+  const [matches, setMatches] = useState(() => {
     if (typeof window === "undefined" || typeof window.matchMedia !== "function") return true;
-    return window.matchMedia("(min-width: 768px)").matches;
+    return window.matchMedia(query).matches;
   });
 
   useEffect(() => {
     if (typeof window === "undefined" || typeof window.matchMedia !== "function") return;
-    const mq = window.matchMedia("(min-width: 768px)");
-    const onChange = () => setIsDesktop(mq.matches);
+    const mq = window.matchMedia(query);
+    const onChange = () => setMatches(mq.matches);
     onChange();
     mq.addEventListener("change", onChange);
     return () => mq.removeEventListener("change", onChange);
-  }, []);
+  }, [query]);
 
-  return isDesktop;
+  return matches;
 }
 
 export function SilanDock({
@@ -150,10 +165,13 @@ export function SilanDock({
   placeholder = "直接告诉 Silan…",
   busyAction = false,
   hideMobileBar = false,
+  pageHeaderExtra,
+  pageHeaderSpaceLabel,
   onSubmit,
   onSteer,
   onStop,
   onDecideApproval,
+  onApproveWithGrant,
   onApproveAndContinue,
   onOpenArtifact,
   onUndoReceipt,
@@ -161,9 +179,20 @@ export function SilanDock({
   onCopyMessage,
   onMobileBack,
 }: SilanDockProps) {
-  const isDesktop = useIsDesktopMd();
+  const isDesktop = useMediaMinWidth(768);
+  const isDesktopLg = useMediaMinWidth(1024);
+  const isDark = useIsDarkTheme();
   const [panelTab, setPanelTab] = useState<"chat" | "queue">("chat");
   const [copiedTurnId, setCopiedTurnId] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (mode !== "docked" || isDesktopLg || typeof window === "undefined") return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") onModeChange("pill");
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [mode, isDesktopLg, onModeChange]);
 
   const handleSend = () => {
     const trimmed = draft.trim();
@@ -312,6 +341,7 @@ export function SilanDock({
       copiedTurnId={copiedTurnId}
       onCopyTurn={handleCopyTurn}
       onDecideApproval={onDecideApproval}
+      onApproveWithGrant={onApproveWithGrant}
       onApproveAndContinue={onApproveAndContinue}
       onOpenArtifact={onOpenArtifact}
       onUndoReceipt={onUndoReceipt}
@@ -320,14 +350,14 @@ export function SilanDock({
   );
 
   const renderPanelTabs = () => (
-    <div className="inline-flex items-center gap-1 p-1 rounded-pill bg-recessed text-caption">
+    <div className="inline-flex items-center gap-1 p-1 rounded-pill bg-recessed text-caption shrink-0 whitespace-nowrap">
       <button
         type="button"
         onClick={() => setPanelTab("chat")}
         className={cn(
-          "px-3 h-7 rounded-pill cursor-pointer transition-colors inline-flex items-center gap-1",
+          "px-3 h-7 rounded-pill cursor-pointer transition-colors inline-flex items-center gap-1 whitespace-nowrap shrink-0",
           panelTab === "chat"
-            ? "bg-surface text-ink font-medium shadow-[var(--shadow-card)]"
+            ? "bg-surface-elevated text-ink font-medium shadow-[var(--shadow-card)]"
             : "text-ink-secondary hover:text-ink",
         )}
       >
@@ -337,9 +367,9 @@ export function SilanDock({
         type="button"
         onClick={() => setPanelTab("queue")}
         className={cn(
-          "px-3 h-7 rounded-pill cursor-pointer transition-colors inline-flex items-center gap-1",
+          "px-3 h-7 rounded-pill cursor-pointer transition-colors inline-flex items-center gap-1 whitespace-nowrap shrink-0",
           panelTab === "queue"
-            ? "bg-surface text-ink font-medium shadow-[var(--shadow-card)]"
+            ? "bg-surface-elevated text-ink font-medium shadow-[var(--shadow-card)]"
             : "text-ink-secondary hover:text-ink",
         )}
       >
@@ -369,7 +399,7 @@ export function SilanDock({
             aria-label={isFull ? "停靠右侧" : "全屏展开"}
             title={isFull ? "停靠右侧" : "全屏展开"}
             onClick={() => onModeChange(isFull ? "docked" : "full")}
-            className="hidden lg:inline-flex"
+            className="hidden md:inline-flex"
           >
             <Icon name={isFull ? "minimize" : "maximize"} size="sm" />
           </Button>
@@ -404,7 +434,7 @@ export function SilanDock({
           <div className="flex-1 min-h-0 flex flex-col rounded-none md:rounded-card bg-surface md:shadow-[var(--shadow-paper)] overflow-hidden">
             {/* Borderless Whisper-Clean Top Strip (Strict 4/8pt Alignment) */}
             <header className="shrink-0">
-              <div className="max-w-[740px] mx-auto px-4 sm:px-8 h-14 flex items-center justify-between gap-2 select-none">
+              <div className="max-w-[740px] mx-auto px-4 sm:px-8 h-14 md:h-12 flex items-center justify-between gap-2 select-none">
                 <div className="flex items-center gap-2 min-w-0">
                   {onMobileBack ? (
                     <button
@@ -417,14 +447,29 @@ export function SilanDock({
                     </button>
                   ) : null}
                   {renderPanelTabs()}
+                  {pageHeaderSpaceLabel ? (
+                    <span className="hidden md:inline text-micro text-ink-muted truncate max-w-[184px]">
+                      · {pageHeaderSpaceLabel}
+                    </span>
+                  ) : null}
                 </div>
 
-                {onClearConversation && turns.length > 0 ? (
-                  <Button variant="ghost" size="xs" onClick={onClearConversation}>
-                    <Icon name="plus" size="sm" />
-                    新对话
-                  </Button>
-                ) : null}
+                <div className="flex items-center gap-1 shrink-0">
+                  {pageHeaderExtra}
+                  {onClearConversation && turns.length > 0 ? (
+                    <Button
+                      variant="ghost"
+                      size="xs"
+                      aria-label="新对话"
+                      title="新对话"
+                      onClick={onClearConversation}
+                      className="whitespace-nowrap"
+                    >
+                      <Icon name="plus" size="sm" />
+                      <span className="hidden sm:inline">新对话</span>
+                    </Button>
+                  ) : null}
+                </div>
               </div>
             </header>
 
@@ -461,8 +506,30 @@ export function SilanDock({
     );
   }
 
-  // Desktop Detached Floating Right Companion Panel (Per User's New Spatial Concept!)
+  // Desktop Detached Floating Right Companion Panel (>=1024px) OR Responsive Overlay Sheet (<1024px Tablet/Mobile)
   if (mode === "docked") {
+    if (!isDesktopLg) {
+      return (
+        <div
+          className="fixed inset-0 z-40 flex justify-end bg-overlay p-0 md:p-3"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) onModeChange("pill");
+          }}
+        >
+          <motion.aside
+            aria-label="Silan 对话与工作队列"
+            initial={{ opacity: 0, x: 24, scale: 0.985 }}
+            animate={{ opacity: 1, x: 0, scale: 1 }}
+            exit={{ opacity: 0, x: 24, scale: 0.985 }}
+            transition={{ type: "spring", stiffness: 360, damping: 34, mass: 0.85 }}
+            className="w-full md:w-[min(400px,calc(100%-24px))] h-full rounded-none md:rounded-card bg-surface overflow-hidden flex flex-col pb-[env(safe-area-inset-bottom)] md:pb-0"
+            style={{ boxShadow: "var(--shadow-popover)" }}
+          >
+            {renderPanelContent(false)}
+          </motion.aside>
+        </div>
+      );
+    }
     return (
       <motion.aside
         aria-label="Silan 对话与工作队列"
@@ -470,7 +537,7 @@ export function SilanDock({
         animate={{ opacity: 1, x: 0, scale: 1 }}
         exit={{ opacity: 0, x: 20, scale: 0.985 }}
         transition={{ type: "spring", stiffness: 360, damping: 34, mass: 0.85 }}
-        className="hidden lg:flex shrink-0 self-stretch w-[368px] my-3 mr-3 rounded-card bg-surface overflow-hidden"
+        className="flex shrink-0 self-stretch w-[368px] my-3 mr-3 rounded-card bg-surface overflow-hidden"
         style={{ boxShadow: "var(--shadow-paper)" }}
       >
         {renderPanelContent(false)}
@@ -521,7 +588,7 @@ export function SilanDock({
   if (!isDesktop) {
     if (hideMobileBar) return null;
     return (
-      <KonstaProvider theme="ios" dark={false}>
+      <KonstaProvider theme="ios" dark={isDark}>
         <footer
           aria-label="移动端 Silan 底栏"
           className="pointer-events-none absolute inset-x-0 bottom-0 w-full silan-mobile-dock-fade px-4 pt-4 pb-[max(16px,env(safe-area-inset-bottom))] z-20"
@@ -715,7 +782,7 @@ export function SilanDock({
               </div>
             ) : null}
 
-            {hasApproval && activeApproval && onDecideApproval ? (
+            {hasApproval && activeApproval && (onDecideApproval || onApproveWithGrant) ? (
               <div className="p-3">
                 <ApprovalSlip
                   id={activeApproval.id}
@@ -725,14 +792,21 @@ export function SilanDock({
                   actorLabel={activeApproval.actorLabel}
                   status={activeApproval.status}
                   unifiedDiffs={activeApproval.unifiedDiffs}
+                  grantProposal={activeApproval.grantProposal}
                   busy={busyAction}
-                  onApprove={(note) => onDecideApproval(activeApproval.id, true, note)}
+                  onApprove={(note) => onDecideApproval?.(activeApproval.id, true, note)}
+                  onApproveWithGrant={
+                    onApproveWithGrant
+                      ? (reason, grantDecision) =>
+                          onApproveWithGrant(activeApproval.id, reason, grantDecision)
+                      : undefined
+                  }
                   onApproveAndContinue={
                     onApproveAndContinue
                       ? (note) => onApproveAndContinue(activeApproval.id, note)
                       : undefined
                   }
-                  onReject={(note) => onDecideApproval(activeApproval.id, false, note)}
+                  onReject={(note) => onDecideApproval?.(activeApproval.id, false, note)}
                 />
               </div>
             ) : null}

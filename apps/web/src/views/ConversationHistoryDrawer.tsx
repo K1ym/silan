@@ -246,12 +246,7 @@ export function ConversationHistoryDrawer({
     >
       <div className="h-full flex flex-col min-h-0">
         <header className="px-4 py-3 border-b border-hairline flex items-center justify-between gap-2 shrink-0">
-          <div className="min-w-0">
-            <h2 className="text-heading font-semibold text-ink truncate">历史对话</h2>
-            {spaceName ? (
-              <p className="text-micro text-ink-muted truncate">{spaceName}</p>
-            ) : null}
-          </div>
+          <h2 className="text-heading font-semibold text-ink truncate">历史对话</h2>
           <div className="flex items-center gap-1 shrink-0">
             {spaceId ? (
               <Button
@@ -297,19 +292,14 @@ export function ConversationHistoryDrawer({
               clearable
               value={searchQuery}
               onValueChange={setSearchQuery}
-              placeholder="按内容关键词筛选…"
+              placeholder="搜索对话…"
             />
           ) : null}
         </div>
 
         <div className="flex-1 min-h-0 overflow-y-auto px-4 py-3">
           {!spaceId ? (
-            <EmptyState
-              compact
-              icon="message"
-              title="请先选择一个空间"
-              description="进入任一空间后，即可在此查看和切换该空间的全部历史对话。"
-            />
+            <EmptyState compact icon="message" title="请先选择一个空间" />
           ) : error ? (
             <ErrorBanner
               title="无法加载历史对话"
@@ -327,11 +317,6 @@ export function ConversationHistoryDrawer({
               compact
               icon="message"
               title={searchQuery.trim() ? "没有匹配的对话" : "还没有已保存的对话"}
-              description={
-                searchQuery.trim()
-                  ? "换个关键词试试，或清空搜索条件查看全部记录。"
-                  : "开始与 Silan 协作后，每一段对话都会自动保存在本机。"
-              }
             />
           ) : (
             <div className="divide-y divide-hairline" role="list" aria-label="空间历史对话列表">
@@ -386,38 +371,40 @@ export function ConversationHistoryDrawer({
                       </Button>
                     </div>
 
-                    <div className="mt-2 flex flex-wrap items-center gap-2">
-                      {isActive ? (
-                        <Badge tone="accent" size="xs">
-                          当前对话
-                        </Badge>
-                      ) : null}
-                      {recovery ? (
-                        <Badge tone="confirm" size="xs" dot>
-                          待恢复确认
-                        </Badge>
-                      ) : null}
-                      {hasRunning ? (
-                        <Badge tone="accent" size="xs" dot>
-                          后台运行中
-                        </Badge>
-                      ) : null}
-                      {recovery && onResumeRecovery ? (
-                        <Button
-                          variant="secondary"
-                          size="xs"
-                          onClick={() =>
-                            onResumeRecovery({
-                              conversationId: conv.conversationId,
-                              batchId: recovery.batchId,
-                              suspendedFiberId: recovery.suspendedFiberId,
-                            })
-                          }
-                        >
-                          继续确认
-                        </Button>
-                      ) : null}
-                    </div>
+                    {(isActive || recovery || hasRunning) ? (
+                      <div className="mt-2 flex flex-wrap items-center gap-2">
+                        {isActive ? (
+                          <Badge tone="accent" size="xs">
+                            当前对话
+                          </Badge>
+                        ) : null}
+                        {recovery ? (
+                          <Badge tone="confirm" size="xs" dot>
+                            待恢复确认
+                          </Badge>
+                        ) : null}
+                        {hasRunning ? (
+                          <Badge tone="accent" size="xs" dot>
+                            后台运行中
+                          </Badge>
+                        ) : null}
+                        {recovery && onResumeRecovery ? (
+                          <Button
+                            variant="secondary"
+                            size="xs"
+                            onClick={() =>
+                              onResumeRecovery({
+                                conversationId: conv.conversationId,
+                                batchId: recovery.batchId,
+                                suspendedFiberId: recovery.suspendedFiberId,
+                              })
+                            }
+                          >
+                            继续确认
+                          </Button>
+                        ) : null}
+                      </div>
+                    ) : null}
 
                     {isConfirmingDelete ? (
                       <div className="mt-2 p-2 rounded-sm bg-recessed flex items-center justify-between gap-2">

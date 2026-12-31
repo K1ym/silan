@@ -2,7 +2,9 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import type { CanvasDocument, NoteDocument, Space } from "@silan/contracts";
 import {
   SilanApiError,
+  cognitionApi,
   silanApi,
+  spaceGovernanceApi,
   type BotItem,
   type CommitmentItem,
   type ReadFileView,
@@ -29,6 +31,7 @@ export function useWorkspaceData({ onToast }: UseWorkspaceDataOptions) {
   const [startupError, setStartupError] = useState<string | null>(null);
 
   const [spaces, setSpaces] = useState<Space[]>([]);
+  const [archivedSpaces, setArchivedSpaces] = useState<Space[]>([]);
   const [activeSpaceId, setActiveSpaceId] = useState<string | null>(null);
   const [spaceNotes, setSpaceNotes] = useState<NoteDocument[]>([]);
   const [spaceCanvases, setSpaceCanvases] = useState<CanvasDocument[]>([]);
@@ -41,6 +44,7 @@ export function useWorkspaceData({ onToast }: UseWorkspaceDataOptions) {
   const [todayWidgets, setTodayWidgets] = useState<TodayWidgetItem[]>([]);
   const [bots, setBots] = useState<BotItem[]>([]);
   const [modelLabel, setModelLabel] = useState<string>("本机上下文");
+  const [modelConfigured, setModelConfigured] = useState<boolean>(false);
   const [modelDisplayMap, setModelDisplayMap] = useState<Record<string, string>>({});
   const [loadingSpace, setLoadingSpace] = useState(false);
 
@@ -53,6 +57,9 @@ export function useWorkspaceData({ onToast }: UseWorkspaceDataOptions) {
   const upsertNote = useCallback((saved: NoteDocument) => {
     setSpaceNotes((prev) => prev.map((n) => (n.id === saved.id ? saved : n)));
     setAllNotes((prev) => prev.map((n) => (n.id === saved.id ? saved : n)));
+    setSpaceContents((prev) =>
+      prev ? { ...prev, notes: prev.notes.map((n) => (n.id === saved.id ? saved : n)) } : prev,
+    );
   }, []);
 
   const removeNote = useCallback((deletedId: string) => {
@@ -88,9 +95,10 @@ export function useWorkspaceData({ onToast }: UseWorkspaceDataOptions) {
   }, []);
 
   const refreshModelSummary = useCallback(async () => {
-    const [res, catalog] = await Promise.all([
+    const [res, catalog, probe] = await Promise.all([
       silanApi.getModelSettings().catch(() => null),
       silanApi.getModelCatalog().catch(() => []),
+      silanApi.getOnboardingProbe().catch(() => null),
     ]);
     const displayMap: Record<string, string> = {};
     for (const entry of catalog) {
@@ -98,6 +106,11 @@ export function useWorkspaceData({ onToast }: UseWorkspaceDataOptions) {
     }
     setModelDisplayMap(displayMap);
     const rawId = res?.activeDefaultModel?.modelId ?? res?.settings?.defaultModelId ?? null;
+    const configured =
+      probe !== null
+        ? probe.anyConfigured === true
+        : Boolean(res?.activeDefaultModel?.modelId);
+    setModelConfigured(configured);
     if (!rawId) {
       setModelLabel("本机上下文");
       return;
@@ -165,8 +178,11 @@ export function useWorkspaceData({ onToast }: UseWorkspaceDataOptions) {
       try {
         const boot = await silanApi.getBootstrap(preferredSpaceId);
         setStartupError(null);
-        const activeSpaces = (boot.spaces ?? []).filter((s) => s.lifecycleState !== "archived");
+        const bootSpaces = boot.spaces ?? [];
+        const activeSpaces = bootSpaces.filter((s) => s.lifecycleState !== "archived");
         setSpaces(activeSpaces);
+        const bootArchived = bootSpaces.filter((s) => s.lifecycleState === "archived");
+        if (bootArchived.length > 0) setArchivedSpaces(bootArchived);
 
         const chosen =
           activeSpaces.find((s) => s.id === preferredSpaceId) ??
@@ -179,6 +195,10 @@ export function useWorkspaceData({ onToast }: UseWorkspaceDataOptions) {
         void Promise.all([
           refreshModelSummary(),
           silanApi.listBots().then(setBots).catch(() => undefined),
+          cognitionApi
+            .listSpaces(true)
+            .then((all) => setArchivedSpaces(all.filter((s) => s.lifecycleState === "archived")))
+            .catch(() => undefined),
         ]);
 
         if (chosen) {
@@ -277,6 +297,32 @@ export function useWorkspaceData({ onToast }: UseWorkspaceDataOptions) {
     [spaceCanvases, allCanvases, activeCanvasId],
   );
 
+  const notesBySpace = useMemo<Readonly<Record<string, readonly NoteDocument[]>>>(() => {
+    const grouped: Record<string, NoteDocument[]> = {};
+    for (const note of allNotes) {
+      (grouped[note.spaceId] ??= []).push(note);
+    }
+    return grouped;
+  }, [allNotes]);
+
+  const canvasesBySpace = useMemo<Readonly<Record<string, readonly CanvasDocument[]>>>(() => {
+    const grouped: Record<string, CanvasDocument[]> = {};
+    for (const cv of allCanvases) {
+      (grouped[cv.spaceId] ??= []).push(cv);
+    }
+    return grouped;
+  }, [allCanvases]);
+
+  const mountsBySpace = useMemo<Readonly<Record<string, readonly string[]>>>(() => {
+    const grouped: Record<string, readonly string[]> = {};
+    for (const sp of spaces) {
+      if (sp.mountedFolders && sp.mountedFolders.length > 0) {
+        grouped[sp.id] = sp.mountedFolders;
+      }
+    }
+    return grouped;
+  }, [spaces]);
+
   const openMountedFile = useCallback(
     async (filePath: string) => {
       if (!activeSpaceId) return;
@@ -346,24 +392,79 @@ export function useWorkspaceData({ onToast }: UseWorkspaceDataOptions) {
     [activeSpace, onToast],
   );
 
-  const createCanvas = useCallback(async (): Promise<CanvasDocument | null> => {
-    if (!activeSpace) {
-      onToast("请先创建一个空间");
-      return null;
-    }
-    try {
-      const res = await silanApi.createCanvas(activeSpace.id, {
-        title: "未命名无边画布",
-        kind: "freeform",
-      });
-      setSpaceCanvases((prev) => [res.canvas, ...prev]);
-      setAllCanvases((prev) => [res.canvas, ...prev]);
-      return res.canvas;
-    } catch (err) {
-      onToast(`新建画布失败：${err instanceof Error ? err.message : "未知错误"}`);
-      return null;
-    }
-  }, [activeSpace, onToast]);
+  const createCanvas = useCallback(
+    async (spaceId?: string): Promise<CanvasDocument | null> => {
+      const targetSpaceId = spaceId ?? activeSpace?.id;
+      if (!targetSpaceId) {
+        onToast("请先创建一个空间");
+        return null;
+      }
+      try {
+        const res = await silanApi.createCanvas(targetSpaceId, {
+          title: "未命名无边画布",
+          kind: "freeform",
+        });
+        if (targetSpaceId === activeSpace?.id) {
+          setSpaceCanvases((prev) => [res.canvas, ...prev]);
+        }
+        setAllCanvases((prev) => [res.canvas, ...prev]);
+        return res.canvas;
+      } catch (err) {
+        onToast(`新建画布失败：${err instanceof Error ? err.message : "未知错误"}`);
+        return null;
+      }
+    },
+    [activeSpace, onToast],
+  );
+
+  const togglePinNote = useCallback(
+    async (spaceId: string, noteId: string, nextPinned?: boolean): Promise<NoteDocument | null> => {
+      const applyPin = async (current: NoteDocument): Promise<NoteDocument> => {
+        const currentlyPinned = Boolean(current.tags?.includes("pinned"));
+        const wantPinned = nextPinned ?? !currentlyPinned;
+        const baseTags = (current.tags ?? []).filter((t) => t !== "pinned");
+        const nextTags = wantPinned ? [...baseTags, "pinned"] : baseTags;
+        const firstBlock = [...current.blocks].sort((a, b) => a.position - b.position)[0];
+        const res = await silanApi.editNote(current.spaceId, current.id, {
+          baseRevision: current.revision,
+          tags: nextTags,
+          operations: [],
+          anchorBlockId: firstBlock?.id ?? null,
+        });
+        upsertNote(res.note);
+        return res.note;
+      };
+
+      const existing =
+        spaceNotes.find((n) => n.id === noteId) ??
+        allNotes.find((n) => n.id === noteId) ??
+        (await silanApi.getNote(spaceId, noteId)).note;
+
+      try {
+        return await applyPin(existing);
+      } catch (err) {
+        if (err instanceof SilanApiError && err.isConflict) {
+          const fresh = (await silanApi.getNote(spaceId, noteId)).note;
+          return await applyPin(fresh);
+        }
+        throw err;
+      }
+    },
+    [allNotes, spaceNotes, upsertNote],
+  );
+
+  const wakeArchivedSpace = useCallback(
+    async (spaceId: string) => {
+      try {
+        const res = await spaceGovernanceApi.wakeSpace(spaceId);
+        await bootstrapWorkspace(res.space.id);
+        onToast(`已唤醒空间「${res.space.name}」`);
+      } catch (err) {
+        onToast(`唤醒空间失败：${err instanceof Error ? err.message : "未知错误"}`);
+      }
+    },
+    [bootstrapWorkspace, onToast],
+  );
 
   const mountFolder = useCallback(
     async (spaceId: string, folderPath: string) => {
@@ -441,6 +542,7 @@ export function useWorkspaceData({ onToast }: UseWorkspaceDataOptions) {
     }
     clearActiveItems();
     setSpaces([]);
+    setArchivedSpaces([]);
     setActiveSpaceId(null);
     setSpaceNotes([]);
     setSpaceCanvases([]);
@@ -469,12 +571,16 @@ export function useWorkspaceData({ onToast }: UseWorkspaceDataOptions) {
     startupError,
     setStartupError,
     spaces,
+    archivedSpaces,
     activeSpaceId,
     activeSpace,
     spaceNotes,
     spaceCanvases,
     allNotes,
     allCanvases,
+    notesBySpace,
+    canvasesBySpace,
+    mountsBySpace,
     spaceContents,
     spaceActivity,
     spaceError,
@@ -482,6 +588,7 @@ export function useWorkspaceData({ onToast }: UseWorkspaceDataOptions) {
     todayWidgets,
     bots,
     modelLabel,
+    modelConfigured,
     resolveModelLabel,
     loadingSpace,
     activeCanvasId,
@@ -506,6 +613,8 @@ export function useWorkspaceData({ onToast }: UseWorkspaceDataOptions) {
     selectSpace,
     createNote,
     createCanvas,
+    togglePinNote,
+    wakeArchivedSpace,
     mountFolder,
     forgetSpace,
     createCommitment,

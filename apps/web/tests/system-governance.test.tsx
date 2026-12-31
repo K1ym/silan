@@ -1,7 +1,8 @@
 // @vitest-environment happy-dom
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Space } from "@silan/contracts";
+import { getLabMode, LAB_MODE_CHANGED_EVENT, setLabMode } from "../src/lib/lab-mode.ts";
 import { BackupPrivacySettingsPanel } from "../src/views/BackupPrivacySettingsPanel.tsx";
 import { ImeDevicesSettingsPanel } from "../src/views/ImeDevicesSettingsPanel.tsx";
 import { encodeQrMatrix, PairingQrCodeSvg } from "../src/views/PairingQrCodeSvg.tsx";
@@ -58,7 +59,29 @@ function reqInfo(input: RequestInfo | URL, init?: RequestInit): RecordedCall {
 
 afterEach(() => {
   cleanup();
+  window.localStorage.removeItem("silan:lab-mode");
   vi.restoreAllMocks();
+});
+
+describe("lab-mode flag", () => {
+  it("defaults to false, persists to localStorage, and dispatches silan:lab-mode-changed", () => {
+    expect(getLabMode()).toBe(false);
+    const events: boolean[] = [];
+    const listener = (ev: Event) => events.push(Boolean((ev as CustomEvent<boolean>).detail));
+    window.addEventListener(LAB_MODE_CHANGED_EVENT, listener);
+
+    setLabMode(true);
+    expect(getLabMode()).toBe(true);
+    expect(window.localStorage.getItem("silan:lab-mode")).toBe("true");
+    expect(events).toEqual([true]);
+
+    setLabMode(false);
+    expect(getLabMode()).toBe(false);
+    expect(window.localStorage.getItem("silan:lab-mode")).toBe("false");
+    expect(events).toEqual([true, false]);
+
+    window.removeEventListener(LAB_MODE_CHANGED_EVENT, listener);
+  });
 });
 
 describe("PairingQrCodeSvg", () => {
@@ -90,7 +113,7 @@ describe("PairingQrCodeSvg", () => {
 });
 
 describe("ImeDevicesSettingsPanel", () => {
-  it("mints IME pairing QR, revokes IME device with shred, manages compute nodes, relay reclaim, and standby inbox", async () => {
+  it("keeps IME QR pairing prominent and folds compute nodes, relay reclaim (主控序号) and standby inbox (远程停止指令)", async () => {
     const calls: RecordedCall[] = [];
     vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
       const c = reqInfo(input, init);
@@ -129,7 +152,7 @@ describe("ImeDevicesSettingsPanel", () => {
           connectedDirectNodes: ["node_workstation"],
           primaryPubId: "pub_primary_1234567890",
           relaySessions: [{ relayOrigin: "https://relay.silan.local", relayUrl: "https://relay.silan.local", role: "primary_host", state: "replaced", fencingToken: 4, authorityEpoch: 2, replacedByFencingToken: 5, replacedByDeviceLabel: "外出笔记本", autoReconnectStopped: true, lastCursorSeq: 12, updatedAtMs: Date.now() }],
-          standbyInboxCount: 1,
+          standbyInboxCount: 2,
           anyAutoReconnectStopped: true,
         });
       }
@@ -137,7 +160,10 @@ describe("ImeDevicesSettingsPanel", () => {
         return jsonResponse({
           ok: true,
           persistence: "in_memory_ephemeral",
-          items: [{ id: "env_sb_1", msgType: "STANDBY_MESSAGE", senderPubId: "pub_mobile_8888", senderLabel: "随身待命端", spaceId: "sp_alpha", leaseId: null, fencingToken: 5, authorityEpoch: 2, seqNo: 1, payload: { text: "稍后整理会议纪要" }, receivedAtMs: 1_700_001_000_000, ackedAtMs: 1_700_001_001_000, ackEnvelopeId: "env_ack_1", status: "acked" }],
+          items: [
+            { id: "env_sb_1", msgType: "STANDBY_MESSAGE", senderPubId: "pub_mobile_8888", senderLabel: "随身待命端", spaceId: "sp_alpha", leaseId: null, fencingToken: 5, authorityEpoch: 2, seqNo: 1, payload: { text: "稍后整理会议纪要" }, receivedAtMs: 1_700_001_000_000, ackedAtMs: 1_700_001_001_000, ackEnvelopeId: "env_ack_1", status: "acked" },
+            { id: "env_sb_2", msgType: "STANDBY_STOP", senderPubId: "pub_mobile_8888", senderLabel: "随身待命端", spaceId: "sp_alpha", leaseId: null, fencingToken: 5, authorityEpoch: 2, seqNo: 2, payload: {}, receivedAtMs: 1_700_001_002_000, ackedAtMs: null, ackEnvelopeId: null, status: "received" },
+          ],
         });
       }
       if (c.url === "/api/nodes/relay/reclaim" && c.method === "POST") {
@@ -164,10 +190,10 @@ describe("ImeDevicesSettingsPanel", () => {
     render(<ImeDevicesSettingsPanel open activeSpace={SAMPLE_SPACE} onToast={vi.fn()} />);
     await waitFor(() => {
       expect(screen.getByText("Pixel 9 随身手机")).toBeTruthy();
-      expect(screen.getByText("书房工作站")).toBeTruthy();
-      expect(screen.getByText("随身待命端")).toBeTruthy();
+      expect(screen.getByText("多设备协作与算力节点")).toBeTruthy();
     });
 
+    // IME pairing & revoke flow works directly in the top section
     fireEvent.change(screen.getByLabelText("设备备注名称"), { target: { value: "书房手机" } });
     fireEvent.change(screen.getByLabelText("配对服务地址"), { target: { value: "http://192.168.1.20:4731" } });
     fireEvent.click(screen.getByRole("button", { name: "生成一次性配对码" }));
@@ -186,6 +212,14 @@ describe("ImeDevicesSettingsPanel", () => {
     fireEvent.click(screen.getByRole("button", { name: "确认清理并停用" }));
     await waitFor(() => {
       expect(calls.find((c) => c.url === "/api/privacy/devices/dev_phone_1/revoke")?.body).toEqual({ shredCompartment: true, bumpGlobalKernelEpoch: false });
+    });
+
+    // Expand folded compute nodes & relay section
+    fireEvent.click(screen.getByRole("button", { name: /多设备协作与算力节点/ }));
+    await waitFor(() => {
+      expect(screen.getByText("书房工作站")).toBeTruthy();
+      expect(screen.getByText(/主控序号 #4/)).toBeTruthy();
+      expect(screen.getByText("远程停止指令")).toBeTruthy();
     });
 
     fireEvent.click(screen.getByRole("button", { name: "生成节点配对令牌" }));
@@ -212,7 +246,7 @@ describe("ImeDevicesSettingsPanel", () => {
 });
 
 describe("VaultBudgetSettingsPanel & CustomGatewaysPanel", () => {
-  it("edits custom gateways via /fetch-models + PUT /api/settings/model", async () => {
+  it("edits custom gateways via /fetch-models + PUT /api/settings/model using plain Chinese labels", async () => {
     const calls: RecordedCall[] = [];
     const onSettingsUpdated = vi.fn();
     vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
@@ -236,14 +270,14 @@ describe("VaultBudgetSettingsPanel & CustomGatewaysPanel", () => {
       />,
     );
 
-    fireEvent.click(screen.getByRole("button", { name: "添加自定义网关" }));
-    fireEvent.change(screen.getByLabelText("网关名称"), { target: { value: "本机 Ollama" } });
-    fireEvent.change(screen.getByLabelText("自定义网关服务商标识"), { target: { value: "local-ollama" } });
-    fireEvent.change(screen.getByLabelText("自定义网关地址"), { target: { value: "http://127.0.0.1:11434/v1" } });
+    fireEvent.click(screen.getByRole("button", { name: "添加自定义接口" }));
+    fireEvent.change(screen.getByLabelText("接口显示名称"), { target: { value: "本机 Ollama" } });
+    fireEvent.change(screen.getByLabelText("自定义接口标识"), { target: { value: "local-ollama" } });
+    fireEvent.change(screen.getByLabelText("自定义接口地址"), { target: { value: "http://127.0.0.1:11434/v1" } });
     fireEvent.click(screen.getByRole("button", { name: "测试并拉取模型" }));
 
-    await waitFor(() => expect((screen.getByLabelText("自定义网关模型列表") as HTMLInputElement).value).toBe("qwen2.5:14b"));
-    fireEvent.click(screen.getByRole("button", { name: "保存网关" }));
+    await waitFor(() => expect((screen.getByLabelText("自定义接口模型列表") as HTMLInputElement).value).toBe("qwen2.5:14b"));
+    fireEvent.click(screen.getByRole("button", { name: "保存接口" }));
     await waitFor(() => {
       expect(calls.find((c) => c.url === "/api/settings/model" && c.method === "PUT")?.body).toMatchObject({
         customGateways: [expect.objectContaining({ providerId: "local-ollama", label: "本机 Ollama", baseUrl: "http://127.0.0.1:11434/v1", enabled: true })],
@@ -252,7 +286,7 @@ describe("VaultBudgetSettingsPanel & CustomGatewaysPanel", () => {
     });
   });
 
-  it("updates optional spend budget, manages secrets vault without echoing plaintext, and scans text for leaks", async () => {
+  it("updates spend budget, manages secrets vault with friendly names, hides leak scanner by default, and shows scanner in labMode", async () => {
     const calls: RecordedCall[] = [];
     vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
       const c = reqInfo(input, init);
@@ -286,11 +320,14 @@ describe("VaultBudgetSettingsPanel & CustomGatewaysPanel", () => {
       return jsonResponse({});
     });
 
-    const { container } = render(<VaultBudgetSettingsPanel open activeSpace={SAMPLE_SPACE} onToast={vi.fn()} />);
+    const { container, rerender } = render(<VaultBudgetSettingsPanel open activeSpace={SAMPLE_SPACE} onToast={vi.fn()} />);
     await waitFor(() => {
+      expect(screen.getByText("OpenAI 密钥")).toBeTruthy();
       expect(screen.getByText("OPENAI_API_KEY")).toBeTruthy();
       expect(screen.getByText("openai / gpt-4o")).toBeTruthy();
     });
+    // Leak scanner hidden by default (labMode=false)
+    expect(screen.queryByText("敏感凭据泄露自检")).toBeNull();
 
     fireEvent.click(screen.getByRole("switch", { name: "启用费用预算上限" }));
     fireEvent.change(screen.getByLabelText("每日预算上限"), { target: { value: "15" } });
@@ -319,6 +356,9 @@ describe("VaultBudgetSettingsPanel & CustomGatewaysPanel", () => {
     fireEvent.click(screen.getByRole("button", { name: "确认吊销" }));
     await waitFor(() => expect(calls.some((c) => c.url === "/api/secrets/sec_openai" && c.method === "DELETE")).toBe(true));
 
+    // Re-render with labMode=true -> leak scanner appears and scans text
+    rerender(<VaultBudgetSettingsPanel open activeSpace={SAMPLE_SPACE} labMode onToast={vi.fn()} />);
+    expect(screen.getByText("敏感凭据泄露自检")).toBeTruthy();
     fireEvent.change(screen.getByLabelText("待扫描文本"), { target: { value: "key=sk-proj-123456789012345678901234567890" } });
     fireEvent.click(screen.getByRole("button", { name: "执行泄露扫描" }));
     await waitFor(() => {
@@ -329,7 +369,7 @@ describe("VaultBudgetSettingsPanel & CustomGatewaysPanel", () => {
 });
 
 describe("BackupPrivacySettingsPanel", () => {
-  it("loads privacy audit, triggers encrypted backup download, open export, and upgrade snapshot create + rollback", async () => {
+  it("renders plain Chinese privacy audit, encrypted backup, open export, and hides manual snapshots until labMode=true", async () => {
     const calls: RecordedCall[] = [];
     const createObjectUrlSpy = vi.spyOn(URL, "createObjectURL").mockReturnValue("blob:silan-test-backup");
     const revokeObjectUrlSpy = vi.spyOn(URL, "revokeObjectURL").mockImplementation(() => {});
@@ -345,7 +385,10 @@ describe("BackupPrivacySettingsPanel", () => {
           imeAuthorityEpoch: 2,
           imeDevices: [],
           mcpMemoryClients: [],
-          memoryAccessLog: [{ id: 1, tsMs: 1_700_001_900_000, actorId: "human", operation: "search_memory", layer: "L2", callerSpaceId: "sp_alpha", callerConversationId: null, targetMemoryId: null, targetSpaceId: "sp_alpha", targetCompartmentId: "cmp_sp_alpha", crossSpace: false, allowed: true, resultCount: 4 }],
+          memoryAccessLog: [
+            { id: 1, tsMs: 1_700_001_900_000, actorId: "human:local-session", operation: "search_memory", layer: "L2", callerSpaceId: "sp_alpha", callerConversationId: null, targetMemoryId: null, targetSpaceId: "sp_alpha", targetCompartmentId: "cmp_sp_alpha", crossSpace: false, allowed: true, resultCount: 4 },
+            { id: 2, tsMs: 1_700_001_800_000, actorId: "human:local-session", operation: "list_memory", layer: "L0", callerSpaceId: "sp_alpha", callerConversationId: null, targetMemoryId: null, targetSpaceId: "sp_alpha", targetCompartmentId: "cmp_sp_alpha", crossSpace: false, allowed: true, resultCount: 2 },
+          ],
           spend: EMPTY_SPEND,
           fileEffects: [{ effectId: "eff_1234567890abcdef", state: "Committed", effectiveClass: "reversible", sinkId: "fs.write", targetPath: "/tmp/doc.md", authorizeEpoch: 7, outcomeDetail: "ok" }],
           pendingShredCompartments: [],
@@ -374,13 +417,19 @@ describe("BackupPrivacySettingsPanel", () => {
       return jsonResponse({});
     });
 
-    render(<BackupPrivacySettingsPanel open onToast={vi.fn()} />);
+    const { rerender } = render(<BackupPrivacySettingsPanel open onToast={vi.fn()} />);
     await waitFor(() => {
-      expect(screen.getByText("内核证据链完整")).toBeTruthy();
-      expect(screen.getByText("search_memory")).toBeTruthy();
+      expect(screen.getByText("系统安全校验记录完整")).toBeTruthy();
+      expect(screen.getByText("加密备份文件")).toBeTruthy();
+      expect(screen.getByText("使用你设定的口令加密打包，口令不会保存在本机。")).toBeTruthy();
+      expect(screen.getByText("搜索记忆")).toBeTruthy();
+      expect(screen.getByText("查看记忆列表")).toBeTruthy();
+      expect(screen.getAllByText("本机本人").length).toBe(2);
+      expect(screen.getByText(/归档 · 4 条/)).toBeTruthy();
+      expect(screen.getByText(/核心 · 2 条/)).toBeTruthy();
       expect(screen.getByText("fs.write")).toBeTruthy();
-      expect(screen.getByText("upsnap_20261230_01")).toBeTruthy();
     });
+    expect(screen.queryByText("升级前手动快照与回滚")).toBeNull();
 
     fireEvent.change(screen.getByLabelText("备份加密口令"), { target: { value: "strong-passphrase-123" } });
     fireEvent.change(screen.getByLabelText("确认备份加密口令"), { target: { value: "strong-passphrase-123" } });
@@ -401,6 +450,10 @@ describe("BackupPrivacySettingsPanel", () => {
       expect(screen.getByText(/已导出 2 个开放文件/)).toBeTruthy();
     });
 
+    // Enable labMode -> pre-upgrade manual snapshots appear
+    rerender(<BackupPrivacySettingsPanel open labMode onToast={vi.fn()} />);
+    await waitFor(() => expect(screen.getByText("upsnap_20261230_01")).toBeTruthy());
+
     fireEvent.change(screen.getByLabelText("目标版本标签"), { target: { value: "0.6.0" } });
     fireEvent.click(screen.getByRole("button", { name: "创建快照" }));
     await waitFor(() => expect(calls.find((c) => c.url === "/api/system/upgrade-snapshots" && c.method === "POST")?.body).toEqual({ fromVersion: "current", toVersion: "0.6.0" }));
@@ -411,8 +464,45 @@ describe("BackupPrivacySettingsPanel", () => {
   });
 });
 
-describe("SettingsDialogView tab integration", () => {
-  it("switches cleanly across all 5 sovereignty tabs and executes system lock", async () => {
+describe("SettingsDialogView left-rail architecture, HTTP 400 guard & Lab Mode gate", () => {
+  it("never requests /api/settings/model/profile when modelId is empty or whitespace", async () => {
+    const calls: RecordedCall[] = [];
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+      const c = reqInfo(input, init);
+      calls.push(c);
+      if (c.url === "/api/settings/model") {
+        return jsonResponse({
+          settings: { defaultProvider: "openai", defaultModelId: null, defaultThinkingEffort: "off", customGateways: [] },
+          activeDefaultModel: null,
+        });
+      }
+      if (c.url.startsWith("/api/settings/model/catalog")) return jsonResponse({ catalog: { entries: [] } });
+      if (c.url.startsWith("/api/secrets")) return jsonResponse({ secrets: [] });
+      if (c.url.startsWith("/api/onboarding/probe")) return jsonResponse({ probedAtMs: Date.now(), anyConfigured: false, configuredProviders: [], providers: [] });
+      if (c.url.startsWith("/api/settings/model/profile")) return jsonResponse({ error: "modelId required" }, 400);
+      return jsonResponse({});
+    });
+
+    render(
+      <SettingsDialogView
+        open
+        onOpenChange={vi.fn()}
+        activeSpace={SAMPLE_SPACE}
+        theme="light"
+        onThemeChange={vi.fn()}
+        onMountFolder={vi.fn().mockResolvedValue(undefined)}
+        onForgetSpace={vi.fn().mockResolvedValue(undefined)}
+        onToast={vi.fn()}
+      />,
+    );
+
+    await waitFor(() => {
+      expect(calls.some((c) => c.url === "/api/settings/model")).toBe(true);
+    });
+    expect(calls.some((c) => c.url.startsWith("/api/settings/model/profile"))).toBe(false);
+  });
+
+  it("navigates left-rail categories, executes system lock in privacy, and gates lab tools behind Lab Mode switch", async () => {
     const calls: RecordedCall[] = [];
     vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
       const c = reqInfo(input, init);
@@ -423,11 +513,15 @@ describe("SettingsDialogView tab integration", () => {
       if (c.url.startsWith("/api/secrets")) return jsonResponse({ secrets: [] });
       if (c.url.startsWith("/api/onboarding/probe")) return jsonResponse({ probedAtMs: Date.now(), anyConfigured: true, configuredProviders: ["openai"], providers: [] });
       if (c.url.startsWith("/api/spend")) return jsonResponse(EMPTY_SPEND);
+      if (c.url.startsWith("/api/connectors/accounts")) return jsonResponse({ accounts: [] });
+      if (c.url.startsWith("/api/connectors/payments")) return jsonResponse({ payments: [], budget: null });
       if (c.url.startsWith("/api/privacy/devices")) return jsonResponse({ observedAtMs: Date.now(), includeRevoked: false, identityCorrelation: "separate_by_role_and_source_id", summary: { totalCount: 0, imeSessionCount: 0, activeImeSessionCount: 0, computeNodeCount: 0, activeComputeNodeCount: 0, directConnectedComputeNodeCount: 0, activeLeaseCount: 0 }, devices: [] });
       if (c.url.startsWith("/api/nodes/relay-status")) return jsonResponse({ ok: true, activeRelaySubscriptions: [], connectedDirectNodes: [], primaryPubId: "pub_1", relaySessions: [], standbyInboxCount: 0, anyAutoReconnectStopped: false });
       if (c.url.startsWith("/api/nodes/standby-inbox")) return jsonResponse({ ok: true, persistence: "in_memory_ephemeral", items: [] });
       if (c.url.startsWith("/api/nodes")) return jsonResponse({ nodes: [] });
       if (c.url === "/api/spaces") return jsonResponse({ spaces: [SAMPLE_SPACE] });
+      if (c.url === "/api/settings/execution-policy") return jsonResponse({ policy: { authorizationMode: "legacy_trust_cell", enableDetachedRuns: false }, persisted: null, defaults: { authorizationMode: "legacy_trust_cell", enableDetachedRuns: false }, source: "default", fieldSources: { authorizationMode: "default", enableDetachedRuns: false ? "default" : "default" }, lockedFields: { authorizationMode: false, enableDetachedRuns: false }, runtime: { workspaceGrantsSchemaReady: false, detachedStorageEnabled: false, outboxSchedulerRunning: false } });
+      if (c.url === "/api/health") return jsonResponse({ ok: true, status: "ready", version: "0.5.9", chainValid: true, reconciledCount: 0, authorizationMode: "legacy_trust_cell", enableDetachedRuns: false, capabilities: { noteRevisions: true, canvasBlockTransclusion: true, workspaceGrantsEnabled: false, detachedStorageEnabled: false, eventsSse: true } });
       if (c.url.startsWith("/api/privacy/audit")) return jsonResponse({ auditedAtMs: Date.now(), ring0ChainValid: true, authorityEpoch: 1, imeAuthorityEpoch: 1, imeDevices: [], mcpMemoryClients: [], memoryAccessLog: [], spend: EMPTY_SPEND, fileEffects: [], pendingShredCompartments: [], compartments: [], botCompartments: [] });
       if (c.url === "/api/system/upgrade-snapshots") return jsonResponse({ snapshots: [] });
       if (c.url === "/api/system/lock" && c.method === "POST") return jsonResponse({ ok: true, locked: true, lockEpoch: 3, lockedAtMs: Date.now() });
@@ -447,30 +541,63 @@ describe("SettingsDialogView tab integration", () => {
       />,
     );
 
-    await waitFor(() => expect(screen.getByText("自定义模型网关")).toBeTruthy());
+    // Left-rail navigation has the 6 clean categories and NO "共享空间" tab
+    const nav = screen.getByRole("navigation", { name: "设置分类" });
+    expect(within(nav).getByRole("button", { name: "模型与服务" })).toBeTruthy();
+    expect(within(nav).getByRole("button", { name: "费用与凭据" })).toBeTruthy();
+    expect(within(nav).getByRole("button", { name: "连接与扩展" })).toBeTruthy();
+    expect(within(nav).getByRole("button", { name: "设备与配对" })).toBeTruthy();
+    expect(within(nav).getByRole("button", { name: "隐私、权限与备份" })).toBeTruthy();
+    expect(within(nav).getByRole("button", { name: "常规与外观" })).toBeTruthy();
+    expect(within(nav).queryByRole("button", { name: "共享空间" })).toBeNull();
 
-    fireEvent.click(screen.getByRole("tab", { name: "额度与保险库" }));
+    // Models: custom gateways folded behind "接入本机或自定义接口"
+    await waitFor(() => expect(screen.getByText("接入本机或自定义接口")).toBeTruthy());
+
+    // Connectors with Lab Mode OFF (default): simulated 2PC & Memory MCP are hidden
+    fireEvent.click(within(nav).getByRole("button", { name: "连接与扩展" }));
+    await waitFor(() => expect(screen.getByText("邮箱与日历账号")).toBeTruthy());
+    expect(screen.queryByRole("tab", { name: "对外 Memory MCP" })).toBeNull();
+    expect(screen.queryByText("模拟收款方人工确认队列")).toBeNull();
+
+    // Vault with Lab Mode OFF: leak scanner hidden
+    fireEvent.click(within(nav).getByRole("button", { name: "费用与凭据" }));
     await waitFor(() => {
-      expect(screen.getByText("模型用量账本与预算上限")).toBeTruthy();
-      expect(screen.getByText("加密密钥保险库")).toBeTruthy();
+      expect(screen.getByText("用量账本与预算上限")).toBeTruthy();
+      expect(screen.getByText("凭据保险库")).toBeTruthy();
     });
+    expect(screen.queryByText("敏感凭据泄露自检")).toBeNull();
 
-    fireEvent.click(screen.getByRole("tab", { name: "设备与节点" }));
+    // Devices: IME pairing + folded compute nodes
+    fireEvent.click(within(nav).getByRole("button", { name: "设备与配对" }));
     await waitFor(() => {
       expect(screen.getByText("连接 Silan 输入法（扫码配对）")).toBeTruthy();
-      expect(screen.getByText("远端算力节点")).toBeTruthy();
+      expect(screen.getByText("多设备协作与算力节点")).toBeTruthy();
     });
 
-    fireEvent.click(screen.getByRole("tab", { name: "隐私与备份" }));
+    // Privacy: execution policy + workspace lock + privacy audit + backup + forget space
+    fireEvent.click(within(nav).getByRole("button", { name: "隐私、权限与备份" }));
     await waitFor(() => {
-      expect(screen.getByText("隐私控制中心审计")).toBeTruthy();
-      expect(screen.getByText("升级前原子快照与回滚")).toBeTruthy();
+      expect(screen.getByText("运行与持续托付策略")).toBeTruthy();
+      expect(screen.getByText("立即锁定工作区")).toBeTruthy();
+      expect(screen.getByText("隐私访问审计")).toBeTruthy();
+      expect(screen.getByText("彻底遗忘当前空间")).toBeTruthy();
     });
-
-    fireEvent.click(screen.getByRole("tab", { name: "外观与系统" }));
-    await waitFor(() => expect(screen.getByText("锁定本机内存密钥（KEK）")).toBeTruthy());
     fireEvent.click(screen.getByRole("button", { name: "立即锁定" }));
     fireEvent.click(screen.getByRole("button", { name: "确认锁定" }));
     await waitFor(() => expect(calls.some((c) => c.url === "/api/system/lock" && c.method === "POST")).toBe(true));
+
+    // General: toggle Lab Mode ON -> reveals Memory MCP & simulated 2PC in Connectors
+    fireEvent.click(within(nav).getByRole("button", { name: "常规与外观" }));
+    const labSwitch = await screen.findByRole("switch", { name: "实验室与高级功能" });
+    expect(labSwitch.getAttribute("aria-checked")).toBe("false");
+    fireEvent.click(labSwitch);
+    expect(getLabMode()).toBe(true);
+
+    fireEvent.click(within(nav).getByRole("button", { name: "连接与扩展" }));
+    await waitFor(() => {
+      expect(screen.getByRole("tab", { name: "对外 Memory MCP" })).toBeTruthy();
+      expect(screen.getByText("模拟收款方人工确认队列")).toBeTruthy();
+    });
   });
 });

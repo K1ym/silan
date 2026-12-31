@@ -1,5 +1,12 @@
 export { ApprovalSlip } from "./ApprovalSlip/ApprovalSlip.tsx";
-export type { ApprovalSlipDiff, ApprovalSlipProps } from "./ApprovalSlip/ApprovalSlip.tsx";
+export type {
+  ApprovalGrantDecision,
+  ApprovalGrantHorizon,
+  ApprovalGrantProposal,
+  ApprovalSlipDiff,
+  ApprovalSlipProps,
+  ApprovalStandingHorizon,
+} from "./ApprovalSlip/ApprovalSlip.tsx";
 export {
   BotAvatar,
   SILAN_BOT_PRESETS,

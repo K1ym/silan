@@ -1,5 +1,15 @@
-import type { CanvasDocument, ConversationTurnItem, NoteDocument, Space } from "@silan/contracts";
 import type {
+  CanvasDocument,
+  ConversationTurnItem,
+  NoteDocument,
+  Space,
+  WorkspaceGrantDecision,
+  WorkspaceGrantEntrustOverridePreset,
+} from "@silan/contracts";
+import type {
+  ApprovalGrantDecision,
+  ApprovalGrantHorizon,
+  ApprovalGrantProposal,
   ApprovalSlipDiff,
   SilanDockApproval,
   SilanDockReceipt,
@@ -13,11 +23,181 @@ export interface SilanDockApprovalDetail extends SilanDockApproval {
   readonly batchId?: string | null;
   readonly kind?: S2FiberDetail["kind"];
   readonly unifiedDiffs?: S2FiberDetail["unifiedDiffs"];
-  readonly grantProposal?: S2FiberDetail["grantProposal"];
+  readonly rawGrantProposal?: S2FiberDetail["grantProposal"];
   readonly grantRevokeProposal?: S2FiberDetail["grantRevokeProposal"];
+  readonly entrustmentScopeCandidate?: S2FiberDetail["entrustmentScopeCandidate"];
   readonly approvalHorizon?: S2FiberDetail["approvalHorizon"];
   readonly allowInPlaceTermOverride?: boolean;
   readonly allowedTermOverridePresets?: readonly string[];
+}
+
+function mapBackendPresetToHorizon(preset: string): ApprovalGrantHorizon | null {
+  if (preset === "once_this_turn") return "once";
+  if (preset === "until_revoked") return "until_revoked";
+  if (preset === "today") return "24h";
+  if (preset === "7d") return "7d";
+  return null;
+}
+
+function inferGrantHorizon(
+  term: NonNullable<S2FiberDetail["grantProposal"]>["term"],
+): ApprovalGrantHorizon {
+  if (term.kind === "until_revoked") return "until_revoked";
+  const remainingHours = (term.expiresAtMs - Date.now()) / 3_600_000;
+  return remainingHours <= 36 ? "24h" : "7d";
+}
+
+function readCandidateScope(
+  candidate: S2FiberDetail["entrustmentScopeCandidate"],
+): { readonly mountRoot: string; readonly digest: string } | null {
+  if (!candidate || typeof candidate !== "object") return null;
+  const mountRoot =
+    typeof candidate.canonicalMountRoot === "string" ? candidate.canonicalMountRoot.trim() : "";
+  const digest =
+    typeof candidate.scopeDigestSha256 === "string" ? candidate.scopeDigestSha256.trim() : "";
+  if (!mountRoot || !digest) return null;
+  return { mountRoot, digest };
+}
+
+function buildUiGrantProposal(detail: S2FiberDetail): ApprovalGrantProposal | undefined {
+  if (detail.approvalHorizon?.kind === "irreversible_immediate" || detail.kind === "mcp_effect") {
+    return undefined;
+  }
+
+  const mappedPresets: ApprovalGrantHorizon[] = [];
+  if (detail.allowInPlaceTermOverride && detail.allowedTermOverridePresets?.length) {
+    for (const rawPreset of detail.allowedTermOverridePresets) {
+      const mapped = mapBackendPresetToHorizon(rawPreset);
+      if (mapped && !mappedPresets.includes(mapped)) mappedPresets.push(mapped);
+    }
+  }
+
+  if (detail.grantProposal) {
+    const defaultHorizon = inferGrantHorizon(detail.grantProposal.term);
+    let allowedPresets: ApprovalGrantHorizon[];
+    if (mappedPresets.length > 0) {
+      allowedPresets = mappedPresets.includes(defaultHorizon)
+        ? mappedPresets
+        : [...mappedPresets, defaultHorizon];
+    } else {
+      allowedPresets =
+        detail.explicitOnceEligible === false
+          ? [defaultHorizon]
+          : ["once", defaultHorizon];
+    }
+    return {
+      scopeLabel: detail.grantProposal.canonicalMountRoot,
+      description: "允许 Silan 对此挂载目录执行可逆批量文件改稿，随时可在权限面板撤销。",
+      defaultHorizon,
+      allowedPresets,
+    };
+  }
+
+  const candidate = detail.allowInPlaceTermOverride
+    ? readCandidateScope(detail.entrustmentScopeCandidate)
+    : null;
+  if (candidate) {
+    const allowedPresets: ApprovalGrantHorizon[] =
+      mappedPresets.length > 0
+        ? mappedPresets.includes("once")
+          ? mappedPresets
+          : ["once", ...mappedPresets]
+        : ["once", "24h", "7d", "until_revoked"];
+    return {
+      scopeLabel: candidate.mountRoot,
+      description: "默认仅本次允许；若希望同目录后续改稿免重复确认，可就地切换为持续托付。",
+      defaultHorizon: "once",
+      allowedPresets,
+    };
+  }
+
+  return undefined;
+}
+
+export function buildWorkspaceGrantDecision(
+  approval: SilanDockApprovalDetail | null | undefined,
+  decision?: ApprovalGrantDecision,
+): WorkspaceGrantDecision | undefined {
+  if (!approval) return undefined;
+
+  if (approval.grantRevokeProposal) {
+    return {
+      mode: "revoke",
+      proposalDigestSha256: approval.grantRevokeProposal.proposalDigestSha256,
+    };
+  }
+
+  if (!decision) return undefined;
+
+  const rawProposal = approval.rawGrantProposal;
+  const candidate = readCandidateScope(approval.entrustmentScopeCandidate);
+
+  if (decision.mode === "once") {
+    if (!rawProposal) return undefined;
+    return {
+      mode: "once",
+      proposalDigestSha256: rawProposal.proposalDigestSha256,
+    };
+  }
+
+  const allowedPresets = approval.allowedTermOverridePresets;
+  const hasPreset = (preset: WorkspaceGrantEntrustOverridePreset): boolean =>
+    Boolean(allowedPresets && allowedPresets.includes(preset));
+
+  const buildOverride = (): {
+    readonly overrideTerm:
+      | { readonly kind: "until_revoked" }
+      | { readonly kind: "finite"; readonly expiresAtMs: number };
+    readonly selectedPreset?: WorkspaceGrantEntrustOverridePreset;
+  } => {
+    if (decision.horizon === "until_revoked") {
+      return {
+        overrideTerm: { kind: "until_revoked" },
+        ...(hasPreset("until_revoked") ? { selectedPreset: "until_revoked" } : {}),
+      };
+    }
+    const durationMs = decision.horizon === "24h" ? 24 * 3_600_000 : 7 * 24 * 3_600_000;
+    const preset: WorkspaceGrantEntrustOverridePreset =
+      decision.horizon === "24h" ? "today" : "7d";
+    return {
+      overrideTerm: { kind: "finite", expiresAtMs: Date.now() + durationMs },
+      ...(hasPreset(preset) ? { selectedPreset: preset } : {}),
+    };
+  };
+
+  if (rawProposal) {
+    const proposedHorizon = inferGrantHorizon(rawProposal.term);
+    const sameAsProposal =
+      (decision.horizon === "until_revoked" && rawProposal.term.kind === "until_revoked") ||
+      (approval.allowInPlaceTermOverride !== true) ||
+      decision.horizon === proposedHorizon;
+
+    if (sameAsProposal) {
+      return {
+        mode: "entrust",
+        proposalDigestSha256: rawProposal.proposalDigestSha256,
+      };
+    }
+    const override = buildOverride();
+    return {
+      mode: "entrust",
+      proposalDigestSha256: rawProposal.proposalDigestSha256,
+      overrideTerm: override.overrideTerm,
+      ...(override.selectedPreset ? { selectedPreset: override.selectedPreset } : {}),
+    };
+  }
+
+  if (candidate && approval.allowInPlaceTermOverride) {
+    const override = buildOverride();
+    return {
+      mode: "entrust",
+      proposalDigestSha256: candidate.digest,
+      overrideTerm: override.overrideTerm,
+      ...(override.selectedPreset ? { selectedPreset: override.selectedPreset } : {}),
+    };
+  }
+
+  return undefined;
 }
 
 export function fiberDetailToApproval(detail: S2FiberDetail): SilanDockApprovalDetail {
@@ -43,8 +223,10 @@ export function fiberDetailToApproval(detail: S2FiberDetail): SilanDockApprovalD
     batchId: detail.batchId,
     kind: detail.kind,
     unifiedDiffs: detail.unifiedDiffs,
-    grantProposal: detail.grantProposal,
+    grantProposal: buildUiGrantProposal(detail),
+    rawGrantProposal: detail.grantProposal,
     grantRevokeProposal: detail.grantRevokeProposal,
+    entrustmentScopeCandidate: detail.entrustmentScopeCandidate,
     approvalHorizon: detail.approvalHorizon,
     allowInPlaceTermOverride: detail.allowInPlaceTermOverride,
     allowedTermOverridePresets: detail.allowedTermOverridePresets,
@@ -200,6 +382,12 @@ export function buildDockContext({
       prefix: "[当前正在查看「今天」日历与双向跟进]",
     };
   }
+  if (destination === "artifacts") {
+    return {
+      label: "成果",
+      prefix: "[当前正在查看跨空间「成果」库]",
+    };
+  }
   if (destination === "knowledge") {
     return {
       label: "知识库",
@@ -208,8 +396,14 @@ export function buildDockContext({
   }
   if (destination === "bots") {
     return {
-      label: "Bot 协作者",
-      prefix: "[当前正在查看具名协作者（Bot）]",
+      label: "协作者",
+      prefix: "[当前正在查看具名协作者]",
+    };
+  }
+  if (destination === "shared-spaces") {
+    return {
+      label: "共享空间",
+      prefix: "[当前正在查看端到端加密共享空间]",
     };
   }
   return {

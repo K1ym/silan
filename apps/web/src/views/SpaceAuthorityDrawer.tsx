@@ -261,7 +261,7 @@ export function SpaceAuthorityDrawer({
       } finally {
         selfPolicyDispatchRef.current = false;
       }
-      onToast?.("已开启持续托付模式（Default B）并持久化");
+      onToast?.("已开启持续托付模式并保存");
       await loadGrantsAndHealth(spaceId, grantsFilter);
     } catch (err) {
       if (err instanceof SilanApiError && err.status === 409) {
@@ -351,10 +351,7 @@ export function SpaceAuthorityDrawer({
     <FloatingSidePanel open={open} onOpenChange={onOpenChange} title={space ? `${space.name} · 权限与边界` : "空间权限与边界"} width="lg">
       <div className="h-full flex flex-col min-h-0">
         <header className="px-4 py-3 border-b border-hairline flex items-center justify-between gap-2 shrink-0">
-          <div className="min-w-0">
-            <h2 className="text-heading font-semibold text-ink truncate">空间权限与边界</h2>
-            {space ? <p className="text-micro text-ink-muted truncate">{space.name}</p> : null}
-          </div>
+          <h2 className="text-heading font-semibold text-ink truncate">空间权限与边界</h2>
           <div className="flex items-center gap-1 shrink-0">
             {spaceId ? (
               <Button
@@ -375,28 +372,28 @@ export function SpaceAuthorityDrawer({
           </div>
         </header>
 
-        <div className="px-4 pt-2 shrink-0">
+        <div className="px-4 pt-2 shrink-0 overflow-x-auto">
           <Tabs
-            variant="underline" size="sm" ariaLabel="空间权限分组"
+            variant="underline" size="sm" className="shrink-0 whitespace-nowrap" ariaLabel="空间权限分组"
             value={activeTab} onValueChange={(v) => setActiveTab(v as SpaceAuthorityTab)}
             items={[
-              { value: "trust_cells", label: "TrustCell 权限边界", count: cells.length || undefined },
-              { value: "grants", label: "持续授权（Default B）" },
-              { value: "lifecycle", label: "挂载边界与生命周期" },
+              { value: "trust_cells", label: "操作权限", count: cells.length || undefined },
+              { value: "grants", label: "持续托付" },
+              { value: "lifecycle", label: "目录与归档" },
             ]}
           />
         </div>
 
         <div className="flex-1 min-h-0 overflow-y-auto px-4 py-4 space-y-4">
           {!space ? (
-            <EmptyState compact icon="shield" title="未选择空间" description="选择空间后可管理其信任边界与生命周期。" />
+            <EmptyState compact icon="shield" title="未选择空间" />
           ) : activeTab === "trust_cells" ? (
             <div className="space-y-4">
-              {cellsError ? <ErrorBanner title="权限边界操作失败" message={cellsError} onDismiss={() => setCellsError(null)} /> : null}
+              {cellsError ? <ErrorBanner title="常规操作权限操作失败" message={cellsError} onDismiss={() => setCellsError(null)} /> : null}
               {loadingCells && cells.length === 0 ? (
-                <p className="text-caption text-ink-muted">正在加载 TrustCell 权限边界…</p>
+                <p className="text-caption text-ink-muted">正在加载常规操作权限…</p>
               ) : cells.length === 0 ? (
-                <EmptyState compact icon="shield" title="暂无 TrustCell 权限记录" description="当你在本空间多次确认同类可逆操作后，系统会在此记录并受控收敛其权限边界。" />
+                <EmptyState compact icon="shield" title="暂无常规操作权限记录" />
               ) : (
                 <div className="divide-y divide-hairline">
                   {cells.map((cell) => {
@@ -428,15 +425,15 @@ export function SpaceAuthorityDrawer({
                           </Button>
                           <Button variant="danger" size="xs" disabled={cellActionBusy || cell.state === "revoked"} onClick={() => setPendingCellConfirm({ cellId: cell.id, action: "revoke", reason: "" })}>吊销</Button>
                           <Button variant="ghost" size="xs" disabled={cellActionBusy} onClick={() => setPendingCellConfirm({ cellId: cell.id, action: "reset", reason: "" })}>重置</Button>
-                          <Button variant="ghost" size="xs" onClick={() => setEnvelopeDraft(isEditingEnv ? null : { cellId: cell.id, maxFilesPerAction: String(cell.envelope.maxFilesPerAction), maxBytesChanged: String(cell.envelope.maxBytesChanged), maxOpsPerHour: String(cell.envelope.maxOpsPerHour) })}>边界上限</Button>
+                          <Button variant="ghost" size="xs" onClick={() => setEnvelopeDraft(isEditingEnv ? null : { cellId: cell.id, maxFilesPerAction: String(cell.envelope.maxFilesPerAction), maxBytesChanged: String(cell.envelope.maxBytesChanged), maxOpsPerHour: String(cell.envelope.maxOpsPerHour) })}>安全限额</Button>
                           <Button variant="ghost" size="xs" onClick={() => void handleToggleEvents(cell.id)}>{isEventsOpen ? "收起记录" : "审计记录"}</Button>
                         </div>
                         {isConfirming && pendingCellConfirm ? (
                           <div className="rounded-control bg-recessed p-3 space-y-2">
                             <p className="text-caption font-medium text-ink">
-                              {pendingCellConfirm.action === "freeze" ? "确认冻结该权限单元？冻结后将立即停止自动放行并中止匹配执行。" :
+                              {pendingCellConfirm.action === "freeze" ? "确认冻结该常规操作权限？冻结后将立即停止自动放行并中止匹配执行。" :
                                 pendingCellConfirm.action === "unfreeze" ? "确认解除冻结？" :
-                                pendingCellConfirm.action === "revoke" ? "确认吊销该权限单元？所有关联自动授权将立即失效。" :
+                                pendingCellConfirm.action === "revoke" ? "确认吊销该常规操作权限？所有关联自动授权将立即失效。" :
                                 "确认重置连续确认进度并重新开始观察？"}
                             </p>
                             {pendingCellConfirm.action === "revoke" ? (
@@ -452,12 +449,12 @@ export function SpaceAuthorityDrawer({
                         ) : null}
                         {isEditingEnv && envelopeDraft ? (
                           <div className="rounded-control bg-recessed p-3 space-y-2">
-                            <span className="block text-caption font-semibold text-ink">调整包络上限</span>
+                            <span className="block text-caption font-semibold text-ink">调整单次安全限额</span>
                             <Input label="单次最多修改文件数（1-10）" size="sm" value={envelopeDraft.maxFilesPerAction} onValueChange={(v) => setEnvelopeDraft({ ...envelopeDraft, maxFilesPerAction: v })} />
                             <Input label="单次最大改动字节数" size="sm" value={envelopeDraft.maxBytesChanged} onValueChange={(v) => setEnvelopeDraft({ ...envelopeDraft, maxBytesChanged: v })} />
                             <Input label="每小时最大操作次数" size="sm" value={envelopeDraft.maxOpsPerHour} onValueChange={(v) => setEnvelopeDraft({ ...envelopeDraft, maxOpsPerHour: v })} />
                             <div className="flex items-center gap-2">
-                              <Button variant="primary" size="xs" disabled={cellActionBusy} onClick={() => void handleSaveEnvelope()}>保存上限</Button>
+                              <Button variant="primary" size="xs" disabled={cellActionBusy} onClick={() => void handleSaveEnvelope()}>保存限额</Button>
                               <Button variant="ghost" size="xs" onClick={() => setEnvelopeDraft(null)}>取消</Button>
                             </div>
                           </div>
@@ -500,19 +497,19 @@ export function SpaceAuthorityDrawer({
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <div className="flex items-center gap-2">
                       <Icon name="info" size="sm" className="text-ink-secondary" />
-                      <span className="text-caption font-semibold text-ink">当前守护进程未启用 Default B 持续授权</span>
+                      <span className="text-caption font-semibold text-ink">当前未启用持续托付模式</span>
                     </div>
                     <div className="flex flex-wrap items-center gap-2">
-                      <Badge tone="neutral" size="xs">{health?.authorizationMode ?? "未知模式"}</Badge>
+                      <Badge tone="neutral" size="xs">
+                        {health?.authorizationMode === "legacy_trust_cell"
+                          ? "常规单次确认"
+                          : health?.authorizationMode === "explicit_default_b"
+                            ? "持续托付"
+                            : "默认模式"}
+                      </Badge>
                       {policySourceBadge ? <Badge tone={policySourceBadge.tone} size="xs">{policySourceBadge.label}</Badge> : null}
-                      {health?.capabilities ? (
-                        <Badge tone="neutral" size="xs" icon="minus">持续托付未启用</Badge>
-                      ) : null}
                     </div>
                   </div>
-                  <p className="text-caption text-ink-secondary">
-                    当前后台以传统 TrustCell 逐次/收敛授权模式运行，目录级持续授权（Default B）未开启。你可以直接开启并持久化持续托付，或切换到「TrustCell 权限边界」查看已收敛权限。
-                  </p>
                   {isAuthModeLocked ? (
                     <div className="rounded-sm bg-confirm-surface px-3 py-2 flex items-start gap-2 text-micro text-confirm">
                       <Icon name="lock" size="sm" className="shrink-0 mt-1" />
@@ -526,7 +523,7 @@ export function SpaceAuthorityDrawer({
                       </Button>
                     ) : null}
                     <Button variant="secondary" size="xs" disabled={loadingHealth || enablingDefaultB} onClick={() => void loadGrantsAndHealth(space.id, grantsFilter)}>
-                      重新检测后台模式
+                      重新检测模式
                     </Button>
                   </div>
                 </div>
@@ -534,13 +531,10 @@ export function SpaceAuthorityDrawer({
                 <div className="space-y-4">
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <div className="flex flex-wrap items-center gap-2">
-                      <Badge tone="success" size="xs" dot>Default B 已启用</Badge>
+                      <Badge tone="success" size="xs" dot>持续托付已启用</Badge>
                       {policySourceBadge ? <Badge tone={policySourceBadge.tone} size="xs">{policySourceBadge.label}</Badge> : null}
-                      {health?.capabilities?.workspaceGrantsEnabled ? (
-                        <Badge tone="success" size="xs" icon="check">持续托付就绪</Badge>
-                      ) : null}
                     </div>
-                    <SelectField ariaLabel="按状态筛选持续授权" value={grantsFilter} onValueChange={setGrantsFilter} options={GRANT_FILTER_OPTIONS} />
+                    <SelectField ariaLabel="按状态筛选持续托付" value={grantsFilter} onValueChange={setGrantsFilter} options={GRANT_FILTER_OPTIONS} />
                   </div>
                   {lastRevokeOutcome ? (
                     <div className="rounded-control bg-recessed p-3 space-y-1 text-micro text-ink-secondary">
@@ -553,7 +547,7 @@ export function SpaceAuthorityDrawer({
                   {loadingGrants && grants.length === 0 ? (
                     <p className="text-caption text-ink-muted">正在加载目录持续授权…</p>
                   ) : grants.length === 0 ? (
-                    <EmptyState compact icon="key" title="暂无目录持续授权" description="持续授权仅在你在对话确认卡中明确选择「持续授权该目录」时创建。" />
+                    <EmptyState compact icon="key" title="暂无目录持续授权" />
                   ) : (
                     <div className="divide-y divide-hairline">
                       {grants.map((grant) => {
@@ -610,11 +604,10 @@ export function SpaceAuthorityDrawer({
                   </div>
                   <Badge tone="neutral" size="xs" className="tabular-nums">{localOnlyPaths.length} 条</Badge>
                 </div>
-                <p className="text-micro text-ink-muted">列入此清单的相对路径或目录前缀将严格留在当前主机，禁止跨设备分发到远端执行节点。</p>
                 {loadingPolicy ? (
                   <p className="text-micro text-ink-muted">正在读取策略…</p>
                 ) : localOnlyPaths.length === 0 ? (
-                  <p className="text-micro text-ink-muted">当前未配置额外的仅本地相对路径规则。</p>
+                  <p className="text-micro text-ink-muted">暂无路径规则。</p>
                 ) : (
                   <div className="divide-y divide-hairline">
                     {localOnlyPaths.map((rule) => (
@@ -651,19 +644,17 @@ export function SpaceAuthorityDrawer({
               <section aria-label="空间归档与唤醒" className="rounded-control bg-recessed p-3 space-y-3">
                 <div className="flex items-center justify-between gap-2">
                   <span className="text-caption font-semibold text-ink">空间生命周期</span>
-                  <Badge tone={isArchived ? "confirm" : "success"} size="xs" dot>{isArchived ? "已归档（休眠降权）" : "活跃中"}</Badge>
+                  <Badge tone={isArchived ? "confirm" : "success"} size="xs" dot>{isArchived ? "已归档" : "活跃"}</Badge>
                 </div>
-                <p className="text-micro text-ink-secondary">
-                  {isArchived
-                    ? "该空间处于归档状态，其记忆已降权且不参与日常跨空间检索。随时可一键唤醒恢复。"
-                    : "归档将对空间记忆温和降权并暂停外部连接，不会物理删除任何文件或文档，日后可随时唤醒。"}
-                </p>
                 {lastLifecycleNote ? <p className="text-micro text-success">{lastLifecycleNote}</p> : null}
                 {confirmLifecycle ? (
                   <div className="pt-2 border-t border-hairline space-y-2">
                     <p className="text-caption font-medium text-ink">
                       {confirmLifecycle === "archive" ? `确认归档空间「${space.name}」？` : `确认唤醒空间「${space.name}」？`}
                     </p>
+                    {confirmLifecycle === "archive" ? (
+                      <p className="text-micro text-ink-muted">归档将暂停外部连接并降权记忆，不删除文件，随时可唤醒。</p>
+                    ) : null}
                     <Input aria-label="生命周期操作备注" size="sm" value={lifecycleReason} onValueChange={setLifecycleReason} placeholder="备注原因（可选）" />
                     <div className="flex items-center gap-2">
                       <Button variant={confirmLifecycle === "archive" ? "danger" : "primary"} size="xs" disabled={lifecycleBusy} onClick={() => void handleExecuteLifecycle()}>

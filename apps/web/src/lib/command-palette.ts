@@ -8,8 +8,13 @@ export interface BuildCommandPaletteInput {
   readonly allNotes: readonly NoteDocument[];
   readonly allCanvases: readonly CanvasDocument[];
   readonly searchHits: readonly GlobalSearchHit[];
+  readonly query?: string;
+  readonly labMode?: boolean;
+  readonly onSelectSpace?: (spaceId: string) => void;
   readonly onCreateNote: () => void;
   readonly onCreateCanvas: () => void;
+  readonly onOpenQuickCapture?: () => void;
+  readonly onOpenArtifacts?: () => void;
   readonly onSummonSilan: () => void;
   readonly onOpenConversationHistory?: () => void;
   readonly onOpenSpaceCognition?: () => void;
@@ -48,8 +53,13 @@ export function buildCommandPaletteItems({
   allNotes,
   allCanvases,
   searchHits,
+  query = "",
+  labMode = false,
+  onSelectSpace,
   onCreateNote,
   onCreateCanvas,
+  onOpenQuickCapture,
+  onOpenArtifacts,
   onSummonSilan,
   onOpenConversationHistory,
   onOpenSpaceCognition,
@@ -68,6 +78,7 @@ export function buildCommandPaletteItems({
   onOpenKnowledge,
 }: BuildCommandPaletteInput): CommandPaletteItem[] {
   const spaceNameMap = new Map(spaces.map((s) => [s.id, s.name]));
+  const normalizedQuery = query.trim().toLowerCase();
 
   const items: CommandPaletteItem[] = [
     {
@@ -86,6 +97,30 @@ export function buildCommandPaletteItems({
       icon: "layers",
       onSelect: onCreateCanvas,
     },
+    ...(onOpenQuickCapture
+      ? [
+          {
+            id: "cmd:quick-capture",
+            label: "快速录入（语音/文件）",
+            subtitle: "录制语音纪要或解析表格、PDF、Markdown 与图片",
+            group: "常用操作",
+            icon: "sparkles" as IconName,
+            onSelect: onOpenQuickCapture,
+          },
+        ]
+      : []),
+    ...(onOpenArtifacts
+      ? [
+          {
+            id: "cmd:artifacts",
+            label: "成果（全部作品）",
+            subtitle: "跨空间浏览全部笔记、无边画布与个人工具",
+            group: "常用操作",
+            icon: "layoutGrid" as IconName,
+            onSelect: onOpenArtifacts,
+          },
+        ]
+      : []),
     {
       id: "cmd:silan",
       label: "呼出 Silan",
@@ -112,7 +147,7 @@ export function buildCommandPaletteItems({
       ? [
           {
             id: "cmd:space-cognition",
-            label: "空间态势与复盘",
+            label: "空间摘要与复盘",
             subtitle: activeSpace
               ? `查看「${activeSpace.name}」活态摘要、结构张力与偏好校准`
               : "查看空间活态摘要、结构张力与偏好校准",
@@ -128,8 +163,8 @@ export function buildCommandPaletteItems({
             id: "cmd:space-authority",
             label: "空间权限与边界",
             subtitle: activeSpace
-              ? `管理「${activeSpace.name}」TrustCell、持续授权与生命周期`
-              : "管理空间 TrustCell、持续授权与边界策略",
+              ? `管理「${activeSpace.name}」权限边界、持续托付与归档`
+              : "管理空间权限边界、持续托付与归档",
             group: "空间治理",
             icon: "shield" as IconName,
             onSelect: onOpenSpaceAuthority,
@@ -140,10 +175,10 @@ export function buildCommandPaletteItems({
       ? [
           {
             id: "cmd:space-automation",
-            label: "流程与演化台（Playbook / SEAMS）",
+            label: labMode ? "常用流程与演化（含实验室）" : "常用流程与计划",
             subtitle: activeSpace
-              ? `管理「${activeSpace.name}」Playbook、SEAMS 演化与主动触发`
-              : "管理 Playbook 配方、SEAMS 演化与联邦收件箱",
+              ? `管理「${activeSpace.name}」常用流程、空间配方与主动提醒`
+              : "管理常用流程、空间配方与主动提醒",
             group: "空间治理",
             icon: "sliders" as IconName,
             onSelect: onOpenSpaceAutomation,
@@ -154,8 +189,8 @@ export function buildCommandPaletteItems({
       ? [
           {
             id: "cmd:connectors-mcp",
-            label: "连接器与 MCP",
-            subtitle: "邮箱/日历连接器、一键 MCP 工具与对外 Memory MCP",
+            label: "连接与扩展",
+            subtitle: "邮箱、日历连接器与本机扩展工具",
             group: "系统与协作",
             icon: "wrench" as IconName,
             onSelect: onOpenConnectorsMcp,
@@ -166,8 +201,8 @@ export function buildCommandPaletteItems({
       ? [
           {
             id: "cmd:shared-spaces",
-            label: "共享空间（E2EE）",
-            subtitle: "3–5 人端到端加密共享空间与 Mode-B 摘录发布",
+            label: "共享空间",
+            subtitle: "3–5 人端到端加密共享空间与选定片段发布",
             group: "系统与协作",
             icon: "users" as IconName,
             onSelect: onOpenSharedSpaces,
@@ -177,12 +212,28 @@ export function buildCommandPaletteItems({
     {
       id: "cmd:settings",
       label: "打开设置",
-      subtitle: "模型路由、本机密钥与设备权限",
+      subtitle: "模型配置、费用预算与设备权限",
       group: "常用操作",
       icon: "settings",
       onSelect: onOpenSettings,
     },
   ];
+
+  if (onSelectSpace && spaces.length > 0) {
+    for (const sp of spaces) {
+      items.push({
+        id: `space:${sp.id}`,
+        label: sp.name,
+        subtitle:
+          sp.id === activeSpace?.id
+            ? "当前空间"
+            : sp.description || "切换到该空间",
+        group: "切换空间",
+        icon: sp.id === activeSpace?.id ? "folderOpen" : "folder",
+        onSelect: () => onSelectSpace(sp.id),
+      });
+    }
+  }
 
   for (const hit of searchHits.slice(0, 12)) {
     const entityKind = hit.entityKind ?? hit.kind;
@@ -217,10 +268,20 @@ export function buildCommandPaletteItems({
     });
   }
 
-  for (const n of allNotes.slice(0, 12)) {
+  const matchedNotes = normalizedQuery
+    ? allNotes.filter((n) => {
+        const spaceName = spaceNameMap.get(n.spaceId) ?? "";
+        return (
+          n.title.toLowerCase().includes(normalizedQuery) ||
+          spaceName.toLowerCase().includes(normalizedQuery)
+        );
+      })
+    : allNotes.slice(0, 12);
+
+  for (const n of matchedNotes) {
     items.push({
       id: `note:${n.id}`,
-      label: n.title,
+      label: n.title || "未命名笔记",
       subtitle: spaceNameMap.get(n.spaceId),
       group: "动态笔记",
       icon: "fileText",
@@ -228,10 +289,20 @@ export function buildCommandPaletteItems({
     });
   }
 
-  for (const c of allCanvases.slice(0, 8)) {
+  const matchedCanvases = normalizedQuery
+    ? allCanvases.filter((c) => {
+        const spaceName = spaceNameMap.get(c.spaceId) ?? "";
+        return (
+          c.title.toLowerCase().includes(normalizedQuery) ||
+          spaceName.toLowerCase().includes(normalizedQuery)
+        );
+      })
+    : allCanvases.slice(0, 8);
+
+  for (const c of matchedCanvases) {
     items.push({
       id: `canvas:${c.id}`,
-      label: c.title,
+      label: c.title || "未命名画布",
       subtitle: spaceNameMap.get(c.spaceId),
       group: "无边画布",
       icon: "layers",

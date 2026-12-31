@@ -31,19 +31,37 @@ interface MemoryFormDraft {
 }
 
 const SCOPE_LABELS: Readonly<Record<MemoryScope, string>> = {
-  global: "全局", space: "空间", conversation: "对话", bot: "Bot 私有", botInSpace: "Bot 空间",
+  global: "全局", space: "空间", conversation: "对话", bot: "协作者私有", botInSpace: "协作者空间",
 };
 const SCOPE_OPTIONS = Object.entries(SCOPE_LABELS).map(([value, label]) => ({ value, label }));
-const LAYER_OPTIONS = [{ value: "L0", label: "L0 · 核心常驻" }, { value: "L1", label: "L1 · 常规记忆" }, { value: "L2", label: "L2 · 归档详记" }];
+const LAYER_LABELS: Readonly<Record<MemoryLayer, string>> = {
+  L0: "核心",
+  L1: "常用",
+  L2: "归档",
+};
+const LAYER_OPTIONS = [
+  { value: "L0", label: "核心 · 始终生效" },
+  { value: "L1", label: "常用 · 按需参考" },
+  { value: "L2", label: "归档 · 历史留存" },
+];
+const PROVENANCE_LABELS: Readonly<Record<string, string>> = {
+  stated: "明确告知",
+  self_stated: "明确告知",
+  inferred: "自动归纳",
+  observed: "交互观察",
+  imported: "外部导入",
+  consolidated: "整理合并",
+};
+const formatProvenance = (raw: string) => PROVENANCE_LABELS[raw] ?? raw;
 const ROUTE_MODE_OPTIONS = [
-  { value: "deterministic_only", label: "仅本地确定性整理（0 模型费用）" },
-  { value: "direct_model", label: "直连模型整理" },
-  { value: "controlled_harness", label: "受控隔离执行器" },
+  { value: "deterministic_only", label: "仅本机自动整理（不产生模型费用）" },
+  { value: "direct_model", label: "调用模型辅助整理" },
+  { value: "controlled_harness", label: "隔离执行器整理" },
 ];
 const BILLING_SOURCE_OPTIONS = [
-  { value: "none", label: "无计费（仅本地）" },
+  { value: "none", label: "无费用（仅本机）" },
   { value: "metered_api", label: "按量 API 计费" },
-  { value: "subscription_harness", label: "订阅额度执行器" },
+  { value: "subscription_harness", label: "订阅额度" },
   { value: "local_model", label: "本机模型" },
 ];
 const RUN_SCHEDULE_OPTIONS = [{ value: "on_demand_only", label: "仅按需手动运行" }, { value: "idle_auto", label: "空闲时自动整理" }];
@@ -81,6 +99,7 @@ export function MemoryGovernancePanel({ spaces, activeSpaceId, onToast, onMemory
   const [memories, setMemories] = useState<MemoryItemView[]>([]);
   const [loadingLedger, setLoadingLedger] = useState(false);
   const [ledgerError, setLedgerError] = useState<string | null>(null);
+  const [confirmingForgetId, setConfirmingForgetId] = useState<string | null>(null);
   const [forgettingIds, setForgettingIds] = useState<ReadonlySet<string>>(() => new Set());
 
   const [searchInput, setSearchInput] = useState("");
@@ -280,6 +299,7 @@ export function MemoryGovernancePanel({ spaces, activeSpaceId, onToast, onMemory
   };
 
   const handleForgetMemory = async (memoryId: string) => {
+    setConfirmingForgetId(null);
     setForgettingIds((prev) => new Set(prev).add(memoryId));
     try {
       await cognitionApi.deleteMemory(memoryId);
@@ -397,93 +417,140 @@ export function MemoryGovernancePanel({ spaces, activeSpaceId, onToast, onMemory
     }));
   }, [hybridResult, memories]);
 
-  const hybridHitMeta = useMemo(() => {
-    const map = new Map<string, { score: number; sources: readonly string[] }>();
-    if (hybridResult) for (const h of hybridResult.hits) map.set(h.memoryId, { score: h.rrfScore, sources: h.matchSources });
-    return map;
-  }, [hybridResult]);
-
   return (
     <div className="space-y-6">
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-        <Tabs
-          ariaLabel="记忆治理分区"
-          variant="underline"
-          size="sm"
-          value={subTab}
-          onValueChange={(v) => setSubTab(v as MemorySubTab)}
-          items={[
-            { value: "ledger", label: "记忆账本", icon: "brain", count: memories.length },
-            { value: "conflicts", label: "冲突裁决", icon: "gitCompare", count: conflicts.length },
-            { value: "suppressions", label: "屏蔽规则", icon: "shield", count: suppressions.length },
-            { value: "consolidation", label: "整理与预算", icon: "sliders" },
-          ]}
-        />
-        <Button variant="primary" size="sm" onClick={openCreateDialog}><Icon name="plus" size="sm" />新建记忆</Button>
+        <div className="min-w-0 overflow-x-auto pb-1">
+          <Tabs
+            ariaLabel="记忆治理分区"
+            variant="underline"
+            size="sm"
+            className="shrink-0 whitespace-nowrap"
+            value={subTab}
+            onValueChange={(v) => setSubTab(v as MemorySubTab)}
+            items={[
+              { value: "ledger", label: "全部", icon: "brain", count: memories.length },
+              { value: "conflicts", label: "冲突", icon: "gitCompare", count: conflicts.length },
+              { value: "suppressions", label: "屏蔽", icon: "shield", count: suppressions.length },
+              { value: "consolidation", label: "整理", icon: "sliders" },
+            ]}
+          />
+        </div>
+        <Button variant="primary" size="sm" className="shrink-0 self-start sm:self-auto" onClick={openCreateDialog}>
+          <Icon name="plus" size="sm" />新建记忆
+        </Button>
       </div>
 
       {subTab === "ledger" ? (
         <div className="space-y-4">
-          <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
-            <Tabs ariaLabel="按 5 类作用域筛选记忆" variant="pill" size="sm" value={scopeFilter} onValueChange={(v) => { setScopeFilter(v as ScopeFilterValue); setHybridResult(null); }} items={[{ value: "all", label: "全部" }, ...SCOPE_OPTIONS]} />
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="sm:hidden flex-1 min-w-[160px] max-w-[208px]">
+              <SelectField
+                ariaLabel="选择记忆作用域"
+                value={scopeFilter}
+                onValueChange={(v) => { setScopeFilter(v as ScopeFilterValue); setHybridResult(null); }}
+                options={[{ value: "all", label: "全部作用域" }, ...SCOPE_OPTIONS]}
+              />
+            </div>
+            <div className="hidden sm:block min-w-0 overflow-x-auto pb-1">
+              <Tabs
+                ariaLabel="按作用域筛选记忆"
+                variant="pill"
+                size="sm"
+                className="shrink-0 whitespace-nowrap"
+                value={scopeFilter}
+                onValueChange={(v) => { setScopeFilter(v as ScopeFilterValue); setHybridResult(null); }}
+                items={[{ value: "all", label: "全部" }, ...SCOPE_OPTIONS]}
+              />
+            </div>
             <div className="flex items-center gap-2 shrink-0">
               <Switch checked={includeArchived} onCheckedChange={setIncludeArchived} ariaLabel="显示已归档记忆" />
-              <span className="text-caption text-ink-secondary">包含已归档</span>
+              <span className="text-caption text-ink-secondary whitespace-nowrap">包含已归档</span>
             </div>
           </div>
 
           <form onSubmit={(e) => void handleHybridSearch(e)} className="flex flex-col sm:flex-row gap-2">
             <div className="flex-1 min-w-0">
-              <Input size="sm" prefixIcon="search" clearable aria-label="混合检索记忆" value={searchInput} onValueChange={(val) => { setSearchInput(val); if (!val.trim()) setHybridResult(null); }} placeholder="输入关键词执行多路混合检索（词法 + 向量 + 关联）…" />
+              <Input size="sm" prefixIcon="search" clearable aria-label="搜索记忆内容" value={searchInput} onValueChange={(val) => { setSearchInput(val); if (!val.trim()) setHybridResult(null); }} placeholder="搜索记忆内容…" />
             </div>
-            <Button type="submit" variant="secondary" size="sm" disabled={searching || !searchInput.trim()}>{searching ? "检索中…" : "混合检索"}</Button>
-            {hybridResult ? <Button variant="ghost" size="sm" onClick={() => { setSearchInput(""); setHybridResult(null); }}>返回账本</Button> : null}
+            <Button type="submit" variant="secondary" size="sm" disabled={searching || !searchInput.trim()}>{searching ? "搜索中…" : "搜索记忆"}</Button>
+            {hybridResult ? <Button variant="ghost" size="sm" onClick={() => { setSearchInput(""); setHybridResult(null); }}>返回全部</Button> : null}
           </form>
 
           {hybridResult ? (
             <div className="flex flex-wrap items-center gap-2 text-micro text-ink-muted">
-              <Badge tone="accent" size="xs">{hybridResult.retrievalMode === "hybrid" ? "混合召回" : "词法召回"}</Badge>
-              <span>命中 {hybridResult.hits.length} 条 ·</span>
-              <span className="font-mono">{hybridResult.latencyMs.toFixed(1)} ms</span>
+              <Badge tone="accent" size="xs">搜索结果</Badge>
+              <span>找到 {hybridResult.hits.length} 条相关记忆</span>
             </div>
           ) : null}
 
-          {ledgerError ? <ErrorBanner title="加载记忆账本失败" message={ledgerError} onRetry={() => void loadMemories()} /> : null}
+          {ledgerError ? <ErrorBanner title="加载记忆列表失败" message={ledgerError} onRetry={() => void loadMemories()} /> : null}
 
           {loadingLedger && displayedMemories.length === 0 ? (
-            <div className="py-12 text-center text-caption text-ink-muted">正在加载记忆账本…</div>
+            <div className="py-12 text-center text-caption text-ink-muted">正在加载记忆…</div>
           ) : displayedMemories.length === 0 ? (
-            <EmptyState icon="brain" title={hybridResult ? "没有找到匹配的记忆" : "记忆清净如初"} description={hybridResult ? "尝试更换关键词，或开启「包含已归档」后再检索。" : "所有长期判断与事实依据都会清晰记录在这里，支持溯源、修订、归档与彻底遗忘。"} />
+            <EmptyState icon="brain" title={hybridResult ? "没有找到匹配的记忆" : "记忆清净如初"} />
           ) : (
             <div className="divide-y divide-hairline border-t border-hairline">
               {displayedMemories.map((m) => {
                 const isForgetting = forgettingIds.has(m.id);
+                const isConfirmingForget = confirmingForgetId === m.id;
                 const scopeText = m.spaceId && spaceNameMap.get(m.spaceId) ? `${SCOPE_LABELS[m.scope]} · ${spaceNameMap.get(m.spaceId)}` : SCOPE_LABELS[m.scope] ?? m.scope;
-                const hitMeta = hybridHitMeta.get(m.id);
                 return (
                   <div key={m.id} data-forgetting={isForgetting ? "true" : "false"} className="silan-forget-row py-4 flex flex-col sm:flex-row sm:items-start justify-between gap-3">
                     <div className="min-w-0 flex-1 space-y-2">
                       <div className="flex flex-wrap items-center gap-2">
                         <span className="text-ui font-semibold text-ink">{m.title || "未命名记忆"}</span>
                         <Badge tone="neutral" size="xs">{scopeText}</Badge>
-                        <Badge tone="accent" size="xs">{m.layer}</Badge>
+                        <Badge tone="accent" size="xs">{LAYER_LABELS[m.layer] ?? m.layer}</Badge>
                         {m.lifecycleState === "archived" ? <Badge tone="confirm" size="xs">已归档</Badge> : null}
                         {m.pinned ? <Badge tone="confirm" size="xs" icon="pin">置顶</Badge> : null}
-                        {hitMeta ? <Badge tone="success" size="xs">{hitMeta.sources.join("+")} · {hitMeta.score.toFixed(3)}</Badge> : null}
                       </div>
                       <p className="text-caption text-ink-secondary line-clamp-3 break-words">{m.content}</p>
                       <div className="flex flex-wrap items-center gap-2 text-micro text-ink-muted">
-                        <span>来源：{m.provenance}</span>
-                        {m.botId ? <span>· Bot：{botNameMap.get(m.botId) ?? m.botId}</span> : null}
-                        {m.revision ? <span>· v{m.revision}</span> : null}
+                        <span>来源：{formatProvenance(m.provenance)}</span>
+                        {m.botId ? <span>· 协作者：{botNameMap.get(m.botId) ?? m.botId}</span> : null}
+                        {m.revision ? <span>· 第 {m.revision} 版</span> : null}
                         {m.updatedAtMs > 0 ? <span>· {formatRelativeTime(m.updatedAtMs)}</span> : null}
                       </div>
                     </div>
                     <div className="flex flex-wrap items-center gap-1 shrink-0">
-                      <Button variant="ghost" size="xs" onClick={() => void openEvidenceViewer(m)}><Icon name="quote" size="sm" />依据</Button>
-                      {m.lifecycleState !== "archived" ? <Button variant="ghost" size="xs" onClick={() => openEditDialog(m)}><Icon name="pencil" size="sm" />修订</Button> : null}
-                      <Button variant="ghost" size="xs" onClick={() => void handleArchiveToggle(m)}>{m.lifecycleState === "archived" ? "唤醒" : "归档"}</Button>
-                      <Button variant="ghost" size="xs" disabled={isForgetting} onClick={() => void handleForgetMemory(m.id)} className="text-ink-muted hover:text-danger hover:bg-danger-surface">遗忘</Button>
+                      {isConfirmingForget ? (
+                        <div className="flex flex-wrap items-center gap-2 rounded-control bg-danger-surface px-3 py-1">
+                          <span className="text-micro font-medium text-danger">永久删除且不可恢复？</span>
+                          <Button
+                            variant="danger"
+                            size="xs"
+                            disabled={isForgetting}
+                            onClick={() => void handleForgetMemory(m.id)}
+                          >
+                            确认永久遗忘
+                          </Button>
+                          <Button
+                            variant="ghost"
+                            size="xs"
+                            disabled={isForgetting}
+                            onClick={() => setConfirmingForgetId(null)}
+                          >
+                            取消
+                          </Button>
+                        </div>
+                      ) : (
+                        <>
+                          <Button variant="ghost" size="xs" onClick={() => void openEvidenceViewer(m)}><Icon name="quote" size="sm" />依据</Button>
+                          {m.lifecycleState !== "archived" ? <Button variant="ghost" size="xs" onClick={() => openEditDialog(m)}><Icon name="pencil" size="sm" />修订</Button> : null}
+                          <Button variant="ghost" size="xs" onClick={() => void handleArchiveToggle(m)}>{m.lifecycleState === "archived" ? "唤醒" : "归档"}</Button>
+                          <Button
+                            variant="ghost"
+                            size="xs"
+                            disabled={isForgetting}
+                            onClick={() => setConfirmingForgetId(m.id)}
+                            className="text-ink-muted hover:text-danger hover:bg-danger-surface"
+                          >
+                            彻底遗忘
+                          </Button>
+                        </>
+                      )}
                     </div>
                   </div>
                 );
@@ -496,7 +563,7 @@ export function MemoryGovernancePanel({ spaces, activeSpaceId, onToast, onMemory
           {loadingConflicts && conflicts.length === 0 ? (
             <div className="py-12 text-center text-caption text-ink-muted">正在加载待裁决冲突…</div>
           ) : conflicts.length === 0 ? (
-            <EmptyState icon="checkCircle" title="没有待裁决的记忆冲突" description="当本机整理发现两条相互矛盾的记忆结论时，会提交到这里由你亲自裁决。" />
+            <EmptyState icon="checkCircle" title="没有待裁决的记忆冲突" />
           ) : (
             <div className="divide-y divide-hairline border-t border-hairline">
               {conflicts.map((c) => {
@@ -506,7 +573,7 @@ export function MemoryGovernancePanel({ spaces, activeSpaceId, onToast, onMemory
                   <div key={c.id} className="py-4 space-y-3">
                     <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
                       <div className="space-y-1 min-w-0">
-                        <div className="flex flex-wrap items-center gap-2"><Badge tone="confirm" size="xs">待裁决冲突</Badge><span className="text-ui font-semibold text-ink">{c.topicKey}</span></div>
+                        <span className="text-ui font-semibold text-ink">{c.topicKey}</span>
                         <p className="text-caption text-ink-secondary">{c.reason}</p>
                       </div>
                       <div className="flex items-center gap-2 shrink-0">
@@ -515,7 +582,7 @@ export function MemoryGovernancePanel({ spaces, activeSpaceId, onToast, onMemory
                       </div>
                     </div>
                     {entryA && entryB ? (
-                      <DiffView before={`${entryA.title}\n${entryA.content}`} after={`${entryB.title}\n${entryB.content}`} beforeLabel={`条目 A (${entryA.provenance})`} afterLabel={`条目 B (${entryB.provenance})`} mode="split" />
+                      <DiffView before={`${entryA.title}\n${entryA.content}`} after={`${entryB.title}\n${entryB.content}`} beforeLabel={`条目 A（${formatProvenance(entryA.provenance)}）`} afterLabel={`条目 B（${formatProvenance(entryB.provenance)}）`} mode="split" />
                     ) : (
                       <div className="rounded-control bg-recessed p-3 text-micro font-mono text-ink-muted">条目 A：{c.entryAId} · 条目 B：{c.entryBId}</div>
                     )}
@@ -545,7 +612,7 @@ export function MemoryGovernancePanel({ spaces, activeSpaceId, onToast, onMemory
           {loadingSuppressions && suppressions.length === 0 ? (
             <div className="py-8 text-center text-caption text-ink-muted">正在加载屏蔽规则…</div>
           ) : suppressions.length === 0 ? (
-            <EmptyState icon="shield" title="暂无记忆屏蔽规则" description="添加屏蔽规则后，相关主题不会再被自动写入或召回。" />
+            <EmptyState icon="shield" title="暂无记忆屏蔽规则" />
           ) : (
             <div className="divide-y divide-hairline border-t border-hairline">
               {suppressions.map((sup) => (
@@ -569,10 +636,7 @@ export function MemoryGovernancePanel({ spaces, activeSpaceId, onToast, onMemory
         <div className="space-y-6">
           <section className="rounded-control bg-recessed p-4 space-y-3">
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-              <div>
-                <h3 className="text-heading font-semibold text-ink">手动记忆整理</h3>
-                <p className="text-caption text-ink-muted mt-1">本地确定性聚类、摘要与冲突检测（0 静默扣费），随时支持整批撤回。</p>
-              </div>
+              <h3 className="text-heading font-semibold text-ink">手动记忆整理</h3>
               <div className="flex items-center gap-2 shrink-0">
                 <div className="w-[168px]"><SelectField ariaLabel="选择整理范围" value={consolidateSpaceId} onValueChange={setConsolidateSpaceId} options={[{ value: "__all__", label: "全部空间" }, ...spaceOptions]} /></div>
                 <Button variant="primary" size="sm" disabled={consolidating} onClick={() => void handleConsolidate()}>{consolidating ? "整理中…" : "立即整理"}</Button>
@@ -599,10 +663,7 @@ export function MemoryGovernancePanel({ spaces, activeSpaceId, onToast, onMemory
 
           <section className="space-y-4">
             <div className="flex flex-wrap items-center justify-between gap-3">
-              <div>
-                <h3 className="text-heading font-semibold text-ink">后台认知预算策略</h3>
-                <p className="text-caption text-ink-muted mt-1">默认零静默扣费；超过每日/每月提醒上限会自动暂停等待确认。</p>
-              </div>
+              <h3 className="text-heading font-semibold text-ink">后台认知预算策略</h3>
               {budgetInfo ? (
                 <div className="flex flex-wrap items-center gap-2">
                   <Badge tone={budgetInfo.policy.paused ? "confirm" : budgetInfo.policy.enabled ? "success" : "neutral"} size="sm">{PROMPT_STATE_LABEL[budgetInfo.policy.promptState] ?? budgetInfo.policy.promptState}</Badge>
@@ -663,7 +724,7 @@ export function MemoryGovernancePanel({ spaces, activeSpaceId, onToast, onMemory
         </div>
       )}
 
-      <Drawer open={Boolean(evidenceTarget)} onOpenChange={(open) => { if (!open) setEvidenceTarget(null); }} side="right" title={evidenceTarget ? `来源依据 · ${evidenceTarget.title}` : "来源依据"} description="核查该条记忆的原始摘录、来源层级与有效期">
+      <Drawer open={Boolean(evidenceTarget)} onOpenChange={(open) => { if (!open) setEvidenceTarget(null); }} side="right" title={evidenceTarget ? `来源依据 · ${evidenceTarget.title}` : "来源依据"}>
         <div className="flex items-center justify-between gap-2 px-4 py-3 border-b border-hairline shrink-0">
           <h2 className="text-heading font-semibold text-ink truncate">{evidenceTarget ? `来源依据 · ${evidenceTarget.title}` : "来源依据"}</h2>
           <Button variant="ghost" size="icon" aria-label="关闭" onClick={() => setEvidenceTarget(null)}><Icon name="x" size="md" /></Button>
@@ -676,8 +737,8 @@ export function MemoryGovernancePanel({ spaces, activeSpaceId, onToast, onMemory
                 <p className="text-ui text-ink whitespace-pre-wrap break-words">{evidenceData.evidenceQuote}</p>
               </div>
               <div className="divide-y divide-hairline text-caption">
-                <div className="py-2 flex justify-between gap-3"><span className="text-ink-muted">来源可信度</span><span className="text-ink">{evidenceData.provenance}</span></div>
-                <div className="py-2 flex justify-between gap-3"><span className="text-ink-muted">作用域 / 版本</span><span className="text-ink">{SCOPE_LABELS[evidenceData.scope] ?? evidenceData.scope} · v{evidenceData.revision}</span></div>
+                <div className="py-2 flex justify-between gap-3"><span className="text-ink-muted">记忆来源</span><span className="text-ink">{formatProvenance(evidenceData.provenance)}</span></div>
+                <div className="py-2 flex justify-between gap-3"><span className="text-ink-muted">作用域 / 版本</span><span className="text-ink">{SCOPE_LABELS[evidenceData.scope] ?? evidenceData.scope} · 第 {evidenceData.revision} 版</span></div>
                 <div className="py-2 flex justify-between gap-3"><span className="text-ink-muted">记录时间</span><span className="text-ink font-mono">{new Date(evidenceData.recordedAtMs).toLocaleString()}</span></div>
                 {evidenceData.sourceRef ? <div className="py-2 flex justify-between gap-3"><span className="text-ink-muted">来源引用</span><span className="text-ink font-mono break-all text-right">{evidenceData.sourceRef}</span></div> : null}
                 <div className="py-2 flex justify-between gap-3"><span className="text-ink-muted">谱系标识</span><span className="text-ink font-mono">{evidenceData.lineageId}</span></div>
@@ -687,7 +748,7 @@ export function MemoryGovernancePanel({ spaces, activeSpaceId, onToast, onMemory
         </div>
       </Drawer>
 
-      <Dialog open={editorMode !== "closed"} onOpenChange={(open) => { if (!open) { setEditorMode("closed"); setEditingEntry(null); } }} title={editorMode === "edit" ? "修订记忆条目" : "新建记忆条目"} subtitle={editorMode === "edit" ? "修订会生成新版本并保留谱系记录。" : "所有手动写入的记忆都会记录来源摘录与作用域边界。"}>
+      <Dialog open={editorMode !== "closed"} onOpenChange={(open) => { if (!open) { setEditorMode("closed"); setEditingEntry(null); } }} title={editorMode === "edit" ? "修订记忆条目" : "新建记忆条目"}>
         <form onSubmit={(e) => void handleSaveEditor(e)} className="p-6 space-y-4">
           {editorMode === "create" ? (
             <>
@@ -708,7 +769,7 @@ export function MemoryGovernancePanel({ spaces, activeSpaceId, onToast, onMemory
             <Input label="标签（逗号分隔，可选）" value={draft.tags} onValueChange={(v) => setDraft((p) => ({ ...p, tags: v }))} placeholder="例如：偏好, 合同" />
           </div>
           <div className="flex items-center justify-between pt-2">
-            <div className="flex items-center gap-2"><Switch checked={draft.pinned} onCheckedChange={(v) => setDraft((p) => ({ ...p, pinned: v }))} ariaLabel="置顶此条记忆" /><span className="text-caption text-ink-secondary">置顶保护（不被自动整理降权）</span></div>
+            <div className="flex items-center gap-2"><Switch checked={draft.pinned} onCheckedChange={(v) => setDraft((p) => ({ ...p, pinned: v }))} ariaLabel="置顶此条记忆" /><span className="text-caption text-ink-secondary">置顶保护</span></div>
             <div className="flex items-center gap-2">
               <Button variant="ghost" size="sm" onClick={() => setEditorMode("closed")}>取消</Button>
               <Button type="submit" variant="primary" size="sm" disabled={savingEditor}>{savingEditor ? "保存中…" : editorMode === "edit" ? "保存修订" : "保存记忆"}</Button>

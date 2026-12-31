@@ -202,7 +202,7 @@ describe("ConnectorsMcpPanel — Email/CalDAV Connectors, Draft Redaction & Simu
       return jsonResponse({});
     });
 
-    render(<ConnectorsMcpPanel spaces={[SAMPLE_SPACE]} activeSpaceId="sp_alpha" onToast={vi.fn()} />);
+    render(<ConnectorsMcpPanel spaces={[SAMPLE_SPACE]} activeSpaceId="sp_alpha" labMode onToast={vi.fn()} />);
 
     await waitFor(() => {
       expect(screen.getByText("工作邮箱")).toBeTruthy();
@@ -218,15 +218,15 @@ describe("ConnectorsMcpPanel — Email/CalDAV Connectors, Draft Redaction & Simu
     });
 
     // Pre-send redaction preview
-    fireEvent.click(screen.getByRole("button", { name: "发送前脱敏预览" }));
+    fireEvent.click(screen.getByRole("button", { name: "发送前安全脱敏预览" }));
     await waitFor(() => {
       expect(screen.getByText("周报摘要 [REDACTED]")).toBeTruthy();
       expect(screen.getByText("脱敏正文：已移除敏感令牌 sk-***")).toBeTruthy();
-      expect(screen.getByText("泄露防火墙放行")).toBeTruthy();
+      expect(screen.getByText("脱敏检查通过")).toBeTruthy();
     });
 
     // Dispatch draft
-    fireEvent.click(screen.getByRole("button", { name: "确认派发" }));
+    fireEvent.click(screen.getByRole("button", { name: "确认发送" }));
     await waitFor(() => {
       expect(calls.find((c) => c.url === "/api/spaces/sp_alpha/connectors/acct_work_mail/dispatch")?.body).toEqual({
         draftId: "cdraft_001",
@@ -246,11 +246,11 @@ describe("ConnectorsMcpPanel — Email/CalDAV Connectors, Draft Redaction & Simu
     });
 
     // Create new connector account
-    fireEvent.click(screen.getByRole("button", { name: "添加连接器" }));
+    fireEvent.click(screen.getByRole("button", { name: "添加账号" }));
     fireEvent.change(screen.getByLabelText("连接器名称备注"), { target: { value: "备用邮箱" } });
     fireEvent.change(screen.getByLabelText("连接器账号地址"), { target: { value: "backup@example.com" } });
-    fireEvent.change(screen.getByLabelText("IMAP 主机"), { target: { value: "imap.backup.example.com" } });
-    fireEvent.click(screen.getByRole("button", { name: "保存连接器" }));
+    fireEvent.change(screen.getByLabelText("收信服务器"), { target: { value: "imap.backup.example.com" } });
+    fireEvent.click(screen.getByRole("button", { name: "保存账号" }));
     await waitFor(() => {
       expect(calls.find((c) => c.url === "/api/connectors/accounts" && c.method === "POST")?.body).toMatchObject({
         spaceId: "sp_alpha",
@@ -315,7 +315,7 @@ describe("ConnectorsMcpPanel — One-Click MCP & Loopback Memory MCP (incl. 403 
       return jsonResponse({});
     });
 
-    render(<ConnectorsMcpPanel spaces={[SAMPLE_SPACE]} activeSpaceId="sp_alpha" defaultTab="mcp" onToast={vi.fn()} />);
+    render(<ConnectorsMcpPanel spaces={[SAMPLE_SPACE]} activeSpaceId="sp_alpha" defaultTab="mcp" labMode onToast={vi.fn()} />);
 
     await waitFor(() => expect(screen.getByText("Calendar & Schedule")).toBeTruthy());
 
@@ -404,7 +404,7 @@ describe("ConnectorsMcpPanel — One-Click MCP & Loopback Memory MCP (incl. 403 
       return jsonResponse({});
     });
 
-    const { unmount } = render(<ConnectorsMcpPanel spaces={[SAMPLE_SPACE]} activeSpaceId="sp_alpha" defaultTab="memory-mcp" onToast={vi.fn()} />);
+    const { unmount } = render(<ConnectorsMcpPanel spaces={[SAMPLE_SPACE]} activeSpaceId="sp_alpha" defaultTab="memory-mcp" labMode onToast={vi.fn()} />);
     await waitFor(() => {
       expect(screen.getByText("本机桌面助手")).toBeTruthy();
       expect(screen.getByText("用户偏好简洁中文报告")).toBeTruthy();
@@ -437,10 +437,10 @@ describe("ConnectorsMcpPanel — One-Click MCP & Loopback Memory MCP (incl. 403 
     vi.spyOn(globalThis, "fetch").mockResolvedValue(
       jsonResponse({ error: "NonLoopbackMcpDenied: external memory MCP is strictly loopback-only" }, 403),
     );
-    render(<ConnectorsMcpPanel spaces={[SAMPLE_SPACE]} activeSpaceId="sp_alpha" defaultTab="memory-mcp" onToast={vi.fn()} />);
+    render(<ConnectorsMcpPanel spaces={[SAMPLE_SPACE]} activeSpaceId="sp_alpha" defaultTab="memory-mcp" labMode onToast={vi.fn()} />);
     await waitFor(() => {
       expect(screen.getByText("安全边界拦截（403）")).toBeTruthy();
-      expect(screen.getByText(/仅限本机回环地址/)).toBeTruthy();
+      expect(screen.getByText(/对外 Memory MCP 仅限本机访问/)).toBeTruthy();
       expect(screen.getByText(/NonLoopbackMcpDenied/)).toBeTruthy();
     });
   });

@@ -144,6 +144,11 @@ All bundled offline Latin `.woff2` assets live in [`packages/ui/src/foundation/f
 
 - **`tailwind-merge` Safety**: [`packages/ui/src/lib/cn.ts`](packages/ui/src/lib/cn.ts) registers all 7 font-size utilities and custom radii via `extendTailwindMerge` so foreground text-color tokens (`text-solid-fg`, `text-accent-fg`) are never stripped when merged with semantic font sizes.
 
+### Copy & Label Restraint
+- **Avoid unnecessary secondary labels and descriptions. Let the layout do the explaining.**
+- Omit explanatory subtitles directly beneath self-evident page or section headings, verbose empty-state paragraphs that restate the title or primary action, and duplicate badges when icons, spatial grouping, or interactive controls already communicate the state.
+- Retain essential primary labels, live dynamic data (counts, timestamps, revisions, errors), and concise safety disclosures for irreversible or security-boundary actions (physical forget, withdraw share, conflict recovery, unconfigured runtime fallbacks).
+
 ### 4-Tier Radii & Single Elevation Iron Law
 
 | Tier | Token | Value | Elevation Rule |

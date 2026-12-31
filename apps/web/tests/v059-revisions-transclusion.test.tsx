@@ -1,42 +1,26 @@
 import { cleanup, fireEvent, render, renderHook, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
-  ApplyCanvasPatchHttpBodySchema,
-  PatchNoteBlockBodySchema,
-  RestoreNoteRevisionBodySchema,
-  type CanvasBlockTransclusion,
-  type CanvasDocument,
-  type NoteBlock,
-  type NoteDocument,
+  ApplyCanvasPatchHttpBodySchema, PatchNoteBlockBodySchema, RestoreNoteRevisionBodySchema,
+  type CanvasBlockTransclusion, type CanvasDocument, type NoteBlock, type NoteDocument,
   type NoteRevisionSummary,
 } from "@silan/contracts";
 import {
-  TRANSCLUSION_SYNC_EVENT,
-  buildCiteNoteUpsertOp,
-  shouldReloadCanvasForTransclusionSync,
-  toInfiniteNode,
-  type TransclusionSyncEventDetail,
+  TRANSCLUSION_SYNC_EVENT, buildCiteNoteUpsertOp, shouldReloadCanvasForTransclusionSync,
+  toInfiniteNode, type TransclusionSyncEventDetail,
 } from "../src/lib/canvas-adapter.ts";
-import { daemonBlocksToPaper } from "../src/lib/note-ops.ts";
+import { daemonBlocksToPaper, extractNoteSnippet } from "../src/lib/note-ops.ts";
 import { useWorkspaceRealtime } from "../src/hooks/useWorkspaceRealtime.ts";
 import {
-  SilanApiError,
-  isHumanBlockProtectedError,
-  noteRevisionsApi,
+  SilanApiError, isHumanBlockProtectedError, noteRevisionsApi,
   patchNoteBlock as patchNoteBlockFromApi,
 } from "../src/transport/api.ts";
 import {
-  extractTransclusionConflict,
-  patchCanvasNodeTransclusion,
-  sanitizeCanvasNodeInput,
+  extractTransclusionConflict, patchCanvasNodeTransclusion, sanitizeCanvasNodeInput,
   sanitizeCanvasPatchOperation,
 } from "../src/transport/canvas-api.ts";
 import {
-  getNoteRevision,
-  listNoteBlockReferences,
-  listNoteRevisions,
-  patchNoteBlock,
-  restoreNoteRevision,
+  getNoteRevision, listNoteBlockReferences, listNoteRevisions, patchNoteBlock, restoreNoteRevision,
 } from "../src/transport/note-revisions-api.ts";
 import { CanvasInspectorPanel } from "../src/views/CanvasInspectorPanel.tsx";
 import { CanvasWorkspaceView } from "../src/views/CanvasWorkspaceView.tsx";
@@ -234,12 +218,28 @@ describe("v0.5.9 transport & canvas-adapter contracts", () => {
     expect(denied.data?.transclusion?.status).toBe("access_denied");
     expect(denied.data?.body).toContain("没有读取该段落原文的权限");
   });
+
+  it("extractNoteSnippet strips Markdown table pipes and divider syntax cleanly", () => {
+    const tableSnippet = extractNoteSnippet(makeNote({
+      blocks: [makeBlock({ id: "blk_tbl", kind: "table", position: 0, content: "| 物料项目 | 数量 | 单价 |\n| --- | :---: | ---: |\n| 封面哑粉纸 | 1500 | 22元 |" })],
+    }));
+    expect(tableSnippet).not.toContain("|");
+    expect(tableSnippet).not.toContain("---");
+    expect(tableSnippet).toContain("物料项目 · 数量 · 单价");
+    expect(tableSnippet).toContain("封面哑粉纸 · 1500 · 22元");
+
+    const inlineSnippet = extractNoteSnippet(makeNote({
+      blocks: [makeBlock({ id: "blk_inline_tbl", kind: "paragraph", position: 0, content: "| 物料项目 | --- | 预算合计 |" })],
+    }));
+    expect(inlineSnippet).toBe("物料项目 · 预算合计");
+  });
 });
 
 describe("NoteRevisionsPanel & PaperStudioView history tab", () => {
   it("loads paginated timeline, renders structured diff, restores with optimistic lock, and lists block canvas references", async () => {
     const note = makeNote();
     const onNoteRestored = vi.fn();
+    const onOpenCanvas = vi.fn();
     const onToast = vi.fn();
     const restoredNote = makeNote({ revision: 4, title: "春季出版方案（初稿）" });
 
@@ -249,7 +249,7 @@ describe("NoteRevisionsPanel & PaperStudioView history tab", () => {
       if (url.includes("/revisions?limit=20&beforeRevision=2")) {
         return jsonResponse({
           noteId: "note_1", spaceId: "sp_1", currentRevision: 3, nextBeforeRevision: null, hasMore: false,
-          revisions: [makeRevSummary(1, { title: "春季出版方案（初稿）", sourceKind: "create", changeSummary: "创建初稿", blockCount: 1 })],
+          revisions: [makeRevSummary(1, { title: "春季出版方案（初稿）", sourceKind: "create", changeSummary: "Created note", blockCount: 1 })],
         });
       }
       if (url.includes("/notes/note_1/revisions?")) {
@@ -296,20 +296,34 @@ describe("NoteRevisionsPanel & PaperStudioView history tab", () => {
       return jsonResponse({});
     });
 
-    render(<NoteRevisionsPanel spaceId="sp_1" note={note} onNoteRestored={onNoteRestored} onToast={onToast} />);
+    render(
+      <NoteRevisionsPanel
+        spaceId="sp_1"
+        note={note}
+        onNoteRestored={onNoteRestored}
+        onOpenCanvas={onOpenCanvas}
+        onToast={onToast}
+      />,
+    );
     await waitFor(() => {
       expect(screen.getByText("画布同步修改印数")).toBeTruthy();
       expect(screen.getByText("出版排期白板")).toBeTruthy();
     });
 
-    fireEvent.click(screen.getByRole("button", { name: "加载更早版本" }));
-    await waitFor(() => expect(screen.getByText("创建初稿")).toBeTruthy());
+    fireEvent.click(screen.getByRole("button", { name: "出版排期白板" }));
+    expect(onOpenCanvas).toHaveBeenCalledWith("sp_1", "cv_1");
 
-    fireEvent.click(screen.getByText("创建初稿"));
+    fireEvent.click(screen.getByRole("button", { name: "加载更早版本" }));
+    await waitFor(() => expect(screen.getByText("创建了笔记")).toBeTruthy());
+
+    fireEvent.click(screen.getByText("创建了笔记"));
     await waitFor(() => expect(screen.getByText("标题变化")).toBeTruthy());
     expect(screen.getByText("原始备忘段")).toBeTruthy();
     expect(screen.getByText("封面采用 300g 哑粉纸")).toBeTruthy();
     expect(screen.getByText(/位置调整 #3 → #2/)).toBeTruthy();
+
+    fireEvent.click(screen.getByRole("button", { name: "复制修改段落 #1" }));
+    expect(onToast).toHaveBeenCalledWith("已复制段落 #1");
 
     fireEvent.click(screen.getByRole("button", { name: "恢复到此版本" }));
     fireEvent.change(screen.getByLabelText("恢复说明"), { target: { value: "回退印数方案" } });
@@ -608,6 +622,84 @@ describe("CanvasWorkspaceView live block transclusion & Inspector block picker",
           expect.objectContaining({ id: "blk_1", content: "首印数量暂定 1500 册" }),
         );
       });
+    } finally {
+      Object.defineProperty(window, "innerWidth", { configurable: true, writable: true, value: origWidth });
+    }
+  });
+
+  it("selects node in CanvasInspectorPanel without navigating away, and opens note only via explicit button", async () => {
+    const note = makeNote();
+    const onSelectNode = vi.fn();
+    const onOpenNote = vi.fn();
+    const canvas = makeCanvas();
+    const infiniteNodes = [toInfiniteNode(canvas.nodes[0]!, new Map([[note.id, note]]), {})];
+
+    const origWidth = window.innerWidth;
+    Object.defineProperty(window, "innerWidth", { configurable: true, writable: true, value: 1440 });
+    try {
+      render(
+        <CanvasInspectorPanel
+          open onOpenChange={vi.fn()} canvas={canvas} infiniteNodes={infiniteNodes}
+          notes={[note]} selectedNodeId={null} showGrid saving={false}
+          onSelectNode={onSelectNode} onAddTextNode={vi.fn().mockResolvedValue(undefined)}
+          onAddGroup={vi.fn().mockResolvedValue(undefined)} onCiteNote={vi.fn().mockResolvedValue(undefined)}
+          onDeleteNode={vi.fn()} onOpenNote={onOpenNote} onShowGridChange={vi.fn()}
+          onExportCanvas={vi.fn().mockResolvedValue(undefined)} onDeleteCanvas={vi.fn().mockResolvedValue(undefined)}
+        />,
+      );
+      fireEvent.click(screen.getByRole("tab", { name: /节点/ }));
+      fireEvent.click(screen.getByText("春季出版方案"));
+      expect(onSelectNode).toHaveBeenCalledWith("node_live");
+      expect(onOpenNote).not.toHaveBeenCalled();
+
+      fireEvent.click(screen.getByRole("button", { name: "打开原稿" }));
+      expect(onOpenNote).toHaveBeenCalledWith("note_1");
+    } finally {
+      Object.defineProperty(window, "innerWidth", { configurable: true, writable: true, value: origWidth });
+    }
+  });
+
+  it("supports inline editing of regular text cards on CanvasWorkspaceView", async () => {
+    let canvas = makeCanvas({
+      nodes: [
+        { id: "node_plain", type: "text", x: 40, y: 40, width: 260, height: 160, text: "原始文字卡片" },
+      ],
+    });
+    const patchCalls: unknown[] = [];
+
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+      const method = (init?.method ?? "GET").toUpperCase();
+      if (url.endsWith("/api/spaces/sp_1/canvases/cv_1") && method === "GET") {
+        return jsonResponse({ canvas, refNotes: {}, transclusions: {} });
+      }
+      if (url.endsWith("/api/spaces/sp_1/canvases/cv_1") && method === "PATCH") {
+        const body = JSON.parse(String(init?.body)) as { operations: Array<{ node?: { text?: string } }> };
+        patchCalls.push(body);
+        canvas = {
+          ...canvas,
+          revision: canvas.revision + 1,
+          nodes: [{ id: "node_plain", type: "text", x: 40, y: 40, width: 260, height: 160, text: body.operations[0]?.node?.text ?? "" }],
+        };
+        return jsonResponse({ canvas });
+      }
+      return jsonResponse({});
+    });
+
+    const origWidth = window.innerWidth;
+    Object.defineProperty(window, "innerWidth", { configurable: true, writable: true, value: 1440 });
+    try {
+      render(
+        <CanvasWorkspaceView
+          spaceId="sp_1" spaceName="春季画册" canvas={canvas} notes={[]}
+          onCanvasUpdated={vi.fn()} onOpenNote={vi.fn()} onBack={vi.fn()} onToast={vi.fn()}
+        />,
+      );
+      await waitFor(() => expect(screen.getByText("原始文字卡片")).toBeTruthy());
+      fireEvent.click(screen.getByRole("button", { name: "编辑" }));
+      fireEvent.change(screen.getByLabelText("编辑画布卡片文字"), { target: { value: "修改后的卡片文字" } });
+      fireEvent.click(screen.getByRole("button", { name: "保存" }));
+      await waitFor(() => expect(patchCalls).toHaveLength(1));
     } finally {
       Object.defineProperty(window, "innerWidth", { configurable: true, writable: true, value: origWidth });
     }

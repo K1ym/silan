@@ -8,16 +8,21 @@ const buttonVariants = cva(
     "inline-flex items-center justify-center whitespace-nowrap shrink-0 font-medium select-none",
     "transition-[background-color,color,box-shadow] duration-150 cursor-pointer",
     "focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent",
-    "disabled:opacity-45 disabled:cursor-not-allowed",
+    "disabled:cursor-not-allowed",
   ].join(" "),
   {
     variants: {
       variant: {
-        primary: "bg-accent text-accent-fg hover:bg-accent-hover",
-        solid: "bg-solid text-solid-fg hover:bg-solid-hover",
-        secondary: "bg-surface text-ink hover:bg-surface-hover",
-        ghost: "bg-transparent text-ink-secondary hover:bg-surface-hover hover:text-ink",
-        danger: "bg-danger-surface text-danger hover:opacity-90",
+        primary:
+          "bg-accent text-accent-fg hover:bg-accent-hover disabled:bg-recessed disabled:text-ink-muted disabled:hover:bg-recessed",
+        solid:
+          "bg-solid text-solid-fg hover:bg-solid-hover disabled:bg-recessed disabled:text-ink-muted disabled:hover:bg-recessed",
+        secondary:
+          "bg-surface text-ink hover:bg-surface-hover disabled:bg-recessed disabled:text-ink-muted disabled:hover:bg-recessed",
+        ghost:
+          "bg-transparent text-ink-secondary hover:bg-surface-hover hover:text-ink disabled:text-ink-muted disabled:hover:bg-transparent disabled:hover:text-ink-muted",
+        danger:
+          "bg-danger-surface text-danger hover:opacity-90 disabled:bg-recessed disabled:text-ink-muted disabled:hover:opacity-100",
       },
       size: {
         xs: "h-7 px-2 text-micro rounded-sm gap-1",
@@ -59,7 +64,7 @@ export function Button({
       type={type}
       disabled={disabled}
       style={
-        variant === "secondary"
+        variant === "secondary" && !disabled
           ? { boxShadow: "var(--shadow-card)", ...style }
           : style
       }

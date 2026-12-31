@@ -188,13 +188,8 @@ export function SeamsGovernanceSection({ spaceId, onChanged, onToast }: SeamsGov
   return (
     <div className="space-y-6">
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="min-w-0 space-y-1">
-          <h3 className="text-ui font-semibold text-ink">长期治理与容量看板 (P3)</h3>
-          <p className="text-caption text-ink-muted">
-            实时监控活跃软层预算、跨修订冲突矩阵、采纳/覆盖/Token-ROI 遥测，并管理人工主权钉选、老化清理与退役恢复。
-          </p>
-        </div>
-        <Button variant="secondary" size="sm" disabled={loading} onClick={() => void loadGovernance()}>
+        <h3 className="text-ui font-semibold text-ink">长期治理与容量看板</h3>
+        <Button variant="secondary" size="xs" disabled={loading} onClick={() => void loadGovernance()}>
           <Icon name="refresh" size="sm" />
           刷新治理状态
         </Button>
@@ -207,12 +202,7 @@ export function SeamsGovernanceSection({ spaceId, onChanged, onToast }: SeamsGov
       {loading && !report ? (
         <p className="text-caption text-ink-muted">正在加载 P3 长期治理报告...</p>
       ) : !report || !budget || !conflictMatrix ? (
-        <EmptyState
-          compact
-          icon="shield"
-          title="尚未获取治理快照"
-          description="点击「刷新治理状态」以读取当前空间的软层容量、冲突矩阵与修订健康遥测。"
-        />
+        <EmptyState compact icon="shield" title="尚未获取治理快照" />
       ) : (
         <div className="space-y-6">
           {/* 1. 活跃软层容量与预算 */}
@@ -265,12 +255,7 @@ export function SeamsGovernanceSection({ spaceId, onChanged, onToast }: SeamsGov
             </div>
 
             {conflictMatrix.conflicts.length === 0 ? (
-              <EmptyState
-                compact
-                icon="checkCircle"
-                title="未检测到跨修订冲突"
-                description="当前活跃软框架修订之间不存在硬性互斥、作用域重叠或预算膨胀问题。"
-              />
+              <EmptyState compact icon="checkCircle" title="未检测到跨修订冲突" />
             ) : (
               <div className="divide-y divide-hairline border-t border-b border-hairline">
                 {conflictMatrix.conflicts.map((item, idx) => {
@@ -304,20 +289,10 @@ export function SeamsGovernanceSection({ spaceId, onChanged, onToast }: SeamsGov
 
           {/* 3. 修订遥测与主权钉选 */}
           <div className="space-y-3 border-t border-hairline pt-6">
-            <div className="space-y-1">
-              <h4 className="text-ui font-semibold text-ink">修订遥测与主权钉选</h4>
-              <p className="text-caption text-ink-muted">
-                人工钉选为保护锚点后，该修订免受自动老化退役与静默替代，直至主动解除钉选。
-              </p>
-            </div>
+            <h4 className="text-ui font-semibold text-ink">修订遥测与主权钉选</h4>
 
             {activeRevisions.length === 0 ? (
-              <EmptyState
-                compact
-                icon="sliders"
-                title="暂无活跃修订遥测"
-                description="晋升软框架提案后，此处将实时展示采纳轮次、人工覆盖率与 Token-ROI 评估。"
-              />
+              <EmptyState compact icon="sliders" title="暂无活跃修订遥测" />
             ) : (
               <div className="divide-y divide-hairline border-t border-b border-hairline">
                 {activeRevisions.map((rev) => {
@@ -336,10 +311,10 @@ export function SeamsGovernanceSection({ spaceId, onChanged, onToast }: SeamsGov
                   const tokenDelta = verdict?.avgTokenDeltaPerTurn ?? 0;
 
                   return (
-                    <div key={rev.id} className="flex flex-wrap items-start justify-between gap-4 py-3">
-                      <div className="min-w-0 flex-1 space-y-2">
+                    <div key={rev.id} className="space-y-2 py-3">
+                      <div className="min-w-0 space-y-2">
                         <div className="flex flex-wrap items-center gap-2">
-                          <span className="font-mono text-ui font-semibold text-ink">{rev.targetId}</span>
+                          <span className="font-mono text-caption font-semibold text-ink break-all">{rev.targetId}</span>
                           <Badge tone="accent" size="xs">r{rev.revision}</Badge>
                           <Badge tone={healthMeta.tone} size="xs" dot={!isPinned} icon={isPinned ? "pin" : undefined}>
                             {healthMeta.label}
@@ -365,7 +340,7 @@ export function SeamsGovernanceSection({ spaceId, onChanged, onToast }: SeamsGov
                         {verdict ? <p className="text-caption text-ink-secondary">{verdict.reason}</p> : null}
                       </div>
 
-                      <div className="flex items-center gap-3 shrink-0">
+                      <div className="flex items-center justify-between gap-3 pt-1">
                         <span className="text-caption text-ink-secondary">{isPinned ? "解除钉选" : "钉选锚点"}</span>
                         <Switch
                           ariaLabel={`${isPinned ? "解除钉选" : "钉选锚点"} ${rev.targetId}`}
@@ -384,12 +359,7 @@ export function SeamsGovernanceSection({ spaceId, onChanged, onToast }: SeamsGov
           {/* 4. 老化体检与退役恢复 */}
           <div className="space-y-4 border-t border-hairline pt-6">
             <div className="rounded-control bg-recessed p-4 space-y-3">
-              <div className="space-y-1">
-                <h4 className="text-ui font-semibold text-ink">老化体检与清理</h4>
-                <p className="text-caption text-ink-muted">
-                  先执行预演（dryRun）核对候选退役清单；正式执行仅退役未钉选且达标的修订，并解锁目标以便重新演进。
-                </p>
-              </div>
+              <h4 className="text-ui font-semibold text-ink">老化体检与清理</h4>
 
               <div className="flex flex-wrap items-center gap-2">
                 <Button variant="secondary" size="sm" disabled={agingBusy} onClick={() => void handleReconcileAging(true)}>
@@ -481,12 +451,7 @@ export function SeamsGovernanceSection({ spaceId, onChanged, onToast }: SeamsGov
               </div>
 
               {retiredRevisions.length === 0 ? (
-                <EmptyState
-                  compact
-                  icon="undo"
-                  title="暂无已退役修订"
-                  description="经老化清理退役的软框架修订会保留在此处，可随时恢复并开启新的遥测观察窗口。"
-                />
+                <EmptyState compact icon="undo" title="暂无已退役修订" />
               ) : (
                 <div className="divide-y divide-hairline border-t border-b border-hairline">
                   {retiredRevisions.map((rev) => {

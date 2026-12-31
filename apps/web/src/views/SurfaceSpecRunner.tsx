@@ -419,7 +419,7 @@ export function SurfaceSpecRunner({
                         <span className="text-caption font-medium text-ink">{inp.label}</span>
                         {isLocked ? <Badge tone="accent" size="xs" icon="lock">已锁定</Badge> : null}
                       </div>
-                      <div className="text-micro text-ink-muted tabular-nums">范围 {formatNum(inp.min)} – {formatNum(inp.max)}{inp.unit ? ` ${inp.unit}` : ""}</div>
+                      <div className="text-micro text-ink-muted tabular-nums">{formatNum(inp.min)}–{formatNum(inp.max)}{inp.unit ? ` ${inp.unit}` : ""}</div>
                     </div>
                     <div className="flex items-center gap-2 shrink-0">
                       <Button variant="secondary" size="icon" aria-label={`减少 ${inp.label}`} disabled={cur <= inp.min} onClick={() => updateStateValue(inp.id, Math.max(inp.min, Number((cur - step).toFixed(6))))}>
@@ -440,23 +440,20 @@ export function SurfaceSpecRunner({
                 );
               })}
             </div>
-            <div className="pt-3 border-t border-hairline space-y-2">
-              <div className="text-micro font-medium text-ink-muted">测算结果</div>
-              <div className="divide-y divide-hairline">
-                {p.derived.map((der) => {
-                  const computed = evaluateSafeSurfaceFormula(der.formula, tunerVars);
-                  const displayVal = computed === null ? "—" : `${formatNum(computed, der.precision)}${der.unit ? ` ${der.unit}` : ""}`;
-                  return (
-                    <div key={der.id} className="py-2 flex items-baseline justify-between gap-3">
-                      <div className="min-w-0">
-                        <div className="text-ui font-medium text-ink">{der.label}</div>
-                        <div className="text-micro font-mono text-ink-muted truncate">{der.formula}</div>
-                      </div>
-                      <div className="text-title font-semibold text-accent-text tabular-nums shrink-0">{displayVal}</div>
+            <div className="pt-3 border-t border-hairline divide-y divide-hairline">
+              {p.derived.map((der) => {
+                const computed = evaluateSafeSurfaceFormula(der.formula, tunerVars);
+                const displayVal = computed === null ? "—" : `${formatNum(computed, der.precision)}${der.unit ? ` ${der.unit}` : ""}`;
+                return (
+                  <div key={der.id} className="py-2 flex items-baseline justify-between gap-3">
+                    <div className="min-w-0">
+                      <div className="text-ui font-medium text-ink">{der.label}</div>
+                      <div className="text-micro font-mono text-ink-muted truncate">{der.formula}</div>
                     </div>
-                  );
-                })}
-              </div>
+                    <div className="text-title font-semibold text-accent-text tabular-nums shrink-0">{displayVal}</div>
+                  </div>
+                );
+              })}
             </div>
           </div>
         );
@@ -514,8 +511,8 @@ export function SurfaceSpecRunner({
         const doneCount = p.items.filter((it) => (typeof localState[it.id] === "boolean" ? localState[it.id] : it.checked)).length;
         return (
           <div className="space-y-3">
-            <div className="flex items-center justify-between text-micro text-ink-muted tabular-nums">
-              <span>进度</span><span>已完成 {doneCount} / {p.items.length}</span>
+            <div className="text-micro text-ink-muted tabular-nums text-right">
+              已完成 {doneCount} / {p.items.length}
             </div>
             <div className="divide-y divide-hairline">
               {p.items.map((item) => {
@@ -683,7 +680,7 @@ export function SurfaceSpecRunner({
             {recordsError ? <ErrorBanner title="记录操作失败" message={recordsError} onRetry={() => void loadRecords()} onDismiss={() => setRecordsError(null)} /> : null}
             {Object.keys(manualOverrides).length > 0 ? (
               <div className="p-3 rounded-sm bg-recessed space-y-2">
-                <div className="text-micro font-medium text-ink-secondary">已由你锁定的参数覆盖</div>
+                <div className="text-micro font-medium text-ink-secondary">已锁定参数</div>
                 <div className="flex flex-wrap gap-2">
                   {Object.entries(manualOverrides).map(([k, v]) => <Badge key={k} tone="accent" size="xs" icon="lock">{k} = {String(v)}</Badge>)}
                 </div>
@@ -691,17 +688,17 @@ export function SurfaceSpecRunner({
             ) : null}
             <div className="space-y-3">
               <Input label="记录名称" size="sm" value={recordDraft.label} onValueChange={(label) => setRecordDraft((p) => ({ ...p, label }))} placeholder="例如：三月报价方案" />
-              <Textarea label="备注（可选）" rows={2} value={recordDraft.note} onValueChange={(note) => setRecordDraft((p) => ({ ...p, note }))} placeholder="记下本次测算的背景或假设…" />
+              <Textarea label="备注（可选）" rows={2} value={recordDraft.note} onValueChange={(note) => setRecordDraft((p) => ({ ...p, note }))} placeholder="本次测算背景或假设…" />
               <div className="flex items-center justify-between gap-3">
-                <span className="text-caption text-ink-secondary">锁定当前手动参数（规则升级时不覆盖）</span>
+                <span className="text-caption text-ink-secondary">锁定当前手动参数</span>
                 <Switch checked={recordDraft.lockOverrides} onCheckedChange={(lockOverrides) => setRecordDraft((p) => ({ ...p, lockOverrides }))} ariaLabel="锁定当前手动参数" />
               </div>
               <Button variant="primary" size="sm" disabled={savingRecord || !recordDraft.label.trim()} onClick={() => void handleSaveRecord()}>{savingRecord ? "保存中…" : "保存执行记录"}</Button>
             </div>
             <div className="pt-3 border-t border-hairline space-y-2">
-              <div className="text-micro font-medium text-ink-muted">不可变历史记录（{records.length}）</div>
+              <div className="text-micro font-medium text-ink-muted">历史记录（{records.length}）</div>
               {recordsLoading && records.length === 0 ? <p className="text-caption text-ink-muted">正在读取历史记录…</p> : records.length === 0 ? (
-                <EmptyState compact icon="fileText" title="暂无已保存的执行记录" description="调整参数后可保存为不可变快照，未来规则升级也不会改写历史结果。" />
+                <EmptyState compact icon="fileText" title="暂无已保存的执行记录" />
               ) : (
                 <div className="divide-y divide-hairline">
                   {records.map((rec) => (
@@ -747,7 +744,7 @@ export function SurfaceSpecRunner({
                   <Badge tone="neutral" size="xs">{evolvePreview.untouchedHistoricalRecordIds.length} 条历史记录保持冻结</Badge>
                 </div>
                 <div className="p-3 rounded-sm bg-recessed space-y-2">
-                  <div className="text-micro font-medium text-ink-secondary">当前参数演算前后对比</div>
+                  <div className="text-micro font-medium text-ink-secondary">演算对比</div>
                   <div className="divide-y divide-hairline">
                     {Object.keys({ ...evolvePreview.activeBeforeOutputs, ...evolvePreview.activeAfterOutputs }).map((key) => (
                       <div key={key} className="py-1 flex items-center justify-between text-caption tabular-nums">
@@ -760,7 +757,7 @@ export function SurfaceSpecRunner({
                   </div>
                 </div>
                 <div className="flex items-center justify-between gap-3">
-                  <span className="text-caption text-ink-secondary">采纳后同步保存一条新历史记录</span>
+                  <span className="text-caption text-ink-secondary">采纳后保存为新记录</span>
                   <Switch checked={evolveForm.applyToRecord} onCheckedChange={(applyToRecord) => setEvolveForm((p) => ({ ...p, applyToRecord }))} ariaLabel="采纳后同步保存历史记录" />
                 </div>
                 {evolveForm.applyToRecord ? <Input label="新记录名称（可选）" size="sm" value={evolveForm.recordLabel} onValueChange={(recordLabel) => setEvolveForm((p) => ({ ...p, recordLabel }))} placeholder="例如：规则升级后测算" /> : null}

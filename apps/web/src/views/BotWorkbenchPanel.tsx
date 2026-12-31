@@ -3,6 +3,7 @@ import type { BotAllowedRight, Space, SpaceBot, SpaceBotStatus } from "@silan/co
 import {
   Badge,
   Button,
+  CollapsibleSection,
   Combobox,
   EmptyState,
   ErrorBanner,
@@ -34,15 +35,32 @@ export interface BotWorkbenchPanelProps {
 
 type WorkbenchTab = "chat" | "profile" | "mounts";
 
+const HARNESS_DISPLAY_LABELS: Readonly<Record<string, string>> = {
+  s2: "Silan 通用执行",
+  model: "纯对话模型",
+  codex: "Codex",
+  claude: "Claude Code",
+  pi: "Pi",
+  acp: "ACP",
+  antigravity: "Antigravity",
+  browser: "托管浏览器",
+};
+
+function formatHarnessLabel(harness?: string | null): string {
+  const key = harness?.trim().toLowerCase();
+  if (!key) return HARNESS_DISPLAY_LABELS.s2!;
+  return HARNESS_DISPLAY_LABELS[key] ?? harness ?? "通用执行";
+}
+
 const WELL_KNOWN_HARNESS_OPTIONS = [
-  { value: "s2", label: "Silan 通用执行 (s2)", description: "多步骤核查与文件协作" },
-  { value: "model", label: "纯对话模型 (model)", description: "轻量文字讨论与建议" },
-  { value: "codex", label: "Codex (codex)", description: "代码与脚本任务" },
-  { value: "claude", label: "Claude Code (claude)", description: "长文与多文件编辑" },
-  { value: "pi", label: "Pi (pi)", description: "轻量外部执行器" },
-  { value: "acp", label: "ACP (acp)", description: "标准协议执行器" },
-  { value: "antigravity", label: "Antigravity (antigravity)", description: "智能体协作执行器" },
-  { value: "browser", label: "托管浏览器 (browser)", description: "网页核验与检索" },
+  { value: "s2", label: "Silan 通用执行", description: "多步骤核查与文件协作" },
+  { value: "model", label: "纯对话模型", description: "轻量文字讨论与建议" },
+  { value: "codex", label: "Codex", description: "代码与脚本任务" },
+  { value: "claude", label: "Claude Code", description: "长文与多文件编辑" },
+  { value: "pi", label: "Pi", description: "轻量外部执行器" },
+  { value: "acp", label: "ACP", description: "协议化协作执行器" },
+  { value: "antigravity", label: "Antigravity", description: "智能体协作执行器" },
+  { value: "browser", label: "托管浏览器", description: "网页核验与检索" },
 ];
 
 const HARNESS_AVATAR_ROLE: Readonly<Record<string, SilanBotRole>> = {
@@ -138,6 +156,7 @@ export function BotWorkbenchPanel({
     crossSpace: false,
   });
   const [savingProfile, setSavingProfile] = useState(false);
+  const [showAdvancedEngine, setShowAdvancedEngine] = useState(false);
 
   const [attach, setAttach] = useState({ spaceId: "", roleLabel: "", fileWrite: false, browser: false, egress: false });
   const [attaching, setAttaching] = useState(false);
@@ -469,7 +488,7 @@ export function BotWorkbenchPanel({
               {archivedMemoryCount > 0 ? <Badge tone="neutral" size="xs">休眠记忆 {archivedMemoryCount}</Badge> : null}
             </div>
             <div className="text-micro text-ink-muted truncate">
-              @{displayBot?.handle ?? botId} · {displayBot?.defaultHarness ?? "s2"}{displayBot?.defaultModel ? ` · ${displayBot.defaultModel}` : ""}
+              @{displayBot?.handle ?? botId} · {formatHarnessLabel(displayBot?.defaultHarness)}{displayBot?.defaultModel ? ` · ${displayBot.defaultModel}` : ""}
             </div>
           </div>
         </div>
@@ -537,7 +556,6 @@ export function BotWorkbenchPanel({
               <EmptyState
                 visual={<BotAvatar seed={avatar.seed} role={avatar.role} size={48} decorative />}
                 title={`与「${displayBot?.name ?? "协作者"}」开始 1v1 对话`}
-                description="1v1 对话仅读取这位协作者的专属私有记忆舱，不跨空间泄露其他工作区内容。"
               />
             ) : (
               <>
@@ -551,7 +569,7 @@ export function BotWorkbenchPanel({
                       <div className="flex-1 min-w-0 rounded-card bg-surface p-4 space-y-2">
                         <div className="flex flex-wrap items-center gap-2 text-micro text-ink-muted">
                           <span className="font-medium text-ink">{displayBot?.name}</span>
-                          <Badge tone="neutral" size="xs">{t.harness}</Badge>
+                          <Badge tone="neutral" size="xs">{formatHarnessLabel(t.harness)}</Badge>
                           {t.mode === "local_context_only" ? <Badge tone="confirm" size="xs">本地上下文就绪</Badge> : null}
                           <span>{formatRelativeTime(t.createdAtMs)}</span>
                         </div>
@@ -589,8 +607,7 @@ export function BotWorkbenchPanel({
               placeholder={isArchived ? "协作者已归档，请先唤醒后再发起 1v1 对话…" : `直接向 ${displayBot?.name ?? "Bot"} 提问或布置任务…`}
               onKeyDown={(e) => { if ((e.metaKey || e.ctrlKey) && e.key === "Enter") { e.preventDefault(); void handleSendTurn(e); } }}
             />
-            <div className="flex items-center justify-between gap-2">
-              <span className="text-micro text-ink-muted">按 ⌘/Ctrl + Enter 发送</span>
+            <div className="flex items-center justify-end gap-2">
               <Button type="submit" variant="primary" size="sm" disabled={sendingTurn || isArchived || !draft.trim()}>
                 <Icon name="arrowUp" size="sm" strokeWidth={2} />{sendingTurn ? "回复中…" : "发送消息"}
               </Button>
@@ -606,18 +623,29 @@ export function BotWorkbenchPanel({
             <Input label="专业领域（可选）" value={profile.discipline} onValueChange={(v) => setProfile((p) => ({ ...p, discipline: v }))} placeholder="例如：法务审阅 / 财务核算 / 文案校对" />
           </div>
 
-          <div className="grid sm:grid-cols-3 gap-4">
-            <Combobox label="默认执行器" value={profile.harness} onValueChange={(v) => setProfile((p) => ({ ...p, harness: v }))} options={WELL_KNOWN_HARNESS_OPTIONS} allowCustomValue placeholder="选择或输入执行器标识" />
-            <Input label="默认服务商（可选）" value={profile.provider} onValueChange={(v) => setProfile((p) => ({ ...p, provider: v }))} placeholder="留空跟随工作区默认" />
-            <Input label="默认模型（可选）" value={profile.model} onValueChange={(v) => setProfile((p) => ({ ...p, model: v }))} placeholder="例如：claude-sonnet-4-5" />
-          </div>
-
           <Textarea label="人设与协作原则" value={profile.persona} onValueChange={(v) => setProfile((p) => ({ ...p, persona: v }))} rows={4} />
 
-          <div className="grid sm:grid-cols-2 gap-4">
-            <Input label="标签（逗号分隔）" value={profile.tags} onValueChange={(v) => setProfile((p) => ({ ...p, tags: v }))} placeholder="校对, 排期" />
+          <Input label="标签（逗号分隔）" value={profile.tags} onValueChange={(v) => setProfile((p) => ({ ...p, tags: v }))} placeholder="校对, 排期" />
+
+          <CollapsibleSection
+            open={showAdvancedEngine}
+            onOpenChange={setShowAdvancedEngine}
+            triggerClassName="w-full py-2 flex items-center justify-between text-caption font-medium text-ink-secondary hover:text-ink border-t border-hairline cursor-pointer"
+            trigger={
+              <span className="inline-flex items-center gap-2">
+                <Icon name="sliders" size="sm" />
+                <span>高级引擎设置</span>
+              </span>
+            }
+            panelClassName="pt-3 space-y-4"
+          >
+            <div className="grid sm:grid-cols-3 gap-4">
+              <Combobox label="默认运行引擎" value={profile.harness} onValueChange={(v) => setProfile((p) => ({ ...p, harness: v }))} options={WELL_KNOWN_HARNESS_OPTIONS} allowCustomValue placeholder="选择运行引擎" />
+              <Input label="默认服务商（可选）" value={profile.provider} onValueChange={(v) => setProfile((p) => ({ ...p, provider: v }))} placeholder="留空跟随工作区默认" />
+              <Input label="默认模型（可选）" value={profile.model} onValueChange={(v) => setProfile((p) => ({ ...p, model: v }))} placeholder="例如：claude-sonnet-4-5" />
+            </div>
             <Input label="单轮消费上限（USD，留空不设）" value={profile.maxSpend} onValueChange={(v) => setProfile((p) => ({ ...p, maxSpend: v }))} placeholder="例如：0.5" />
-          </div>
+          </CollapsibleSection>
 
           <section className="rounded-control bg-recessed p-4 space-y-4">
             <h3 className="text-heading font-semibold text-ink">能力权限上限</h3>
@@ -671,7 +699,7 @@ export function BotWorkbenchPanel({
           <form onSubmit={(e) => void handleAttachSpace(e)} className="rounded-control bg-recessed p-4 space-y-3">
             <h3 className="text-heading font-semibold text-ink">挂载到个人工作空间</h3>
             {attachableSpaces.length === 0 ? (
-              <p className="text-caption text-ink-muted">当前没有可新挂载的活跃个人空间（共享空间与已归档空间不支持挂载个人 Bot）。</p>
+              <p className="text-caption text-ink-muted">暂无可挂载的个人空间。</p>
             ) : (
               <>
                 <div className="grid sm:grid-cols-2 gap-3">
@@ -691,7 +719,7 @@ export function BotWorkbenchPanel({
           </form>
 
           {mountedSpaces.length === 0 ? (
-            <EmptyState icon="layers" title="尚未挂载到任何空间" description="挂载后可在对应空间里通过 @ 召唤，并按空间单独收紧该 Bot 的权限上限。" />
+            <EmptyState icon="layers" title="尚未挂载到任何空间" />
           ) : (
             <div className="divide-y divide-hairline border-t border-hairline">
               {mountedSpaces.map((sb) => {
@@ -706,7 +734,13 @@ export function BotWorkbenchPanel({
                           <Badge tone={sb.status === "muted" ? "confirm" : "success"} size="xs">{sb.status === "muted" ? "已静音" : "协作中"}</Badge>
                         </div>
                         <div className="flex flex-wrap items-center gap-2 text-micro text-ink-muted">
-                          <span>{sb.capCeiling.allowFileWrite ? "允许改稿" : "只读建议"} · {sb.capCeiling.allowBrowser ? "可用浏览器" : "禁用浏览器"} · {sb.capCeiling.allowExternalEgress ? "允许外发确认" : "禁止外发"}</span>
+                          <span>
+                            {[
+                              sb.capCeiling.allowFileWrite ? "允许改稿" : "",
+                              sb.capCeiling.allowBrowser ? "可用浏览器" : "",
+                              sb.capCeiling.allowExternalEgress ? "允许外发确认" : "",
+                            ].filter(Boolean).join(" · ") || "只读建议"}
+                          </span>
                         </div>
                       </div>
                       <div className="flex items-center gap-2 shrink-0">
@@ -738,7 +772,7 @@ export function BotWorkbenchPanel({
                           <Input label="空间职责标签" value={mountEdit.roleLabel} onValueChange={(v) => setMountEdit((p) => (p ? { ...p, roleLabel: v } : p))} />
                           <div className="space-y-1">
                             <span className="block text-caption font-medium text-ink-secondary">挂载状态</span>
-                            <SelectField ariaLabel="空间挂载状态" value={mountEdit.status} onValueChange={(v) => setMountEdit((p) => (p ? { ...p, status: v as SpaceBotStatus } : p))} options={[{ value: "active", label: "协作中 (active)" }, { value: "muted", label: "静音暂停 (muted)" }]} />
+                            <SelectField ariaLabel="空间挂载状态" value={mountEdit.status} onValueChange={(v) => setMountEdit((p) => (p ? { ...p, status: v as SpaceBotStatus } : p))} options={[{ value: "active", label: "协作中" }, { value: "muted", label: "静音暂停" }]} />
                           </div>
                         </div>
                         <div className="flex flex-wrap items-center justify-between gap-3">

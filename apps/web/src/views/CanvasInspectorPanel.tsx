@@ -36,6 +36,35 @@ const BLOCK_KIND_LABELS: Readonly<Record<NoteBlockKind, string>> = {
   surface: "工具",
 };
 
+interface PickerFileHandle { getFile(): Promise<File>; }
+interface PickerCapableWindow {
+  showOpenFilePicker?: (opts?: {
+    multiple?: boolean;
+    types?: Array<{ description?: string; accept: Record<string, string[]> }>;
+  }) => Promise<PickerFileHandle[]>;
+}
+
+function pickCanvasFileImperatively(): Promise<File | null> {
+  return new Promise((resolve) => {
+    if (typeof document === "undefined") {
+      resolve(null);
+      return;
+    }
+    const el = document.createElement("input");
+    el.type = "file";
+    el.accept = ".canvas,application/json";
+    el.style.display = "none";
+    const done = (file: File | null) => {
+      el.remove();
+      resolve(file);
+    };
+    el.addEventListener("change", () => done(el.files?.[0] ?? null), { once: true });
+    el.addEventListener("cancel", () => done(null), { once: true });
+    document.body.appendChild(el);
+    el.click();
+  });
+}
+
 export interface CanvasInspectorPanelProps {
   readonly open: boolean;
   readonly onOpenChange: (open: boolean) => void;
@@ -56,6 +85,7 @@ export interface CanvasInspectorPanelProps {
   readonly onOpenNote: (noteId: string) => void;
   readonly onShowGridChange: (show: boolean) => void;
   readonly onExportCanvas: () => Promise<void>;
+  readonly onImportCanvas?: (file: File) => Promise<void>;
   readonly onDeleteCanvas: () => Promise<void>;
 }
 
@@ -76,6 +106,7 @@ export function CanvasInspectorPanel({
   onOpenNote,
   onShowGridChange,
   onExportCanvas,
+  onImportCanvas,
   onDeleteCanvas,
 }: CanvasInspectorPanelProps) {
   const [inspectorTab, setInspectorTab] = useState<CanvasInspectorTab>("add");
@@ -87,6 +118,7 @@ export function CanvasInspectorPanel({
   const fetchedNoteIdsRef = useRef(new Set<string>());
   const [loadingBlocks, setLoadingBlocks] = useState(false);
   const [exporting, setExporting] = useState(false);
+  const [importing, setImporting] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [deleting, setDeleting] = useState(false);
 
@@ -201,6 +233,32 @@ export function CanvasInspectorPanel({
     }
   };
 
+  const handleImport = async () => {
+    if (!onImportCanvas) return;
+    const picker = typeof window !== "undefined" ? (window as PickerCapableWindow).showOpenFilePicker : undefined;
+    let file: File | null = null;
+    try {
+      if (typeof picker === "function") {
+        const handles = await picker({
+          multiple: false,
+          types: [{ description: "通用画布 (.canvas)", accept: { "application/json": [".canvas", ".json"] } }],
+        });
+        file = (await handles[0]?.getFile()) ?? null;
+      } else {
+        file = await pickCanvasFileImperatively();
+      }
+    } catch {
+      return;
+    }
+    if (!file) return;
+    setImporting(true);
+    try {
+      await onImportCanvas(file);
+    } finally {
+      setImporting(false);
+    }
+  };
+
   const handleDelete = async () => {
     setDeleting(true);
     try {
@@ -295,7 +353,6 @@ export function CanvasInspectorPanel({
                       compact
                       icon="fileText"
                       title="本空间暂无动态笔记"
-                      description="先创建动态笔记，再引用整篇笔记或嵌入单个实时段落。"
                     />
                   ) : (
                     <div className="space-y-2">
@@ -314,10 +371,6 @@ export function CanvasInspectorPanel({
                       />
                       {loadingBlocks ? (
                         <p className="text-micro text-ink-muted">正在读取笔记段落…</p>
-                      ) : selectedBlockId !== WHOLE_NOTE_OPTION ? (
-                        <p className="text-micro text-ink-muted">
-                          嵌入单个段落后，可在画布内直接编辑并实时写回原稿。
-                        </p>
                       ) : null}
                       <Button
                         variant="secondary"
@@ -342,7 +395,6 @@ export function CanvasInspectorPanel({
                     compact
                     icon="layers"
                     title="画布还没有节点"
-                    description="切换到「添加」放置文字卡片、分组框或引用动态笔记。"
                   />
                 ) : (
                   infiniteNodes.map((node) => {
@@ -377,12 +429,7 @@ export function CanvasInspectorPanel({
                       >
                         <button
                           type="button"
-                          onClick={() => {
-                            onSelectNode(node.id);
-                            if (data?.refNoteId && degradedStatus !== "access_denied") {
-                              onOpenNote(data.refNoteId);
-                            }
-                          }}
+                          onClick={() => onSelectNode(node.id)}
                           className="flex-1 min-w-0 flex items-center gap-2 text-left cursor-pointer"
                         >
                           <Icon name={iconName} size="sm" className="text-ink-muted shrink-0" />
@@ -402,28 +449,36 @@ export function CanvasInspectorPanel({
                             </Badge>
                           ) : null}
                         </button>
-                        <button
-                          type="button"
-                          aria-label="删除该节点"
-                          onClick={() => onDeleteNode(node.id)}
-                          className="size-6 rounded-sm inline-flex items-center justify-center text-ink-muted hover:text-danger hover:bg-danger-surface transition-colors cursor-pointer shrink-0"
-                        >
-                          <Icon name="trash" size="sm" />
-                        </button>
+                        <div className="flex items-center gap-1 shrink-0">
+                          {data?.refNoteId && degradedStatus !== "access_denied" ? (
+                            <button
+                              type="button"
+                              aria-label="打开原稿"
+                              title="打开原稿"
+                              onClick={() => onOpenNote(data.refNoteId!)}
+                              className="size-6 rounded-sm inline-flex items-center justify-center text-ink-muted hover:text-accent hover:bg-accent-soft transition-colors cursor-pointer"
+                            >
+                              <Icon name="externalLink" size="sm" />
+                            </button>
+                          ) : null}
+                          <button
+                            type="button"
+                            aria-label="删除该节点"
+                            onClick={() => onDeleteNode(node.id)}
+                            className="size-6 rounded-sm inline-flex items-center justify-center text-ink-muted hover:text-danger hover:bg-danger-surface transition-colors cursor-pointer"
+                          >
+                            <Icon name="trash" size="sm" />
+                          </button>
+                        </div>
                       </div>
                     );
                   })
                 )}
               </div>
             ) : inspectorTab === "style" ? (
-              <div className="space-y-4">
-                <div className="flex items-center justify-between py-1">
-                  <span className="text-caption font-medium text-ink-secondary">显示细点网格</span>
-                  <Switch checked={showGrid} onCheckedChange={onShowGridChange} ariaLabel="显示细点网格" />
-                </div>
-                <p className="text-caption text-ink-muted leading-relaxed">
-                  拖动卡片或分组框调整二维排布；悬停卡片四边出现连接点，拖拽即可连线；选中节点或连线后按 Backspace / Delete 可删除，双击分组标题可直接改名。
-                </p>
+              <div className="flex items-center justify-between py-1">
+                <span className="text-caption font-medium text-ink-secondary">显示细点网格</span>
+                <Switch checked={showGrid} onCheckedChange={onShowGridChange} ariaLabel="显示细点网格" />
               </div>
             ) : (
               <div className="space-y-4">
@@ -440,10 +495,6 @@ export function CanvasInspectorPanel({
                     <span className="text-ink-muted">连线数量</span>
                     <span className="text-ink font-medium tabular-nums">{canvas.edges.length}</span>
                   </div>
-                  <div className="flex justify-between">
-                    <span className="text-ink-muted">格式兼容</span>
-                    <span className="text-ink">JSON Canvas 1.0</span>
-                  </div>
                 </div>
 
                 <div className="space-y-2">
@@ -455,8 +506,20 @@ export function CanvasInspectorPanel({
                     onClick={() => void handleExport()}
                   >
                     <Icon name="download" size="sm" />
-                    {exporting ? "导出中…" : "导出 .canvas 文件"}
+                    {exporting ? "导出中…" : "导出通用画布（.canvas）"}
                   </Button>
+                  {onImportCanvas ? (
+                    <Button
+                      variant="secondary"
+                      size="sm"
+                      className="w-full justify-center"
+                      disabled={importing}
+                      onClick={() => void handleImport()}
+                    >
+                      <Icon name="folderOpen" size="sm" />
+                      {importing ? "导入中…" : "导入通用画布（.canvas）"}
+                    </Button>
+                  ) : null}
 
                   {!confirmDelete ? (
                     <Button

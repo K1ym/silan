@@ -11,6 +11,7 @@ import type {
 import { PlaybooksRecipesPanel } from "../src/views/PlaybooksRecipesPanel.tsx";
 import { ProactivePlansPanel } from "../src/views/ProactivePlansPanel.tsx";
 import { SeamsEvolutionPanel } from "../src/views/SeamsEvolutionPanel.tsx";
+import { SpaceGovernanceDrawers } from "../src/views/SpaceGovernanceDrawers.tsx";
 import { automationApi, type SeamsGovernanceReportResponse } from "../src/transport/automation-api.ts";
 
 const SAMPLE_SPACE: Space = {
@@ -144,7 +145,7 @@ describe("PlaybooksRecipesPanel", () => {
       return jsonResponse({ runs: [], versions: [], proposals: [] });
     });
 
-    render(<PlaybooksRecipesPanel space={SAMPLE_SPACE} onToast={vi.fn()} />);
+    render(<PlaybooksRecipesPanel space={SAMPLE_SPACE} labMode onToast={vi.fn()} />);
     await waitFor(() => {
       expect(screen.getAllByText("周报核验流程").length).toBeGreaterThan(0);
       expect(screen.getByText("已整理 4 条周报核心结论，待签核。")).toBeTruthy();
@@ -168,12 +169,12 @@ describe("PlaybooksRecipesPanel", () => {
     fireEvent.click(screen.getByRole("button", { name: "回滚至 v1" }));
     await waitFor(() => expect(calls.find((c) => c.url.endsWith("/rollback"))?.body).toEqual({ targetVersion: 1 }));
 
-    fireEvent.click(screen.getByRole("button", { name: "新建 Playbook" }));
-    fireEvent.change(screen.getByLabelText("流程标识 (slug)"), { target: { value: "memo-check" } });
+    fireEvent.click(screen.getByRole("button", { name: "新建常用流程" }));
+    fireEvent.change(screen.getByLabelText("流程标识"), { target: { value: "memo-check" } });
     fireEvent.change(screen.getByLabelText("流程名称"), { target: { value: "备忘录核对" } });
     fireEvent.change(screen.getByLabelText("流程说明"), { target: { value: "快速核对备忘录事实" } });
     fireEvent.change(screen.getByLabelText("首个步骤标题"), { target: { value: "通读并核验" } });
-    fireEvent.click(screen.getByRole("button", { name: "保存并发布 Playbook" }));
+    fireEvent.click(screen.getByRole("button", { name: "保存并发布流程" }));
     await waitFor(() => expect(calls.some((c) => c.url === "/api/spaces/sp_alpha/playbooks/v2" && c.method === "POST")).toBe(true));
   });
 
@@ -212,7 +213,7 @@ describe("PlaybooksRecipesPanel", () => {
     });
 
     render(<PlaybooksRecipesPanel space={SAMPLE_SPACE} onSpaceImported={onSpaceImported} onToast={vi.fn()} />);
-    fireEvent.click(screen.getByRole("tab", { name: /可移植空间配方/ }));
+    fireEvent.click(screen.getByRole("tab", { name: /空间配方/ }));
     await waitFor(() => expect(screen.getByText("Editorial & Research Writing")).toBeTruthy());
 
     fireEvent.click(screen.getByRole("button", { name: "导出空间配方 JSON" }));
@@ -297,7 +298,7 @@ describe("SeamsEvolutionPanel", () => {
       return jsonResponse({});
     });
 
-    render(<SeamsEvolutionPanel space={SAMPLE_SPACE} onToast={vi.fn()} />);
+    render(<SeamsEvolutionPanel space={SAMPLE_SPACE} labMode onToast={vi.fn()} />);
     await waitFor(() => expect(screen.getAllByText("prompt_template:rewriteAssist").length).toBeGreaterThan(0));
 
     fireEvent.click(screen.getByRole("button", { name: "立即回滚" }));
@@ -307,7 +308,6 @@ describe("SeamsEvolutionPanel", () => {
     fireEvent.click(screen.getByRole("button", { name: "提交人工纠偏对账" }));
     await waitFor(() => expect(calls.find((c) => c.url.endsWith("/seams/reconcile-correction"))?.body).toEqual({ targetIds: ["prompt_template:rewriteAssist"], restoreToBaseline: false, keepCurrentActive: true }));
 
-    fireEvent.click(screen.getByRole("tab", { name: /探测与提案/ }));
     fireEvent.click(screen.getByRole("button", { name: "执行作用域探测" }));
     await waitFor(() => expect(screen.getByText(/seamsprobe_99/)).toBeTruthy());
 
@@ -342,7 +342,6 @@ describe("SeamsEvolutionPanel", () => {
     fireEvent.click(screen.getByRole("button", { name: "晋升当前提案" }));
     await waitFor(() => expect(calls.some((c) => c.url.endsWith("/proposals/seamsprop_01/promote"))).toBe(true));
 
-    fireEvent.click(screen.getByRole("tab", { name: /模型切换核验/ }));
     fireEvent.change(screen.getByLabelText("目标提供方 (provider)"), { target: { value: "anthropic" } });
     fireEvent.change(screen.getByLabelText("目标模型 (modelId)"), { target: { value: "claude-sonnet-4" } });
     fireEvent.click(screen.getByRole("button", { name: "执行模型切换核验" }));
@@ -417,10 +416,9 @@ describe("SeamsEvolutionPanel", () => {
       return jsonResponse({});
     });
 
-    render(<SeamsEvolutionPanel space={SAMPLE_SPACE} onToast={vi.fn()} />);
+    render(<SeamsEvolutionPanel space={SAMPLE_SPACE} labMode onToast={vi.fn()} />);
     await waitFor(() => expect(screen.getAllByText("playbook_clause:brief:legacy_tone").length).toBeGreaterThan(0));
 
-    fireEvent.click(screen.getByRole("tab", { name: /探测与提案/ }));
     fireEvent.click(screen.getByRole("button", { name: "执行作用域探测" }));
     await waitFor(() => {
       expect(screen.getByText(/seamsprobe_p25/)).toBeTruthy();
@@ -569,8 +567,8 @@ describe("SeamsEvolutionPanel", () => {
       return jsonResponse({});
     });
 
-    render(<SeamsEvolutionPanel space={SAMPLE_SPACE} onToast={vi.fn()} />);
-    fireEvent.click(screen.getByRole("tab", { name: /长期治理 P3/ }));
+    render(<SeamsEvolutionPanel space={SAMPLE_SPACE} labMode onToast={vi.fn()} />);
+    fireEvent.click(screen.getByRole("tab", { name: /长期治理/ }));
 
     await waitFor(() => {
       expect(screen.getByText(/6,800 \/ 8,000 字符 \(85\.0%\)/)).toBeTruthy();
@@ -724,17 +722,17 @@ describe("ProactivePlansPanel", () => {
       return jsonResponse({});
     });
 
-    render(<ProactivePlansPanel space={SAMPLE_SPACE} onToast={vi.fn()} />);
+    render(<ProactivePlansPanel space={SAMPLE_SPACE} labMode onToast={vi.fn()} />);
 
     await waitFor(() => {
       expect(screen.getByText("默认关闭（未启用）")).toBeTruthy();
       expect(screen.getByText("空间主动触发器处于默认关闭态，已跳过。")).toBeTruthy();
     });
-    fireEvent.click(screen.getByRole("switch", { name: "启用本空间主动触发器" }));
-    fireEvent.click(screen.getByRole("button", { name: "保存触发器配置" }));
+    fireEvent.click(screen.getByRole("switch", { name: "启用本空间主动提醒" }));
+    fireEvent.click(screen.getByRole("button", { name: "保存提醒配置" }));
     await waitFor(() => expect(calls.find((c) => c.url === "/api/spaces/sp_alpha/proactive-triggers" && c.method === "PUT")?.body).toEqual(expect.objectContaining({ enabled: true })));
 
-    fireEvent.click(screen.getByRole("tab", { name: /多步计划与协作/ }));
+    fireEvent.click(screen.getByRole("tab", { name: /计划与漂移/ }));
     await waitFor(() => {
       expect(screen.getByText("整理年度资料与核对表")).toBeTruthy();
       expect(screen.getByText("双视角审阅方案")).toBeTruthy();
@@ -743,11 +741,11 @@ describe("ProactivePlansPanel", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "查看步骤与操作" }));
     await waitFor(() => expect(screen.getByText("核对清单项")).toBeTruthy());
-    fireEvent.change(screen.getByLabelText("重规划替代步骤标题"), { target: { value: "补充核验表" } });
-    fireEvent.click(screen.getByRole("button", { name: "执行重规划 (Replan)" }));
+    fireEvent.change(screen.getByLabelText("调整后的步骤标题"), { target: { value: "补充核验表" } });
+    fireEvent.click(screen.getByRole("button", { name: "调整计划" }));
     await waitFor(() => expect(calls.some((c) => c.url === "/api/plans/pln_01/replan")).toBe(true));
 
-    fireEvent.click(screen.getByRole("button", { name: "重新锚定计划 (Reground)" }));
+    fireEvent.click(screen.getByRole("button", { name: "重新核对前提" }));
     await waitFor(() => expect(calls.some((c) => c.url === "/api/plans/pln_01/reground")).toBe(true));
 
     fireEvent.click(screen.getByRole("button", { name: "恢复协作" }));
@@ -781,5 +779,41 @@ describe("ProactivePlansPanel", () => {
 
     fireEvent.click(screen.getAllByRole("button", { name: "吊销对端" })[1]!);
     await waitFor(() => expect(calls.some((c) => c.url === "/api/federation/peers/peer_01" && c.method === "DELETE")).toBe(true));
+  });
+
+  it("hides SEAMS, federation inbox, and contract drift when labMode is false (default)", async () => {
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+      if (url.includes("/proactive-triggers/runs")) return jsonResponse({ spaceId: "sp_alpha", runs: [] });
+      if (url.includes("/proactive-triggers")) {
+        return jsonResponse({ spaceId: "sp_alpha", config: { enabled: false, emailReplyEnabled: false, calendarChangeEnabled: false, routineIntervalMs: 1_800_000, allowDraftReplies: false, allowMarginNotes: true, maxActionsPerTick: 3 } });
+      }
+      if (url.includes("/playbooks/v2")) return jsonResponse({ playbooks: [] });
+      if (url.includes("/plans")) return jsonResponse({ plans: [] });
+      if (url.includes("/collaborations")) return jsonResponse({ collaborations: [] });
+      return jsonResponse({});
+    });
+
+    render(
+      <SpaceGovernanceDrawers
+        activeDrawer="automation"
+        onClose={vi.fn()}
+        space={SAMPLE_SPACE}
+        activeConversationId={null}
+        onSelectConversation={vi.fn()}
+        onStartNewConversation={vi.fn()}
+      />,
+    );
+    expect(screen.getByRole("tab", { name: "常用流程与配方" })).toBeTruthy();
+    expect(screen.getByRole("tab", { name: "主动提醒与计划" })).toBeTruthy();
+    expect(screen.queryByRole("tab", { name: /SEAMS/ })).toBeNull();
+
+    cleanup();
+    render(<ProactivePlansPanel space={SAMPLE_SPACE} onToast={vi.fn()} />);
+    await waitFor(() => expect(screen.getByRole("tab", { name: /主动提醒/ })).toBeTruthy());
+    expect(screen.queryByRole("tab", { name: /联邦收件箱/ })).toBeNull();
+    fireEvent.click(screen.getByRole("tab", { name: /执行计划/ }));
+    await waitFor(() => expect(screen.getByText("多步执行计划")).toBeTruthy());
+    expect(screen.queryByText("工作流契约漂移检测")).toBeNull();
   });
 });

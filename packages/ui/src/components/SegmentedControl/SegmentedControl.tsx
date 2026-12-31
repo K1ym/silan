@@ -49,7 +49,7 @@ export function SegmentedControl<T extends string>({
               fullWidth ? "flex-1 sm:flex-none shrink" : "shrink-0",
               "focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent",
               active
-                ? "bg-surface text-ink"
+                ? "bg-surface-elevated text-ink"
                 : "text-ink-secondary hover:text-ink",
             )}
             style={active ? { boxShadow: "var(--shadow-card)" } : undefined}

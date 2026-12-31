@@ -5,7 +5,7 @@ import type {
   PlaybookRunV2, Space, SpaceRecipePackage,
 } from "@silan/contracts";
 import {
-  Badge, Button, EmptyState, ErrorBanner, Icon, Input, SelectField, Tabs, Textarea,
+  Badge, Button, CollapsibleSection, EmptyState, ErrorBanner, Icon, Input, SelectField, Tabs, Textarea,
 } from "@silan/ui/components";
 import {
   automationApi,
@@ -15,6 +15,7 @@ import {
 
 export interface PlaybooksRecipesPanelProps {
   readonly space: Space | null;
+  readonly labMode?: boolean;
   readonly onToast?: (msg: string) => void;
   readonly onSpaceImported?: (space: Space) => void;
 }
@@ -38,51 +39,35 @@ const EMPTY_CREATE_FORM: CreateFormState = {
 };
 
 const ACTION_KIND_OPTIONS = [
-  { value: "inspect", label: "读取检视 (inspect)" },
-  { value: "compute", label: "确定性计算 (compute)" },
-  { value: "draft", label: "草稿整理 (draft)" },
-  { value: "verify", label: "核验检查 (verify)" },
-  { value: "external_effect", label: "外部动作 (external_effect)" },
+  { value: "inspect", label: "读取检视" }, { value: "compute", label: "确定性计算" },
+  { value: "draft", label: "草稿整理" }, { value: "verify", label: "核验检查" },
+  { value: "external_effect", label: "外部动作" },
 ];
 const EFFECT_CLASS_OPTIONS = [
-  { value: "pure_read", label: "只读 (pure_read)" },
-  { value: "reversible", label: "可撤回 (reversible)" },
-  { value: "compensatable", label: "可补偿 (compensatable)" },
-  { value: "irreversible", label: "需确认不可逆 (irreversible)" },
+  { value: "pure_read", label: "仅读取" }, { value: "reversible", label: "可撤回" },
+  { value: "compensatable", label: "可补偿" }, { value: "irreversible", label: "需确认不可逆" },
 ];
 const BINDING_OPTIONS = [
-  { value: "deterministic", label: "确定性执行 (deterministic)" },
-  { value: "s2", label: "Silan S2 推理 (s2)" },
+  { value: "deterministic", label: "本机固定步骤执行" }, { value: "s2", label: "Silan 智能推理执行" },
 ];
 const PRED_KIND_OPTIONS = [
-  { value: "deterministic_assertion", label: "确定性断言" },
-  { value: "human_signoff", label: "人工签核" },
-  { value: "isolated_rubric_review", label: "洁净室评分复核" },
-  { value: "sandbox_recipe", label: "沙箱核验配方" },
+  { value: "deterministic_assertion", label: "自动条件校验" }, { value: "human_signoff", label: "人工签核" },
+  { value: "isolated_rubric_review", label: "独立评分复核" }, { value: "sandbox_recipe", label: "沙箱核验配方" },
 ];
 const DET_EXPR_OPTIONS = [
-  { value: "all_steps_verified", label: "全部步骤已验证 (all_steps_verified)" },
-  { value: "non_empty_output", label: "输出非空 (non_empty_output)" },
-  { value: "zero_discrepancies", label: "零差异核对 (zero_discrepancies)" },
-  { value: "numeric_tolerance_pass", label: "数值容差通过 (numeric_tolerance_pass)" },
-  { value: "min_evidence_count", label: "最少证据数量 (min_evidence_count)" },
+  { value: "all_steps_verified", label: "全部步骤验证通过" }, { value: "non_empty_output", label: "输出结果非空" },
+  { value: "zero_discrepancies", label: "核对零差异" }, { value: "numeric_tolerance_pass", label: "数值误差在允许范围内" },
+  { value: "min_evidence_count", label: "满足最少证据数量" },
 ];
-const STATUS_OPTIONS = [
-  { value: "published", label: "已发布" },
-  { value: "draft", label: "草稿" },
-];
+const STATUS_OPTIONS = [{ value: "published", label: "已发布" }, { value: "draft", label: "草稿" }];
 
 const RUN_META: Readonly<Record<PlaybookRunV2["status"], { label: string; tone: "neutral" | "accent" | "confirm" | "success" | "danger" }>> = {
-  running: { label: "执行中", tone: "accent" },
-  awaiting_signoff: { label: "等待人工签核", tone: "confirm" },
-  completed: { label: "已完成", tone: "success" },
-  failed: { label: "未通过", tone: "danger" },
+  running: { label: "执行中", tone: "accent" }, awaiting_signoff: { label: "等待人工签核", tone: "confirm" },
+  completed: { label: "已完成", tone: "success" }, failed: { label: "未通过", tone: "danger" },
 };
 const PROP_META: Readonly<Record<PlaybookEvolutionProposal["status"], { label: string; tone: "neutral" | "confirm" | "success" | "danger" }>> = {
-  pending: { label: "待裁决", tone: "confirm" },
-  approved: { label: "已批准发布", tone: "success" },
-  rejected: { label: "已拒绝", tone: "danger" },
-  superseded: { label: "已被替代", tone: "neutral" },
+  pending: { label: "待裁决", tone: "confirm" }, approved: { label: "已批准发布", tone: "success" },
+  rejected: { label: "已拒绝", tone: "danger" }, superseded: { label: "已被替代", tone: "neutral" },
 };
 
 function LabeledSelect({
@@ -103,6 +88,11 @@ function formatTime(epochMs: number | null | undefined): string {
   } catch {
     return "近期";
   }
+}
+
+function deriveSlugFromName(name: string): string {
+  const ascii = name.trim().toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 40);
+  return ascii || `flow-${Date.now().toString(36)}`;
 }
 
 function buildRecipeFromTemplate(tpl: SpaceRecipeTemplateView): SpaceRecipePackage {
@@ -131,7 +121,12 @@ function buildRecipeFromTemplate(tpl: SpaceRecipeTemplateView): SpaceRecipePacka
   };
 }
 
-export function PlaybooksRecipesPanel({ space, onToast, onSpaceImported }: PlaybooksRecipesPanelProps) {
+export function PlaybooksRecipesPanel({
+  space,
+  labMode = false,
+  onToast,
+  onSpaceImported,
+}: PlaybooksRecipesPanelProps) {
   const [activeTab, setActiveTab] = useState<PanelTab>("playbooks");
   const [playbooks, setPlaybooks] = useState<PlaybookDefinitionV2[]>([]);
   const [loadingPlaybooks, setLoadingPlaybooks] = useState(false);
@@ -145,6 +140,7 @@ export function PlaybooksRecipesPanel({ space, onToast, onSpaceImported }: Playb
   const [detailError, setDetailError] = useState<string | null>(null);
 
   const [showCreateForm, setShowCreateForm] = useState(false);
+  const [showAdvancedCreate, setShowAdvancedCreate] = useState(labMode);
   const [form, setForm] = useState<CreateFormState>(EMPTY_CREATE_FORM);
   const [creating, setCreating] = useState(false);
 
@@ -167,6 +163,10 @@ export function PlaybooksRecipesPanel({ space, onToast, onSpaceImported }: Playb
   const [importReceipt, setImportReceipt] = useState<ImportSpaceRecipeResponse | null>(null);
   const [templates, setTemplates] = useState<SpaceRecipeTemplateView[]>([]);
   const [loadingTemplates, setLoadingTemplates] = useState(false);
+
+  useEffect(() => {
+    setShowAdvancedCreate(labMode);
+  }, [labMode]);
 
   const selectedPlaybook = useMemo(
     () => playbooks.find((p) => p.id === selectedId) ?? playbooks[0] ?? null,
@@ -201,7 +201,7 @@ export function PlaybooksRecipesPanel({ space, onToast, onSpaceImported }: Playb
       setPlaybooks(res.playbooks);
       setSelectedId((prev) => (prev && res.playbooks.some((p) => p.id === prev) ? prev : (res.playbooks[0]?.id ?? null)));
     } catch (err) {
-      setPlaybooksError(err instanceof Error ? err.message : "读取 Playbook 列表失败");
+      setPlaybooksError(err instanceof Error ? err.message : "读取常用流程列表失败");
     } finally {
       setLoadingPlaybooks(false);
     }
@@ -238,12 +238,12 @@ export function PlaybooksRecipesPanel({ space, onToast, onSpaceImported }: Playb
 
   const handleCreatePlaybook = async () => {
     if (!space) return;
-    const slug = form.slug.trim().toLowerCase();
     const name = form.name.trim();
     const desc = form.description.trim();
     const stepTitle = form.stepTitle.trim();
-    if (!slug || !name || !desc || !stepTitle) {
-      setPlaybooksError("请完整填写标识 Slug、名称、说明及至少一个步骤标题");
+    const slug = form.slug.trim().toLowerCase() || deriveSlugFromName(name);
+    if (!name || !desc || !stepTitle) {
+      setPlaybooksError("请完整填写流程名称、说明及首个步骤标题");
       return;
     }
     const label = form.predLabel.trim() || "核心验收条件";
@@ -274,9 +274,9 @@ export function PlaybooksRecipesPanel({ space, onToast, onSpaceImported }: Playb
       setSelectedId(res.playbook.id);
       setShowCreateForm(false);
       setForm(EMPTY_CREATE_FORM);
-      onToast?.(`已创建 Playbook「${res.playbook.name}」(v${res.playbook.version})`);
+      onToast?.(`已创建常用流程「${res.playbook.name}」(v${res.playbook.version})`);
     } catch (err) {
-      setPlaybooksError(err instanceof Error ? err.message : "创建 Playbook 失败");
+      setPlaybooksError(err instanceof Error ? err.message : "创建常用流程失败");
     } finally {
       setCreating(false);
     }
@@ -285,7 +285,7 @@ export function PlaybooksRecipesPanel({ space, onToast, onSpaceImported }: Playb
   const handleRunPlaybook = async (pb: PlaybookDefinitionV2) => {
     if (!space) return;
     let parsedInputs: Record<string, unknown> = {};
-    if (runInputsJson.trim()) {
+    if (labMode && runInputsJson.trim()) {
       try {
         const raw = JSON.parse(runInputsJson);
         if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
@@ -304,9 +304,9 @@ export function PlaybooksRecipesPanel({ space, onToast, onSpaceImported }: Playb
       const res = await automationApi.runPlaybookV2(space.id, pb.id, { inputs: parsedInputs });
       setSelectedId(pb.id);
       setRuns((prev) => [res.run, ...prev.filter((r) => r.id !== res.run.id)]);
-      onToast?.(res.run.status === "awaiting_signoff" ? `流程已执行，等待本人签核 (${res.run.id})` : `流程执行结束：${RUN_META[res.run.status].label}`);
+      onToast?.(res.run.status === "awaiting_signoff" ? "流程已执行，等待本人签核" : `流程执行结束：${RUN_META[res.run.status].label}`);
     } catch (err) {
-      setDetailError(err instanceof Error ? err.message : "执行 Playbook 失败");
+      setDetailError(err instanceof Error ? err.message : "执行常用流程失败");
     } finally {
       setRunningId(null);
     }
@@ -341,7 +341,7 @@ export function PlaybooksRecipesPanel({ space, onToast, onSpaceImported }: Playb
       setVersions(res.versions);
       await loadPlaybooks();
       setSelectedId(res.playbook.id);
-      onToast?.(`已将「${res.slug}」从 v${res.previousVersion} 回滚至 v${res.activeVersion}`);
+      onToast?.(`已将流程从 v${res.previousVersion} 回滚至 v${res.activeVersion}`);
     } catch (err) {
       setDetailError(err instanceof Error ? err.message : "版本回滚失败");
     } finally {
@@ -364,15 +364,15 @@ export function PlaybooksRecipesPanel({ space, onToast, onSpaceImported }: Playb
         const created = res.proposal;
         setProposals((prev) => [created, ...prev.filter((p) => p.id !== created.id)]);
       }
-      if (!res.proposal && res.reason) setLastEvolutionNote(`当前遥测未发现可改进的摩擦点（${res.reason}）`);
+      if (!res.proposal && res.reason) setLastEvolutionNote(`当前记录未发现可改进的摩擦点（${res.reason}）`);
       else if (res.shadowGate && !res.shadowGate.passed) setLastEvolutionNote(`影子回归门控拦截：${res.shadowGate.evidenceLine}`);
       else if (res.proposal) {
-        setLastEvolutionNote(`已生成演进提案 ${res.proposal.id}，影子门控已通过，等待本人批准发布`);
-        onToast?.("演进提案已生成并通过影子回归门控");
+        setLastEvolutionNote(`已生成优化提案 ${res.proposal.id}，影子门控已通过，等待本人批准发布`);
+        onToast?.("优化提案已生成并通过影子回归门控");
       }
       setEvolutionRationale("");
     } catch (err) {
-      setDetailError(err instanceof Error ? err.message : "生成演进提案失败");
+      setDetailError(err instanceof Error ? err.message : "生成优化提案失败");
     } finally {
       setProposingEvolution(false);
     }
@@ -388,12 +388,12 @@ export function PlaybooksRecipesPanel({ space, onToast, onSpaceImported }: Playb
       if (res.publishedPlaybook) {
         await loadPlaybooks();
         setSelectedId(res.publishedPlaybook.id);
-        onToast?.(`演进提案已批准并发布 v${res.publishedPlaybook.version}`);
+        onToast?.(`提案已批准并发布 v${res.publishedPlaybook.version}`);
       } else {
-        onToast?.(decision === "approve" ? "已批准提案" : "已拒绝该演进提案");
+        onToast?.(decision === "approve" ? "已批准提案" : "已拒绝该提案");
       }
     } catch (err) {
-      setDetailError(err instanceof Error ? err.message : "裁决演进提案失败");
+      setDetailError(err instanceof Error ? err.message : "裁决提案失败");
     } finally {
       setResolvingProposalId(null);
     }
@@ -416,7 +416,7 @@ export function PlaybooksRecipesPanel({ space, onToast, onSpaceImported }: Playb
 
   const handleImportRecipe = async () => {
     const trimmed = importJsonText.trim();
-    if (!trimmed) { setRecipeError("请先粘贴空间配方 JSON，或从下方模板载入草稿"); return; }
+    if (!trimmed) { setRecipeError("请先粘贴空间配方内容，或从下方模板载入草稿"); return; }
     let parsed: unknown;
     try { parsed = JSON.parse(trimmed); } catch { setRecipeError("配方 JSON 格式不正确，请检查语法"); return; }
     setImporting(true);
@@ -437,94 +437,89 @@ export function PlaybooksRecipesPanel({ space, onToast, onSpaceImported }: Playb
   };
 
   return (
-    <section className="space-y-6 bg-surface p-6 rounded-card">
-      <header className="flex flex-wrap items-center justify-between gap-4">
-        <div className="min-w-0 space-y-1">
-          <h2 className="text-heading font-semibold text-ink">流程与可移植空间配方</h2>
-          <p className="text-caption text-ink-muted">
-            {space ? `当前空间：${space.name} · 管理可复用的 Playbook V2 工作流与零私密数据空间配方。` : "选择一个活跃空间以管理 Playbook V2 与配方导出，或直接导入新空间配方。"}
-          </p>
+    <section className="space-y-6 bg-surface p-4 rounded-card">
+      <div className="flex items-center justify-between gap-2">
+        <div className="min-w-0 overflow-x-auto pb-1">
+          <Tabs
+            value={activeTab}
+            onValueChange={(v) => setActiveTab(v as PanelTab)}
+            variant="underline"
+            size="sm"
+            className="shrink-0 whitespace-nowrap"
+            ariaLabel="流程与配方切换"
+            items={[
+              { value: "playbooks", label: "常用流程", icon: "play", count: playbooks.length },
+              { value: "recipes", label: "空间配方", icon: "layers", count: templates.length },
+            ]}
+          />
         </div>
-        <Button variant="secondary" size="sm" onClick={() => void (activeTab === "playbooks" ? loadPlaybooks() : loadTemplates())}>
+        <Button variant="ghost" size="xs" className="shrink-0" onClick={() => void (activeTab === "playbooks" ? loadPlaybooks() : loadTemplates())}>
           <Icon name="refresh" size="sm" />
           刷新
         </Button>
-      </header>
-
-      <Tabs
-        value={activeTab}
-        onValueChange={(v) => setActiveTab(v as PanelTab)}
-        variant="underline"
-        size="md"
-        ariaLabel="流程与配方切换"
-        items={[
-          { value: "playbooks", label: "Playbook V2 流程", icon: "play", count: playbooks.length },
-          { value: "recipes", label: "可移植空间配方", icon: "layers", count: templates.length },
-        ]}
-      />
+      </div>
 
       {activeTab === "playbooks" ? (
         !space ? (
-          <EmptyState icon="folder" title="尚未选择空间" description="选择一个空间后，即可创建、运行、签核并演进该空间的 Playbook V2 流程。" />
+          <EmptyState compact icon="folder" title="尚未选择空间" />
         ) : (
           <div className="space-y-6">
             {playbooksError ? <ErrorBanner message={playbooksError} onRetry={() => void loadPlaybooks()} onDismiss={() => setPlaybooksError(null)} /> : null}
 
             <div className="flex flex-wrap items-center justify-between gap-3">
-              <h3 className="text-ui font-semibold text-ink">空间流程清单</h3>
-              <Button variant={showCreateForm ? "secondary" : "primary"} size="sm" onClick={() => setShowCreateForm((v) => !v)}>
+              <h3 className="text-ui font-semibold text-ink">空间常用流程</h3>
+              <Button variant={showCreateForm ? "secondary" : "primary"} size="xs" onClick={() => setShowCreateForm((v) => !v)}>
                 <Icon name={showCreateForm ? "x" : "plus"} size="sm" />
-                {showCreateForm ? "收起新建表单" : "新建 Playbook"}
+                {showCreateForm ? "收起表单" : "新建常用流程"}
               </Button>
             </div>
 
             {showCreateForm ? (
-              <div className="rounded-control bg-recessed p-4 space-y-4">
-                <h4 className="text-ui font-semibold text-ink">新建 Playbook V2 定义</h4>
-                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                  <Input label="流程标识 (slug)" placeholder="例如：weekly-brief-review" value={form.slug} onValueChange={(v) => setForm((f) => ({ ...f, slug: v }))} variant="surface" />
-                  <Input label="流程名称" placeholder="例如：周报交叉核验与签核" value={form.name} onValueChange={(v) => setForm((f) => ({ ...f, name: v }))} variant="surface" />
-                </div>
-                <Textarea label="流程说明" placeholder="说明适用场景、输入要求与最终产出" value={form.description} onValueChange={(v) => setForm((f) => ({ ...f, description: v }))} variant="surface" rows={2} />
-                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+              <div className="rounded-control bg-recessed p-4 space-y-3">
+                <Input label="流程名称" placeholder="例如：周报交叉核验与签核" value={form.name} onValueChange={(v) => setForm((f) => ({ ...f, name: v }))} variant="surface" />
+                <Textarea label="流程说明" placeholder="说明适用场景与预期产出" value={form.description} onValueChange={(v) => setForm((f) => ({ ...f, description: v }))} variant="surface" rows={2} />
+                <Input label="首个步骤标题" placeholder="例如：汇总证据并生成核对摘要" value={form.stepTitle} onValueChange={(v) => setForm((f) => ({ ...f, stepTitle: v }))} variant="surface" />
+                <Input label="步骤说明" placeholder="留空默认同标题" value={form.stepDescription} onValueChange={(v) => setForm((f) => ({ ...f, stepDescription: v }))} variant="surface" />
+
+                <CollapsibleSection
+                  open={showAdvancedCreate}
+                  onOpenChange={setShowAdvancedCreate}
+                  triggerClassName="w-full py-2 flex items-center justify-between text-caption font-medium text-ink-secondary hover:text-ink border-t border-hairline cursor-pointer"
+                  trigger={<span className="inline-flex items-center gap-2"><Icon name="sliders" size="sm" /><span>高级流程参数</span></span>}
+                  panelClassName="pt-2 space-y-3"
+                >
+                  <Input label="流程标识" placeholder="留空将自动生成" value={form.slug} onValueChange={(v) => setForm((f) => ({ ...f, slug: v }))} variant="surface" />
                   <LabeledSelect label="发布状态" value={form.status} onChange={(v) => setForm((f) => ({ ...f, status: v as "draft" | "published" }))} options={STATUS_OPTIONS} />
-                  <LabeledSelect label="执行器绑定" value={form.binding} onChange={(v) => setForm((f) => ({ ...f, binding: v }))} options={BINDING_OPTIONS} />
-                </div>
-                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                  <Input label="首个步骤标题" placeholder="例如：汇总证据并生成核对摘要" value={form.stepTitle} onValueChange={(v) => setForm((f) => ({ ...f, stepTitle: v }))} variant="surface" />
-                  <Input label="步骤说明" placeholder="留空默认同标题" value={form.stepDescription} onValueChange={(v) => setForm((f) => ({ ...f, stepDescription: v }))} variant="surface" />
-                </div>
-                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                  <LabeledSelect label="执行方式" value={form.binding} onChange={(v) => setForm((f) => ({ ...f, binding: v }))} options={BINDING_OPTIONS} />
                   <LabeledSelect label="步骤动作类型" value={form.actionKind} onChange={(v) => setForm((f) => ({ ...f, actionKind: v as PlanStepActionKind }))} options={ACTION_KIND_OPTIONS} />
                   <LabeledSelect label="影响等级" value={form.effectClass} onChange={(v) => setForm((f) => ({ ...f, effectClass: v as PlanEffectClass }))} options={EFFECT_CLASS_OPTIONS} />
-                </div>
-                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                  <LabeledSelect label="验收谓词类型" value={form.predKind} onChange={(v) => setForm((f) => ({ ...f, predKind: v as PredicateKindOption }))} options={PRED_KIND_OPTIONS} />
-                  <Input label="验收谓词标签" placeholder="例如：全部步骤验证通过" value={form.predLabel} onValueChange={(v) => setForm((f) => ({ ...f, predLabel: v }))} variant="surface" />
-                </div>
-                {form.predKind === "deterministic_assertion" ? (
-                  <LabeledSelect label="断言表达式" value={form.predExpr} onChange={(v) => setForm((f) => ({ ...f, predExpr: v as DetExpr }))} options={DET_EXPR_OPTIONS} />
-                ) : (
-                  <Input
-                    label={form.predKind === "human_signoff" ? "人工签核提示语" : form.predKind === "isolated_rubric_review" ? "洁净室复核评分标准" : "沙箱核验配方名称（可选）"}
-                    value={form.predDetail}
-                    onValueChange={(v) => setForm((f) => ({ ...f, predDetail: v }))}
-                    variant="surface"
-                  />
-                )}
-                <div className="flex justify-end gap-2">
+                  <LabeledSelect label="验收方式" value={form.predKind} onChange={(v) => setForm((f) => ({ ...f, predKind: v as PredicateKindOption }))} options={PRED_KIND_OPTIONS} />
+                  <Input label="验收名称" placeholder="例如：全部步骤验证通过" value={form.predLabel} onValueChange={(v) => setForm((f) => ({ ...f, predLabel: v }))} variant="surface" />
+                  {form.predKind === "deterministic_assertion" ? (
+                    <LabeledSelect label="自动校验规则" value={form.predExpr} onChange={(v) => setForm((f) => ({ ...f, predExpr: v as DetExpr }))} options={DET_EXPR_OPTIONS} />
+                  ) : (
+                    <Input
+                      label={form.predKind === "human_signoff" ? "人工签核提示语" : form.predKind === "isolated_rubric_review" ? "独立复核评分标准" : "沙箱核验配方名称（可选）"}
+                      value={form.predDetail}
+                      onValueChange={(v) => setForm((f) => ({ ...f, predDetail: v }))}
+                      variant="surface"
+                    />
+                  )}
+                </CollapsibleSection>
+
+                <div className="flex justify-end gap-2 pt-2">
                   <Button variant="ghost" size="sm" onClick={() => setShowCreateForm(false)}>取消</Button>
                   <Button variant="primary" size="sm" disabled={creating} onClick={() => void handleCreatePlaybook()}>
-                    {creating ? "创建中..." : "保存并发布 Playbook"}
+                    {creating ? "创建中..." : "保存并发布流程"}
                   </Button>
                 </div>
               </div>
             ) : null}
 
             {loadingPlaybooks ? (
-              <p className="text-caption text-ink-muted py-4">正在读取空间 Playbook V2 列表...</p>
+              <p className="text-caption text-ink-muted py-4">正在读取常用流程列表...</p>
             ) : playbooks.length === 0 ? (
-              <EmptyState compact icon="play" title="当前空间尚无 Playbook V2 流程" description="将重复性的整理、核对或签核步骤沉淀为可验证、可回滚的 Playbook。" />
+              <EmptyState compact icon="play" title="当前空间尚无常用流程" />
             ) : (
               <div className="divide-y divide-hairline border-t border-b border-hairline">
                 {playbooks.map((pb) => {
@@ -538,16 +533,16 @@ export function PlaybooksRecipesPanel({ space, onToast, onSpaceImported }: Playb
                           <Badge tone={pb.status === "published" ? "success" : "neutral"} size="xs">
                             {pb.status === "published" ? "已发布" : pb.status === "draft" ? "草稿" : "已归档"}
                           </Badge>
-                          <span className="font-mono text-micro text-ink-muted">{pb.slug}</span>
+                          {labMode ? <span className="font-mono text-micro text-ink-muted">{pb.slug}</span> : null}
                         </div>
                         <p className="text-caption text-ink-secondary">{pb.description}</p>
                         <p className="text-micro text-ink-muted">
-                          {pb.steps.length} 步骤 · {pb.acceptancePredicates.length} 验收谓词 · 更新于 {formatTime(pb.updatedAtMs)}
+                          {pb.steps.length} 步骤 · {pb.acceptancePredicates.length} 项验收 · 更新于 {formatTime(pb.updatedAtMs)}
                         </p>
                       </div>
                       <div className="flex items-center gap-2 shrink-0">
                         <Button variant={isSelected ? "solid" : "ghost"} size="xs" onClick={() => setSelectedId(pb.id)}>
-                          {isSelected ? "当前检视" : "检视详情"}
+                          {isSelected ? "当前检视" : "查看详情"}
                         </Button>
                         <Button variant="primary" size="xs" disabled={runningId === pb.id} onClick={() => void handleRunPlaybook(pb)}>
                           <Icon name="play" size="sm" />
@@ -564,18 +559,20 @@ export function PlaybooksRecipesPanel({ space, onToast, onSpaceImported }: Playb
               <div className="space-y-6 pt-2">
                 {detailError ? <ErrorBanner message={detailError} onDismiss={() => setDetailError(null)} /> : null}
 
-                <div className="rounded-control bg-recessed p-4 space-y-3">
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <h4 className="text-ui font-semibold text-ink">运行参数 · {selectedPlaybook.name} (v{selectedPlaybook.version})</h4>
-                    <Button variant="primary" size="sm" disabled={runningId === selectedPlaybook.id} onClick={() => void handleRunPlaybook(selectedPlaybook)}>
-                      <Icon name="play" size="sm" />
-                      {runningId === selectedPlaybook.id ? "执行中..." : "带参数运行"}
-                    </Button>
+                {labMode ? (
+                  <div className="rounded-control bg-recessed p-4 space-y-3">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <h4 className="text-ui font-semibold text-ink">运行参数 · {selectedPlaybook.name} (v{selectedPlaybook.version})</h4>
+                      <Button variant="primary" size="xs" disabled={runningId === selectedPlaybook.id} onClick={() => void handleRunPlaybook(selectedPlaybook)}>
+                        <Icon name="play" size="sm" />
+                        {runningId === selectedPlaybook.id ? "执行中..." : "带参数运行"}
+                      </Button>
+                    </div>
+                    <Textarea label="输入参数 JSON" value={runInputsJson} onValueChange={setRunInputsJson} variant="surface" rows={2} textareaClassName="font-mono text-caption" />
                   </div>
-                  <Textarea label="输入参数 JSON" value={runInputsJson} onValueChange={setRunInputsJson} variant="surface" rows={2} textareaClassName="font-mono text-caption" />
-                </div>
+                ) : null}
 
-                <div className="space-y-3 border-t border-hairline pt-6">
+                <div className="space-y-3 border-t border-hairline pt-4">
                   <div className="flex items-center justify-between gap-2">
                     <h4 className="text-ui font-semibold text-ink">执行记录与人工签核</h4>
                     <span className="text-micro text-ink-muted">共 {runs.length} 条</span>
@@ -583,7 +580,7 @@ export function PlaybooksRecipesPanel({ space, onToast, onSpaceImported }: Playb
                   {loadingDetail ? (
                     <p className="text-caption text-ink-muted">正在加载运行与版本历史...</p>
                   ) : runs.length === 0 ? (
-                    <p className="text-caption text-ink-muted">暂无执行记录，点击上方「执行」开始首次运行。</p>
+                    <p className="text-caption text-ink-muted">暂无执行记录。</p>
                   ) : (
                     <div className="divide-y divide-hairline">
                       {runs.map((run) => {
@@ -594,8 +591,8 @@ export function PlaybooksRecipesPanel({ space, onToast, onSpaceImported }: Playb
                             <div className="flex flex-wrap items-center justify-between gap-2">
                               <div className="flex flex-wrap items-center gap-2">
                                 <Badge tone={meta.tone} size="xs" dot>{meta.label}</Badge>
-                                <span className="font-mono text-micro text-ink-secondary">{run.id}</span>
-                                <span className="text-micro text-ink-muted">v{run.playbookVersion} · 人工耗时 {run.humanActiveMs}ms · 介入 {run.interventionCount} 次</span>
+                                <span className="text-micro text-ink-muted">v{run.playbookVersion} · 介入 {run.interventionCount} 次</span>
+                                {labMode ? <span className="font-mono text-micro text-ink-muted">{run.id}</span> : null}
                               </div>
                               {needsSignoff ? (
                                 <Button variant="primary" size="xs" disabled={signingRunId === run.id} onClick={() => void handleSignoffRun(run)}>
@@ -609,7 +606,7 @@ export function PlaybooksRecipesPanel({ space, onToast, onSpaceImported }: Playb
                               <div className="flex flex-wrap gap-2">
                                 {run.acceptanceResults.map((acc) => (
                                   <Badge key={acc.predicateId} tone={acc.passed ? "success" : "confirm"} size="xs">
-                                    {acc.predicateId}: {acc.passed ? "通过" : "未通过"} ({acc.detail})
+                                    {acc.passed ? "已通过" : "待确认"} · {acc.detail}
                                   </Badge>
                                 ))}
                               </div>
@@ -621,7 +618,7 @@ export function PlaybooksRecipesPanel({ space, onToast, onSpaceImported }: Playb
                   )}
                 </div>
 
-                <div className="space-y-3 border-t border-hairline pt-6">
+                <div className="space-y-3 border-t border-hairline pt-4">
                   <div className="flex items-center justify-between gap-2">
                     <h4 className="text-ui font-semibold text-ink">版本历史与一键回滚</h4>
                     <span className="text-micro text-ink-muted">共 {versions.length} 个版本</span>
@@ -650,67 +647,67 @@ export function PlaybooksRecipesPanel({ space, onToast, onSpaceImported }: Playb
                   )}
                 </div>
 
-                <div className="space-y-4 border-t border-hairline pt-6">
-                  <h4 className="text-ui font-semibold text-ink">遥测演进提案与影子回归门控</h4>
-                  <div className="flex flex-wrap items-end gap-3">
-                    <div className="flex-1 min-w-60">
-                      <Input label="演进动机备注（可选）" placeholder="留空由系统根据近期遥测摩擦自动归纳" value={evolutionRationale} onValueChange={setEvolutionRationale} />
+                {labMode ? (
+                  <div className="space-y-4 border-t border-hairline pt-4">
+                    <h4 className="text-ui font-semibold text-ink">遥测演进提案与影子回归门控</h4>
+                    <div className="space-y-3">
+                      <Input label="演进动机备注（可选）" placeholder="留空自动归纳" value={evolutionRationale} onValueChange={setEvolutionRationale} />
+                      <Button variant="secondary" size="sm" disabled={proposingEvolution} onClick={() => void handleProposeEvolution()}>
+                        <Icon name="sparkles" size="sm" />
+                        {proposingEvolution ? "分析遥测中..." : "提出演进提案"}
+                      </Button>
                     </div>
-                    <Button variant="secondary" size="md" disabled={proposingEvolution} onClick={() => void handleProposeEvolution()}>
-                      <Icon name="sparkles" size="sm" />
-                      {proposingEvolution ? "分析遥测中..." : "提出演进提案"}
-                    </Button>
-                  </div>
-                  {lastEvolutionNote ? <p className="text-caption text-ink-secondary">{lastEvolutionNote}</p> : null}
-                  {lastShadowGate ? (
-                    <div className="rounded-control bg-recessed p-4 space-y-2">
-                      <div className="flex flex-wrap items-center gap-2">
-                        <Badge tone={lastShadowGate.passed ? "success" : "danger"} size="xs" dot>
-                          {lastShadowGate.passed ? "影子回归门控通过" : "影子回归门控拦截"}
-                        </Badge>
-                        <span className="font-mono text-micro text-ink-muted">{lastShadowGate.verificationStatus}</span>
+                    {lastEvolutionNote ? <p className="text-caption text-ink-secondary">{lastEvolutionNote}</p> : null}
+                    {lastShadowGate ? (
+                      <div className="rounded-control bg-recessed p-4 space-y-2">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <Badge tone={lastShadowGate.passed ? "success" : "danger"} size="xs" dot>
+                            {lastShadowGate.passed ? "影子回归门控通过" : "影子回归门控拦截"}
+                          </Badge>
+                          <span className="font-mono text-micro text-ink-muted">{lastShadowGate.verificationStatus}</span>
+                        </div>
+                        <p className="text-caption text-ink">{lastShadowGate.evidenceLine}</p>
+                        {lastShadowGate.pairedMetrics ? (
+                          <p className="font-mono text-micro text-ink-muted">
+                            fixes={lastShadowGate.pairedMetrics.fixes ?? 0} · breaks={lastShadowGate.pairedMetrics.breaks ?? 0} · NFR={lastShadowGate.pairedMetrics.negativeFlipRate ?? 0}
+                          </p>
+                        ) : null}
                       </div>
-                      <p className="text-caption text-ink">{lastShadowGate.evidenceLine}</p>
-                      {lastShadowGate.pairedMetrics ? (
-                        <p className="font-mono text-micro text-ink-muted">
-                          fixes={lastShadowGate.pairedMetrics.fixes ?? 0} · breaks={lastShadowGate.pairedMetrics.breaks ?? 0} · NFR={lastShadowGate.pairedMetrics.negativeFlipRate ?? 0}
-                        </p>
-                      ) : null}
-                    </div>
-                  ) : null}
-                  {proposals.length === 0 ? (
-                    <p className="text-caption text-ink-muted">当前流程暂无待处理演进提案。</p>
-                  ) : (
-                    <div className="divide-y divide-hairline">
-                      {proposals.map((prop) => {
-                        const meta = PROP_META[prop.status];
-                        return (
-                          <div key={prop.id} className="py-3 space-y-2">
-                            <div className="flex flex-wrap items-center justify-between gap-2">
-                              <div className="flex flex-wrap items-center gap-2">
-                                <Badge tone={meta.tone} size="xs">{meta.label}</Badge>
-                                <span className="font-mono text-micro text-ink-secondary">{prop.id}</span>
-                                <span className="text-micro text-ink-muted">
-                                  基于 v{prop.baseVersion} · {prop.patchOps.length} 项补丁 · {prop.evidenceTelemetryIds.length} 条证据
-                                </span>
-                                {prop.publishedVersion ? <Badge tone="accent" size="xs">已发布 v{prop.publishedVersion}</Badge> : null}
-                              </div>
-                              {prop.status === "pending" ? (
-                                <div className="flex items-center gap-2">
-                                  <Button variant="ghost" size="xs" disabled={resolvingProposalId === prop.id} onClick={() => void handleResolveProposal(prop.id, "reject")}>拒绝</Button>
-                                  <Button variant="primary" size="xs" disabled={resolvingProposalId === prop.id} onClick={() => void handleResolveProposal(prop.id, "approve")}>
-                                    {resolvingProposalId === prop.id ? "处理中..." : "批准并发布"}
-                                  </Button>
+                    ) : null}
+                    {proposals.length === 0 ? (
+                      <p className="text-caption text-ink-muted">当前流程暂无待处理演进提案。</p>
+                    ) : (
+                      <div className="divide-y divide-hairline">
+                        {proposals.map((prop) => {
+                          const meta = PROP_META[prop.status];
+                          return (
+                            <div key={prop.id} className="py-3 space-y-2">
+                              <div className="flex flex-wrap items-center justify-between gap-2">
+                                <div className="flex flex-wrap items-center gap-2">
+                                  <Badge tone={meta.tone} size="xs">{meta.label}</Badge>
+                                  <span className="font-mono text-micro text-ink-secondary">{prop.id}</span>
+                                  <span className="text-micro text-ink-muted">
+                                    基于 v{prop.baseVersion} · {prop.patchOps.length} 项补丁 · {prop.evidenceTelemetryIds.length} 条证据
+                                  </span>
+                                  {prop.publishedVersion ? <Badge tone="accent" size="xs">已发布 v{prop.publishedVersion}</Badge> : null}
                                 </div>
-                              ) : null}
+                                {prop.status === "pending" ? (
+                                  <div className="flex items-center gap-2">
+                                    <Button variant="ghost" size="xs" disabled={resolvingProposalId === prop.id} onClick={() => void handleResolveProposal(prop.id, "reject")}>拒绝</Button>
+                                    <Button variant="primary" size="xs" disabled={resolvingProposalId === prop.id} onClick={() => void handleResolveProposal(prop.id, "approve")}>
+                                      {resolvingProposalId === prop.id ? "处理中..." : "批准并发布"}
+                                    </Button>
+                                  </div>
+                                ) : null}
+                              </div>
+                              <p className="text-caption text-ink-secondary">{prop.rationale}</p>
                             </div>
-                            <p className="text-caption text-ink-secondary">{prop.rationale}</p>
-                          </div>
-                        );
-                      })}
-                    </div>
-                  )}
-                </div>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </div>
+                ) : null}
               </div>
             ) : null}
           </div>
@@ -720,16 +717,11 @@ export function PlaybooksRecipesPanel({ space, onToast, onSpaceImported }: Playb
           {recipeError ? <ErrorBanner message={recipeError} onDismiss={() => setRecipeError(null)} /> : null}
 
           <div className="space-y-3">
-            <div className="flex flex-wrap items-center justify-between gap-3">
-              <div>
-                <h3 className="text-ui font-semibold text-ink">导出当前空间配方</h3>
-                <p className="text-caption text-ink-muted">白名单导出流程与核验配方，自动经由出站防泄密防火墙扫描并剥离本地路径、凭据与私密记忆。</p>
-              </div>
-              <Button variant="primary" size="sm" disabled={!space || exporting} onClick={() => void handleExportRecipe()}>
-                <Icon name="download" size="sm" />
-                {exporting ? "导出扫描中..." : "导出空间配方 JSON"}
-              </Button>
-            </div>
+            <h3 className="text-ui font-semibold text-ink">导出当前空间配方</h3>
+            <Button variant="primary" size="sm" disabled={!space || exporting} onClick={() => void handleExportRecipe()}>
+              <Icon name="download" size="sm" />
+              {exporting ? "导出扫描中..." : "导出空间配方 JSON"}
+            </Button>
             {exportedRecipe ? (
               <div className="rounded-control bg-recessed p-4 space-y-3">
                 <div className="flex flex-wrap items-center justify-between gap-2">
@@ -743,18 +735,15 @@ export function PlaybooksRecipesPanel({ space, onToast, onSpaceImported }: Playb
                     复制 JSON
                   </Button>
                 </div>
-                <Textarea label="导出的可移植配方 JSON" readOnly rows={7} variant="surface" value={JSON.stringify(exportedRecipe.recipe, null, 2)} textareaClassName="font-mono text-micro" />
+                <Textarea label="导出的可移植配方 JSON" readOnly rows={6} variant="surface" value={JSON.stringify(exportedRecipe.recipe, null, 2)} textareaClassName="font-mono text-micro" />
               </div>
             ) : null}
           </div>
 
-          <div className="space-y-3 border-t border-hairline pt-6">
-            <div>
-              <h3 className="text-ui font-semibold text-ink">导入空间配方</h3>
-              <p className="text-caption text-ink-muted">导入后新空间自动保持安全静默姿态：外部连接器关闭、主动触发器关闭、零宿主目录挂载。</p>
-            </div>
+          <div className="space-y-3 border-t border-hairline pt-4">
+            <h3 className="text-ui font-semibold text-ink">导入空间配方</h3>
             <Input label="新空间名称（可选，默认使用配方名称）" placeholder="例如：季度研究工作区" value={importSpaceName} onValueChange={setImportSpaceName} />
-            <Textarea label="空间配方 JSON" placeholder="粘贴 schemaVersion: 1 的可移植空间配方 JSON..." rows={6} value={importJsonText} onValueChange={setImportJsonText} textareaClassName="font-mono text-caption" />
+            <Textarea label="空间配方 JSON" placeholder="粘贴可移植空间配方 JSON..." rows={5} value={importJsonText} onValueChange={setImportJsonText} textareaClassName="font-mono text-caption" />
             <div className="flex justify-end">
               <Button variant="primary" size="sm" disabled={importing} onClick={() => void handleImportRecipe()}>
                 <Icon name="plus" size="sm" />
@@ -765,9 +754,9 @@ export function PlaybooksRecipesPanel({ space, onToast, onSpaceImported }: Playb
               <div className="rounded-control bg-recessed p-4 space-y-3">
                 <div className="flex flex-wrap items-center gap-2">
                   <Badge tone="success" size="xs" dot>导入成功：{importReceipt.space.name}</Badge>
-                  <Badge tone="neutral" size="xs">Playbook {importReceipt.importedPlaybooks.length} 个</Badge>
-                  <Badge tone="neutral" size="xs">Surface 模板 {importReceipt.importedSurfaceCount} 个</Badge>
-                  <Badge tone="confirm" size="xs">主动触发器默认关闭</Badge>
+                  <Badge tone="neutral" size="xs">常用流程 {importReceipt.importedPlaybooks.length} 个</Badge>
+                  <Badge tone="neutral" size="xs">工具模板 {importReceipt.importedSurfaceCount} 个</Badge>
+                  <Badge tone="confirm" size="xs">主动提醒默认关闭</Badge>
                 </div>
                 <ul className="space-y-1 text-caption text-ink-secondary">
                   {importReceipt.reviewChecklist.map((item) => <li key={item}>· {item}</li>)}
@@ -776,7 +765,7 @@ export function PlaybooksRecipesPanel({ space, onToast, onSpaceImported }: Playb
             ) : null}
           </div>
 
-          <div className="space-y-3 border-t border-hairline pt-6">
+          <div className="space-y-3 border-t border-hairline pt-4">
             <div className="flex items-center justify-between gap-2">
               <h3 className="text-ui font-semibold text-ink">官方场景起步模板</h3>
               <span className="text-micro text-ink-muted">共 {templates.length} 套模板</span>
@@ -784,7 +773,7 @@ export function PlaybooksRecipesPanel({ space, onToast, onSpaceImported }: Playb
             {loadingTemplates ? (
               <p className="text-caption text-ink-muted">正在加载起步配方模板...</p>
             ) : templates.length === 0 ? (
-              <p className="text-caption text-ink-muted">当前无可用起步配方模板。</p>
+              <p className="text-caption text-ink-muted">暂无可用模板。</p>
             ) : (
               <div className="divide-y divide-hairline">
                 {templates.map((tpl) => (
@@ -796,7 +785,7 @@ export function PlaybooksRecipesPanel({ space, onToast, onSpaceImported }: Playb
                       </div>
                       <p className="text-caption text-ink-secondary">{tpl.summary}</p>
                       <p className="text-micro text-ink-muted">
-                        核验配方 {tpl.capabilities.verificationRecipes.length} 条 · 洁净室复核 {tpl.capabilities.reviewRecipes.length} 条
+                        核验配方 {tpl.capabilities.verificationRecipes.length} 条 · 复核模板 {tpl.capabilities.reviewRecipes.length} 条
                       </p>
                     </div>
                     <Button

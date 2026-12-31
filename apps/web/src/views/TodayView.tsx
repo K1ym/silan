@@ -1,5 +1,5 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
-import type { DailySnapshot, NoteDocument } from "@silan/contracts";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import type { CanvasDocument, DailySnapshot, NoteDocument, Space } from "@silan/contracts";
 import {
   Badge, Button, EmptyState, ErrorBanner, FloatingSidePanel, Icon, Input, SelectField, Tabs, Textarea,
 } from "@silan/ui/components";
@@ -18,11 +18,17 @@ export interface TodayViewProps {
   readonly initialTab?: TodayTab;
   readonly commitments: readonly CommitmentItem[];
   readonly widgets: readonly TodayWidgetItem[];
+  readonly spaces?: readonly Space[];
+  readonly notesBySpace?: Readonly<Record<string, readonly NoteDocument[]>>;
+  readonly canvasesBySpace?: Readonly<Record<string, readonly CanvasDocument[]>>;
   readonly onCreateCommitment: (input: { title: string; direction: "owed_by_me" | "owed_to_me" }) => Promise<void>;
   readonly onToggleCommitment: (item: CommitmentItem) => Promise<void>;
   readonly onOpenNoteById: (noteId: string) => void;
+  readonly onOpenCanvasById?: (canvasId: string, spaceId: string) => void;
   readonly onToast: (msg: string) => void;
 }
+
+const DAILY_AUTOSAVE_DEBOUNCE_MS = 900;
 
 function toDateKey(d: Date): string {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
@@ -34,20 +40,19 @@ function parseDateKey(key: string): Date {
 }
 
 function CommitmentListSection({
-  title, items, emptyIcon, emptyTitle, emptyDescription, onToggle,
+  title, items, emptyIcon, emptyTitle, onToggle,
 }: {
   readonly title: string;
   readonly items: readonly CommitmentItem[];
   readonly emptyIcon: "checkCircle" | "clock";
   readonly emptyTitle: string;
-  readonly emptyDescription: string;
   readonly onToggle: (item: CommitmentItem) => Promise<void>;
 }) {
   return (
     <section className="space-y-2">
       <h2 className="text-caption font-semibold text-ink-muted">{title}（{items.length}）</h2>
       {items.length === 0 ? (
-        <EmptyState compact icon={emptyIcon} title={emptyTitle} description={emptyDescription} />
+        <EmptyState compact icon={emptyIcon} title={emptyTitle} />
       ) : (
         <div className="divide-y divide-hairline border-t border-hairline">
           {items.map((item) => {
@@ -74,25 +79,57 @@ function CommitmentListSection({
 
 export function TodayView({
   activeSpaceId, hideRightRail = false, initialTab, commitments, widgets,
-  onCreateCommitment, onToggleCommitment, onOpenNoteById, onToast,
+  spaces, notesBySpace, canvasesBySpace,
+  onCreateCommitment, onToggleCommitment, onOpenNoteById, onOpenCanvasById, onToast,
 }: TodayViewProps) {
   const [tab, setTab] = useState<TodayTab>(initialTab ?? "calendar");
   const [selectedDate, setSelectedDate] = useState(() => toDateKey(new Date()));
+  const [loadedDate, setLoadedDate] = useState<string | null>(null);
   const [dailySnapshot, setDailySnapshot] = useState<DailySnapshot | null>(null);
   const [dailyNote, setDailyNote] = useState<NoteDocument | null>(null);
   const [dailyText, setDailyText] = useState("");
   const [savedDailyText, setSavedDailyText] = useState("");
   const [dailySaving, setDailySaving] = useState(false);
+  const [lastSaveKind, setLastSaveKind] = useState<"none" | "auto" | "manual">("none");
   const [dailyError, setDailyError] = useState<string | null>(null);
   const [calendarRefreshKey, setCalendarRefreshKey] = useState(0);
-  const [calendarPanelOpen, setCalendarPanelOpen] = useState(() => (typeof window !== "undefined" ? window.innerWidth >= 1024 : true));
+  const [isDesktopViewport, setIsDesktopViewport] = useState(() =>
+    typeof window !== "undefined" ? window.innerWidth >= 1024 : true,
+  );
+  const [calendarPanelOpen, setCalendarPanelOpen] = useState(() =>
+    typeof window !== "undefined" ? window.innerWidth >= 1024 : true,
+  );
   const [inlineCalendarOpen, setInlineCalendarOpen] = useState(false);
   const [newTaskTitle, setNewTaskTitle] = useState("");
   const [newDirection, setNewDirection] = useState<"owed_by_me" | "owed_to_me">("owed_by_me");
 
+  const activeDateRef = useRef(selectedDate);
+  activeDateRef.current = selectedDate;
+  const saveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const saveInFlightRef = useRef(false);
+
   useEffect(() => {
     if (initialTab) setTab(initialTab);
   }, [initialTab]);
+
+  useEffect(() => {
+    if (typeof window === "undefined" || typeof window.matchMedia !== "function") return;
+    const mql = window.matchMedia("(min-width: 1024px)");
+    const syncDesktop = (matches: boolean) => {
+      setIsDesktopViewport(matches);
+      if (!matches) {
+        setCalendarPanelOpen(false);
+      }
+    };
+    syncDesktop(mql.matches);
+    const onChange = (event: MediaQueryListEvent) => syncDesktop(event.matches);
+    if (typeof mql.addEventListener === "function") {
+      mql.addEventListener("change", onChange);
+      return () => mql.removeEventListener("change", onChange);
+    }
+    mql.addListener(onChange);
+    return () => mql.removeListener(onChange);
+  }, []);
 
   const weekDates = useMemo(() => {
     const base = parseDateKey(selectedDate);
@@ -129,64 +166,106 @@ export function TodayView({
     };
   }, [selectedDate, weekDates]);
 
-  const applyDailySnapshot = useCallback((snapshot: DailySnapshot) => {
+  const clearAutoSaveTimer = useCallback(() => {
+    if (saveTimerRef.current !== null) {
+      clearTimeout(saveTimerRef.current);
+      saveTimerRef.current = null;
+    }
+  }, []);
+
+  const applyDailySnapshot = useCallback((dateKey: string, snapshot: DailySnapshot) => {
     const text = snapshot.note ? snapshot.note.blocks.map((b) => b.content).join("\n\n") : "";
     setDailySnapshot(snapshot);
     setDailyNote(snapshot.note);
     setDailyText(text);
     setSavedDailyText(text);
+    setLastSaveKind("none");
+    setLoadedDate(dateKey);
   }, []);
 
-  const clearDailyState = useCallback((err: unknown) => {
+  const clearDailyState = useCallback((dateKey: string, err: unknown) => {
     setDailySnapshot(null);
     setDailyNote(null);
     setDailyText("");
     setSavedDailyText("");
+    setLastSaveKind("none");
+    setLoadedDate(dateKey);
     if (!(err instanceof SilanApiError && err.status === 404)) {
       setDailyError(err instanceof Error ? err.message : "读取每日页失败");
     }
   }, []);
 
   const loadDailyNote = useCallback(async (dateKey: string) => {
+    clearAutoSaveTimer();
     setDailyError(null);
     try {
-      applyDailySnapshot(await getTodayNoteByDate(dateKey, { ensure: false }));
+      applyDailySnapshot(dateKey, await getTodayNoteByDate(dateKey, { ensure: false }));
     } catch (err) {
-      clearDailyState(err);
+      clearDailyState(dateKey, err);
     }
-  }, [applyDailySnapshot, clearDailyState]);
+  }, [applyDailySnapshot, clearAutoSaveTimer, clearDailyState]);
 
   useEffect(() => {
     let cancelled = false;
+    clearAutoSaveTimer();
     setDailyError(null);
     getTodayNoteByDate(selectedDate, { ensure: false })
-      .then((snapshot) => { if (!cancelled) applyDailySnapshot(snapshot); })
-      .catch((err) => { if (!cancelled) clearDailyState(err); });
-    return () => { cancelled = true; };
-  }, [selectedDate, applyDailySnapshot, clearDailyState]);
+      .then((snapshot) => { if (!cancelled) applyDailySnapshot(selectedDate, snapshot); })
+      .catch((err) => { if (!cancelled) clearDailyState(selectedDate, err); });
+    return () => {
+      cancelled = true;
+      clearAutoSaveTimer();
+    };
+  }, [selectedDate, applyDailySnapshot, clearAutoSaveTimer, clearDailyState]);
 
   const isDailyDirty = dailyText !== savedDailyText;
 
-  const handleSaveDaily = async () => {
+  const persistDailyNote = useCallback(async (mode: "manual" | "auto", textToSave: string) => {
+    if (saveInFlightRef.current) return;
+    clearAutoSaveTimer();
+    const targetDate = activeDateRef.current;
+    saveInFlightRef.current = true;
     setDailySaving(true);
     setDailyError(null);
     try {
-      const res = await upsertTodayNoteByDate(selectedDate, {
+      const res = await upsertTodayNoteByDate(targetDate, {
         ...(dailyNote ? { baseRevision: dailyNote.revision } : {}),
-        blocks: [{ kind: "paragraph", content: dailyText }],
+        blocks: [{ kind: "paragraph", content: textToSave }],
       });
-      setDailyNote(res.note);
-      setSavedDailyText(dailyText);
-      setCalendarRefreshKey((k) => k + 1);
-      onToast("每日页已保存于本机");
+      if (activeDateRef.current === targetDate) {
+        setDailyNote(res.note);
+        setSavedDailyText(textToSave);
+        setLastSaveKind(mode);
+        setCalendarRefreshKey((k) => k + 1);
+      }
+      if (mode === "manual") {
+        onToast("每日页已保存于本机");
+      }
     } catch (err) {
       const msg = err instanceof Error ? err.message : "未知错误";
-      setDailyError(msg);
-      onToast(`保存失败：${msg}`);
+      if (activeDateRef.current === targetDate) {
+        setDailyError(msg);
+      }
+      if (mode === "manual") {
+        onToast(`保存失败：${msg}`);
+      }
     } finally {
+      saveInFlightRef.current = false;
       setDailySaving(false);
     }
-  };
+  }, [clearAutoSaveTimer, dailyNote, onToast]);
+
+  useEffect(() => {
+    if (loadedDate !== selectedDate || !isDailyDirty || dailySaving) return;
+    clearAutoSaveTimer();
+    saveTimerRef.current = setTimeout(() => {
+      saveTimerRef.current = null;
+      void persistDailyNote("auto", dailyText);
+    }, DAILY_AUTOSAVE_DEBOUNCE_MS);
+    return clearAutoSaveTimer;
+  }, [clearAutoSaveTimer, dailySaving, dailyText, isDailyDirty, loadedDate, persistDailyNote, selectedDate]);
+
+  const handleSaveDaily = () => void persistDailyNote("manual", dailyText);
 
   const handleAddCommitment = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -196,20 +275,24 @@ export function TodayView({
     setNewTaskTitle("");
   };
 
-  const myFollowups = commitments.filter((c) => c.direction === "owed_by_me");
-  const awaitingOthers = commitments.filter((c) => c.direction === "owed_to_me");
-  const openCommitments = commitments.filter((c) => c.status !== "fulfilled" && c.status !== "cancelled" && c.status !== "released");
-  const openMyFollowups = myFollowups.filter((c) => c.status !== "fulfilled");
-  const toggleCalendar = () => (hideRightRail ? setInlineCalendarOpen((v) => !v) : setCalendarPanelOpen((v) => !v));
+  const activeCommitments = commitments.filter((c) => c.status !== "cancelled" && c.status !== "released");
+  const myFollowups = activeCommitments.filter((c) => c.direction === "owed_by_me");
+  const awaitingOthers = activeCommitments.filter((c) => c.direction === "owed_to_me");
+  const openCommitments = activeCommitments.filter((c) => c.status !== "fulfilled");
+  const openMyFollowups = openCommitments.filter((c) => c.direction === "owed_by_me");
+
+  const useInlineCalendar = hideRightRail || !isDesktopViewport;
+  const toggleCalendar = () =>
+    useInlineCalendar ? setInlineCalendarOpen((v) => !v) : setCalendarPanelOpen((v) => !v);
 
   return (
     <div className="h-full w-full flex bg-surface md:bg-studio overflow-hidden">
       <div className="flex-1 min-w-0 h-full px-0 md:p-3 flex">
         <div className="flex-1 min-h-0 overflow-y-auto rounded-none md:rounded-card bg-surface md:shadow-[var(--shadow-paper)]">
-          <div className="max-w-[900px] mx-auto px-4 sm:px-8 pt-6 sm:pt-8 pb-24 md:pb-32 space-y-6">
+          <div className="max-w-[900px] mx-auto px-4 sm:px-8 pt-6 sm:pt-8 pb-28 md:pb-10 space-y-6">
             <header className="space-y-3 sm:space-y-0 sm:flex sm:items-center sm:justify-between sm:gap-3">
               <div className="flex items-center justify-between sm:justify-start gap-3">
-                <h1 className="text-display font-semibold tracking-tight text-ink">今天</h1>
+                <h1 className="font-editorial text-display font-semibold tracking-tight text-ink">今天</h1>
                 <div className="flex sm:hidden items-center gap-2 shrink-0">
                   <button type="button" aria-label="切换月历" onClick={toggleCalendar} className="size-10 rounded-pill text-ink-secondary hover:text-ink hover:bg-surface-hover inline-flex items-center justify-center transition-colors cursor-pointer">
                     <Icon name="calendar" size="md" />
@@ -241,7 +324,7 @@ export function TodayView({
                   type="button"
                   aria-label="切换月历视图"
                   onClick={toggleCalendar}
-                  className={`hidden sm:inline-flex size-8 rounded-sm items-center justify-center transition-colors cursor-pointer shrink-0 ${(hideRightRail ? inlineCalendarOpen : calendarPanelOpen) ? "bg-surface-active text-ink" : "text-ink-secondary hover:text-ink hover:bg-surface-hover"}`}
+                  className={`hidden sm:inline-flex size-8 rounded-sm items-center justify-center transition-colors cursor-pointer shrink-0 ${(useInlineCalendar ? inlineCalendarOpen : calendarPanelOpen) ? "bg-surface-active text-ink" : "text-ink-secondary hover:text-ink hover:bg-surface-hover"}`}
                 >
                   <Icon name="calendar" size="md" />
                 </button>
@@ -271,7 +354,7 @@ export function TodayView({
                   })}
                 </nav>
 
-                {hideRightRail && inlineCalendarOpen ? (
+                {useInlineCalendar && inlineCalendarOpen ? (
                   <div className="p-4 rounded-control bg-recessed">
                     <TodayCalendarSection selectedDate={selectedDate} onSelectDate={setSelectedDate} onOpenNote={onOpenNoteById} refreshKey={calendarRefreshKey} onToast={onToast} />
                   </div>
@@ -290,7 +373,7 @@ export function TodayView({
                     </div>
                     <div className="flex items-center gap-2 shrink-0">
                       {dailyNote ? <Button variant="ghost" size="xs" onClick={() => onOpenNoteById(dailyNote.id)}>在纸面打开</Button> : null}
-                      <Button variant={isDailyDirty ? "primary" : "ghost"} size="xs" disabled={dailySaving || !isDailyDirty} onClick={() => void handleSaveDaily()}>
+                      <Button variant={isDailyDirty ? "primary" : "ghost"} size="xs" disabled={dailySaving || !isDailyDirty} onClick={handleSaveDaily}>
                         {dailySaving ? "保存中…" : isDailyDirty ? "保存" : dailyNote ? "已保存" : "保存"}
                       </Button>
                     </div>
@@ -308,17 +391,31 @@ export function TodayView({
                     textareaClassName="px-0 text-body"
                   />
 
-                  <div className="flex flex-wrap items-center justify-between gap-2 text-micro text-ink-muted">
-                    <span>{dailyNote ? (isDailyDirty ? `第 ${dailyNote.revision} 版 · 有未保存改动` : `第 ${dailyNote.revision} 版 · 已存于本机`) : "新每日页 · 输入后点击保存"}</span>
-                    {dailySnapshot && (dailySnapshot.distilledMemories.length > 0 || dailySnapshot.wikiUpdates.length > 0) ? (
-                      <span className="tabular-nums">
-                        {[
-                          dailySnapshot.distilledMemories.length > 0 ? `当日记忆 ${dailySnapshot.distilledMemories.length} 条` : "",
-                          dailySnapshot.wikiUpdates.length > 0 ? `知识整理 ${dailySnapshot.wikiUpdates.length} 次` : "",
-                        ].filter(Boolean).join(" · ")}
+                  {dailySaving || dailyNote || isDailyDirty || (dailySnapshot && (dailySnapshot.distilledMemories.length > 0 || dailySnapshot.wikiUpdates.length > 0)) ? (
+                    <div className="flex flex-wrap items-center justify-between gap-2 text-micro text-ink-muted">
+                      <span>
+                        {dailySaving
+                          ? "正在自动保存于本机…"
+                          : dailyNote
+                            ? isDailyDirty
+                              ? `第 ${dailyNote.revision} 版 · 待保存`
+                              : lastSaveKind === "auto"
+                                ? `第 ${dailyNote.revision} 版 · 已自动保存于本机`
+                                : `第 ${dailyNote.revision} 版`
+                            : isDailyDirty
+                              ? "待自动保存"
+                              : ""}
                       </span>
-                    ) : null}
-                  </div>
+                      {dailySnapshot && (dailySnapshot.distilledMemories.length > 0 || dailySnapshot.wikiUpdates.length > 0) ? (
+                        <span className="tabular-nums">
+                          {[
+                            dailySnapshot.distilledMemories.length > 0 ? `当日记忆 ${dailySnapshot.distilledMemories.length} 条` : "",
+                            dailySnapshot.wikiUpdates.length > 0 ? `知识整理 ${dailySnapshot.wikiUpdates.length} 次` : "",
+                          ].filter(Boolean).join(" · ")}
+                        </span>
+                      ) : null}
+                    </div>
+                  ) : null}
                 </section>
 
                 {openMyFollowups.length > 0 ? (
@@ -340,7 +437,16 @@ export function TodayView({
                   </section>
                 ) : null}
 
-                <TodayWidgetsSection activeSpaceId={activeSpaceId} initialWidgets={widgets} onOpenNoteById={onOpenNoteById} onToast={onToast} />
+                <TodayWidgetsSection
+                  activeSpaceId={activeSpaceId}
+                  initialWidgets={widgets}
+                  spaces={spaces}
+                  notesBySpace={notesBySpace}
+                  canvasesBySpace={canvasesBySpace}
+                  onOpenNoteById={onOpenNoteById}
+                  onOpenCanvasById={onOpenCanvasById}
+                  onToast={onToast}
+                />
               </div>
             ) : (
               <div className="space-y-6">
@@ -365,8 +471,8 @@ export function TodayView({
                 </form>
 
                 <div className="space-y-6">
-                  <CommitmentListSection title="我来跟进" items={myFollowups} emptyIcon="checkCircle" emptyTitle="暂无我来跟进事项" emptyDescription="在上方记下你承诺要推进的事情，完成后随时勾选。" onToggle={onToggleCommitment} />
-                  <CommitmentListSection title="对方跟进" items={awaitingOthers} emptyIcon="clock" emptyTitle="暂无等待对方跟进事项" emptyDescription="切换归属为「对方跟进」，持续追踪他人待交付的节点。" onToggle={onToggleCommitment} />
+                  <CommitmentListSection title="我来跟进" items={myFollowups} emptyIcon="checkCircle" emptyTitle="暂无我来跟进事项" onToggle={onToggleCommitment} />
+                  <CommitmentListSection title="对方跟进" items={awaitingOthers} emptyIcon="clock" emptyTitle="暂无等待对方跟进事项" onToggle={onToggleCommitment} />
                 </div>
               </div>
             )}
@@ -375,7 +481,7 @@ export function TodayView({
       </div>
 
       <RightRailPortal>
-        <FloatingSidePanel open={calendarPanelOpen && !hideRightRail} onOpenChange={setCalendarPanelOpen} title="月历与跟进" width="sm">
+        <FloatingSidePanel open={calendarPanelOpen && !useInlineCalendar} onOpenChange={setCalendarPanelOpen} title="月历与跟进" width="sm">
           <div className="h-full overflow-y-auto p-4 space-y-6">
             <TodayCalendarSection selectedDate={selectedDate} onSelectDate={setSelectedDate} onOpenNote={onOpenNoteById} refreshKey={calendarRefreshKey} compact onToast={onToast} />
             <div className="pt-4 border-t border-hairline space-y-2">

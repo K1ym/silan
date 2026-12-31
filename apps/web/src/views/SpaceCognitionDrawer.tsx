@@ -26,6 +26,7 @@ export interface SpaceCognitionDrawerProps {
   readonly onOpenChange: (open: boolean) => void;
   readonly spaceId: string | null;
   readonly spaceName?: string;
+  readonly labMode?: boolean;
   readonly hasMountedFolders?: boolean;
   readonly defaultTab?: SpaceCognitionTab;
   readonly onOpenNoteId?: (noteId: string) => void;
@@ -85,10 +86,11 @@ function buildSeedSectionsFromSituation(slot: SituationFrameDynamicSlotResponse 
 }
 
 export function SpaceCognitionDrawer({
-  open, onOpenChange, spaceId, spaceName, hasMountedFolders = false,
+  open, onOpenChange, spaceId, spaceName, labMode = false, hasMountedFolders = false,
   defaultTab = "synthesis", onOpenNoteId, onApplyDelegationPrompt, onToast,
 }: SpaceCognitionDrawerProps) {
   const [activeTab, setActiveTab] = useState<SpaceCognitionTab>(defaultTab);
+  const effectiveTab: SpaceCognitionTab = !labMode && activeTab === "tensions" ? "synthesis" : activeTab;
   const [situation, setSituation] = useState<SituationFrameDynamicSlotResponse | null>(null);
   const [synthesis, setSynthesis] = useState<LivingSynthesis | null>(null);
   const [loadingSyn, setLoadingSyn] = useState(false);
@@ -174,10 +176,10 @@ export function SpaceCognitionDrawer({
 
   useEffect(() => {
     if (!open || !spaceId) return;
-    if (activeTab === "synthesis") void loadSynthesisTab(spaceId);
-    else if (activeTab === "tensions") void loadTensionsTab(spaceId);
+    if (effectiveTab === "synthesis") void loadSynthesisTab(spaceId);
+    else if (effectiveTab === "tensions" && labMode) void loadTensionsTab(spaceId);
     else void loadReflectionData(spaceId, reflectionKind);
-  }, [open, spaceId, activeTab, reflectionKind, loadSynthesisTab, loadTensionsTab, loadReflectionData]);
+  }, [open, spaceId, effectiveTab, labMode, reflectionKind, loadSynthesisTab, loadTensionsTab, loadReflectionData]);
 
   const handleRefreshSituation = async () => {
     if (!spaceId) return;
@@ -185,9 +187,9 @@ export function SpaceCognitionDrawer({
     setSynError(null);
     try {
       setSituation(await postSpaceSituation(spaceId, {}));
-      onToast?.("已刷新实时态势帧");
+      onToast?.("已刷新当前进展概览");
     } catch (err) {
-      setSynError(errMsg(err, "刷新态势帧失败"));
+      setSynError(errMsg(err, "刷新当前进展概览失败"));
     } finally {
       setSynBusy(false);
     }
@@ -201,9 +203,9 @@ export function SpaceCognitionDrawer({
       const seed = buildSeedSectionsFromSituation(situation);
       const res = await createSpaceSynthesis(spaceId, seed ? { sections: seed } : {});
       setSynthesis(res.synthesis);
-      onToast?.(`已生成第 ${res.synthesis.revision} 版态势摘要`);
+      onToast?.(`已生成第 ${res.synthesis.revision} 版空间摘要`);
     } catch (err) {
-      setSynError(errMsg(err, "生成态势摘要失败"));
+      setSynError(errMsg(err, "生成空间摘要失败"));
     } finally {
       setSynBusy(false);
     }
@@ -394,61 +396,65 @@ export function SpaceCognitionDrawer({
     ? LIVING_SYNTHESIS_SECTIONS.reduce((sum, key) => sum + synthesis[key].length, 0)
     : 0;
 
+  const tabItems = labMode
+    ? [
+        { value: "synthesis", label: "空间摘要", count: totalSynthesisLines || undefined },
+        { value: "tensions", label: "结构张力", count: tensions.length || undefined },
+        { value: "calibration", label: "复盘与校准" },
+      ]
+    : [
+        { value: "synthesis", label: "空间摘要", count: totalSynthesisLines || undefined },
+        { value: "calibration", label: "周期复盘" },
+      ];
+
   return (
-    <FloatingSidePanel open={open} onOpenChange={onOpenChange} title={spaceName ? `${spaceName} · 认知态势` : "空间认知态势"} width="lg">
+    <FloatingSidePanel open={open} onOpenChange={onOpenChange} title={spaceName ? `${spaceName} · 空间摘要与复盘` : "空间摘要与复盘"} width="lg">
       <div className="h-full flex flex-col min-h-0">
         <header className="px-4 py-3 border-b border-hairline flex items-center justify-between gap-2 shrink-0">
-          <div className="min-w-0">
-            <h2 className="text-heading font-semibold text-ink truncate">空间认知与复盘</h2>
-            {spaceName ? <p className="text-micro text-ink-muted truncate">{spaceName}</p> : null}
-          </div>
+          <h2 className="text-heading font-semibold text-ink truncate">空间摘要与复盘</h2>
           <div className="flex items-center gap-1 shrink-0">
             {spaceId ? (
               <Button
-                variant="ghost" size="icon" aria-label="刷新认知视图"
+                variant="ghost" size="icon" aria-label="刷新空间摘要"
                 disabled={loadingSyn || loadingTensions || loadingReflection}
                 onClick={() => {
-                  if (activeTab === "synthesis") void loadSynthesisTab(spaceId);
-                  else if (activeTab === "tensions") void loadTensionsTab(spaceId);
+                  if (effectiveTab === "synthesis") void loadSynthesisTab(spaceId);
+                  else if (effectiveTab === "tensions" && labMode) void loadTensionsTab(spaceId);
                   else void loadReflectionData(spaceId, reflectionKind);
                 }}
               >
                 <Icon name="refresh" size="sm" />
               </Button>
             ) : null}
-            <Button variant="ghost" size="icon" aria-label="关闭认知抽屉" onClick={() => onOpenChange(false)}>
+            <Button variant="ghost" size="icon" aria-label="关闭空间摘要抽屉" onClick={() => onOpenChange(false)}>
               <Icon name="x" size="sm" />
             </Button>
           </div>
         </header>
 
-        <div className="px-4 pt-2 shrink-0">
+        <div className="px-4 pt-2 shrink-0 overflow-x-auto">
           <Tabs
-            variant="underline" size="sm" ariaLabel="空间认知分组"
-            value={activeTab} onValueChange={(v) => setActiveTab(v as SpaceCognitionTab)}
-            items={[
-              { value: "synthesis", label: "态势摘要", count: totalSynthesisLines || undefined },
-              { value: "tensions", label: "张力与判断", count: tensions.length || undefined },
-              { value: "calibration", label: "复盘与校准" },
-            ]}
+            variant="underline" size="sm" className="shrink-0 whitespace-nowrap" ariaLabel="空间摘要分组"
+            value={effectiveTab} onValueChange={(v) => setActiveTab(v as SpaceCognitionTab)}
+            items={tabItems}
           />
         </div>
 
         <div className="flex-1 min-h-0 overflow-y-auto px-4 py-4 space-y-4">
           {!spaceId ? (
-            <EmptyState compact icon="brain" title="未选择空间" description="进入具体工作空间后可查看实时态势、张力与校准。" />
-          ) : activeTab === "synthesis" ? (
+            <EmptyState compact icon="brain" title="未选择空间" />
+          ) : effectiveTab === "synthesis" ? (
             <div className="space-y-4">
-              {synError ? <ErrorBanner title="态势摘要操作失败" message={synError} onDismiss={() => setSynError(null)} /> : null}
+              {synError ? <ErrorBanner title="空间摘要操作失败" message={synError} onDismiss={() => setSynError(null)} /> : null}
 
-              <section aria-label="实时态势帧" className="rounded-control bg-recessed p-3 space-y-2">
+              <section aria-label="当前进展概览" className="rounded-control bg-recessed p-3 space-y-2">
                 <div className="flex items-center justify-between gap-2">
                   <div className="flex items-center gap-2 min-w-0">
                     <Icon name="scan" size="sm" className="text-accent shrink-0" />
-                    <span className="text-caption font-semibold text-ink">实时态势帧</span>
+                    <span className="text-caption font-semibold text-ink">当前进展概览</span>
                   </div>
                   <Button variant="ghost" size="xs" disabled={synBusy} onClick={() => void handleRefreshSituation()}>
-                    刷新态势
+                    刷新概览
                   </Button>
                 </div>
                 {situation ? (
@@ -458,36 +464,35 @@ export function SpaceCognitionDrawer({
                       <Badge tone="neutral" size="xs">待跟进 {situation.frame.openCommitments.length}</Badge>
                       <Badge tone="neutral" size="xs">近期文件 {situation.frame.recentFileChanges.length}</Badge>
                       {situation.frame.activeBlockers.length > 0 ? <Badge tone="confirm" size="xs">卡点 {situation.frame.activeBlockers.length}</Badge> : null}
-                      <Badge tone="neutral" size="xs" className="tabular-nums">{situation.jsonBytes} B</Badge>
                     </div>
                     {situation.frame.flipAlerts?.length ? (
                       <div className="space-y-1">
                         {situation.frame.flipAlerts.map((alert, idx) => (
-                          <p key={idx} className="text-micro text-confirm break-words">前提翻转提示：{alert}</p>
+                          <p key={idx} className="text-micro text-confirm break-words">前提变动提示：{alert}</p>
                         ))}
                       </div>
                     ) : null}
                   </div>
                 ) : (
-                  <p className="text-micro text-ink-muted">暂无实时态势数据。</p>
+                  <p className="text-micro text-ink-muted">暂无当前进展数据。</p>
                 )}
               </section>
 
               <div className="flex items-center justify-between gap-2">
                 <div className="flex items-center gap-2">
-                  <span className="text-caption font-semibold text-ink">活态摘要</span>
+                  <span className="text-caption font-semibold text-ink">空间摘要</span>
                   {synthesis ? <Badge tone="accent" size="xs" className="tabular-nums">第 {synthesis.revision} 版</Badge> : null}
                 </div>
                 <Button variant={synthesis ? "secondary" : "primary"} size="xs" disabled={synBusy || loadingSyn} onClick={() => void handleGenerateSynthesis()}>
                   <Icon name="sparkles" size="sm" />
-                  {synthesis ? "重新生成" : "生成态势摘要"}
+                  {synthesis ? "重新生成" : "生成空间摘要"}
                 </Button>
               </div>
 
               {loadingSyn && !synthesis ? (
-                <p className="text-caption text-ink-muted">正在加载态势摘要…</p>
+                <p className="text-caption text-ink-muted">正在加载空间摘要…</p>
               ) : !synthesis ? (
-                <EmptyState compact icon="fileText" title="尚未建立态势摘要" description="可基于当前空间态势生成初版摘要，或直接手动录入首条判断。" />
+                <EmptyState compact icon="fileText" title="尚未建立空间摘要" />
               ) : (
                 <div className="space-y-3">
                   {LIVING_SYNTHESIS_SECTIONS.map((secKey) => {
@@ -509,7 +514,7 @@ export function SpaceCognitionDrawer({
                                     <Textarea aria-label="编辑摘要内容" rows={2} value={editingLine.text} onValueChange={(val) => setEditingLine({ ...editingLine, text: val })} />
                                     <Input aria-label="依据摘录" size="sm" value={editingLine.evidenceQuote} onValueChange={(val) => setEditingLine({ ...editingLine, evidenceQuote: val })} placeholder="依据摘录（可选）" />
                                     <div className="flex items-center justify-between gap-2">
-                                      <span className="text-micro text-ink-secondary">人工覆写（修改受保护条目时开启）</span>
+                                      <span className="text-micro text-ink-secondary">人工覆写</span>
                                       <Switch ariaLabel="使用人工覆写通道" checked={editingLine.useOverride} onCheckedChange={(c) => setEditingLine({ ...editingLine, useOverride: c })} />
                                     </div>
                                     <div className="flex items-center gap-2">
@@ -545,17 +550,17 @@ export function SpaceCognitionDrawer({
                 </div>
               )}
 
-              <section aria-label="新增态势条目" className="rounded-control bg-recessed p-3 space-y-3">
-                <span className="block text-caption font-semibold text-ink">追加态势条目</span>
-                <SelectField ariaLabel="选择态势分区" value={addSection} onValueChange={(v) => setAddSection(v as SynthesisSectionKey)} options={SECTION_OPTIONS} />
-                <Textarea aria-label="态势条目内容" rows={2} value={addText} onValueChange={setAddText} placeholder="写下明确目标、事实、张力或下一步…" />
-                <Input aria-label="依据摘录" size="sm" value={addEvidence} onValueChange={setAddEvidence} placeholder="依据或原话摘录（留空默认同正文）" />
+              <section aria-label="新增摘要条目" className="rounded-control bg-recessed p-3 space-y-3">
+                <span className="block text-caption font-semibold text-ink">追加摘要条目</span>
+                <SelectField ariaLabel="选择摘要分区" value={addSection} onValueChange={(v) => setAddSection(v as SynthesisSectionKey)} options={SECTION_OPTIONS} />
+                <Textarea aria-label="摘要条目内容" rows={2} value={addText} onValueChange={setAddText} placeholder="写下明确目标、事实、待解问题或下一步…" />
+                <Input aria-label="依据摘录" size="sm" value={addEvidence} onValueChange={setAddEvidence} placeholder="依据摘录（可选）" />
                 <Button variant="primary" size="sm" className="w-full" disabled={synBusy || !addText.trim()} onClick={() => void handleAddSynthesisLine()}>
                   追加到摘要
                 </Button>
               </section>
             </div>
-          ) : activeTab === "tensions" ? (
+          ) : effectiveTab === "tensions" && labMode ? (
             <div className="space-y-4">
               {tensionError ? <ErrorBanner title="张力读取或提取失败" message={tensionError} onDismiss={() => setTensionError(null)} /> : null}
 
@@ -564,8 +569,8 @@ export function SpaceCognitionDrawer({
                   <span className="text-caption font-semibold text-ink">提取结构张力</span>
                   <Badge tone="neutral" size="xs" className="tabular-nums">已有 {tensions.length} 张</Badge>
                 </div>
-                <Input aria-label="补充线索锚点" size="sm" value={extractAnchor} onValueChange={setExtractAnchor} placeholder="线索锚点（可选，留空将基于审议与摘要提取）" />
-                <Textarea aria-label="补充线索正文" rows={2} value={extractText} onValueChange={setExtractText} placeholder="粘贴一段近期权衡或矛盾记录（可选）…" />
+                <Input aria-label="补充线索锚点" size="sm" value={extractAnchor} onValueChange={setExtractAnchor} placeholder="线索锚点（可选）" />
+                <Textarea aria-label="补充线索正文" rows={2} value={extractText} onValueChange={setExtractText} placeholder="补充权衡记录（可选）" />
                 <Button variant="primary" size="sm" className="w-full" disabled={extracting} onClick={() => void handleExtractTensions()}>
                   <Icon name="gitCompare" size="sm" />
                   {extracting ? "正在提取…" : "从空间记录提取张力"}
@@ -575,7 +580,7 @@ export function SpaceCognitionDrawer({
               {loadingTensions && tensions.length === 0 ? (
                 <p className="text-caption text-ink-muted">正在读取张力卡…</p>
               ) : tensions.length === 0 ? (
-                <EmptyState compact icon="gitCompare" title="暂无结构张力卡" description="当空间中出现权衡判断或两难约束时，可点击上方按钮提炼张力卡。" />
+                <EmptyState compact icon="gitCompare" title="暂无结构张力卡" />
               ) : (
                 <div className="divide-y divide-hairline">
                   {tensions.map((card) => (
@@ -612,7 +617,7 @@ export function SpaceCognitionDrawer({
                 </div>
                 {analogiesResult ? (
                   analogiesResult.silent || analogiesResult.analogies.length === 0 ? (
-                    <EmptyState compact icon="sparkles" title="暂无高置信度跨空间类比" description="仅当其他活跃个人空间存在足够相似的结构权衡且通过敏感度审查时才会呈现。" />
+                    <EmptyState compact icon="sparkles" title="暂无高置信度跨空间类比" />
                   ) : (
                     <div className="divide-y divide-hairline">
                       {analogiesResult.analogies.map((item, idx) => (
@@ -662,7 +667,7 @@ export function SpaceCognitionDrawer({
               </section>
 
               <section aria-label="周期复盘" className="rounded-control bg-recessed p-3 space-y-3">
-                <span className="block text-caption font-semibold text-ink">周期复盘（本地零费用）</span>
+                <span className="block text-caption font-semibold text-ink">周期复盘</span>
                 <SelectField ariaLabel="复盘天数窗口" value={reviewWindowDays} onValueChange={setReviewWindowDays} options={REVIEW_WINDOW_OPTIONS} />
                 <div className="flex items-center justify-between gap-2">
                   <span className="text-caption text-ink-secondary">同步生成复盘草稿笔记</span>
@@ -701,9 +706,9 @@ export function SpaceCognitionDrawer({
                   <span className="text-caption font-semibold text-ink">挂载目录破冰扫描</span>
                   <Badge tone={hasMountedFolders ? "success" : "neutral"} size="xs">{hasMountedFolders ? "已挂载目录" : "只读扫描"}</Badge>
                 </div>
-                <Input aria-label="指定子目录路径" size="sm" value={iceFolderPath} onValueChange={setIceFolderPath} placeholder="留空扫描全部挂载目录，或输入子路径" />
+                <Input aria-label="指定子目录路径" size="sm" value={iceFolderPath} onValueChange={setIceFolderPath} placeholder="子目录路径（留空扫全部）" />
                 <div className="flex items-center justify-between gap-2">
-                  <span className="text-caption text-ink-secondary">无摘要时自动保存为初版态势</span>
+                  <span className="text-caption text-ink-secondary">保存为初版摘要</span>
                   <Switch ariaLabel="破冰后自动保存初版摘要" checked={iceSaveSyn} onCheckedChange={setIceSaveSyn} />
                 </div>
                 <Button variant="secondary" size="sm" className="w-full" disabled={runningIce} onClick={() => void handleRunFolderIcebreaker()}>
@@ -736,49 +741,51 @@ export function SpaceCognitionDrawer({
                 ) : null}
               </section>
 
-              <section aria-label="协作偏好校准" className="rounded-control bg-recessed p-3 space-y-3">
-                <span className="block text-caption font-semibold text-ink">单维偏好对比校准</span>
-                <SelectField ariaLabel="选择校准维度" value={prefDimension} onValueChange={(v) => setPrefDimension(v as PreferenceDimension)} options={DIMENSION_OPTIONS} />
-                <Input aria-label="校准反馈说明" size="sm" value={prefFeedback} onValueChange={setPrefFeedback} placeholder="例如：回复有点太长，希望先给结论（可选）" />
-                <Button variant="secondary" size="sm" className="w-full" disabled={generatingPref} onClick={() => void handleGenerateCalibration()}>
-                  <Icon name="sliders" size="sm" />
-                  {generatingPref ? "正在生成对比样例…" : "生成双样例对比"}
-                </Button>
-                {calibration ? (
-                  <div className="pt-2 border-t border-hairline space-y-3">
-                    <div className="flex flex-wrap gap-1">
-                      {Object.entries(calibration.fixedAxes).map(([axis, val]) => (
-                        <Badge key={axis} tone="neutral" size="xs">固定 {axis}: {val}</Badge>
-                      ))}
-                    </div>
-                    <Input aria-label="补充选择说明" size="sm" value={prefRemark} onValueChange={setPrefRemark} placeholder="补充适用场景或说明（可选）" />
-                    <div className="divide-y divide-hairline">
-                      {calibration.sampleSet.samples.map((sample) => (
-                        <div key={sample.id} className="py-3 space-y-2">
-                          <div className="flex items-center justify-between gap-2">
-                            <span className="text-caption font-semibold text-ink">{sample.label}</span>
-                            <Badge tone="neutral" size="xs">{sample.level}</Badge>
+              {labMode ? (
+                <section aria-label="协作偏好校准" className="rounded-control bg-recessed p-3 space-y-3">
+                  <span className="block text-caption font-semibold text-ink">单维偏好对比校准</span>
+                  <SelectField ariaLabel="选择校准维度" value={prefDimension} onValueChange={(v) => setPrefDimension(v as PreferenceDimension)} options={DIMENSION_OPTIONS} />
+                  <Input aria-label="校准反馈说明" size="sm" value={prefFeedback} onValueChange={setPrefFeedback} placeholder="例如：回复有点太长，希望先给结论（可选）" />
+                  <Button variant="secondary" size="sm" className="w-full" disabled={generatingPref} onClick={() => void handleGenerateCalibration()}>
+                    <Icon name="sliders" size="sm" />
+                    {generatingPref ? "正在生成对比样例…" : "生成双样例对比"}
+                  </Button>
+                  {calibration ? (
+                    <div className="pt-2 border-t border-hairline space-y-3">
+                      <div className="flex flex-wrap gap-1">
+                        {Object.entries(calibration.fixedAxes).map(([axis, val]) => (
+                          <Badge key={axis} tone="neutral" size="xs">固定 {axis}: {val}</Badge>
+                        ))}
+                      </div>
+                      <Input aria-label="补充选择说明" size="sm" value={prefRemark} onValueChange={setPrefRemark} placeholder="补充适用场景或说明（可选）" />
+                      <div className="divide-y divide-hairline">
+                        {calibration.sampleSet.samples.map((sample) => (
+                          <div key={sample.id} className="py-3 space-y-2">
+                            <div className="flex items-center justify-between gap-2">
+                              <span className="text-caption font-semibold text-ink">{sample.label}</span>
+                              <Badge tone="neutral" size="xs">{sample.level}</Badge>
+                            </div>
+                            <p className="text-micro text-ink-muted">{sample.dimensionSummary}</p>
+                            <p className="text-caption text-ink-secondary whitespace-pre-wrap break-words">{sample.text}</p>
+                            <Button variant="primary" size="xs" disabled={choosingPrefId !== null} onClick={() => void handleChooseSample(sample.id)}>
+                              {choosingPrefId === sample.id ? "记录中…" : `选择「${sample.label}」`}
+                            </Button>
                           </div>
-                          <p className="text-micro text-ink-muted">{sample.dimensionSummary}</p>
-                          <p className="text-caption text-ink-secondary whitespace-pre-wrap break-words">{sample.text}</p>
-                          <Button variant="primary" size="xs" disabled={choosingPrefId !== null} onClick={() => void handleChooseSample(sample.id)}>
-                            {choosingPrefId === sample.id ? "记录中…" : `选择「${sample.label}」`}
-                          </Button>
-                        </div>
-                      ))}
+                        ))}
+                      </div>
                     </div>
-                  </div>
-                ) : null}
-                {choiceResult ? (
-                  <div className="pt-2 border-t border-hairline space-y-1">
-                    <div className="flex items-center gap-2">
-                      <Badge tone="success" size="xs">{choiceResult.promotionStatus === "promoted" ? "已升格长期偏好" : "已进入 L1 试跑"}</Badge>
-                      <span className="text-micro text-ink-muted tabular-nums">累计匹配 {choiceResult.recurrenceCount} 次</span>
+                  ) : null}
+                  {choiceResult ? (
+                    <div className="pt-2 border-t border-hairline space-y-1">
+                      <div className="flex items-center gap-2">
+                        <Badge tone="success" size="xs">{choiceResult.promotionStatus === "promoted" ? "已升格长期偏好" : "已进入试跑观察"}</Badge>
+                        <span className="text-micro text-ink-muted tabular-nums">累计匹配 {choiceResult.recurrenceCount} 次</span>
+                      </div>
+                      <p className="text-caption text-ink">已选风格：{choiceResult.chosenSample.label}（{choiceResult.chosenSample.level}）</p>
                     </div>
-                    <p className="text-caption text-ink">已选风格：{choiceResult.chosenSample.label}（{choiceResult.chosenSample.level}）</p>
-                  </div>
-                ) : null}
-              </section>
+                  ) : null}
+                </section>
+              ) : null}
             </div>
           )}
         </div>

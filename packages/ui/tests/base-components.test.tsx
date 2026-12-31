@@ -1,16 +1,21 @@
-import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { StrictMode } from "react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { MotionGlobalConfig } from "motion/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   ApprovalSlip,
+  ArtifactCard,
   Badge,
   BotAvatar,
   Button,
   Combobox,
+  Dialog,
   DiffView,
   EmptyState,
   ErrorBanner,
   Input,
+  MobileGlassDock,
+  PaperBlockEditor,
   SilanDock,
   Tabs,
   Textarea,
@@ -28,6 +33,7 @@ MotionGlobalConfig.skipAnimations = true;
 
 afterEach(() => {
   toast.dismiss();
+  document.documentElement.removeAttribute("data-theme");
   cleanup();
 });
 
@@ -416,5 +422,243 @@ describe("@silan/ui ApprovalSlip diffs & SilanDock steer", () => {
     fireEvent.keyDown(textarea, { key: "Enter" });
     expect(onSteer).toHaveBeenCalledWith("先不要发邮件，只整理草稿");
     expect(onSubmit).not.toHaveBeenCalled();
+  });
+
+  it("renders grantProposal choices in ApprovalSlip and invokes onApproveWithGrant", () => {
+    const onApprove = vi.fn();
+    const onApproveWithGrant = vi.fn();
+    const onReject = vi.fn();
+
+    render(
+      <ApprovalSlip
+        id="app_grant_1"
+        title="整理本周采购台账"
+        summary="将更新当前空间内采购记录笔记并归档报价单。"
+        scopeText="仅限当前空间动态笔记写入"
+        status="pending"
+        grantProposal={{
+          scopeLabel: "当前空间动态笔记写入",
+          description: "允许 Silan 在此空间持续更新文档草稿",
+          defaultHorizon: "once",
+          allowedPresets: ["once", "until_revoked", "24h", "7d"],
+        }}
+        onApprove={onApprove}
+        onApproveWithGrant={onApproveWithGrant}
+        onReject={onReject}
+      />,
+    );
+
+    expect(screen.getByText("托付范围：当前空间动态笔记写入")).toBeTruthy();
+    const standingRadio = screen.getByRole("radio", { name: /持续托付此范围/ });
+    fireEvent.click(standingRadio);
+
+    expect(screen.getByRole("button", { name: "持续有效直到撤销" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "限时 24 小时" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "限时 7 天" })).toBeTruthy();
+
+    fireEvent.click(screen.getByRole("button", { name: "允许并持续托付" }));
+    expect(onApproveWithGrant).toHaveBeenCalledWith(undefined, {
+      mode: "standing",
+      horizon: "until_revoked",
+    });
+    expect(onApprove).not.toHaveBeenCalled();
+  });
+
+  it("renders pageHeaderSpaceLabel and pageHeaderExtra inside SilanDock page header", () => {
+    render(
+      <SilanDock
+        mode="page"
+        onModeChange={() => {}}
+        status="idle"
+        contextAttached={false}
+        onToggleContext={() => {}}
+        draft=""
+        onDraftChange={() => {}}
+        turns={[]}
+        tasks={[]}
+        pageHeaderSpaceLabel="冬季刊打样"
+        pageHeaderExtra={<Button variant="ghost" size="xs">对话历史</Button>}
+        onSubmit={() => {}}
+      />,
+    );
+
+    expect(screen.getByText(/冬季刊打样/)).toBeTruthy();
+    expect(screen.getByRole("button", { name: "对话历史" })).toBeTruthy();
+  });
+});
+
+describe("@silan/ui P0 Craft & StrictMode regressions", () => {
+  it("handles PaperBlockEditor React 19 StrictMode unmount/remount and updates without throwing, keeping author badge visible", () => {
+    const { rerender, unmount } = render(
+      <StrictMode>
+        <PaperBlockEditor
+          title="冬季刊排期"
+          onTitleChange={() => {}}
+          blocks={[
+            {
+              id: "b_silan",
+              kind: "paragraph",
+              headingLevel: null,
+              content: "已同步印厂最新打样时间。",
+              author: "silan",
+            },
+            {
+              id: "b_persona",
+              kind: "paragraph",
+              headingLevel: null,
+              content: "请确认 250g 哑粉纸库存。",
+              author: "persona",
+            },
+          ]}
+          onChangeBlock={() => {}}
+          onAddBlock={() => {}}
+          onDeleteBlock={() => {}}
+        />
+      </StrictMode>,
+    );
+
+    const silanBadge = screen.getByText("Silan");
+    const personaBadge = screen.getByText("协作者");
+    expect(silanBadge.closest(".hidden")).toBeNull();
+    expect(personaBadge.closest(".hidden")).toBeNull();
+
+    expect(() => {
+      rerender(
+        <StrictMode>
+          <PaperBlockEditor
+            title="冬季刊排期"
+            onTitleChange={() => {}}
+            readOnly
+            blocks={[
+              {
+                id: "b_silan",
+                kind: "paragraph",
+                headingLevel: null,
+                content: "已同步印厂最新打样时间（更新）。",
+                author: "silan",
+              },
+            ]}
+            onChangeBlock={() => {}}
+            onAddBlock={() => {}}
+            onDeleteBlock={() => {}}
+          />
+        </StrictMode>,
+      );
+      unmount();
+    }).not.toThrow();
+  });
+
+  it("reacts to document.documentElement.dataset.theme = 'dark' in MobileGlassDock and shows 12px tab labels", async () => {
+    render(
+      <MobileGlassDock
+        tabs={[
+          { id: "space", label: "首页", icon: "home" },
+          { id: "today", label: "今天", icon: "calendar" },
+          { id: "knowledge", label: "知识", icon: "bookMarked" },
+          { id: "bots", label: "协作者", icon: "bot" },
+        ]}
+        activeTabId="space"
+        onSelectTab={() => {}}
+        actionAriaLabel="Silan 对话"
+        actionContent={<span>S</span>}
+        onActionClick={() => {}}
+      />,
+    );
+
+    const nav = screen.getByRole("navigation", { name: "移动端底部切换栏" });
+    expect(nav.getAttribute("data-theme-mode")).toBe("light");
+    expect(screen.getByText("首页").className).toContain("text-micro");
+    expect(screen.getByText("协作者")).toBeTruthy();
+
+    act(() => {
+      document.documentElement.dataset.theme = "dark";
+    });
+
+    await waitFor(() => {
+      expect(nav.getAttribute("data-theme-mode")).toBe("dark");
+      expect(nav.innerHTML).toContain("dark:bg-ios-dark-glass");
+    });
+  });
+
+  it("supports width='xl' and unwrapped subtitle copy in Dialog", () => {
+    render(
+      <Dialog
+        open
+        onOpenChange={() => {}}
+        title="隐私与安全边界"
+        subtitle="所有敏感凭据仅保存在本机钥匙串中，未经明确确认绝不上传远端。"
+        width="xl"
+      >
+        <div className="p-4">内容</div>
+      </Dialog>,
+    );
+
+    const dialog = screen.getByRole("dialog", { name: "隐私与安全边界" });
+    expect(dialog.className).toContain("sm:w-[min(880px,calc(100%-32px))]");
+    const visibleSubtitle = screen
+      .getAllByText("所有敏感凭据仅保存在本机钥匙串中，未经明确确认绝不上传远端。")
+      .find((el) => !el.className.includes("sr-only"));
+    expect(visibleSubtitle).toBeTruthy();
+    expect(visibleSubtitle?.className).not.toContain("truncate");
+  });
+
+  it("uses clean neutral disabled styling on primary Button and mini-paper preview on coverless ArtifactCard", () => {
+    render(
+      <>
+        <Button variant="primary" disabled>
+          保存设置
+        </Button>
+        <ArtifactCard
+          title="印厂打样核对清单"
+          snippet="250g 哑粉纸将于周一上午十点到厂上机打样。"
+          kindLabel="动态笔记"
+          updatedLabel="刚刚"
+          onClick={() => {}}
+        />
+      </>,
+    );
+
+    const btn = screen.getByRole("button", { name: "保存设置" });
+    expect(btn.className).toContain("disabled:bg-recessed");
+    expect(btn.className).toContain("disabled:text-ink-muted");
+    expect(btn.className).not.toContain("disabled:opacity-45");
+
+    const snippet = screen.getByText("250g 哑粉纸将于周一上午十点到厂上机打样。");
+    expect(snippet.className).not.toContain("hidden");
+  });
+
+  it("renders ArtifactCard headerAction and onSpaceClick in-flow without nested buttons", () => {
+    const onOpenCard = vi.fn();
+    const onOpenSpace = vi.fn();
+    const onPin = vi.fn();
+
+    const { container } = render(
+      <ArtifactCard
+        title="春季市集筹备清单"
+        snippet="摊位布局与电源接驳确认表。"
+        kindLabel="动态笔记"
+        spaceName="春季市集"
+        onSpaceClick={onOpenSpace}
+        updatedLabel="刚刚"
+        headerAction={
+          <button type="button" aria-label="置顶 春季市集筹备清单" onClick={onPin}>
+            置顶
+          </button>
+        }
+        onClick={onOpenCard}
+      />,
+    );
+
+    expect(container.querySelector("button button")).toBeNull();
+    fireEvent.click(screen.getByLabelText("置顶 春季市集筹备清单"));
+    expect(onPin).toHaveBeenCalledTimes(1);
+    expect(onOpenCard).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByLabelText("进入空间 春季市集"));
+    expect(onOpenSpace).toHaveBeenCalledTimes(1);
+    expect(onOpenCard).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByText("春季市集筹备清单"));
+    expect(onOpenCard).toHaveBeenCalledTimes(1);
   });
 });

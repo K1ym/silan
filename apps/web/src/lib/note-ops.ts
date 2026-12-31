@@ -277,6 +277,43 @@ export function parseRevisionConflicts(body: unknown): NoteBlockConflictDiff[] {
   return out;
 }
 
+function sanitizeSnippetBlockContent(raw: string, kind: NoteBlock["kind"]): string {
+  const lines = raw
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter((line) => line.length > 0);
+  const cleanedLines: string[] = [];
+  let hasTableRow = kind === "table";
+
+  for (const line of lines) {
+    if (
+      /^\|?(?:\s*:?-{2,}:?\s*\|)+\s*:?-{2,}:?\s*\|?$/.test(line) ||
+      /^\|?\s*:?-{2,}:?\s*\|?$/.test(line)
+    ) {
+      continue;
+    }
+    if (kind === "table" || line.includes("|")) {
+      hasTableRow = true;
+      const cells = line
+        .replace(/^\|/, "")
+        .replace(/\|$/, "")
+        .split("|")
+        .map((cell) => cell.trim())
+        .filter((cell) => cell.length > 0 && !/^:?-{2,}:?$/.test(cell));
+      if (cells.length > 0) cleanedLines.push(cells.join(" · "));
+    } else {
+      const prose = line
+        .replace(/^#{1,6}\s+/, "")
+        .replace(/^>\s?/, "")
+        .replace(/\s+/g, " ")
+        .trim();
+      if (prose.length > 0) cleanedLines.push(prose);
+    }
+  }
+
+  return cleanedLines.join(hasTableRow ? "；" : " ").trim();
+}
+
 export function extractNoteSnippet(note: NoteDocument): string {
   for (const blk of note.blocks) {
     if (blk.kind === "surface") {
@@ -287,7 +324,7 @@ export function extractNoteSnippet(note: NoteDocument): string {
         return "包含交互工具块";
       }
     }
-    const text = blk.content.trim();
+    const text = sanitizeSnippetBlockContent(blk.content, blk.kind);
     if (text.length > 0) return text.slice(0, 110);
   }
   return "空白动态笔记";

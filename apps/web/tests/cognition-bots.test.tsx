@@ -11,27 +11,15 @@ afterEach(() => {
 });
 
 function jsonResponse(body: unknown, status = 200): Response {
-  return new Response(JSON.stringify(body), {
-    status,
-    headers: { "Content-Type": "application/json" },
-  });
+  return new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
 }
 
 const TEST_SPACES: Space[] = [
   {
-    id: "sp_work",
-    name: "产品研发",
-    description: "日常产品资料",
-    compartmentId: "cmp_sp_work",
-    spaceKind: "personal",
-    status: "active",
-    lifecycleState: "active",
-    archivedAtMs: null,
-    mountedFolders: [],
-    tags: [],
-    isCodeSpace: false,
-    createdAtMs: 1_700_000_000_000,
-    updatedAtMs: 1_700_000_000_000,
+    id: "sp_work", name: "产品研发", description: "日常产品资料", compartmentId: "cmp_sp_work",
+    spaceKind: "personal", status: "active", lifecycleState: "active", archivedAtMs: null,
+    mountedFolders: [], tags: [], isCodeSpace: false,
+    createdAtMs: 1_700_000_000_000, updatedAtMs: 1_700_000_000_000,
   },
 ];
 
@@ -54,38 +42,20 @@ describe("Memory Governance Workbench", () => {
         resolvedConflict = true;
         return jsonResponse({
           conflict: {
-            id: "conf_1",
-            compartmentId: "cmp_sp_work",
-            spaceId: "sp_work",
-            entryAId: "mem_1",
-            entryBId: "mem_2",
-            topicKey: "打样日期",
-            reason: "日期存在矛盾",
-            status: parsedBody.status,
-            createdAtMs: 1_700_000_000_000,
-            resolvedAtMs: 1_700_000_100_000,
+            id: "conf_1", compartmentId: "cmp_sp_work", spaceId: "sp_work", entryAId: "mem_1", entryBId: "mem_2",
+            topicKey: "打样日期", reason: "日期存在矛盾", status: parsedBody.status,
+            createdAtMs: 1_700_000_000_000, resolvedAtMs: 1_700_000_100_000,
           },
         });
       }
 
       if (url.startsWith("/api/memory/conflicts") && method === "GET") {
         return jsonResponse({
-          conflicts: resolvedConflict
-            ? []
-            : [
-                {
-                  id: "conf_1",
-                  compartmentId: "cmp_sp_work",
-                  spaceId: "sp_work",
-                  entryAId: "mem_1",
-                  entryBId: "mem_2",
-                  topicKey: "打样日期",
-                  reason: "日期存在矛盾：周一 vs 周五",
-                  status: "pending",
-                  createdAtMs: 1_700_000_000_000,
-                  resolvedAtMs: null,
-                },
-              ],
+          conflicts: resolvedConflict ? [] : [{
+            id: "conf_1", compartmentId: "cmp_sp_work", spaceId: "sp_work", entryAId: "mem_1", entryBId: "mem_2",
+            topicKey: "打样日期", reason: "日期存在矛盾：周一 vs 周五", status: "pending",
+            createdAtMs: 1_700_000_000_000, resolvedAtMs: null,
+          }],
         });
       }
 
@@ -93,63 +63,31 @@ describe("Memory Governance Workbench", () => {
         return jsonResponse({
           deleted: true,
           suppression: {
-            id: "sup_1",
-            compartmentId: "cmp_global",
-            scope: "global",
-            spaceId: null,
-            conversationId: null,
-            botId: null,
-            topicPattern: "测试账号",
-            reason: "不要记录测试凭证",
-            createdBy: "human:owner",
-            blockAllProvenance: false,
-            active: false,
-            createdAtMs: 1_700_000_000_000,
+            id: "sup_1", compartmentId: "cmp_global", scope: "global", spaceId: null, conversationId: null, botId: null,
+            topicPattern: "测试账号", reason: "不要记录测试凭证", createdBy: "human:owner",
+            blockAllProvenance: false, active: false, createdAtMs: 1_700_000_000_000,
           },
         });
       }
 
       if (url.startsWith("/api/memory/suppressions") && method === "GET") {
         return jsonResponse({
-          suppressions: [
-            {
-              id: "sup_1",
-              compartmentId: "cmp_global",
-              scope: "global",
-              spaceId: null,
-              conversationId: null,
-              botId: null,
-              topicPattern: "测试账号",
-              reason: "不要记录测试凭证",
-              createdBy: "human:owner",
-              blockAllProvenance: false,
-              active: true,
-              createdAtMs: 1_700_000_000_000,
-            },
-          ],
+          suppressions: [{
+            id: "sup_1", compartmentId: "cmp_global", scope: "global", spaceId: null, conversationId: null, botId: null,
+            topicPattern: "测试账号", reason: "不要记录测试凭证", createdBy: "human:owner",
+            blockAllProvenance: false, active: true, createdAtMs: 1_700_000_000_000,
+          }],
         });
       }
 
       if (url === "/api/memory/suppress" && method === "POST") {
-        return jsonResponse(
-          {
-            suppression: {
-              id: "sup_2",
-              compartmentId: "cmp_global",
-              scope: parsedBody.scope,
-              spaceId: null,
-              conversationId: null,
-              botId: null,
-              topicPattern: parsedBody.topicPattern,
-              reason: parsedBody.reason,
-              createdBy: "human:owner",
-              blockAllProvenance: Boolean(parsedBody.blockAllProvenance),
-              active: true,
-              createdAtMs: 1_700_000_500_000,
-            },
+        return jsonResponse({
+          suppression: {
+            id: "sup_2", compartmentId: "cmp_global", scope: parsedBody.scope, spaceId: null, conversationId: null, botId: null,
+            topicPattern: parsedBody.topicPattern, reason: parsedBody.reason, createdBy: "human:owner",
+            blockAllProvenance: Boolean(parsedBody.blockAllProvenance), active: true, createdAtMs: 1_700_000_500_000,
           },
-          201,
-        );
+        }, 201);
       }
 
       if (url === "/api/memory/background-budget" && method === "GET") {
@@ -369,6 +307,8 @@ describe("Memory Governance Workbench", () => {
 
     await waitFor(() => {
       expect(screen.getByText("打样节奏")).toBeTruthy();
+      expect(screen.getByText("核心")).toBeTruthy();
+      expect(screen.getByText(/明确告知/)).toBeTruthy();
     });
 
     // 1. Source evidence viewer (open then close drawer)
@@ -382,17 +322,18 @@ describe("Memory Governance Workbench", () => {
       expect(screen.queryByRole("dialog")).toBeNull();
     });
 
-    // 2. Hybrid search
-    fireEvent.change(screen.getByLabelText("混合检索记忆"), { target: { value: "封面打样" } });
-    fireEvent.click(screen.getByRole("button", { name: "混合检索" }));
+    // 2. Memory search (no raw rrfScore decimals exposed)
+    fireEvent.change(screen.getByLabelText("搜索记忆内容"), { target: { value: "封面打样" } });
+    fireEvent.click(screen.getByRole("button", { name: "搜索记忆" }));
     await waitFor(() => {
-      expect(screen.getByText("混合召回")).toBeTruthy();
+      expect(screen.getByText("找到 1 条相关记忆")).toBeTruthy();
     });
+    expect(screen.queryByText(/0\.912/)).toBeNull();
     expect(calls.some((c) => c.url === "/api/memory/hybrid-search" && c.method === "POST")).toBe(true);
-    fireEvent.click(screen.getByRole("button", { name: "返回账本" }));
+    fireEvent.click(screen.getByRole("button", { name: "返回全部" }));
 
     // 3. Conflict resolution
-    fireEvent.click(screen.getByRole("tab", { name: /冲突裁决/ }));
+    fireEvent.click(screen.getByRole("tab", { name: /冲突/ }));
     await waitFor(() => {
       expect(screen.getByText("打样日期")).toBeTruthy();
     });
@@ -402,7 +343,7 @@ describe("Memory Governance Workbench", () => {
     });
 
     // 4. Consolidation + Undo + Budget
-    fireEvent.click(screen.getByRole("tab", { name: /整理与预算/ }));
+    fireEvent.click(screen.getByRole("tab", { name: /整理/ }));
     await waitFor(() => {
       expect(screen.getByText("后台认知预算策略")).toBeTruthy();
     });
@@ -419,15 +360,25 @@ describe("Memory Governance Workbench", () => {
       expect(calls.some((c) => c.url === "/api/memory/background-budget" && c.method === "PUT")).toBe(true);
     });
 
-    // 5. Physical forget with zero-blur dissolve class
-    fireEvent.click(screen.getByRole("tab", { name: /记忆账本/ }));
+    // 5. Physical forget MUST require inline 2-step confirmation before DELETE
+    fireEvent.click(screen.getByRole("tab", { name: /^全部/ }));
     await waitFor(() => {
       expect(screen.getByText("打样节奏")).toBeTruthy();
     });
-    const forgetBtn = screen.getByRole("button", { name: "遗忘" });
+    const forgetBtn = screen.getByRole("button", { name: "彻底遗忘" });
     const row = forgetBtn.closest(".silan-forget-row");
     expect(row?.getAttribute("data-forgetting")).toBe("false");
     fireEvent.click(forgetBtn);
+    expect(calls.some((c) => c.url === "/api/memory/mem_1" && c.method === "DELETE")).toBe(false);
+    expect(screen.getByRole("button", { name: "确认永久遗忘" })).toBeTruthy();
+
+    // Cancel aborts without DELETE
+    fireEvent.click(screen.getByRole("button", { name: "取消" }));
+    expect(calls.some((c) => c.url === "/api/memory/mem_1" && c.method === "DELETE")).toBe(false);
+
+    // Second step confirms physical forget with zero-blur dissolve
+    fireEvent.click(screen.getByRole("button", { name: "彻底遗忘" }));
+    fireEvent.click(screen.getByRole("button", { name: "确认永久遗忘" }));
     await waitFor(() => {
       expect(calls.some((c) => c.url === "/api/memory/mem_1" && c.method === "DELETE")).toBe(true);
     });
@@ -580,6 +531,9 @@ describe("Personal Wiki Workbench", () => {
     await waitFor(() => {
       expect(screen.getByText("Silan 架构原则")).toBeTruthy();
     });
+
+    // Ensure no duplicate "新建词条" CTA buttons (only header responsive pair, zero duplicate in WikiWorkbenchPanel)
+    expect(screen.getAllByRole("button", { name: "新建词条" }).length).toBeLessThanOrEqual(2);
 
     // Open note callback
     fireEvent.click(screen.getByRole("button", { name: "打开词条" }));
@@ -765,20 +719,25 @@ describe("Bot 1v1 Collaborator Workbench", () => {
       },
     ];
 
+    const onWorkbenchOpenChange = vi.fn();
     render(
       <BotsView
         bots={initialBots}
         onBotsRefresh={vi.fn(async () => {})}
         onSummonBot={vi.fn()}
+        onWorkbenchOpenChange={onWorkbenchOpenChange}
         onToast={vi.fn()}
       />,
     );
+
+    expect(screen.getByRole("heading", { name: "协作者" })).toBeTruthy();
 
     // Open Bot workbench
     fireEvent.click(screen.getByRole("button", { name: "打开工作台" }));
     await waitFor(() => {
       expect(screen.getByText(/与「印务校对员」开始 1v1 对话/)).toBeTruthy();
     });
+    expect(onWorkbenchOpenChange).toHaveBeenCalledWith(true);
 
     // Send 1v1 direct turn
     fireEvent.change(screen.getByLabelText("发送 1v1 消息"), {

@@ -94,6 +94,7 @@ function TiptapRichBlock({
     content: plainTextToHtml(value),
     editable: !readOnly,
     onUpdate({ editor: ed }) {
+      if (!ed || ed.isDestroyed || !ed.view || !ed.schema) return;
       const nextText = ed.getText({ blockSeparator: "\n" });
       if (nextText !== lastEmittedRef.current) {
         lastEmittedRef.current = nextText;
@@ -103,12 +104,12 @@ function TiptapRichBlock({
   });
 
   useEffect(() => {
-    if (!editor) return;
-    editor.setEditable(!readOnly);
+    if (!editor || editor.isDestroyed || !editor.view || !editor.schema) return;
+    editor.setEditable(!readOnly, false);
   }, [editor, readOnly]);
 
   useEffect(() => {
-    if (!editor) return;
+    if (!editor || editor.isDestroyed || !editor.view || !editor.schema) return;
     const current = editor.getText({ blockSeparator: "\n" });
     if (value !== current && value !== lastEmittedRef.current) {
       lastEmittedRef.current = value;
@@ -331,14 +332,13 @@ export function PaperBlockEditor({
 
   const renderBlockMetaActions = (block: PaperBlockItem, inline: boolean) => {
     if (inline) return renderCardMoreMenu(block);
-    const isSilanBlock = block.author !== "user";
-    if (readOnly && !isSilanBlock) return null;
+    const hasActions = !readOnly && (Boolean(onAskSilanAboutBlock) || blocks.length > 1);
+    if (!hasActions) return null;
     return (
       <div
-        className="hidden md:flex opacity-0 group-hover:opacity-100 focus-within:opacity-100 transition-opacity absolute right-1 -top-7 z-10 items-center gap-1 rounded-pill bg-surface px-2 py-1"
+        className="flex opacity-0 pointer-events-none group-hover:opacity-100 group-hover:pointer-events-auto focus-within:opacity-100 focus-within:pointer-events-auto transition-opacity absolute right-1 -top-7 z-10 items-center gap-1 rounded-pill bg-surface px-2 py-1"
         style={{ boxShadow: "var(--shadow-popover)" }}
       >
-        {renderAuthorBadge(block)}
         {!readOnly && onAskSilanAboutBlock ? (
           <button
             type="button"
@@ -427,6 +427,11 @@ export function PaperBlockEditor({
               )}
             >
               {!isCardBlock ? renderBlockMetaActions(block, false) : null}
+              {!isCardBlock && block.kind !== "quote" && isSilanBlock ? (
+                <div className="mb-1 flex items-center gap-2">
+                  {renderAuthorBadge(block)}
+                </div>
+              ) : null}
 
               {block.kind === "divider" ? (
                 <hr className="border-t border-dotted border-hairline my-4" />

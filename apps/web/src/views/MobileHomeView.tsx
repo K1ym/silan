@@ -18,7 +18,9 @@ export interface MobileHomeViewProps {
   readonly pendingCount: number;
   readonly onSelectSpace: (spaceId: string) => void;
   readonly onCreateSpace: (name: string) => Promise<void>;
+  readonly onOpenArtifacts?: () => void;
   readonly onOpenKnowledge: () => void;
+  readonly onOpenSharedSpaces?: () => void;
   readonly onOpenNote: (note: NoteDocument) => void;
   readonly onOpenCanvas: (canvas: CanvasDocument) => void;
   readonly onCreateNote: () => void;
@@ -66,7 +68,9 @@ export function MobileHomeView({
   pendingCount,
   onSelectSpace,
   onCreateSpace,
+  onOpenArtifacts,
   onOpenKnowledge,
+  onOpenSharedSpaces,
   onOpenNote,
   onOpenCanvas,
   onCreateNote,
@@ -223,7 +227,7 @@ export function MobileHomeView({
                   key={card.id}
                   type="button"
                   onClick={() => onOpenNote(card.note)}
-                  className="w-[152px] h-[184px] shrink-0 rounded-card bg-surface border border-hairline overflow-hidden flex flex-col text-left cursor-pointer transition-shadow hover:shadow-[var(--shadow-card-hover)]"
+                  className="w-[152px] h-[184px] shrink-0 rounded-card bg-surface overflow-hidden flex flex-col text-left cursor-pointer transition-shadow hover:shadow-[var(--shadow-card-hover)]"
                   style={{ boxShadow: "var(--shadow-card)" }}
                 >
                   <div className="flex-1 min-h-0 p-3 flex flex-col gap-2 overflow-hidden">
@@ -234,10 +238,12 @@ export function MobileHomeView({
                     <div className="text-caption font-semibold text-ink tracking-tight line-clamp-2 text-pretty">
                       {card.title}
                     </div>
-                    <div className="h-[1px] w-full bg-hairline shrink-0" />
-                    <p className="text-micro text-ink-secondary line-clamp-4">
-                      {card.snippet || "点击继续编辑"}
-                    </p>
+                    {card.snippet ? (
+                      <>
+                        <div className="h-[1px] w-full bg-hairline shrink-0" />
+                        <p className="text-micro text-ink-secondary line-clamp-4">{card.snippet}</p>
+                      </>
+                    ) : null}
                   </div>
                 </button>
               ) : (
@@ -245,7 +251,7 @@ export function MobileHomeView({
                   key={card.id}
                   type="button"
                   onClick={() => onOpenCanvas(card.canvas)}
-                  className="w-[152px] h-[184px] shrink-0 rounded-card bg-surface border border-hairline overflow-hidden flex flex-col text-left cursor-pointer transition-shadow hover:shadow-[var(--shadow-card-hover)]"
+                  className="w-[152px] h-[184px] shrink-0 rounded-card bg-surface overflow-hidden flex flex-col text-left cursor-pointer transition-shadow hover:shadow-[var(--shadow-card-hover)]"
                   style={{ boxShadow: "var(--shadow-card)" }}
                 >
                   <div className="w-full h-[88px] silan-canvas-grid border-b border-hairline p-3 flex items-center justify-center shrink-0">
@@ -282,18 +288,44 @@ export function MobileHomeView({
         </section>
       ) : null}
 
-      {/* Row 1: Standalone Knowledge Base Row */}
+      {/* Row 1: Elevated Primary Libraries */}
       <MobileInsetList
         className="mt-1"
         items={[
+          ...(onOpenArtifacts
+            ? [
+                {
+                  id: "artifacts-root",
+                  title: "成果",
+                  icon: "layoutGrid" as const,
+                  trailingText:
+                    allNotes.length + allCanvases.length > 0
+                      ? String(allNotes.length + allCanvases.length)
+                      : undefined,
+                  chevron: true,
+                  onClick: onOpenArtifacts,
+                },
+              ]
+            : []),
           {
             id: "knowledge-root",
             title: "知识库",
             icon: "bookMarked",
             trailingText: wikiCount > 0 ? String(wikiCount) : undefined,
-            chevron: false,
+            chevron: true,
             onClick: onOpenKnowledge,
           },
+          ...(onOpenSharedSpaces
+            ? [
+                {
+                  id: "shared-spaces-root",
+                  title: "共享空间",
+                  icon: "users" as const,
+                  chevron: true,
+                  onClick: onOpenSharedSpaces,
+                },
+              ]
+            : []),
         ]}
       />
 

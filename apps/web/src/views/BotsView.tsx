@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   Badge,
   Button,
+  CollapsibleSection,
   Combobox,
   Dialog,
   EmptyState,
@@ -20,6 +21,7 @@ export interface BotsViewProps {
   readonly bots: readonly BotItem[];
   readonly onBotsRefresh: () => Promise<void>;
   readonly onSummonBot: (bot: BotItem) => void;
+  readonly onWorkbenchOpenChange?: (open: boolean) => void;
   readonly onToast: (msg: string) => void;
 }
 
@@ -42,7 +44,7 @@ const HARNESS_PROFILES: Readonly<Record<string, HarnessProfile>> = {
 
 const HARNESS_OPTIONS = Object.entries(HARNESS_PROFILES).map(([value, profile]) => ({
   value,
-  label: `${profile.label} (${value})`,
+  label: profile.label,
   description: profile.description,
 }));
 
@@ -68,6 +70,7 @@ export function BotsView({
   bots,
   onBotsRefresh,
   onSummonBot,
+  onWorkbenchOpenChange,
   onToast,
 }: BotsViewProps) {
   const [selectedBotId, setSelectedBotId] = useState<string | null>(null);
@@ -75,6 +78,7 @@ export function BotsView({
   const [archivedInclusiveBots, setArchivedInclusiveBots] = useState<BotDetail[] | null>(null);
 
   const [createOpen, setCreateOpen] = useState(false);
+  const [showAdvancedEngine, setShowAdvancedEngine] = useState(false);
   const [name, setName] = useState("");
   const [handle, setHandle] = useState("");
   const [description, setDescription] = useState("");
@@ -107,6 +111,16 @@ export function BotsView({
   useEffect(() => {
     void refreshAll();
   }, [refreshAll]);
+
+  useEffect(() => {
+    onWorkbenchOpenChange?.(selectedBotId !== null);
+  }, [onWorkbenchOpenChange, selectedBotId]);
+
+  useEffect(() => {
+    return () => {
+      onWorkbenchOpenChange?.(false);
+    };
+  }, [onWorkbenchOpenChange]);
 
   const displayedBots: readonly BotItem[] = useMemo(() => {
     if (includeArchived && archivedInclusiveBots) return archivedInclusiveBots;
@@ -187,13 +201,8 @@ export function BotsView({
               />
             ) : (
               <>
-                <div className="flex items-start sm:items-center justify-between gap-3">
-                  <div className="min-w-0">
-                    <h1 className="text-display font-semibold text-ink tracking-tight">Bot</h1>
-                    <p className="hidden sm:block text-caption text-ink-muted mt-1">
-                      具名协作者拥有独立记忆舱与权限上限，支持进入 1v1 工作台或在空间中 @ 召唤
-                    </p>
-                  </div>
+                <div className="flex items-center justify-between gap-3">
+                  <h1 className="text-display font-semibold text-ink tracking-tight">协作者</h1>
 
                   <div className="flex items-center gap-3 shrink-0">
                     <div className="hidden sm:flex items-center gap-2">
@@ -206,7 +215,7 @@ export function BotsView({
                     </div>
                     <button
                       type="button"
-                      aria-label="新建 Bot"
+                      aria-label="新建协作者"
                       onClick={() => setCreateOpen(true)}
                       className="sm:hidden size-10 rounded-pill bg-recessed text-ink hover:bg-surface-hover inline-flex items-center justify-center shrink-0 transition-colors cursor-pointer"
                     >
@@ -219,7 +228,7 @@ export function BotsView({
                       onClick={() => setCreateOpen(true)}
                     >
                       <Icon name="plus" size="sm" />
-                      新建 Bot
+                      新建协作者
                     </Button>
                   </div>
                 </div>
@@ -236,10 +245,9 @@ export function BotsView({
                   <EmptyState
                     visual={<BotAvatar role="core" size={64} material="flocked" decorative />}
                     title="还没有自定义协作者"
-                    description="日常可以直接找 Silan；当某类工作需要长期固定视角（如文字校对、报价核查、代码评审）时，可以新建一位专属 Bot。"
                     action={
                       <Button variant="primary" size="sm" onClick={() => setCreateOpen(true)}>
-                        创建第一位 Bot
+                        创建第一位协作者
                       </Button>
                     }
                   />
@@ -283,19 +291,21 @@ export function BotsView({
                               </p>
                             ) : null}
 
-                            <div className="flex flex-wrap items-center gap-2">
-                              <Badge tone={bot.capPreset?.allowFileWrite ? "accent" : "neutral"} size="xs">
-                                {bot.capPreset?.allowFileWrite ? "可按授权改稿" : "默认只读建议"}
-                              </Badge>
-                              <Badge tone={bot.capPreset?.allowExternalEgress ? "confirm" : "neutral"} size="xs">
-                                {bot.capPreset?.allowExternalEgress ? "允许外发确认" : "禁止外发"}
-                              </Badge>
-                              {bot.defaultModel ? (
-                                <Badge tone="neutral" size="xs" className="max-w-[160px] truncate">
-                                  {bot.defaultModel}
-                                </Badge>
-                              ) : null}
-                            </div>
+                            {bot.capPreset?.allowFileWrite || bot.capPreset?.allowExternalEgress || bot.defaultModel ? (
+                              <div className="flex flex-wrap items-center gap-2">
+                                {bot.capPreset?.allowFileWrite ? (
+                                  <Badge tone="accent" size="xs">可按授权改稿</Badge>
+                                ) : null}
+                                {bot.capPreset?.allowExternalEgress ? (
+                                  <Badge tone="confirm" size="xs">允许外发确认</Badge>
+                                ) : null}
+                                {bot.defaultModel ? (
+                                  <Badge tone="neutral" size="xs" className="max-w-[160px] truncate">
+                                    {bot.defaultModel}
+                                  </Badge>
+                                ) : null}
+                              </div>
+                            ) : null}
                           </div>
 
                           <div className="flex items-center justify-between gap-2 pt-2 border-t border-hairline">
@@ -331,9 +341,11 @@ export function BotsView({
 
       <Dialog
         open={createOpen}
-        onOpenChange={setCreateOpen}
-        title="新建具名协作者（Bot）"
-        subtitle="新 Bot 拥有独立私有记忆舱，可在创建后随时挂载到空间或开启 1v1 对话。"
+        onOpenChange={(open) => {
+          setCreateOpen(open);
+          if (!open) setShowAdvancedEngine(false);
+        }}
+        title="新建协作者"
       >
         <form onSubmit={(e) => void handleCreate(e)} className="p-6 space-y-4">
           <div className="flex items-start gap-4">
@@ -376,29 +388,6 @@ export function BotsView({
             />
           </div>
 
-          <div className="grid sm:grid-cols-3 gap-3">
-            <Combobox
-              label="执行器"
-              value={harness}
-              onValueChange={setHarness}
-              options={HARNESS_OPTIONS}
-              allowCustomValue
-              placeholder="选择或输入执行器标识"
-            />
-            <Input
-              label="默认服务商（可选）"
-              value={defaultProvider}
-              onValueChange={setDefaultProvider}
-              placeholder="留空跟随默认"
-            />
-            <Input
-              label="默认模型（可选）"
-              value={defaultModel}
-              onValueChange={setDefaultModel}
-              placeholder="留空跟随默认"
-            />
-          </div>
-
           <Textarea
             label="协作风格与原则"
             value={personaPrompt}
@@ -406,6 +395,42 @@ export function BotsView({
             rows={3}
             placeholder="描述这位协作者的专注方向、语气以及不能越界的原则…"
           />
+
+          <CollapsibleSection
+            open={showAdvancedEngine}
+            onOpenChange={setShowAdvancedEngine}
+            triggerClassName="w-full py-2 flex items-center justify-between text-caption font-medium text-ink-secondary hover:text-ink border-t border-hairline cursor-pointer"
+            trigger={
+              <span className="inline-flex items-center gap-2">
+                <Icon name="sliders" size="sm" />
+                <span>高级引擎设置</span>
+              </span>
+            }
+            panelClassName="pt-3"
+          >
+            <div className="grid sm:grid-cols-3 gap-3">
+              <Combobox
+                label="运行引擎"
+                value={harness}
+                onValueChange={setHarness}
+                options={HARNESS_OPTIONS}
+                allowCustomValue
+                placeholder="选择运行引擎"
+              />
+              <Input
+                label="默认服务商（可选）"
+                value={defaultProvider}
+                onValueChange={setDefaultProvider}
+                placeholder="留空跟随默认"
+              />
+              <Input
+                label="默认模型（可选）"
+                value={defaultModel}
+                onValueChange={setDefaultModel}
+                placeholder="留空跟随默认"
+              />
+            </div>
+          </CollapsibleSection>
 
           <div className="grid sm:grid-cols-3 gap-3">
             <div className="flex items-center justify-between gap-2 rounded-control bg-recessed px-3 py-2">

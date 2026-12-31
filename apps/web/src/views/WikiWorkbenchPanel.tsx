@@ -296,11 +296,7 @@ export function WikiWorkbenchPanel({
             onClick={() => void handleCompile()}
           >
             <Icon name={compiling ? "loader" : "sparkles"} size="sm" className={compiling ? "animate-spin" : undefined} />
-            {compiling ? "正在编译 Wiki…" : "一键编译 Wiki"}
-          </Button>
-          <Button variant="secondary" size="sm" onClick={onCreateWikiNote}>
-            <Icon name="plus" size="sm" />
-            新建词条
+            {compiling ? "正在整理 Wiki…" : "一键编译 Wiki"}
           </Button>
         </div>
       </div>
@@ -368,7 +364,6 @@ export function WikiWorkbenchPanel({
             <EmptyState
               icon="bookMarked"
               title="还没有匹配的 Wiki 词条"
-              description="新建长期词条，或点击「一键编译 Wiki」将日常记忆整理为结构化知识页。"
               action={
                 <Button variant="primary" size="sm" onClick={onCreateWikiNote}>
                   新建 Wiki 词条
@@ -465,7 +460,6 @@ export function WikiWorkbenchPanel({
             <EmptyState
               icon="checkCircle"
               title="Wiki 结构健康"
-              description="未发现失效双链、孤立词条或断裂的来源引用。"
             />
           ) : (
             <div className="divide-y divide-hairline border-t border-hairline">
@@ -511,7 +505,6 @@ export function WikiWorkbenchPanel({
         }}
         side="right"
         title={backlinkTarget ? `双向链接 · ${backlinkTarget.title}` : "双向链接"}
-        description="查看引用该词条的反向链接与本页指向的其他词条"
       >
         <div className="flex items-center justify-between gap-2 px-4 py-3 border-b border-hairline shrink-0">
           <div className="min-w-0">
@@ -584,9 +577,11 @@ export function WikiWorkbenchPanel({
                           <div className="text-ui font-medium text-ink truncate">
                             {link.displayAlias || link.rawTarget}
                           </div>
-                          <div className="text-micro text-ink-muted">
-                            {link.resolved ? "已解析词条" : "目标尚未创建"}
-                          </div>
+                          {link.displayAlias && link.displayAlias !== link.rawTarget ? (
+                            <div className="text-micro text-ink-muted font-mono truncate">
+                              [[{link.rawTarget}]]
+                            </div>
+                          ) : null}
                         </div>
                         {link.dstNoteId ? (
                           <Button

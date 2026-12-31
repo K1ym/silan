@@ -127,11 +127,12 @@ function makeHealth(state: ExecutionPolicyState): ApiHealthStatus {
 
 afterEach(() => {
   cleanup();
+  window.localStorage.removeItem("silan:lab-mode");
   vi.restoreAllMocks();
 });
 
 describe("ExecutionPolicySettingsCard", () => {
-  it("hot-enables detached runs and Default B, shows live /api/health capabilities, and requires inline confirmation before downgrading", async () => {
+  it("hot-enables detached runs and continuous delegation, tucks capabilities behind disclosure, and requires inline confirmation before downgrading", async () => {
     const calls: RecordedCall[] = [];
     let currentState = makePolicyState();
     const policyEvents: unknown[] = [];
@@ -194,12 +195,17 @@ describe("ExecutionPolicySettingsCard", () => {
       <ExecutionPolicySettingsCard onPolicyUpdated={onPolicyUpdated} onToast={vi.fn()} />,
     );
 
-    await screen.findByText("运行与授权策略（持久化）");
-    expect(screen.getByText("笔记历史时间轴")).toBeTruthy();
-    expect(screen.getByText("跨画布段落引用")).toBeTruthy();
+    await screen.findByText("运行与持续托付策略");
+    expect(container.textContent).not.toContain("Default B");
+    expect(container.textContent).not.toContain("TrustCell");
+
+    // Expand collapsible runtime capability disclosure
+    fireEvent.click(screen.getByRole("button", { name: /查看运行能力详情/ }));
+    expect(screen.getByText("笔记历史版本")).toBeTruthy();
+    expect(screen.getByText("画布段落引用")).toBeTruthy();
     expect(screen.getByText("持续托付")).toBeTruthy();
-    expect(screen.getByText("离页续跑存储")).toBeTruthy();
-    expect(screen.getByText("SSE 事件流")).toBeTruthy();
+    expect(screen.getByText("后台续跑存储")).toBeTruthy();
+    expect(screen.getByText("实时状态推送")).toBeTruthy();
     expect(container.querySelector('[data-capability="detachedStorageEnabled"]')?.getAttribute("data-enabled")).toBe("false");
     expect(container.querySelector('[data-capability="workspaceGrantsEnabled"]')?.getAttribute("data-enabled")).toBe("false");
 
@@ -212,34 +218,34 @@ describe("ExecutionPolicySettingsCard", () => {
     expect(calls.find((c) => c.method === "PUT")?.body).toEqual({ enableDetachedRuns: true });
     expect(onPolicyUpdated).toHaveBeenCalledTimes(1);
 
-    // 2. Hot-enable Default B standing grants
+    // 2. Hot-enable continuous delegation
     fireEvent.click(screen.getByRole("switch", { name: "持续托付模式" }));
     await waitFor(() => {
-      expect(screen.getByText("Default B 已开启")).toBeTruthy();
+      expect(screen.getByText("已开启")).toBeTruthy();
       expect(container.querySelector('[data-capability="workspaceGrantsEnabled"]')?.getAttribute("data-enabled")).toBe("true");
     });
     expect(calls.filter((c) => c.method === "PUT").at(-1)?.body).toEqual({
       authorizationMode: "explicit_default_b",
     });
 
-    // 3. Downgrading Default B -> TrustCell MUST require inline confirmation first
+    // 3. Downgrading MUST require inline confirmation first
     const putCountBeforeDowngrade = calls.filter((c) => c.method === "PUT").length;
     fireEvent.click(screen.getByRole("switch", { name: "持续托付模式" }));
     await screen.findByText(
-      /降级为单次确认（TrustCell）将立即原子撤销全部活跃持续授权、失效临时租约并中止不合规在途批次/,
+      /关闭持续托付并切回逐次确认后，将立即撤销全部活跃持续托付、失效临时授权并中止进行中的托管任务/,
     );
     expect(calls.filter((c) => c.method === "PUT").length).toBe(putCountBeforeDowngrade);
 
-    // Cancel keeps Default B enabled with zero PUT
+    // Cancel keeps continuous delegation enabled with zero PUT
     fireEvent.click(screen.getByRole("button", { name: "取消" }));
     expect(calls.filter((c) => c.method === "PUT").length).toBe(putCountBeforeDowngrade);
 
     // Confirm downgrade executes PUT and displays atomic rollback receipt
     fireEvent.click(screen.getByRole("switch", { name: "持续托付模式" }));
-    fireEvent.click(await screen.findByRole("button", { name: "确认降级并撤销活跃授权" }));
+    fireEvent.click(await screen.findByRole("button", { name: "确认切换并撤销活跃托付" }));
     await waitFor(() => {
-      expect(screen.getByText("已完成原子降级回执")).toBeTruthy();
-      expect(screen.getByText(/已撤销活跃持续授权 2 项/)).toBeTruthy();
+      expect(screen.getByText("已完成权限收束回执")).toBeTruthy();
+      expect(screen.getByText(/已撤销活跃持续托付 2 项/)).toBeTruthy();
       expect(container.querySelector('[data-capability="workspaceGrantsEnabled"]')?.getAttribute("data-enabled")).toBe("false");
     });
     expect(calls.filter((c) => c.method === "PUT").at(-1)?.body).toEqual({
@@ -250,7 +256,7 @@ describe("ExecutionPolicySettingsCard", () => {
     window.removeEventListener("silan:execution-policy-changed", onEvent);
   });
 
-  it("disables CLI/env locked fields cleanly and recovers honestly on 409 lock conflict and 403 non-human error", async () => {
+  it("shows a single quiet lock note for locked fields and recovers honestly on 409 conflict and 403 non-human error", async () => {
     const calls: RecordedCall[] = [];
     const lockedState = makePolicyState({
       authorizationMode: "legacy_trust_cell",
@@ -286,20 +292,20 @@ describe("ExecutionPolicySettingsCard", () => {
     });
 
     render(<ExecutionPolicySettingsCard onToast={vi.fn()} />);
-    await screen.findByText(/授权模式已由启动参数（CLI）或环境变量锁定/);
+    await screen.findByText(/「持续托付模式」当前由本机启动配置固定/);
 
     const authSwitch = screen.getByRole("switch", { name: "持续托付模式" });
     expect(authSwitch.getAttribute("aria-disabled") === "true" || (authSwitch as HTMLButtonElement).disabled).toBe(true);
 
-    // Trigger 409 on unlocked switch to verify honest state reconciliation + lock banner
+    // Trigger 409 on unlocked switch to verify honest state reconciliation + unified single lock note
     fireEvent.click(screen.getByRole("switch", { name: "离页后台续跑" }));
-    await screen.findByText("该策略项已由启动参数或环境变量锁定");
-    await screen.findByText(/离页后台续跑已由启动参数（CLI）或环境变量锁定/);
+    await screen.findByText("该策略项已由启动配置固定");
+    await screen.findByText(/「离页后台续跑」与「持续托付模式」当前由本机启动配置固定/);
 
     cleanup();
     vi.restoreAllMocks();
 
-    // Verify 403 non-human/restricted authority error on GET while still rendering /api/health
+    // Verify 403 non-human/restricted authority error on GET while still allowing capability disclosure
     vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
       const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
       if (url === "/api/settings/execution-policy") {
@@ -316,7 +322,8 @@ describe("ExecutionPolicySettingsCard", () => {
 
     render(<ExecutionPolicySettingsCard onToast={vi.fn()} />);
     await screen.findByText("当前会话无权访问或修改运行策略");
-    expect(screen.getByText("笔记历史时间轴")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: /查看运行能力详情/ }));
+    expect(screen.getByText("笔记历史版本")).toBeTruthy();
 
     cleanup();
     vi.restoreAllMocks();
@@ -346,12 +353,28 @@ describe("ExecutionPolicySettingsCard", () => {
     await screen.findByText("当前会话无权访问或修改运行策略");
   });
 
-  it("mounts prominently inside SettingsDialogView's 外观与系统 tab above system lock", async () => {
+  it("mounts prominently inside SettingsDialogView's 隐私、权限与备份 section above workspace lock", async () => {
     const state = makePolicyState();
     vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
       const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
       if (url === "/api/settings/execution-policy") return jsonResponse(state);
       if (url === "/api/health") return jsonResponse(makeHealth(state));
+      if (url.startsWith("/api/privacy/audit")) {
+        return jsonResponse({
+          auditedAtMs: Date.now(),
+          ring0ChainValid: true,
+          authorityEpoch: 1,
+          imeAuthorityEpoch: 1,
+          imeDevices: [],
+          mcpMemoryClients: [],
+          memoryAccessLog: [],
+          spend: { utcDay: "2026-12-30", budget: { enabled: false, dailyLimitUsd: 100, perTaskLimitUsd: 0, allowUnpricedUsage: true, dailyCapUsd: null, perTaskCapUsd: null }, dailySpentUsd: 0, remainingDailyUsd: 1_000_000, totalSpentUsd: 0, records: [], unpricedRecordCount: 0, hasUnpricedUsage: false, costKnown: true },
+          fileEffects: [],
+          pendingShredCompartments: [],
+          compartments: [],
+          botCompartments: [],
+        });
+      }
       if (url === "/api/settings/model") {
         return jsonResponse({
           settings: { defaultProvider: "openai", defaultModelId: "gpt-4o", defaultThinkingEffort: "off", customGateways: [] },
@@ -369,7 +392,7 @@ describe("ExecutionPolicySettingsCard", () => {
     render(
       <SettingsDialogView
         open
-        initialTab="appearance"
+        initialTab="privacy"
         onOpenChange={vi.fn()}
         activeSpace={TEST_SPACE}
         theme="light"
@@ -380,8 +403,8 @@ describe("ExecutionPolicySettingsCard", () => {
       />,
     );
 
-    const policyHeading = await screen.findByText("运行与授权策略（持久化）");
-    const lockHeading = await screen.findByText("锁定本机内存密钥（KEK）");
+    const policyHeading = await screen.findByText("运行与持续托付策略");
+    const lockHeading = await screen.findByText("立即锁定工作区");
     expect(policyHeading.compareDocumentPosition(lockHeading) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
 });
@@ -431,11 +454,11 @@ describe("SpaceAuthorityDrawer Default B live sync", () => {
       />,
     );
 
-    await screen.findByText("当前守护进程未启用 Default B 持续授权");
+    await screen.findByText("当前未启用持续托付模式");
     fireEvent.click(screen.getByRole("button", { name: "一键开启持续托付" }));
 
     await waitFor(() => {
-      expect(screen.getByText("Default B 已启用")).toBeTruthy();
+      expect(screen.getByText("持续托付已启用")).toBeTruthy();
       expect(screen.getByText("/tmp/work")).toBeTruthy();
     });
     expect(calls.find((c) => c.method === "PUT" && c.url === "/api/settings/execution-policy")?.body).toEqual({
@@ -445,7 +468,7 @@ describe("SpaceAuthorityDrawer Default B live sync", () => {
     // Scenario B: external silan:execution-policy-changed event auto-refreshes open drawer live
     currentState = makePolicyState({ authorizationMode: "legacy_trust_cell", source: "persisted_setting" });
     window.dispatchEvent(new CustomEvent("silan:execution-policy-changed", { detail: currentState }));
-    await screen.findByText("当前守护进程未启用 Default B 持续授权");
+    await screen.findByText("当前未启用持续托付模式");
   });
 
   it("shows honest locked notice when /api/health reports authorizationMode locked by cli_or_env", async () => {

@@ -4,7 +4,7 @@ import { cjk } from "@streamdown/cjk";
 import { StickToBottom } from "use-stick-to-bottom";
 import { Icon } from "../../components/Icon/Icon.tsx";
 import { cn } from "../../lib/cn.ts";
-import { ApprovalSlip } from "../ApprovalSlip/ApprovalSlip.tsx";
+import { ApprovalSlip, type ApprovalGrantDecision } from "../ApprovalSlip/ApprovalSlip.tsx";
 import { BotAvatar, normalizeSilanBotStatus } from "../BotAvatar/BotAvatar.tsx";
 import { HonestReceipt } from "../HonestReceipt/HonestReceipt.tsx";
 import { ReasoningTrace } from "../ReasoningTrace/ReasoningTrace.tsx";
@@ -48,6 +48,11 @@ export interface SilanConversationStreamProps {
   readonly copiedTurnId: string | null;
   readonly onCopyTurn: (turnId: string, content: string) => void;
   readonly onDecideApproval?: (id: string, approve: boolean, note?: string) => void;
+  readonly onApproveWithGrant?: (
+    id: string,
+    reason?: string,
+    grantDecision?: ApprovalGrantDecision,
+  ) => void;
   readonly onApproveAndContinue?: (id: string, note?: string) => void;
   readonly onOpenArtifact?: (artifactId: string) => void;
   readonly onUndoReceipt?: (receiptId: string) => void;
@@ -66,6 +71,7 @@ export function SilanConversationStream({
   copiedTurnId,
   onCopyTurn,
   onDecideApproval,
+  onApproveWithGrant,
   onApproveAndContinue,
   onOpenArtifact,
   onUndoReceipt,
@@ -238,7 +244,7 @@ export function SilanConversationStream({
                         ) : null}
 
                         {/* 5. ApprovalSlip (Progressive Disclosure Confirmation) */}
-                        {turn.approval && onDecideApproval ? (
+                        {turn.approval && (onDecideApproval || onApproveWithGrant) ? (
                           <ApprovalSlip
                             id={turn.approval.id}
                             title={turn.approval.title}
@@ -247,14 +253,21 @@ export function SilanConversationStream({
                             actorLabel={turn.approval.actorLabel}
                             status={turn.approval.status}
                             unifiedDiffs={turn.approval.unifiedDiffs}
+                            grantProposal={turn.approval.grantProposal}
                             busy={busyAction}
-                            onApprove={(note) => onDecideApproval(turn.approval!.id, true, note)}
+                            onApprove={(note) => onDecideApproval?.(turn.approval!.id, true, note)}
+                            onApproveWithGrant={
+                              onApproveWithGrant
+                                ? (reason, grantDecision) =>
+                                    onApproveWithGrant(turn.approval!.id, reason, grantDecision)
+                                : undefined
+                            }
                             onApproveAndContinue={
                               onApproveAndContinue
                                 ? (note) => onApproveAndContinue(turn.approval!.id, note)
                                 : undefined
                             }
-                            onReject={(note) => onDecideApproval(turn.approval!.id, false, note)}
+                            onReject={(note) => onDecideApproval?.(turn.approval!.id, false, note)}
                           />
                         ) : null}
 

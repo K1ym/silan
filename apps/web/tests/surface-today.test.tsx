@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type {
   DailyCalendarMonthSummary,
@@ -753,5 +753,60 @@ describe("TodayView & margin-notes client", () => {
     // Verify listMarginNotes client route
     const marginRes = await listMarginNotes({ spaceId: "sp_book", includeClosed: false });
     expect(marginRes.marginNotes).toEqual([]);
+  });
+
+  it("excludes cancelled/released commitments from TodayView pending followups and debounces daily note auto-save", async () => {
+    const savedDailyBodies: Array<{ blocks?: Array<{ content?: string }> }> = [];
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+      const method = (init?.method ?? "GET").toUpperCase();
+      if (url.includes("/api/today/calendar")) return jsonResponse({ month: "2026-12", days: [] });
+      if (url.endsWith("/api/today/widgets") && method === "GET") return jsonResponse({ widgets: [], recommendedMaxWidgets: 4, exceedsRecommendedCap: false, softCapHint: null });
+      if (url.includes("/api/today/note/") && method === "GET") return jsonResponse({ date: "2026-12-30", note: makeNote("note_auto", "今日页", "初稿记录", 1), distilledMemories: [], wikiUpdates: [], followups: { owedByMe: [], owedToMe: [] }, lastCompileReceipt: null });
+      if (url.includes("/api/today/note/") && method === "PUT") {
+        const parsed = JSON.parse(String(init?.body ?? "{}")) as { blocks?: Array<{ content?: string }> };
+        savedDailyBodies.push(parsed);
+        return jsonResponse({ note: makeNote("note_auto", "今日页", parsed.blocks?.[0]?.content ?? "", 2) });
+      }
+      return jsonResponse({});
+    });
+    const base = { spaceId: "sp_book", direction: "owed_by_me" as const, createdAtMs: 1_700_000_000_000, updatedAtMs: 1_700_000_000_000 };
+    render(<TodayView activeSpaceId="sp_book" commitments={[{ ...base, id: "c1", title: "核对最终印刷样张", status: "accepted" }, { ...base, id: "c2", title: "已取消的旧会议安排", status: "cancelled" }, { ...base, id: "c3", title: "已解除的临时委托", status: "released" }, { ...base, id: "c4", title: "已完成的纸张寄送", status: "fulfilled" }]} widgets={[]} onCreateCommitment={vi.fn().mockResolvedValue(undefined)} onToggleCommitment={vi.fn().mockResolvedValue(undefined)} onOpenNoteById={vi.fn()} onToast={vi.fn()} />);
+    await waitFor(() => expect((screen.getByLabelText("当日每日页内容") as HTMLTextAreaElement).value).toBe("初稿记录"));
+    const pendingBox = within(screen.getByLabelText("今日待跟进"));
+    expect(pendingBox.getByText("全部 1 项")).toBeTruthy();
+    expect(pendingBox.getByText("核对最终印刷样张")).toBeTruthy();
+    expect(pendingBox.queryByText("已取消的旧会议安排")).toBeNull();
+    expect(pendingBox.queryByText("已解除的临时委托")).toBeNull();
+    expect(pendingBox.queryByText("已完成的纸张寄送")).toBeNull();
+    fireEvent.change(screen.getByLabelText("当日每日页内容"), { target: { value: "通勤路上记下新想法" } });
+    await waitFor(() => { expect(savedDailyBodies).toHaveLength(1); expect(savedDailyBodies[0]?.blocks?.[0]?.content).toBe("通勤路上记下新想法"); expect(screen.getByText(/已自动保存于本机/)).toBeTruthy(); }, { timeout: 2500 });
+  });
+
+  it("pins an existing note directly to TodayWidgetsSection via POST /api/today/widgets", async () => {
+    const postBodies: Array<Record<string, unknown>> = [];
+    const existingNote = { ...makeNote("note_existing_99", "季度复盘提纲", "核对核心里程碑与预算偏差"), spaceId: "sp_book" };
+    const spBook = { id: "sp_book", name: "画册出版", compartmentId: "cmp_book", description: "", spaceKind: "personal" as const, isCodeSpace: false, tags: [], status: "active" as const, lifecycleState: "active" as const, archivedAtMs: null, mountedFolders: [], createdAtMs: 1_700_000_000_000, updatedAtMs: 1_700_000_000_000 };
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+      const method = (init?.method ?? "GET").toUpperCase();
+      if (url.endsWith("/api/today/widgets") && method === "GET") return jsonResponse({ widgets: [], recommendedMaxWidgets: 4, exceedsRecommendedCap: false, softCapHint: null });
+      if (url.endsWith("/api/today/widgets") && method === "POST") {
+        const body = JSON.parse(String(init?.body ?? "{}")) as Record<string, unknown>;
+        postBodies.push(body);
+        return jsonResponse({ widget: { id: "twdg_existing_1", title: String(body.title), position: 0, spaceId: String(body.spaceId), compartmentId: "cmp_daily", sourceCompartmentId: "cmp_book", canvasId: null, noteId: String(body.noteId), nodeId: null, surfaceSpec: body.surfaceSpec as SurfaceSpecV1, binding: null, pinnedByActorId: "human_owner", createdAtMs: 1_700_000_100_000, updatedAtMs: 1_700_000_100_000 }, totalPinned: 1, recommendedMaxWidgets: 4, exceedsRecommendedCap: false, softCapHint: null }, 201);
+      }
+      return jsonResponse({});
+    });
+    const onOpenNoteById = vi.fn();
+    render(<TodayWidgetsSection activeSpaceId="sp_book" spaces={[spBook]} notesBySpace={{ sp_book: [existingNote] }} canvasesBySpace={{ sp_book: [] }} onOpenNoteById={onOpenNoteById} onToast={vi.fn()} />);
+    await waitFor(() => expect(screen.getByText("尚未固定今日工具")).toBeTruthy());
+    fireEvent.click(screen.getByRole("button", { name: "固定一个工具" }));
+    fireEvent.click(screen.getByLabelText("展开建议列表"));
+    fireEvent.click(await screen.findByRole("option", { name: /季度复盘提纲/ }));
+    fireEvent.click(screen.getByRole("button", { name: "固定到今天" }));
+    await waitFor(() => { expect(postBodies[0]).toMatchObject({ spaceId: "sp_book", noteId: "note_existing_99", title: "季度复盘提纲" }); expect(screen.getByRole("button", { name: "打开关联笔记" })).toBeTruthy(); });
+    fireEvent.click(screen.getByRole("button", { name: "打开关联笔记" }));
+    expect(onOpenNoteById).toHaveBeenCalledWith("note_existing_99");
   });
 });

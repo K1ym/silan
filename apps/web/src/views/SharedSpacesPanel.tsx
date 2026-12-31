@@ -1,10 +1,10 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
 import type {
   SharedSpace, SharedSpaceForgetReceipt, SharedSpaceMember, SharedSpacePrivateDraft,
   SharedSpaceSyncRecord, SharedSpaceWithdrawalReceipt, Space,
 } from "@silan/contracts";
 import {
-  Badge, Button, CollapsibleSection, EmptyState, ErrorBanner, Icon, Input,
+  Badge, Button, EmptyState, ErrorBanner, Icon, Input,
   SelectField, Switch, Textarea, type SelectFieldOption,
 } from "@silan/ui/components";
 import {
@@ -17,6 +17,8 @@ export interface SharedSpacesPanelProps {
   readonly personalSpaces?: readonly Space[];
   readonly activeSpaceId?: string | null;
   readonly open?: boolean;
+  readonly standalone?: boolean;
+  readonly onOpenMobileMenu?: () => void;
   readonly onSharedSpacesChanged?: () => void;
   readonly onToast?: (msg: string) => void;
 }
@@ -27,7 +29,7 @@ const MAX_MEMBERS_OPTIONS: readonly SelectFieldOption[] = [
 ];
 const MEMBER_STATUS_LABEL: Readonly<Record<string, string>> = { active: "活跃", evicted: "已移出", left: "已退出" };
 const DRAFT_STATUS_LABEL: Readonly<Record<string, string>> = {
-  private: "私密草稿", staged: "已暂存待发", published: "已发布共享", cancelled: "已取消",
+  private: "私密草稿", staged: "待确认发送", published: "已发布共享", cancelled: "已取消",
 };
 
 const errMsg = (err: unknown, fallback: string) => (err instanceof Error ? err.message : fallback);
@@ -63,12 +65,39 @@ function LabeledSelect({ label, ariaLabel, value, onValueChange, options, labelC
   );
 }
 
+function HandshakeDisclosure({
+  open, onToggle, summary, action, keepMounted = false, surfaceBg = false, children,
+}: {
+  readonly open: boolean; readonly onToggle: () => void; readonly summary?: string;
+  readonly action?: ReactNode; readonly keepMounted?: boolean; readonly surfaceBg?: boolean;
+  readonly children: ReactNode;
+}) {
+  return (
+    <div className={`${surfaceBg ? "rounded-sm bg-surface p-3" : "rounded-control bg-recessed px-4 py-3"} space-y-2`}>
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <button type="button" aria-expanded={open} onClick={onToggle} className="inline-flex items-center gap-2 text-caption text-ink-secondary hover:text-ink transition-colors cursor-pointer">
+          <Icon name={open ? "chevronDown" : "chevronRight"} size="sm" />
+          <span>{open ? "收起身份码核验信息" : "展开身份码核验信息"}</span>
+          {summary ? <span className="text-micro text-ink-muted hidden sm:inline">· {summary}</span> : null}
+        </button>
+        {action}
+      </div>
+      {keepMounted ? (
+        <div className={open ? "pt-2 space-y-3 border-t border-hairline" : "hidden"}>{children}</div>
+      ) : open ? (
+        <div className="pt-2 space-y-3 border-t border-hairline">{children}</div>
+      ) : null}
+    </div>
+  );
+}
+
 const INIT_CREATE = { name: "", displayName: "本机房主", description: "", maxMembers: "5", relayUrl: "", hostEndpointUrl: "", allowPrivateLan: false };
 const INIT_PEER = { jsonInput: "", spaceId: "", name: "", hostPubId: "", hostEd25519: "", hostX25519: "", keyEpoch: "2", wrappedKey: "", relayUrl: "", membersJson: "[]" };
 const INIT_JOIN = { token: "", pubId: "", displayName: "", ed25519: "", x25519: "", endpoint: "" };
 
 export function SharedSpacesPanel({
-  personalSpaces = [], activeSpaceId, open = true, onSharedSpacesChanged, onToast,
+  personalSpaces = [], activeSpaceId, open = true, standalone = false,
+  onOpenMobileMenu, onSharedSpacesChanged, onToast,
 }: SharedSpacesPanelProps) {
   const notify = useCallback((msg: string) => onToast?.(msg), [onToast]);
 
@@ -77,34 +106,27 @@ export function SharedSpacesPanel({
   const [selectedSpaceId, setSelectedSpaceId] = useState<string | null>(null);
   const [loadingList, setLoadingList] = useState(false);
   const [listError, setListError] = useState<string | null>(null);
-  const [identityOpen, setIdentityOpen] = useState(false);
-
+  const [openPanels, setOpenPanels] = useState({ identity: false, peer: false, host: false, members: false, forget: false });
+  const togglePanel = (k: keyof typeof openPanels) => setOpenPanels((p) => ({ ...p, [k]: !p[k] }));
   const [topPanel, setTopPanel] = useState<"none" | "create" | "join-peer">("none");
   const [createForm, setCreateForm] = useState(INIT_CREATE);
   const [peerForm, setPeerForm] = useState(INIT_PEER);
   const [submittingTop, setSubmittingTop] = useState(false);
-
   const [detail, setDetail] = useState<{ readonly sharedSpace: SharedSpace; readonly records: SharedSpaceSyncRecord[]; readonly drafts: SharedSpacePrivateDraft[] } | null>(null);
   const [loadingDetail, setLoadingDetail] = useState(false);
   const [detailError, setDetailError] = useState<string | null>(null);
   const [detailStateBanner, setDetailStateBanner] = useState<{ readonly tone: "confirm" | "danger"; readonly title: string; readonly message: string } | null>(null);
-
   const [inviteForm, setInviteForm] = useState({ hint: "", ttl: "300" });
   const [latestInvite, setLatestInvite] = useState<CreateSharedSpaceInviteResponse | null>(null);
   const [showHostJoinForm, setShowHostJoinForm] = useState(false);
   const [joinForm, setJoinForm] = useState(INIT_JOIN);
   const [joinReceipt, setJoinReceipt] = useState<JoinSharedSpaceResponse | null>(null);
-
   const [lastPull, setLastPull] = useState<SharedSpacePullSyncResponse | null>(null);
   const [confirmEvictPubId, setConfirmEvictPubId] = useState<string | null>(null);
   const [evictReason, setEvictReason] = useState("");
   const [evictionDisclosure, setEvictionDisclosure] = useState<string | null>(null);
   const [busyKey, setBusyKey] = useState<string | null>(null);
-
-  const [draftForm, setDraftForm] = useState({
-    title: "", excerpt: "", sourceSpaceId: activeSpaceId ?? personalSpaces[0]?.id ?? "__default__",
-  });
-
+  const [draftForm, setDraftForm] = useState({ title: "", excerpt: "", sourceSpaceId: activeSpaceId ?? personalSpaces[0]?.id ?? "__default__" });
   const [dangerConfirm, setDangerConfirm] = useState<"none" | "withdraw" | "forget">("none");
   const [withdrawForm, setWithdrawForm] = useState({ targetPubId: "__whole__", reason: "" });
   const [withdrawalReceipt, setWithdrawalReceipt] = useState<SharedSpaceWithdrawalReceipt | null>(null);
@@ -112,7 +134,7 @@ export function SharedSpacesPanel({
 
   const sourceSpaceOptions = useMemo<SelectFieldOption[]>(() => {
     const personal = personalSpaces.filter((s) => s.spaceKind !== "shared" && s.lifecycleState === "active");
-    return [{ value: "__default__", label: "默认个人隔舱" }, ...personal.map((s) => ({ value: s.id, label: `个人空间 · ${s.name}` }))];
+    return [{ value: "__default__", label: "默认个人空间" }, ...personal.map((s) => ({ value: s.id, label: `个人空间 · ${s.name}` }))];
   }, [personalSpaces]);
 
   const loadList = useCallback(async () => {
@@ -135,13 +157,13 @@ export function SharedSpacesPanel({
       setDetail(null);
       if (err instanceof SilanApiError && err.status === 409) {
         setDetailStateBanner({
-          tone: "confirm", title: "该共享空间已撤回共享（同步已阻断）",
-          message: "共享已撤回且密钥纪元已轮换：后续增量同步与拉取已被永久阻断；撤回前已经披露给其他成员的历史副本无法远程撤回。",
+          tone: "confirm", title: "该共享空间已撤回共享（同步已停止）",
+          message: "共享已撤回且安全版本已更新：后续更新与拉取已永久停止；撤回前已经同步给其他成员的历史内容无法远程撤回。",
         });
       } else if (err instanceof SilanApiError && err.status === 410) {
         setDetailStateBanner({
-          tone: "danger", title: "该共享空间已完成本机粉碎遗忘（410）",
-          message: "Ring-0 隔舱密钥与本机投影已销毁，此共享空间不再可读取。",
+          tone: "danger", title: "该共享空间本机已彻底清除",
+          message: "本机加密钥匙与本地记录已销毁，此共享空间不再可读取。",
         });
       } else { setDetailError(errMsg(err, "加载共享空间详情失败")); }
     } finally { setLoadingDetail(false); }
@@ -167,7 +189,7 @@ export function SharedSpacesPanel({
       });
       setCreateForm(INIT_CREATE); setTopPanel("none"); setWithdrawalReceipt(null); setForgetReceipt(null);
       await loadList(); setSelectedSpaceId(res.sharedSpace.spaceId); onSharedSpacesChanged?.();
-      notify(`已创建端到端加密共享空间「${res.sharedSpace.name}」`);
+      notify(`已创建共享空间「${res.sharedSpace.name}」`);
     } catch (err) { setListError(errMsg(err, "创建共享空间失败")); }
     finally { setSubmittingTop(false); }
   };
@@ -187,20 +209,20 @@ export function SharedSpacesPanel({
         relayUrl: typeof p.relayUrl === "string" ? p.relayUrl : prev.relayUrl,
         membersJson: Array.isArray(p.members) ? JSON.stringify(p.members) : prev.membersJson,
       }));
-      notify("已解析成员接入配置");
-    } catch { setListError("接入 JSON 格式无效，请检查后重试"); }
+      notify("已自动填入接入配置");
+    } catch { setListError("接入包格式无效，请检查后重试"); }
   };
 
   const handleJoinAsPeer = async () => {
     if (!peerForm.spaceId.trim() || !peerForm.name.trim() || !peerForm.hostPubId.trim() || !peerForm.hostEd25519.trim() || !peerForm.hostX25519.trim()) {
-      return setListError("请完整填写目标空间 ID、名称及房主公钥身份");
+      return setListError("请完整填写目标空间编号、名称及房主设备身份码");
     }
     let members: SharedSpaceMember[] = [];
     try {
       const raw = JSON.parse(peerForm.membersJson || "[]");
-      if (!Array.isArray(raw) || raw.length === 0) return setListError("成员列表 JSON 至少需包含房主在内的 1 名成员");
+      if (!Array.isArray(raw) || raw.length === 0) return setListError("初始成员列表至少需包含房主在内的 1 名成员");
       members = raw as SharedSpaceMember[];
-    } catch { return setListError("成员列表需为合法 JSON 数组"); }
+    } catch { return setListError("初始成员列表需为合法 JSON 数组"); }
     setSubmittingTop(true); setListError(null);
     try {
       const keyStr = peerForm.wrappedKey.trim();
@@ -213,31 +235,32 @@ export function SharedSpacesPanel({
         members, relayUrl: peerForm.relayUrl.trim() || null,
       });
       setPeerForm(INIT_PEER); setTopPanel("none"); await loadList(); setSelectedSpaceId(res.sharedSpace.spaceId);
-      onSharedSpacesChanged?.(); notify(`已作为成员加入共享空间「${res.sharedSpace.name}」`);
-    } catch (err) { setListError(errMsg(err, "作为成员加入共享空间失败")); }
+      onSharedSpacesChanged?.(); notify(`已加入共享空间「${res.sharedSpace.name}」`);
+    } catch (err) { setListError(errMsg(err, "加入共享空间失败")); }
     finally { setSubmittingTop(false); }
   };
 
-  const handleCreateInvite = async () => {
-    if (!detail) return;
-    setBusyKey("invite"); setDetailError(null);
-    try {
-      const res = await sharedSpacesApi.createInvite(detail.sharedSpace.spaceId, {
-        ttlSeconds: Math.min(3600, Math.max(30, Number(inviteForm.ttl) || 300)),
-        ...(inviteForm.hint.trim() ? { displayNameHint: inviteForm.hint.trim() } : {}),
-      });
-      setLatestInvite(res); setInviteForm((p) => ({ ...p, hint: "" })); notify("已生成一次性邀请令牌");
-    } catch (err) { setDetailError(errMsg(err, "生成邀请失败")); }
+  const runBusy = async (key: string, fallbackErr: string, fn: () => Promise<void>) => {
+    setBusyKey(key); setDetailError(null);
+    try { await fn(); }
+    catch (err) { setDetailError(errMsg(err, fallbackErr)); }
     finally { setBusyKey(null); }
   };
 
-  const handleHostAcceptJoin = async () => {
+  const handleCreateInvite = () => detail && runBusy("invite", "生成邀请失败", async () => {
+    const res = await sharedSpacesApi.createInvite(detail.sharedSpace.spaceId, {
+      ttlSeconds: Math.min(3600, Math.max(30, Number(inviteForm.ttl) || 300)),
+      ...(inviteForm.hint.trim() ? { displayNameHint: inviteForm.hint.trim() } : {}),
+    });
+    setLatestInvite(res); setInviteForm((p) => ({ ...p, hint: "" })); notify("已生成一次性邀请码");
+  });
+
+  const handleHostAcceptJoin = () => {
     if (!detail) return;
     if (!joinForm.token.trim() || !joinForm.pubId.trim() || !joinForm.displayName.trim() || !joinForm.ed25519.trim() || !joinForm.x25519.trim()) {
-      return setDetailError("请完整填写邀请码、加入者 pubId、昵称及双公钥");
+      return setDetailError("请完整填写邀请码、成员昵称与设备身份码核验信息");
     }
-    setBusyKey("accept-join"); setDetailError(null);
-    try {
+    return runBusy("accept-join", "核验邀请并接纳新成员失败", async () => {
       const res = await sharedSpacesApi.joinSpace(detail.sharedSpace.spaceId, {
         inviteToken: joinForm.token.trim(), pubId: joinForm.pubId.trim(), displayName: joinForm.displayName.trim(),
         ed25519PubB64: joinForm.ed25519.trim(), x25519PubB64: joinForm.x25519.trim(),
@@ -245,41 +268,29 @@ export function SharedSpacesPanel({
       });
       setJoinReceipt(res); setJoinForm(INIT_JOIN); setShowHostJoinForm(false);
       await Promise.all([loadDetail(detail.sharedSpace.spaceId), loadList()]);
-      notify(`已接纳新成员并轮换密钥纪元至 #${res.keyEpoch}`);
-    } catch (err) { setDetailError(errMsg(err, "核验邀请并接纳新成员失败")); }
-    finally { setBusyKey(null); }
+      notify(`已接纳新成员，安全版本已更新至 #${res.keyEpoch}`);
+    });
   };
 
-  const handlePullSync = async () => {
-    if (!detail) return;
-    setBusyKey("pull"); setDetailError(null);
-    try {
-      const res = await sharedSpacesApi.pullSync(detail.sharedSpace.spaceId);
-      setLastPull(res); await loadDetail(detail.sharedSpace.spaceId);
-      notify(`同步完成：拉取 ${res.pulled} 条密文包，已入账 ${res.ingested} 条`);
-    } catch (err) { setDetailError(errMsg(err, "拉取共享同步失败")); }
-    finally { setBusyKey(null); }
-  };
+  const handlePullSync = () => detail && runBusy("pull", "拉取共享同步失败", async () => {
+    const res = await sharedSpacesApi.pullSync(detail.sharedSpace.spaceId);
+    setLastPull(res); await loadDetail(detail.sharedSpace.spaceId);
+    notify(`同步完成：收到 ${res.pulled} 条加密更新，已入账 ${res.ingested} 条`);
+  });
 
-  const handleEvictMember = async (m: SharedSpaceMember) => {
-    if (!detail) return;
-    setBusyKey(`member:${m.pubId}`); setDetailError(null);
-    try {
-      const res = await sharedSpacesApi.evictMember(detail.sharedSpace.spaceId, {
-        pubId: m.pubId, ...(evictReason.trim() ? { reason: evictReason.trim() } : {}),
-      });
-      setConfirmEvictPubId(null); setEvictReason(""); setEvictionDisclosure(res.honestEvictionDisclosure);
-      await Promise.all([loadDetail(detail.sharedSpace.spaceId), loadList()]);
-      notify(`已移出「${m.displayName}」并轮换至密钥纪元 #${res.keyEpoch}`);
-    } catch (err) { setDetailError(errMsg(err, "移出成员失败")); }
-    finally { setBusyKey(null); }
-  };
+  const handleEvictMember = (m: SharedSpaceMember) => detail && runBusy(`member:${m.pubId}`, "移出成员失败", async () => {
+    const res = await sharedSpacesApi.evictMember(detail.sharedSpace.spaceId, {
+      pubId: m.pubId, ...(evictReason.trim() ? { reason: evictReason.trim() } : {}),
+    });
+    setConfirmEvictPubId(null); setEvictReason(""); setEvictionDisclosure(res.honestEvictionDisclosure);
+    await Promise.all([loadDetail(detail.sharedSpace.spaceId), loadList()]);
+    notify(`已移出「${m.displayName}」，安全版本已更新至 #${res.keyEpoch}`);
+  });
 
-  const handleCreateModeBDraft = async () => {
+  const handleCreateExcerptDraft = () => {
     if (!detail) return;
-    if (!draftForm.title.trim() || !draftForm.excerpt.trim()) return setDetailError("请填写摘录标题与要共享的正文内容");
-    setBusyKey("modeb-draft"); setDetailError(null);
-    try {
+    if (!draftForm.title.trim() || !draftForm.excerpt.trim()) return setDetailError("请填写片段标题与待分享正文");
+    return runBusy("modeb-draft", "创建片段草稿失败", async () => {
       await sharedSpacesApi.createModeBDraft(detail.sharedSpace.spaceId, {
         title: draftForm.title.trim(), excerptText: draftForm.excerpt.trim(),
         ...(draftForm.sourceSpaceId !== "__default__" ? { sourceSpaceId: draftForm.sourceSpaceId } : {}),
@@ -287,53 +298,40 @@ export function SharedSpacesPanel({
       });
       setDraftForm((p) => ({ ...p, title: "", excerpt: "" }));
       await loadDetail(detail.sharedSpace.spaceId);
-      notify("已创建 Mode-B 个人私密摘录草稿（尚未外发）");
-    } catch (err) { setDetailError(errMsg(err, "创建 Mode-B 摘录草稿失败")); }
-    finally { setBusyKey(null); }
+      notify("已保存私密片段草稿（尚未外发）");
+    });
   };
 
-  const handlePublishExcerpt = async (d: SharedSpacePrivateDraft, humanApproved: boolean) => {
-    if (!detail) return;
-    setBusyKey(`draft:${d.id}`); setDetailError(null);
-    try {
-      const res = await sharedSpacesApi.publishExcerpt(detail.sharedSpace.spaceId, { draftId: d.id, humanApproved });
-      await loadDetail(detail.sharedSpace.spaceId);
-      notify(humanApproved ? `已确认发布摘录（共享序列 #${res.spaceSeq ?? "已记录"}）` : `已暂存待确认发布（预留披露额度 ${res.reservedUnits ?? 1} 单位）`);
-    } catch (err) { setDetailError(errMsg(err, "发布 Mode-B 摘录失败")); }
-    finally { setBusyKey(null); }
-  };
+  const handlePublishExcerpt = (d: SharedSpacePrivateDraft, humanApproved: boolean) => detail && runBusy(`draft:${d.id}`, "分享片段失败", async () => {
+    const res = await sharedSpacesApi.publishExcerpt(detail.sharedSpace.spaceId, { draftId: d.id, humanApproved });
+    await loadDetail(detail.sharedSpace.spaceId);
+    notify(humanApproved ? `已确认分享片段（共享序号 #${res.spaceSeq ?? "已记录"}）` : `已暂存待审（预留披露额度 ${res.reservedUnits ?? 1} 单位）`);
+  });
 
-  const handleWithdrawShare = async () => {
-    if (!detail) return;
-    setBusyKey("withdraw"); setDetailError(null);
-    try {
-      const isWhole = withdrawForm.targetPubId === "__whole__";
-      const res = await sharedSpacesApi.withdrawShare(detail.sharedSpace.spaceId, {
-        ...(isWhole ? { withdrawWholeSpace: true } : { targetPubId: withdrawForm.targetPubId }),
-        ...(withdrawForm.reason.trim() ? { reason: withdrawForm.reason.trim() } : {}),
-      });
-      setWithdrawalReceipt(res.receipt); setDangerConfirm("none"); setWithdrawForm({ targetPubId: "__whole__", reason: "" });
-      await loadList();
-      if (res.receipt.wholeSpaceWithdrawn) {
-        setDetail(null);
-        setDetailStateBanner({ tone: "confirm", title: "已撤回整个共享空间（增量同步永久阻断）", message: res.receipt.honestBoundaryNote });
-      } else { await loadDetail(detail.sharedSpace.spaceId); }
-      onSharedSpacesChanged?.(); notify(`已撤回共享并轮换至密钥纪元 #${res.receipt.newKeyEpoch}`);
-    } catch (err) { setDetailError(errMsg(err, "撤回共享失败")); }
-    finally { setBusyKey(null); }
-  };
+  const handleWithdrawShare = () => detail && runBusy("withdraw", "撤回共享失败", async () => {
+    const isWhole = withdrawForm.targetPubId === "__whole__";
+    const res = await sharedSpacesApi.withdrawShare(detail.sharedSpace.spaceId, {
+      ...(isWhole ? { withdrawWholeSpace: true } : { targetPubId: withdrawForm.targetPubId }),
+      ...(withdrawForm.reason.trim() ? { reason: withdrawForm.reason.trim() } : {}),
+    });
+    setWithdrawalReceipt(res.receipt); setDangerConfirm("none"); setWithdrawForm({ targetPubId: "__whole__", reason: "" });
+    await loadList();
+    if (res.receipt.wholeSpaceWithdrawn) {
+      setDetail(null);
+      setDetailStateBanner({ tone: "confirm", title: "已撤回整个共享空间（后续同步已停止）", message: res.receipt.honestBoundaryNote });
+    } else { await loadDetail(detail.sharedSpace.spaceId); }
+    onSharedSpacesChanged?.(); notify(`已撤回共享，安全版本更新至 #${res.receipt.newKeyEpoch}`);
+  });
 
-  const handleForgetSpace = async () => {
+  const handleForgetSpace = () => {
     const targetId = detail?.sharedSpace.spaceId ?? selectedSpaceId;
     if (!targetId) return;
-    setBusyKey("forget"); setDetailError(null);
-    try {
+    return runBusy("forget", "执行共享空间遗忘失败", async () => {
       const res = await sharedSpacesApi.forgetSpace(targetId);
       setForgetReceipt(res.receipt); setDangerConfirm("none"); setDetail(null);
       await loadList(); onSharedSpacesChanged?.();
-      notify(`已完成四态诚实遗忘（本机状态：${res.receipt.localPurgeStatus}）`);
-    } catch (err) { setDetailError(errMsg(err, "执行共享空间四态遗忘失败")); }
-    finally { setBusyKey(null); }
+      notify(res.receipt.localPurgeStatus === "Shredded" ? "本机已彻底清除该共享空间" : "已发起本机清除，等待收尾确认");
+    });
   };
 
   const activeSpace = detail?.sharedSpace ?? null;
@@ -347,41 +345,42 @@ export function SharedSpacesPanel({
     return base;
   }, [activeSpace, isSelfHost, selfIdentity]);
 
-  return (
+  const topActions = (
+    <div className="flex flex-wrap items-center gap-2 shrink-0">
+      <Button variant="secondary" size="xs" onClick={() => setTopPanel((p) => (p === "join-peer" ? "none" : "join-peer"))}>
+        <Icon name="link" size="sm" />{topPanel === "join-peer" ? "收起加入" : "作为成员加入"}
+      </Button>
+      <Button variant="primary" size="xs" onClick={() => setTopPanel((p) => (p === "create" ? "none" : "create"))}>
+        <Icon name={topPanel === "create" ? "x" : "plus"} size="sm" />{topPanel === "create" ? "收起新建" : "新建共享空间"}
+      </Button>
+    </div>
+  );
+
+  const panelBody = (
     <div className="space-y-6">
       <section className="space-y-3" aria-label="端到端加密共享空间总览">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <div className="space-y-1">
-            <h2 className="text-heading font-semibold text-ink">3–5 人端到端加密共享空间</h2>
-            <p className="text-micro text-ink-muted">独立隔舱密钥与成员级密文信封同步；支持 Mode-B 私密摘录发布、即时撤回共享与四态诚实遗忘。</p>
+        {!standalone ? (
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h2 className="text-heading font-semibold text-ink">3–5 人加密共享空间</h2>
+            {topActions}
           </div>
-          <div className="flex flex-wrap items-center gap-2">
-            <Button variant="secondary" size="xs" onClick={() => setTopPanel((p) => (p === "join-peer" ? "none" : "join-peer"))}>
-              <Icon name="link" size="sm" />{topPanel === "join-peer" ? "收起加入" : "作为成员加入"}
-            </Button>
-            <Button variant="primary" size="xs" onClick={() => setTopPanel((p) => (p === "create" ? "none" : "create"))}>
-              <Icon name={topPanel === "create" ? "x" : "plus"} size="sm" />{topPanel === "create" ? "收起新建" : "新建共享空间"}
-            </Button>
-          </div>
-        </div>
+        ) : null}
 
         {selfIdentity ? (
-          <CollapsibleSection
-            open={identityOpen}
-            onOpenChange={setIdentityOpen}
-            triggerClassName="w-full rounded-control bg-recessed px-4 py-2 flex items-center justify-between text-caption text-ink-secondary hover:text-ink cursor-pointer"
-            trigger={<span className="inline-flex items-center gap-2"><Icon name="key" size="sm" /><span>本机 E2EE 公钥身份：</span><span className="font-mono text-micro text-ink">{selfIdentity.pubId}</span></span>}
-            panelClassName="pt-2"
-          >
-            <div className="rounded-control bg-recessed p-4 space-y-2 text-micro font-mono">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <span className="text-ink-muted break-all">pubId: {selfIdentity.pubId}</span>
-                <Button variant="secondary" size="xs" onClick={() => copyText(JSON.stringify(selfIdentity), notify, "本机公钥 JSON")}><Icon name="copy" size="sm" />复制身份 JSON</Button>
-              </div>
-              <div className="text-ink-muted break-all">Ed25519: {selfIdentity.ed25519PubB64}</div>
-              <div className="text-ink-muted break-all">X25519: {selfIdentity.x25519PubB64}</div>
+          <HandshakeDisclosure open={openPanels.identity} onToggle={() => togglePanel("identity")} summary="本机设备身份码" action={<Button variant="secondary" size="xs" onClick={() => copyText(JSON.stringify(selfIdentity), notify, "本机设备身份信息")}><Icon name="copy" size="sm" />复制身份包</Button>}>
+            <div className="space-y-2 text-micro">
+              {[
+                { label: "设备身份码", val: selfIdentity.pubId },
+                { label: "签名核验码", val: selfIdentity.ed25519PubB64 },
+                { label: "加密核验码", val: selfIdentity.x25519PubB64 },
+              ].map((row) => (
+                <div key={row.label} className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="text-ink-secondary break-all">{row.label}：<span className="font-mono text-ink">{row.val}</span></span>
+                  <Button variant="ghost" size="xs" onClick={() => copyText(row.val, notify, row.label)}><Icon name="copy" size="sm" />复制</Button>
+                </div>
+              ))}
             </div>
-          </CollapsibleSection>
+          </HandshakeDisclosure>
         ) : null}
 
         {listError ? <ErrorBanner title="共享空间提示" message={listError} onDismiss={() => setListError(null)} /> : null}
@@ -395,13 +394,13 @@ export function SharedSpacesPanel({
             </div>
             <Input label="空间简介（可选）" aria-label="共享空间简介" size="sm" value={createForm.description} onValueChange={(v) => setCreateForm((p) => ({ ...p, description: v }))} placeholder="说明协作主题与共享边界" />
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              <Input label="盲中继地址 Relay URL（可选）" aria-label="中继服务器地址" size="sm" value={createForm.relayUrl} onValueChange={(v) => setCreateForm((p) => ({ ...p, relayUrl: v }))} placeholder="https://relay.example.com" />
+              <Input label="中继服务地址（可选）" aria-label="中继服务器地址" size="sm" value={createForm.relayUrl} onValueChange={(v) => setCreateForm((p) => ({ ...p, relayUrl: v }))} placeholder="https://relay.example.com" />
               <Input label="房主直连地址（可选）" aria-label="房主直连地址" size="sm" value={createForm.hostEndpointUrl} onValueChange={(v) => setCreateForm((p) => ({ ...p, hostEndpointUrl: v }))} placeholder="http://192.168.1.10:4731" />
             </div>
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div className="flex items-center gap-2">
                 <Switch checked={createForm.allowPrivateLan} onCheckedChange={(v) => setCreateForm((p) => ({ ...p, allowPrivateLan: v }))} ariaLabel="允许局域网节点直连" />
-                <span className="text-micro text-ink-secondary">允许局域网（Private LAN）成员直连同步</span>
+                <span className="text-micro text-ink-secondary">允许同一局域网成员直连同步</span>
               </div>
               <Button variant="primary" size="xs" disabled={submittingTop} onClick={() => void handleCreateSpace()}>{submittingTop ? "创建中…" : "创建加密空间"}</Button>
             </div>
@@ -409,25 +408,27 @@ export function SharedSpacesPanel({
         ) : topPanel === "join-peer" ? (
           <div className="rounded-control bg-recessed p-4 space-y-3" aria-label="作为成员加入他人共享空间">
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <span className="text-caption font-semibold text-ink">作为成员加入已有 E2EE 共享空间</span>
-              <Button variant="secondary" size="xs" disabled={!peerForm.jsonInput.trim()} onClick={handleImportPeerJson}>从 JSON 自动填充</Button>
+              <span className="text-caption font-semibold text-ink">加入他人创建的共享空间</span>
+              <Button variant="secondary" size="xs" disabled={!peerForm.jsonInput.trim()} onClick={handleImportPeerJson}>自动填入接入包</Button>
             </div>
-            <Textarea aria-label="粘贴房主提供的接入 JSON" rows={2} value={peerForm.jsonInput} onValueChange={(v) => setPeerForm((p) => ({ ...p, jsonInput: v }))} placeholder="可选：直接粘贴房主导出的接入包 JSON，点击上方「从 JSON 自动填充」" />
+            <Textarea aria-label="粘贴房主提供的接入 JSON" rows={2} value={peerForm.jsonInput} onValueChange={(v) => setPeerForm((p) => ({ ...p, jsonInput: v }))} placeholder="粘贴房主发来的接入配置，点击上方「自动填入接入包」即可一键填充" />
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-              <Input label="目标空间 ID" aria-label="加入空间 ID" size="sm" value={peerForm.spaceId} onValueChange={(v) => setPeerForm((p) => ({ ...p, spaceId: v }))} placeholder="shspc_..." />
+              <Input label="空间编号" aria-label="加入空间 ID" size="sm" value={peerForm.spaceId} onValueChange={(v) => setPeerForm((p) => ({ ...p, spaceId: v }))} placeholder="shspc_..." />
               <Input label="空间名称" aria-label="加入空间名称" size="sm" value={peerForm.name} onValueChange={(v) => setPeerForm((p) => ({ ...p, name: v }))} />
-              <Input label="密钥纪元（keyEpoch）" aria-label="加入密钥纪元" size="sm" value={peerForm.keyEpoch} onValueChange={(v) => setPeerForm((p) => ({ ...p, keyEpoch: v }))} />
+              <Input label="安全版本" aria-label="加入密钥纪元" size="sm" value={peerForm.keyEpoch} onValueChange={(v) => setPeerForm((p) => ({ ...p, keyEpoch: v }))} />
             </div>
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-              <Input label="房主 pubId" aria-label="房主 pubId" size="sm" value={peerForm.hostPubId} onValueChange={(v) => setPeerForm((p) => ({ ...p, hostPubId: v }))} />
-              <Input label="房主 Ed25519 公钥" aria-label="房主 Ed25519 公钥" size="sm" value={peerForm.hostEd25519} onValueChange={(v) => setPeerForm((p) => ({ ...p, hostEd25519: v }))} />
-              <Input label="房主 X25519 公钥" aria-label="房主 X25519 公钥" size="sm" value={peerForm.hostX25519} onValueChange={(v) => setPeerForm((p) => ({ ...p, hostX25519: v }))} />
-            </div>
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              <Input label="加密空间密钥信封（Base64 或 64 位 Hex）" aria-label="加密空间密钥信封" size="sm" value={peerForm.wrappedKey} onValueChange={(v) => setPeerForm((p) => ({ ...p, wrappedKey: v }))} />
-              <Input label="中继地址（可选）" aria-label="加入中继地址" size="sm" value={peerForm.relayUrl} onValueChange={(v) => setPeerForm((p) => ({ ...p, relayUrl: v }))} />
-            </div>
-            <Textarea label="初始成员列表 JSON" aria-label="初始成员列表 JSON" rows={2} value={peerForm.membersJson} onValueChange={(v) => setPeerForm((p) => ({ ...p, membersJson: v }))} />
+            <HandshakeDisclosure open={openPanels.peer} onToggle={() => togglePanel("peer")} keepMounted surfaceBg>
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                <Input label="房主设备身份码" aria-label="房主 pubId" size="sm" value={peerForm.hostPubId} onValueChange={(v) => setPeerForm((p) => ({ ...p, hostPubId: v }))} />
+                <Input label="房主签名核验码" aria-label="房主 Ed25519 公钥" size="sm" value={peerForm.hostEd25519} onValueChange={(v) => setPeerForm((p) => ({ ...p, hostEd25519: v }))} />
+                <Input label="房主加密核验码" aria-label="房主 X25519 公钥" size="sm" value={peerForm.hostX25519} onValueChange={(v) => setPeerForm((p) => ({ ...p, hostX25519: v }))} />
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <Input label="空间加密凭证" aria-label="加密空间密钥信封" size="sm" value={peerForm.wrappedKey} onValueChange={(v) => setPeerForm((p) => ({ ...p, wrappedKey: v }))} />
+                <Input label="中继地址（可选）" aria-label="加入中继地址" size="sm" value={peerForm.relayUrl} onValueChange={(v) => setPeerForm((p) => ({ ...p, relayUrl: v }))} />
+              </div>
+              <Textarea label="初始成员名单（JSON）" aria-label="初始成员列表 JSON" rows={2} value={peerForm.membersJson} onValueChange={(v) => setPeerForm((p) => ({ ...p, membersJson: v }))} />
+            </HandshakeDisclosure>
             <div className="flex justify-end"><Button variant="primary" size="xs" disabled={submittingTop} onClick={() => void handleJoinAsPeer()}>{submittingTop ? "加入中…" : "确认加入共享空间"}</Button></div>
           </div>
         ) : null}
@@ -435,19 +436,19 @@ export function SharedSpacesPanel({
 
       <section className="space-y-3" aria-label="共享空间列表">
         {loadingList && spaces.length === 0 ? <p className="text-caption text-ink-muted">正在加载共享空间列表…</p> : spaces.length === 0 ? (
-          <EmptyState icon="users" title="尚无端到端加密共享空间" description="创建 3–5 人加密共享空间或加入他人的加密空间，在不交出完整个人记忆的前提下开展小团队协作。" />
+          <EmptyState icon="users" title="尚无端到端加密共享空间" />
         ) : (
           <div className="divide-y divide-hairline border-t border-hairline">
             {spaces.map((sp) => (
               <div key={sp.spaceId} className="py-3 flex flex-wrap items-center justify-between gap-3">
                 <div className="min-w-0 space-y-1">
                   <div className="flex flex-wrap items-center gap-2">
-                    <span className="text-caption font-semibold text-ink">{sp.name}</span>
+                    <span className="text-ui font-semibold text-ink">{sp.name}</span>
                     <Badge tone={sp.status === "active" ? "success" : "confirm"} size="xs" dot={sp.status === "active"}>{sp.status === "active" ? "活跃" : "已撤回"}</Badge>
-                    <Badge tone="neutral" size="xs" className="tabular-nums">密钥纪元 #{sp.keyEpoch}</Badge>
+                    <Badge tone="neutral" size="xs" className="tabular-nums">安全版本 #{sp.keyEpoch}</Badge>
                     <Badge tone="neutral" size="xs" className="tabular-nums">成员 {sp.members.filter((m) => m.status === "active").length}/{sp.maxMembers}</Badge>
                   </div>
-                  <div className="font-mono text-micro text-ink-muted">{sp.spaceId}</div>
+                  {sp.description ? <div className="text-micro text-ink-muted truncate">{sp.description}</div> : null}
                 </div>
                 <Button variant={sp.spaceId === selectedSpaceId ? "primary" : "secondary"} size="xs" onClick={() => setSelectedSpaceId(sp.spaceId)}>{sp.spaceId === selectedSpaceId ? "当前查看中" : "打开空间"}</Button>
               </div>
@@ -459,14 +460,14 @@ export function SharedSpacesPanel({
       {withdrawalReceipt ? (
         <section className="rounded-control bg-confirm-surface p-4 space-y-2" aria-label="撤回共享回执">
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <span className="text-caption font-semibold text-confirm">撤回共享回执 · 空间 {withdrawalReceipt.spaceId}（新密钥纪元 #{withdrawalReceipt.newKeyEpoch}）</span>
+            <span className="text-caption font-semibold text-confirm">撤回共享回执 · 安全版本已更新至 #{withdrawalReceipt.newKeyEpoch}</span>
             <Button variant="ghost" size="xs" onClick={() => setWithdrawalReceipt(null)}>收起回执</Button>
           </div>
           <p className="text-caption text-confirm">{withdrawalReceipt.honestBoundaryNote}</p>
-          <div className="flex flex-wrap items-center gap-2 text-micro font-mono text-confirm">
+          <div className="flex flex-wrap items-center gap-2 text-micro text-confirm tabular-nums">
             <Badge tone="confirm" size="xs">{withdrawalReceipt.wholeSpaceWithdrawn ? "整空间已撤回" : "部分成员已撤回"}</Badge>
-            <span>增量同步阻断：{withdrawalReceipt.incrementalSyncBlocked ? "是" : "否"}</span>
-            <span>已撤销成员数：{withdrawalReceipt.revokedMemberPubIds.length}</span>
+            <span>后续同步已停止：{withdrawalReceipt.incrementalSyncBlocked ? "是" : "否"}</span>
+            <span>已撤销成员：{withdrawalReceipt.revokedMemberPubIds.length} 人</span>
           </div>
         </section>
       ) : null}
@@ -474,44 +475,48 @@ export function SharedSpacesPanel({
       {forgetReceipt ? (
         <section className="rounded-control bg-recessed p-4 space-y-3" aria-label="四态诚实遗忘回执">
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <span className="text-caption font-semibold text-ink">四态诚实遗忘回执 · {forgetReceipt.spaceId}</span>
+            <span className="text-caption font-semibold text-ink">四态诚实遗忘回执</span>
             <Button variant="ghost" size="xs" onClick={() => setForgetReceipt(null)}>收起回执</Button>
           </div>
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-micro">
             <div className="rounded-sm bg-surface p-3 space-y-1">
-              <div className="font-semibold text-ink">1. 本机密钥与投影粉碎</div>
+              <div className="font-semibold text-ink">1. 本机加密钥匙与本地记录</div>
               <Badge tone={forgetReceipt.localPurgeStatus === "Shredded" ? "success" : "confirm"} size="xs">
-                {forgetReceipt.localPurgeStatus === "Shredded" ? "已完成粉碎（Shredded）" : "待收尾（ShredPending）"}
+                {forgetReceipt.localPurgeStatus === "Shredded" ? "本机已彻底清除" : "本机清除收尾中"}
               </Badge>
             </div>
-            <div className="rounded-sm bg-surface p-3 space-y-1">
-              <div className="font-semibold text-ink">2. 在线成员已确认清理</div>
-              <div className="font-mono text-ink-secondary tabular-nums">{forgetReceipt.acknowledgedPeerPurges.length} 人{forgetReceipt.acknowledgedPeerPurges.length > 0 ? ` · ${forgetReceipt.acknowledgedPeerPurges.join(", ")}` : ""}</div>
-            </div>
-            <div className="rounded-sm bg-surface p-3 space-y-1">
-              <div className="font-semibold text-ink">3. 离线成员待重连清理</div>
-              <div className="font-mono text-ink-secondary tabular-nums">{forgetReceipt.pendingOfflinePeers.length} 人{forgetReceipt.pendingOfflinePeers.length > 0 ? ` · ${forgetReceipt.pendingOfflinePeers.join(", ")}` : ""}</div>
-            </div>
-            <div className="rounded-sm bg-surface p-3 space-y-1">
-              <div className="font-semibold text-ink">4. 已移出成员无法远程召回</div>
-              <div className="font-mono text-ink-secondary tabular-nums">{forgetReceipt.evictedWithoutRemoteRecall.length} 人{forgetReceipt.evictedWithoutRemoteRecall.length > 0 ? ` · ${forgetReceipt.evictedWithoutRemoteRecall.join(", ")}` : ""}</div>
-            </div>
+            {[
+              { title: "2. 在线成员已确认清理", list: forgetReceipt.acknowledgedPeerPurges },
+              { title: "3. 离线成员待重连清理", list: forgetReceipt.pendingOfflinePeers },
+              { title: "4. 已移出成员无法远程召回", list: forgetReceipt.evictedWithoutRemoteRecall },
+            ].map((row) => (
+              <div key={row.title} className="rounded-sm bg-surface p-3 space-y-1">
+                <div className="font-semibold text-ink">{row.title}</div>
+                <div className="text-ink-secondary tabular-nums">{row.list.length} 人{row.list.length > 0 ? ` · ${row.list.join(", ")}` : ""}</div>
+              </div>
+            ))}
           </div>
           <p className="text-micro text-ink-secondary">{forgetReceipt.honestForgetDisclosure}</p>
+          <HandshakeDisclosure open={openPanels.forget} onToggle={() => togglePanel("forget")} keepMounted surfaceBg action={<Button variant="ghost" size="xs" onClick={() => copyText(JSON.stringify(forgetReceipt), notify, "遗忘回执详情")}><Icon name="copy" size="sm" />复制回执</Button>}>
+            <div className="space-y-1 text-micro font-mono text-ink-muted">
+              <div>状态：<span>{forgetReceipt.localPurgeStatus === "Shredded" ? "已完成粉碎（Shredded）" : "待收尾（ShredPending）"}</span></div>
+              <div>空间编号：{forgetReceipt.spaceId}</div>
+            </div>
+          </HandshakeDisclosure>
         </section>
       ) : null}
 
       {detailStateBanner ? <ErrorBanner tone={detailStateBanner.tone} title={detailStateBanner.title} message={detailStateBanner.message} /> : null}
       {detailError ? <ErrorBanner title="共享空间操作失败" message={detailError} onDismiss={() => setDetailError(null)} /> : null}
 
-      {loadingDetail ? <p className="text-caption text-ink-muted">正在加载共享空间成员、摘录与同步记录…</p> : activeSpace && detail ? (
+      {loadingDetail ? <p className="text-caption text-ink-muted">正在加载共享空间成员、共享片段与同步记录…</p> : activeSpace && detail ? (
         <div className="pt-6 border-t border-hairline space-y-6">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div className="space-y-1">
               <div className="flex flex-wrap items-center gap-2">
-                <h3 className="text-ui font-semibold text-ink">{activeSpace.name}</h3>
-                <Badge tone="accent" size="xs" className="tabular-nums">密钥纪元 #{activeSpace.keyEpoch}</Badge>
-                <Badge tone="neutral" size="xs">{isSelfHost ? "当前身份：主控房主" : "当前身份：成员"}</Badge>
+                <h3 className="text-title font-semibold text-ink">{activeSpace.name}</h3>
+                <Badge tone="accent" size="xs" className="tabular-nums">安全版本 #{activeSpace.keyEpoch}</Badge>
+                <Badge tone="neutral" size="xs">{isSelfHost ? "当前身份：空间房主" : "当前身份：协作成员"}</Badge>
               </div>
               {activeSpace.description ? <p className="text-micro text-ink-muted">{activeSpace.description}</p> : null}
             </div>
@@ -526,11 +531,11 @@ export function SharedSpacesPanel({
               最近拉取：收到 {lastPull.pulled} 份密文包 · 入账 {lastPull.ingested} 条 · 本机共 {lastPull.localRecordCount} 条共享记录{lastPull.errors.length > 0 ? ` · 异常：${lastPull.errors.join("；")}` : ""}
             </div>
           ) : null}
-          {evictionDisclosure ? <ErrorBanner tone="confirm" title="诚实移出边界说明" message={evictionDisclosure} onDismiss={() => setEvictionDisclosure(null)} /> : null}
+          {evictionDisclosure ? <ErrorBanner tone="confirm" title="移出成员边界说明" message={evictionDisclosure} onDismiss={() => setEvictionDisclosure(null)} /> : null}
 
           <section className="space-y-4" aria-label="成员花名册与邀请">
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <h4 className="text-caption font-semibold text-ink">成员花名册（{activeSpace.members.filter((m) => m.status === "active").length} / {activeSpace.maxMembers}）</h4>
+              <h4 className="text-caption font-semibold text-ink">成员名单（{activeSpace.members.filter((m) => m.status === "active").length} / {activeSpace.maxMembers}）</h4>
               {isSelfHost ? (
                 <Button variant="secondary" size="xs" onClick={() => setShowHostJoinForm((v) => !v)}>
                   <Icon name={showHostJoinForm ? "x" : "plus"} size="sm" />{showHostJoinForm ? "收起接纳表单" : "核验邀请码并接纳成员"}
@@ -546,12 +551,12 @@ export function SharedSpacesPanel({
                     <div className="flex flex-wrap items-center justify-between gap-3">
                       <div className="min-w-0 space-y-1">
                         <div className="flex flex-wrap items-center gap-2">
-                          <span className="text-caption font-medium text-ink">{m.displayName}</span>
+                          <span className="text-ui font-medium text-ink">{m.displayName}</span>
                           {selfIdentity?.pubId === m.pubId ? <Badge tone="accent" size="xs">本机</Badge> : null}
-                          <Badge tone={m.role === "host" ? "accent" : "neutral"} size="xs">{m.role === "host" ? "房主 Host" : "成员"}</Badge>
+                          <Badge tone={m.role === "host" ? "accent" : "neutral"} size="xs">{m.role === "host" ? "房主" : "成员"}</Badge>
                           <Badge tone={m.status === "active" ? "success" : "danger"} size="xs">{MEMBER_STATUS_LABEL[m.status] ?? m.status}</Badge>
                         </div>
-                        <div className="font-mono text-micro text-ink-muted tabular-nums">{m.pubId} · 已确认纪元 #{m.keyEpochAck} · 已确认序列 #{m.lastAckedSeq}</div>
+                        <div className="text-micro text-ink-muted tabular-nums">安全版本 #{m.keyEpochAck} · 已同步记录 #{m.lastAckedSeq}</div>
                       </div>
                       {m.status === "active" ? (
                         <div className="flex flex-wrap items-center gap-2">
@@ -574,7 +579,7 @@ export function SharedSpacesPanel({
                     </div>
                     {confirmEvictPubId === m.pubId ? (
                       <div className="rounded-sm bg-danger-surface p-3 space-y-2">
-                        <p className="text-micro text-danger">移出「{m.displayName}」将立即轮换空间密钥，使其无法解密后续更新；但移出前已同步到本地的历史副本无法远程撤销。</p>
+                        <p className="text-micro text-danger">移出「{m.displayName}」将立即更新空间安全版本，使其无法解密后续更新；但移出前已同步到本地的历史内容无法远程撤销。</p>
                         <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2">
                           <div className="flex-1 min-w-0"><Input size="sm" aria-label={`移出 ${m.displayName} 原因`} value={evictReason} onValueChange={setEvictReason} placeholder="可选：记录移出原因" /></div>
                           <div className="flex items-center gap-2">
@@ -589,6 +594,20 @@ export function SharedSpacesPanel({
               })}
             </div>
 
+            <HandshakeDisclosure open={openPanels.members} onToggle={() => togglePanel("members")} summary="核对成员设备身份码">
+              <div className="divide-y divide-hairline">
+                {activeSpace.members.map((m) => (
+                  <div key={m.pubId} className="py-2 flex flex-wrap items-center justify-between gap-2 text-micro">
+                    <div className="min-w-0">
+                      <span className="font-medium text-ink">{m.displayName}</span>
+                      <span className="text-ink-muted ml-2 font-mono break-all">设备身份码：{m.pubId}</span>
+                    </div>
+                    <Button variant="ghost" size="xs" onClick={() => copyText(m.pubId, notify, `${m.displayName} 的设备身份码`)}><Icon name="copy" size="sm" />复制</Button>
+                  </div>
+                ))}
+              </div>
+            </HandshakeDisclosure>
+
             {isSelfHost ? (
               <div className="rounded-control bg-recessed p-4 space-y-3">
                 <div className="flex flex-col sm:flex-row items-stretch sm:items-end gap-2">
@@ -599,8 +618,8 @@ export function SharedSpacesPanel({
                 {latestInvite ? (
                   <div className="rounded-sm bg-surface p-3 space-y-1">
                     <div className="flex flex-wrap items-center justify-between gap-2">
-                      <span className="text-micro font-semibold text-ink">一次性邀请令牌（有效期至 {fmtTime(latestInvite.expiresAtMs)}）</span>
-                      <Button variant="secondary" size="xs" onClick={() => copyText(latestInvite.inviteToken, notify, "邀请令牌")}><Icon name="copy" size="sm" />复制邀请码</Button>
+                      <span className="text-micro font-semibold text-ink">一次性邀请码（有效期至 {fmtTime(latestInvite.expiresAtMs)}）</span>
+                      <Button variant="secondary" size="xs" onClick={() => copyText(latestInvite.inviteToken, notify, "邀请码")}><Icon name="copy" size="sm" />复制邀请码</Button>
                     </div>
                     <div data-testid="shared-space-invite-token" className="font-mono text-micro text-ink break-all">{latestInvite.inviteToken}</div>
                   </div>
@@ -610,43 +629,43 @@ export function SharedSpacesPanel({
 
             {showHostJoinForm && isSelfHost ? (
               <div className="rounded-control bg-recessed p-4 space-y-3" aria-label="核验邀请码并接纳成员表单">
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                  <Input label="一次性邀请令牌" aria-label="成员邀请令牌" size="sm" value={joinForm.token} onValueChange={(v) => setJoinForm((p) => ({ ...p, token: v }))} placeholder="slnsh_..." />
-                  <Input label="成员 pubId" aria-label="成员 pubId" size="sm" value={joinForm.pubId} onValueChange={(v) => setJoinForm((p) => ({ ...p, pubId: v }))} />
-                  <Input label="成员显示名称" aria-label="成员显示名称" size="sm" value={joinForm.displayName} onValueChange={(v) => setJoinForm((p) => ({ ...p, displayName: v }))} />
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <Input label="一次性邀请码" aria-label="成员邀请令牌" size="sm" value={joinForm.token} onValueChange={(v) => setJoinForm((p) => ({ ...p, token: v }))} placeholder="slnsh_..." />
+                  <Input label="成员昵称" aria-label="成员显示名称" size="sm" value={joinForm.displayName} onValueChange={(v) => setJoinForm((p) => ({ ...p, displayName: v }))} placeholder="例如：林岚" />
                 </div>
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                  <Input label="成员 Ed25519 公钥" aria-label="成员 Ed25519 公钥" size="sm" value={joinForm.ed25519} onValueChange={(v) => setJoinForm((p) => ({ ...p, ed25519: v }))} />
-                  <Input label="成员 X25519 公钥" aria-label="成员 X25519 公钥" size="sm" value={joinForm.x25519} onValueChange={(v) => setJoinForm((p) => ({ ...p, x25519: v }))} />
-                  <Input label="成员直连地址（可选）" aria-label="成员直连地址" size="sm" value={joinForm.endpoint} onValueChange={(v) => setJoinForm((p) => ({ ...p, endpoint: v }))} />
-                </div>
+                <HandshakeDisclosure open={openPanels.host} onToggle={() => togglePanel("host")} keepMounted surfaceBg>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <Input label="成员设备身份码" aria-label="成员 pubId" size="sm" value={joinForm.pubId} onValueChange={(v) => setJoinForm((p) => ({ ...p, pubId: v }))} />
+                    <Input label="成员直连地址（可选）" aria-label="成员直连地址" size="sm" value={joinForm.endpoint} onValueChange={(v) => setJoinForm((p) => ({ ...p, endpoint: v }))} />
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <Input label="成员签名核验码" aria-label="成员 Ed25519 公钥" size="sm" value={joinForm.ed25519} onValueChange={(v) => setJoinForm((p) => ({ ...p, ed25519: v }))} />
+                    <Input label="成员加密核验码" aria-label="成员 X25519 公钥" size="sm" value={joinForm.x25519} onValueChange={(v) => setJoinForm((p) => ({ ...p, x25519: v }))} />
+                  </div>
+                </HandshakeDisclosure>
                 <div className="flex justify-end"><Button variant="primary" size="xs" disabled={busyKey === "accept-join"} onClick={() => void handleHostAcceptJoin()}>{busyKey === "accept-join" ? "核验中…" : "核验并接纳成员"}</Button></div>
               </div>
             ) : null}
 
             {joinReceipt ? (
               <div className="rounded-control bg-success-surface p-3 flex flex-wrap items-center justify-between gap-2 text-micro text-success">
-                <span className="font-semibold">新成员已接纳，空间密钥纪元已轮换至 #{joinReceipt.keyEpoch}</span>
+                <span className="font-semibold">新成员已接纳，安全版本已更新至 #{joinReceipt.keyEpoch}</span>
                 {joinReceipt.joinerEnvelope ? (
-                  <Button variant="secondary" size="xs" onClick={() => copyText(encodeJsonBase64(joinReceipt.joinerEnvelope), notify, "加密空间密钥信封")}>复制密钥信封（Base64）</Button>
+                  <Button variant="secondary" size="xs" onClick={() => copyText(encodeJsonBase64(joinReceipt.joinerEnvelope), notify, "加密接入凭证")}><Icon name="copy" size="sm" />复制接入凭证</Button>
                 ) : null}
               </div>
             ) : null}
           </section>
 
-          <section className="pt-6 border-t border-hairline space-y-4" aria-label="Mode-B 个人摘录发布与共享记录">
-            <div className="space-y-1">
-              <h4 className="text-caption font-semibold text-ink">Mode-B 个人摘录发布（仅导出人工确认片段）</h4>
-              <p className="text-micro text-ink-muted">先在非导出隔离环境起草私密摘录，经外发泄露防火墙与人工明示确认后，再加密广播到本共享空间。</p>
-            </div>
-
+          <section className="pt-6 border-t border-hairline space-y-4" aria-label="仅分享选定片段与共享记录">
+            <h4 className="text-caption font-semibold text-ink">仅分享选定片段</h4>
             <div className="rounded-control bg-recessed p-4 space-y-3">
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <Input label="摘录标题" aria-label="Mode-B 摘录标题" size="sm" value={draftForm.title} onValueChange={(v) => setDraftForm((p) => ({ ...p, title: v }))} placeholder="例如：第三周访谈结论摘要" />
-                <LabeledSelect label="个人来源空间" ariaLabel="Mode-B 个人来源空间" value={draftForm.sourceSpaceId} onValueChange={(v) => setDraftForm((p) => ({ ...p, sourceSpaceId: v }))} options={sourceSpaceOptions} />
+                <Input label="片段标题" aria-label="Mode-B 摘录标题" size="sm" value={draftForm.title} onValueChange={(v) => setDraftForm((p) => ({ ...p, title: v }))} placeholder="例如：第三周访谈结论摘要" />
+                <LabeledSelect label="个人来源空间" ariaLabel="仅分享选定片段来源空间" value={draftForm.sourceSpaceId} onValueChange={(v) => setDraftForm((p) => ({ ...p, sourceSpaceId: v }))} options={sourceSpaceOptions} />
               </div>
-              <Textarea label="待审核摘录正文" aria-label="Mode-B 摘录正文" rows={3} value={draftForm.excerpt} onValueChange={(v) => setDraftForm((p) => ({ ...p, excerpt: v }))} placeholder="输入要共享给团队的精简结论，不含个人私密凭据" />
-              <div className="flex justify-end"><Button variant="primary" size="xs" disabled={busyKey === "modeb-draft"} onClick={() => void handleCreateModeBDraft()}>{busyKey === "modeb-draft" ? "创建中…" : "创建私密摘录草稿"}</Button></div>
+              <Textarea label="待分享片段正文" aria-label="Mode-B 摘录正文" rows={3} value={draftForm.excerpt} onValueChange={(v) => setDraftForm((p) => ({ ...p, excerpt: v }))} placeholder="输入要共享给团队的精简结论，不含个人私密凭据" />
+              <div className="flex justify-end"><Button variant="primary" size="xs" disabled={busyKey === "modeb-draft"} onClick={() => void handleCreateExcerptDraft()}>{busyKey === "modeb-draft" ? "创建中…" : "创建私密摘录草稿"}</Button></div>
             </div>
 
             {detail.drafts.length > 0 ? (
@@ -673,13 +692,13 @@ export function SharedSpacesPanel({
                           <>
                             <Button variant="primary" size="xs" disabled={busy} onClick={async () => {
                               setBusyKey(`draft:${d.id}`); setDetailError(null);
-                              try { await sharedSpacesApi.dispatchStagedExcerpt(activeSpace.spaceId, d.effectId!); await loadDetail(activeSpace.spaceId); notify("已确认派发该暂存摘录"); }
-                              catch (err) { setDetailError(errMsg(err, "派发暂存摘录失败")); }
+                              try { await sharedSpacesApi.dispatchStagedExcerpt(activeSpace.spaceId, d.effectId!); await loadDetail(activeSpace.spaceId); notify("已确认发送该暂存片段"); }
+                              catch (err) { setDetailError(errMsg(err, "发送暂存片段失败")); }
                               finally { setBusyKey(null); }
                             }}>确认派发暂存</Button>
                             <Button variant="ghost" size="xs" disabled={busy} onClick={async () => {
                               setBusyKey(`draft:${d.id}`); setDetailError(null);
-                              try { await sharedSpacesApi.cancelStagedExcerpt(activeSpace.spaceId, d.effectId!); await loadDetail(activeSpace.spaceId); notify("已取消暂存并释放披露额度"); }
+                              try { await sharedSpacesApi.cancelStagedExcerpt(activeSpace.spaceId, d.effectId!); await loadDetail(activeSpace.spaceId); notify("已取消暂存"); }
                               catch (err) { setDetailError(errMsg(err, "取消暂存失败")); }
                               finally { setBusyKey(null); }
                             }}>取消暂存</Button>
@@ -694,15 +713,15 @@ export function SharedSpacesPanel({
 
             <div className="space-y-2">
               <h4 className="text-caption font-semibold text-ink-secondary">已同步共享记录（{detail.records.length}）</h4>
-              {detail.records.length === 0 ? <p className="text-micro text-ink-muted">暂无共享记录，发布 Mode-B 摘录或拉取同步后将在此显示。</p> : (
+              {detail.records.length === 0 ? <p className="text-micro text-ink-muted">暂无共享记录</p> : (
                 <div className="divide-y divide-hairline border-t border-hairline">
                   {detail.records.map((rec) => (
                     <div key={rec.recordId} className="py-2 space-y-1">
                       <div className="flex flex-wrap items-center gap-2">
                         <Badge tone="neutral" size="xs" className="tabular-nums">#{rec.spaceSeq}</Badge>
                         <span className="text-caption font-medium text-ink">{rec.title}</span>
-                        <Badge tone="neutral" size="xs">{rec.kind}</Badge>
-                        <span className="font-mono text-micro text-ink-muted">纪元 #{rec.keyEpoch}</span>
+                        <Badge tone="neutral" size="xs">{rec.kind === "excerpt" ? "选定片段" : rec.kind}</Badge>
+                        <span className="text-micro text-ink-muted tabular-nums">安全版本 #{rec.keyEpoch}</span>
                       </div>
                       <p className="text-micro text-ink-secondary break-words">{rec.body}</p>
                     </div>
@@ -712,11 +731,8 @@ export function SharedSpacesPanel({
             </div>
           </section>
 
-          <section className="pt-6 border-t border-hairline space-y-4" aria-label="撤回共享与四态诚实遗忘">
-            <div className="space-y-1">
-              <h4 className="text-caption font-semibold text-ink">边界控制：撤回共享与四态遗忘</h4>
-              <p className="text-micro text-ink-muted">「撤回共享」立即轮换密钥并阻断后续增量同步；「四态遗忘」销毁本机 Ring-0 密钥与投影并如实汇报在线、离线与已移出成员状态。</p>
-            </div>
+          <section className="pt-6 border-t border-hairline space-y-4" aria-label="撤回共享与彻底遗忘">
+            <h4 className="text-caption font-semibold text-ink">共享边界：撤回与彻底遗忘</h4>
             <div className="flex flex-wrap items-center gap-2">
               <Button variant="secondary" size="xs" onClick={() => setDangerConfirm((c) => (c === "withdraw" ? "none" : "withdraw"))}>撤回共享</Button>
               <Button variant="danger" size="xs" onClick={() => setDangerConfirm((c) => (c === "forget" ? "none" : "forget"))}>执行四态诚实遗忘</Button>
@@ -724,7 +740,7 @@ export function SharedSpacesPanel({
 
             {dangerConfirm === "withdraw" ? (
               <div className="rounded-control bg-confirm-surface p-4 space-y-3" aria-label="撤回共享二次确认">
-                <p className="text-caption font-medium text-confirm">确认撤回共享？撤回后将立即轮换密钥纪元并阻断所有后续增量同步；撤回前已同步给成员的历史副本无法远程清除。</p>
+                <p className="text-caption font-medium text-confirm">确认撤回共享？撤回后将立即更新安全版本并停止后续同步；撤回前已同步给成员的历史内容无法远程清除。</p>
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                   <LabeledSelect label="撤回范围" labelClassName="block text-micro font-medium text-confirm" ariaLabel="撤回共享范围" value={withdrawForm.targetPubId} onValueChange={(v) => setWithdrawForm((p) => ({ ...p, targetPubId: v }))} options={withdrawTargetOptions} />
                   <Input label="撤回原因（可选）" aria-label="撤回共享原因" size="sm" value={withdrawForm.reason} onValueChange={(v) => setWithdrawForm((p) => ({ ...p, reason: v }))} placeholder="例如：阶段合作结束" />
@@ -736,9 +752,9 @@ export function SharedSpacesPanel({
               </div>
             ) : dangerConfirm === "forget" ? (
               <div className="rounded-control bg-danger-surface p-4 space-y-3" aria-label="四态遗忘二次确认">
-                <p className="text-caption font-medium text-danger">确认永久遗忘共享空间「{activeSpace.name}」？此操作将向在线成员广播签名墓碑并不可逆地销毁本机 Ring-0 KEK 与所有本地投影；离线成员将在重连后处理墓碑，已移出成员的历史副本无法远程召回。</p>
+                <p className="text-caption font-medium text-danger">确认永久遗忘共享空间「{activeSpace.name}」？此操作将通知在线成员同步清理，并不可逆地销毁本机加密钥匙与所有本地记录；离线成员将在重连后处理，已移出成员的历史副本无法远程召回。</p>
                 <div className="flex items-center gap-2">
-                  <Button variant="danger" size="xs" disabled={busyKey === "forget"} onClick={() => void handleForgetSpace()}>{busyKey === "forget" ? "粉碎遗忘中…" : "确认执行四态遗忘"}</Button>
+                  <Button variant="danger" size="xs" disabled={busyKey === "forget"} onClick={() => void handleForgetSpace()}>{busyKey === "forget" ? "清除中…" : "确认执行四态遗忘"}</Button>
                   <Button variant="ghost" size="xs" onClick={() => setDangerConfirm("none")}>取消</Button>
                 </div>
               </div>
@@ -746,6 +762,29 @@ export function SharedSpacesPanel({
           </section>
         </div>
       ) : null}
+    </div>
+  );
+
+  if (!standalone) return panelBody;
+  return (
+    <div className="h-full w-full flex flex-col bg-surface md:bg-studio overflow-hidden">
+      <div className="flex-1 min-h-0 px-0 md:p-3 flex">
+        <div className="flex-1 min-h-0 overflow-y-auto rounded-none md:rounded-card bg-surface md:shadow-[var(--shadow-paper)]">
+          <div className="max-w-[960px] mx-auto px-4 sm:px-8 pt-6 sm:pt-8 pb-28 md:pb-10 space-y-6">
+            <header className="flex flex-wrap items-center justify-between gap-3">
+              <div className="flex items-center gap-3 min-w-0">
+                {onOpenMobileMenu ? <Button variant="ghost" size="icon" aria-label="打开导航" onClick={onOpenMobileMenu} className="md:hidden shrink-0"><Icon name="menu" size="md" /></Button> : null}
+                <div className="flex items-baseline gap-3 min-w-0">
+                  <h1 className="font-editorial text-display font-semibold tracking-tight text-ink">共享空间</h1>
+                  <span className="text-caption text-ink-muted tabular-nums shrink-0">{spaces.length} 个空间</span>
+                </div>
+              </div>
+              {topActions}
+            </header>
+            {panelBody}
+          </div>
+        </div>
+      </div>
     </div>
   );
 }

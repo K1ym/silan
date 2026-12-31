@@ -66,7 +66,7 @@ export function BaseTooltip({
         <BaseUiTooltip.Positioner side={side} sideOffset={sideOffset} className="z-50">
           <BaseUiTooltip.Popup
             className={cn(
-              "rounded-sm bg-solid text-solid-fg px-2.5 py-1.5 text-micro font-medium leading-tight select-none pointer-events-none",
+              "rounded-sm bg-solid text-solid-fg dark:bg-surface-elevated dark:text-ink px-2.5 py-1.5 text-micro font-medium leading-tight select-none pointer-events-none",
               "transition-opacity duration-150 data-[starting-style]:opacity-0 data-[ending-style]:opacity-0",
               popupClassName,
             )}

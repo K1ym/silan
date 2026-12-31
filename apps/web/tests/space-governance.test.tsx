@@ -105,12 +105,14 @@ describe("SpaceCognitionDrawer", () => {
 
     render(<SpaceCognitionDrawer open onOpenChange={() => {}} spaceId="sp_alpha" spaceName="季度规划空间" />);
     await screen.findByText("优先保障发布稳定性");
-    await screen.findByText("尚未建立态势摘要");
+    await screen.findByText("尚未建立空间摘要");
+    expect(screen.queryByText("180 B")).toBeNull();
+    expect(screen.queryByRole("tab", { name: /结构张力/ })).toBeNull();
 
-    fireEvent.click(screen.getByRole("button", { name: "生成态势摘要" }));
+    fireEvent.click(screen.getByRole("button", { name: "生成空间摘要" }));
     await screen.findByText("确保零数据丢失");
 
-    fireEvent.change(screen.getByLabelText("态势条目内容"), { target: { value: "周五前完成灰度演练" } });
+    fireEvent.change(screen.getByLabelText("摘要条目内容"), { target: { value: "周五前完成灰度演练" } });
     fireEvent.click(screen.getByRole("button", { name: "追加到摘要" }));
     await screen.findByText("周五前完成灰度演练");
 
@@ -203,7 +205,7 @@ describe("SpaceCognitionDrawer", () => {
     });
 
     const onOpenNoteId = vi.fn();
-    render(<SpaceCognitionDrawer open onOpenChange={() => {}} spaceId="sp_alpha" spaceName="季度规划空间" defaultTab="tensions" onOpenNoteId={onOpenNoteId} />);
+    render(<SpaceCognitionDrawer open onOpenChange={() => {}} spaceId="sp_alpha" spaceName="季度规划空间" labMode defaultTab="tensions" onOpenNoteId={onOpenNoteId} />);
 
     fireEvent.click(await screen.findByRole("button", { name: "从空间记录提取张力" }));
     await screen.findByText("High delivery speed increases irreversible rollback risk");
@@ -226,7 +228,7 @@ describe("SpaceCognitionDrawer", () => {
     await screen.findByText("先说结论：下周二发布。");
 
     fireEvent.click(screen.getByRole("button", { name: "选择「极简要点」" }));
-    await screen.findByText("已进入 L1 试跑");
+    await screen.findByText("已进入试跑观察");
     expect(calls.find((c) => c.url === "/api/spaces/sp_alpha/preference-calibration/choose")?.body).toMatchObject({ sampleSetId: "pset_01", chosenSampleId: "smp_1", layer: "L1" });
   });
 });
@@ -264,7 +266,7 @@ describe("SpaceAuthorityDrawer", () => {
     await screen.findByText("人工确认");
 
     fireEvent.click(screen.getByRole("button", { name: "冻结" }));
-    await screen.findByText(/确认冻结该权限单元/);
+    await screen.findByText(/确认冻结该常规操作权限/);
     fireEvent.click(screen.getByRole("button", { name: "确认执行" }));
     await screen.findByText("已冻结");
 
@@ -289,8 +291,8 @@ describe("SpaceAuthorityDrawer", () => {
     });
 
     render(<SpaceAuthorityDrawer open onOpenChange={() => {}} space={TEST_SPACE} defaultTab="grants" />);
-    await screen.findByText("当前守护进程未启用 Default B 持续授权");
-    await screen.findByText("legacy_trust_cell");
+    await screen.findByText("当前未启用持续托付模式");
+    await screen.findByText("常规单次确认");
     expect(calls).toEqual(["/api/health"]);
   });
 
@@ -324,13 +326,13 @@ describe("SpaceAuthorityDrawer", () => {
 
     const onSpaceUpdated = vi.fn();
     render(<SpaceAuthorityDrawer open onOpenChange={() => {}} space={TEST_SPACE} defaultTab="grants" onSpaceUpdated={onSpaceUpdated} />);
-    await screen.findByText("Default B 已启用");
+    await screen.findByText("持续托付已启用");
     await screen.findByText("/tmp/alpha");
     fireEvent.click(screen.getByRole("button", { name: "撤销持续授权" }));
     fireEvent.click(screen.getByRole("button", { name: "确认撤销" }));
     await screen.findByText(/最近撤销回执/);
 
-    fireEvent.click(screen.getByRole("tab", { name: "挂载边界与生命周期" }));
+    fireEvent.click(screen.getByRole("tab", { name: "目录与归档" }));
     await screen.findByText("secrets-local/");
     fireEvent.change(screen.getByLabelText("新增仅本地路径规则"), { target: { value: "finance/payroll.csv" } });
     fireEvent.click(screen.getByRole("button", { name: "添加" }));
@@ -396,27 +398,27 @@ describe("NoteCollabPanel", () => {
     fireEvent.click(screen.getByRole("button", { name: "导入并更新当前文档" }));
     await waitFor(() => { expect(onNoteUpdated).toHaveBeenCalledWith(expect.objectContaining({ revision: 4 })); });
 
-    fireEvent.click(screen.getByRole("tab", { name: "挂载" }));
+    fireEvent.click(screen.getByRole("tab", { name: "关联空间" }));
     await screen.findByText("客户资料空间");
     fireEvent.click(screen.getByRole("button", { name: "获取推荐" }));
     await screen.findByText("运维复盘空间");
-    fireEvent.click(screen.getByRole("button", { name: "一键挂载" }));
+    fireEvent.click(screen.getByRole("button", { name: "一键关联" }));
     await waitFor(() => {
       expect(calls.some((c) => c.method === "PUT" && c.url === "/api/notes/note_01/mounts" && JSON.stringify(c.body).includes("sp_gamma"))).toBe(true);
     });
 
-    fireEvent.click(screen.getByRole("tab", { name: "多模态" }));
+    fireEvent.click(screen.getByRole("tab", { name: "附件与语音" }));
     fireEvent.change(screen.getByLabelText("附件文件名"), { target: { value: "metrics.csv" } });
-    fireEvent.change(screen.getByLabelText("附件内容或 Base64"), { target: { value: "指标,数值\n转化率,12.5" } });
+    fireEvent.change(screen.getByLabelText("附件内容"), { target: { value: "指标,数值\n转化率,12.5" } });
     fireEvent.click(screen.getByRole("button", { name: "解析附件内容" }));
     await screen.findByText("已解析 1 项");
     const parsedOutput = (await screen.findByLabelText("附件解析结果")) as HTMLTextAreaElement;
     expect(parsedOutput.value).toContain("# Parsed Attachments");
     expect(parsedOutput.value).toContain("转化率");
 
-    fireEvent.change(screen.getByLabelText("音频 Base64 内容"), { target: { value: "UklGRiQAAABXQVZFZm10IBAAAAABAAEA" } });
+    fireEvent.change(screen.getByLabelText("音频文件内容"), { target: { value: "UklGRiQAAABXQVZFZm10IBAAAAABAAEA" } });
     fireEvent.click(screen.getByRole("button", { name: "提交语音纪要" }));
     await screen.findByText("语音转写服务尚未配置");
-    await screen.findByText(/当前后台尚未配置语音转写服务（ASR）/);
+    await screen.findByText(/当前尚未配置语音转写服务/);
   });
 });
