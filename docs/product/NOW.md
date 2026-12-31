@@ -4,7 +4,7 @@
 
 核验台账：[功能地图](../architecture/FEATURE_MAP.md) · [内核边界](../architecture/KERNEL_LIMITS.md) · [设计系统](../design/DESIGN_SYSTEM.md) · [视觉规范](../../DESIGN.md) · [产品宪章](../../PRODUCT.md) · [发布与 CI](../RELEASE.md)
 
-**2026-12-31 · 主干基线 `v0.5.9`（全栈合拢、`:4731` Staging 切流与 `v0.6` 预备基线）。** 后端已完成 **P0–P4 记忆与 SEAMS 自我演化**（[MEMORY_RSI_PLAN.md](../architecture/MEMORY_RSI_PLAN.md)，`cc27f39a`，本机 New API 3 模型族与 4 类目标实测通过 + P0 v2 `2/2` 通过）、**`v0.5.9` 笔记历史版本时间轴、跨画布实时段落引用写穿与主权持久化执行策略热开关 + O(1) `/api/health`**（`5746afad`），以及 **Ring-2 可选 `Silan Connect`（Cloudflare Relay + Clerk + `cloudflared` + 登录页云凭据自动交换）**与 **`@eremion/silan` v2 零依赖 npm 接管发行流水线**（`c13b9115`）；路线 A 新前端 **`@silan/ui`（`31/31` PASS）+ `@silan/web`（Wave 0–5 全量直通 105+ 真实后端路由，`91/91` PASS，零画质降级首屏拆包构建至 `apps/web/dist/`，实机 Chromium 5 视口复验 0 错）**与双语官网 **`apps/website`** 均已合入 `main`、纳入 CI 并通过 `deploy-staging.sh` 完成 `:4731` Staging 正式切流。根仓全量 **`npm test` 762/762 PASS**（145 份测试文件），仓内核心包版本已统一至 `0.5.9`；冷启动默认策略保持 `legacy_trust_cell` + `enableDetachedRuns=false`。
+**2026-12-31 · 主干基线已内外统一至 `2.0.0-alpha.1`（原 `v0.5.9` 收官 + `v0.6` 首轮交付合拢）。** 全仓所有包清单与发行产物已统一为单一 SemVer **`2.0.0-alpha.1`**（告别旧 `1.3.1` 与内部 `v0.5.9`/`v0.6` 双轨版本号），已完成 `apps/desktop` Tauri v2 跨平台原生薄壳（零捆绑 `@openai/codex`，自动扫描用户本机 CLI）、`infra/web/` Cloudflare `app.silan.io` 静态托管与托管态 Clerk/Relay 设备选择、VPS Docker 及后端严格白名单 CORS。此前后端 **P0–P4 记忆与 SEAMS 自我演化**（[MEMORY_RSI_PLAN.md](../architecture/MEMORY_RSI_PLAN.md)，`cc27f39a`）、**笔记历史版本时间轴、跨画布实时段落引用写穿与主权持久化执行策略热开关 + O(1) `/api/health`**（`5746afad`）、**Ring-2 可选 `Silan Connect`**、路线 A **`@silan/ui` + `@silan/web`** 与双语官网 **`apps/website`** 均已合入 `main` 并完成 `:4731` Staging 切流；冷启动默认策略保持 `legacy_trust_cell` + `enableDetachedRuns=false`。
 
 ---
 

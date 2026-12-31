@@ -88,12 +88,14 @@ SILAN_STAGING_RESTART_CMD="<your-explicit-staging-restart-command>" \
 
 ---
 
-## 3. `@eremion/silan` npm 接管分发与 `v0.6` 跨平台发布
+<a id="3-eremionsilan-npm-接管分发与-v06-跨平台发布"></a>
+## 3. 统一 `2.0.0-alpha.x` → `2.0.0` 版本线、`@eremion/silan` 分发与跨平台交付
 
-> 保持原 npm 包名 **`@eremion/silan`**（命令 `silan`）不变，以 SemVer **`≥ 2.0.0`**（预发布 `2.0.0-alpha.x` 走 `--tag next`，不覆盖旧 `1.3.1` `latest` 直至正式发布 `v2.0.0`）平滑接管分发。配套构建脚本见 [scripts/build-npm-release.mjs](../scripts/build-npm-release.mjs)、发布包见 [distribution/npm/package.json](../distribution/npm/package.json)、自动发布流见 [.github/workflows/release.yml](../.github/workflows/release.yml)。
+> 内外统一采用单一 SemVer **`≥ 2.0.0`** 版本线（全仓 `package.json`、npm 包 **`@eremion/silan`**、GitHub Release 与桌面安装包一致对齐 **`2.0.0-alpha.1`** → `beta/rc` → `2.0.0` 正式版，避免与旧仓 `1.3.1` 产生双版本号心智负担或 SemVer 降级）。预发布走 `--tag next`，不覆盖旧 `1.3.1` `latest` 直至正式版 `2.0.0`。配套脚本见 [scripts/build-npm-release.mjs](../scripts/build-npm-release.mjs)、[scripts/build-desktop-runtime.mjs](../scripts/build-desktop-runtime.mjs)、[distribution/npm/package.json](../distribution/npm/package.json)、[release.yml](../.github/workflows/release.yml) 与 [desktop-release.yml](../.github/workflows/desktop-release.yml)。
 
 | 项目 | 状态 | 发布口径 |
 | --- | --- | --- |
-| npm CLI 启动器（`@eremion/silan`） | 已落地（`v2.0.0-alpha.1` 骨架 + CI 自动化流 + 回归单测） | 零外部依赖，从 GitHub Release 下载 `silan-runtime-v<ver>.tar.gz` 并在解压前强制校验 `SHA256SUMS.txt` 与 tar 防穿越 |
+| npm CLI 启动器（`@eremion/silan`） | 已落地（`2.0.0-alpha.1` + CI 自动化流 + 回归单测） | 零外部依赖，从 GitHub Release 下载 `silan-runtime-v<ver>.tar.gz` 并在解压前强制校验 `SHA256SUMS.txt` 与 tar 防穿越 |
 | 预发布与正式渠道（`next` / `latest`） | 已落地门禁 | `2.0.0-alpha/beta/rc` 强制走 `--tag next --provenance`（CI 硬阻断预发布覆盖 `latest`）；`< 2.0.0` 版本号硬拒阻 |
-| 桌面薄壳与跨平台安装包（macOS / Win / Linux） | 预留（`v0.6` `Tauri v2` 启填） | 架构清单、签名与公证凭证边界、升级前自动一致性快照与失败回退 |
+| 托管前端（`infra/web/` → `app.silan.io`） | 已落地（预览/生产隔离 + `release.yml` 门禁） | Cloudflare Workers Static Assets + Clerk/Relay 设备选择，由 `deploy_web=true` 与 `CLOUDFLARE_API_TOKEN` 显式放行 |
+| 桌面薄壳与跨平台安装包（macOS / Win / Linux）+ Docker | 已落地（`apps/desktop` Tauri v2 + `desktop-release.yml` + `Dockerfile`） | 零捆绑 `@openai/codex`（自动扫描用户本机 CLI），预发布期未签名 + `DESKTOP-SHA256SUMS.txt`（Windows 预发布出 NSIS `.exe`，GA 同出 `.exe`/`.msi`），GA 接入签名证书 |
