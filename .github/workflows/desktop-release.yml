@@ -187,16 +187,19 @@ jobs:
 
       # Alpha (v2.0.0-alpha.*) ships unsigned cleanly when signing secrets are unset.
       # For v2.0.0 GA, configure APPLE_* / WINDOWS_CERT_* repository secrets to enable native signing.
-      - name: Configure optional macOS signing & notarization (GA hook; skipped when unset)
-        if: runner.os == 'macOS' && env.APPLE_CERTIFICATE != '' && env.APPLE_SIGNING_IDENTITY != ''
+      - name: Check optional macOS signing & notarization (GA hook; skipped when unset)
+        if: runner.os == 'macOS'
         shell: bash
         env:
           APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
-          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
           APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
         run: |
           set -euo pipefail
-          echo "Optional Apple Developer signing certificate detected; Tauri bundler will sign automatically."
+          if [ -n "${APPLE_CERTIFICATE:-}" ] && [ -n "${APPLE_SIGNING_IDENTITY:-}" ]; then
+            echo "Optional Apple Developer signing certificate detected; Tauri bundler will sign automatically."
+          else
+            echo "No Apple signing secrets configured; building unsigned alpha DMG."
+          fi
 
       - name: Build Tauri v2 desktop installers (${{ matrix.id }})
         shell: bash
@@ -283,6 +286,8 @@ jobs:
         if: needs.validate.outputs.dry_run != 'true' && needs.validate.outputs.attach_release == 'true'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+          TARGET_SHA: ${{ github.sha }}
           VERSION: ${{ needs.validate.outputs.version }}
           IS_PRE: ${{ needs.validate.outputs.is_prerelease }}
         run: |
@@ -296,6 +301,7 @@ jobs:
             gh release upload "$TAG" release-desktop/* --clobber
           else
             gh release create "$TAG" release-desktop/* \
+              --target "$TARGET_SHA" \
               --title "Silan ${TAG}" \
               --generate-notes \
               "${EXTRA_ARGS[@]}"
