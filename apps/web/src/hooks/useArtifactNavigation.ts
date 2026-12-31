@@ -185,8 +185,28 @@ export function useArtifactNavigation({
         onEnterSplitFromChat?.();
       }
       if (kind === "canvas") {
+        if (artifactId.startsWith("title:")) {
+          const targetTitle = artifactId.slice("title:".length).trim();
+          const matchedCanvas =
+            workspace.spaceCanvases.find((c) => c.title.trim() === targetTitle) ??
+            workspace.allCanvases.find((c) => c.title.trim() === targetTitle);
+          if (matchedCanvas) {
+            openCanvasById(matchedCanvas.id, matchedCanvas.spaceId);
+            return;
+          }
+        }
         openCanvasById(artifactId, spaceId);
         return;
+      }
+      if (artifactId.startsWith("title:")) {
+        const targetTitle = artifactId.slice("title:".length).trim();
+        const matchedNote =
+          workspace.spaceNotes.find((n) => n.title.trim() === targetTitle) ??
+          workspace.allNotes.find((n) => n.title.trim() === targetTitle);
+        if (matchedNote) {
+          openNoteById(matchedNote.id, matchedNote.spaceId);
+          return;
+        }
       }
       openNoteById(artifactId, spaceId);
     },
@@ -200,6 +220,10 @@ export function useArtifactNavigation({
       openNoteById,
       setDestination,
       workspace.activeCanvasId,
+      workspace.allCanvases,
+      workspace.allNotes,
+      workspace.spaceCanvases,
+      workspace.spaceNotes,
     ],
   );
 

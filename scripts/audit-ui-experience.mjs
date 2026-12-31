@@ -405,7 +405,7 @@ async function main() {
 
     // PHASE 3: User Avatar Profile Circular Swatches
     setAction("4. Bottom-Left User Avatar profile customization");
-    const avatarTrigger = page.locator("aside, div").locator("button").filter({ hasText: /个人工作区|local-human|未配置模型|本机/ }).last();
+    const avatarTrigger = page.getByRole("button", { name: "个人菜单与内测反馈" }).first();
     await avatarTrigger.click();
     await sleep(200);
     await page.getByRole("menuitem", { name: "个人头像与资料" }).click();
@@ -420,7 +420,7 @@ async function main() {
 
     // PHASE 4: Settings Dialog CLS + Local Access Key View/Copy/Rotate + Custom Gateway
     setAction("5. Settings Dialog CLS probe + Local Access Key + Custom Gateway");
-    await page.locator("button").filter({ hasText: "岚友 QA" }).first().click();
+    await page.getByRole("button", { name: "个人菜单与内测反馈" }).first().click();
     await sleep(200);
     await page.getByRole("menuitem", { name: "设置" }).click();
     await sleep(350);
@@ -550,15 +550,18 @@ async function main() {
     await chatComposer.press("Enter");
     await sleep(1400);
 
-    await page.getByRole("button", { name: "新建对话" }).first().click();
+    await page.getByRole("button", { name: /^新(建)?对话$/ }).first().click();
     await sleep(300);
     await chatComposer.fill("第二条测试对话：准备切换回第一条对话");
     await chatComposer.press("Enter");
     await sleep(1400);
 
-    await page.getByRole("button", { name: "展开或收起近期对话" }).click();
-    await sleep(300);
+    const historyToggleBtn = page.getByRole("button", { name: /展开或收起近期对话|近期对话/ }).first();
     const historyList = page.locator('[aria-label="近期对话列表"]');
+    if (!(await historyList.isVisible().catch(() => false)) && (await historyToggleBtn.isVisible().catch(() => false))) {
+      await historyToggleBtn.click();
+      await sleep(300);
+    }
     await historyList.getByRole("button", { name: /第一条测试对话/ }).first().click();
     await sleep(500);
     const chatMainText = await page.locator("main").innerText();
@@ -569,11 +572,11 @@ async function main() {
     await runGeoScan("1440x900-light-sidebar-chat-history-open");
     await captureShot("03-expanded-sidebar-history-dropdown.png", "Expanded Sidebar with tree-indented History dropdown & clean pure chat");
 
-    // PHASE 6: Multi-Step S2 Creation Suite (with strict DeepSeek reasoning_content verification on mock relay!)
-    setAction("9. Select Space -> Upload .md + .png -> Multi-Step S2 Creation Suite & Live Refresh");
-    await page.getByRole("button", { name: "产品设计工作室", exact: true }).first().click();
-    await sleep(400);
-    await page.getByRole("button", { name: "新建对话" }).first().click();
+    // PHASE 6: Multi-Step S2 Creation Suite (in global "思岚对话" + Claude-Artifacts Side-by-Side Split!)
+    setAction("9. Upload .md + .png -> Multi-Step S2 Creation Suite -> Claude-Artifacts Split & Live Refresh");
+    await page.locator('nav[aria-label="主导航"]').getByText("思岚对话", { exact: true }).click();
+    await sleep(300);
+    await page.getByRole("button", { name: /^新(建)?对话$/ }).first().click();
     await sleep(300);
 
     const fileInput = page.locator('input[type="file"][aria-label="选择上传附件"]').first();
@@ -594,19 +597,59 @@ async function main() {
     }
 
     await runGeoScan("1440x900-light-chat-after-s2-stream");
-    await captureShot("10-chat-s2-streaming-tools-subagent.png", "Multi-step S2 creation stream (clean header, single Collaborator card, Chinese tool names)");
+    await captureShot("10-chat-s2-streaming-tools-subagent.png", "Flagship Conversation Stream: auto-collapsed ToolTrace, sleek Collaborator row, full-title HonestReceipt chips");
 
     const s2StreamText = await page.locator("main").innerText();
+
+    // Open @ Mention Popover & hover assistant reply to showcase Turn Action Bar!
+    const mentionBtn = page.getByRole("button", { name: "引用工作区内容" }).first();
+    if (await mentionBtn.isVisible().catch(() => false)) {
+      await mentionBtn.click();
+      await sleep(250);
+      await captureShot("27-conversation-stream-mentions-actions.png", "Claude-Chin Composer @ Workspace Context Mention Popover & Conversation Stream");
+      await page.keyboard.press("Escape");
+      await sleep(150);
+    }
+
+    // Click the S2-created Note chip in HonestReceipt -> verify Claude-Artifacts Side-by-Side Split!
+    const createdNoteChip = page.locator("main").getByRole("button", { name: /S2 自动创建测试笔记/ }).first();
+    let claudeArtifactsSplitWorked = false;
+    if (await createdNoteChip.isVisible().catch(() => false)) {
+      await createdNoteChip.click();
+      await sleep(500);
+      const rightChatAlive = await page
+        .locator('aside[aria-label="全局右侧协作栏"]')
+        .getByText("已完成全部四项工作区创作与巡检操作")
+        .isVisible()
+        .catch(() => false);
+      const returnFullChatVisible = await page.getByRole("button", { name: /返回全屏对话/ }).first().isVisible().catch(() => false);
+      claudeArtifactsSplitWorked = rightChatAlive && returnFullChatVisible;
+      await runGeoScan("1440x900-light-claude-artifacts-split");
+      await captureShot("28-claude-artifacts-split-chat-and-note.png", "Claude-Artifacts Side-by-Side Split: Note on left + unbroken active Conversation on right");
+      if (returnFullChatVisible) {
+        await page.getByRole("button", { name: /返回全屏对话/ }).first().click();
+        await sleep(350);
+      }
+    }
+
     await page.getByRole("button", { name: "产品设计工作室", exact: true }).first().click();
     await sleep(500);
     const spaceTextAfterS2 = await page.locator("main").innerText();
+    const sidebarStillHasHistoryInSpace = await page
+      .locator('[aria-label="近期对话列表"]')
+      .getByRole("button", { name: /第一条测试对话|AUDIT_S2_SUITE/ })
+      .first()
+      .isVisible()
+      .catch(() => false);
     await runGeoScan("1440x900-light-space-after-s2-creation");
-    await captureShot("11-sidebar-after-s2-creation-desync.png", "Active Space Folder immediately after S2 creation showing live synced Note & Canvas");
+    await captureShot("11-sidebar-after-s2-creation-desync.png", "Craft 3 Document Miniature Cards in Space Folder + Persistent Left-Sidebar Chat History!");
 
     telemetry.featureChecks.s2LiveCreationVerification = {
       hasRawActivateToolsEnglish: s2StreamText.includes("activate tools"),
       noteVisibleInActiveSpaceWithoutReload: spaceTextAfterS2.includes("S2 自动创建测试笔记"),
       canvasVisibleInActiveSpaceWithoutReload: spaceTextAfterS2.includes("S2 架构推演画布"),
+      claudeArtifactsSplitWorked,
+      sidebarStillHasHistoryInSpace,
       reasoningEffortHighSentUpstream: mockOpenAi.requestsLog.some((r) => r.reasoningEffort === "high"),
       zeroMissingReasoningContentErrors: mockOpenAi.requestsLog.every((r) => !r.missingReasoningOnToolCalls),
     };
@@ -622,7 +665,7 @@ async function main() {
     setAction("11. Unified Right Sidebar on Chat & Note Top/Bottom Split (1440x900 & 1280x800)");
     await page.locator('nav[aria-label="主导航"]').getByText("思岚对话", { exact: true }).click();
     await sleep(300);
-    const expandRightBtn = page.getByRole("button", { name: "展开右侧协作栏" });
+    const expandRightBtn = page.getByRole("button", { name: /展开右侧(协作|边)栏/ }).first();
     if (await expandRightBtn.isVisible().catch(() => false)) {
       await expandRightBtn.click();
       await sleep(300);
@@ -635,12 +678,16 @@ async function main() {
 
     await page.getByRole("button", { name: "产品设计工作室", exact: true }).first().click();
     await sleep(350);
-    await page.getByRole("button", { name: "新建笔记" }).first().click();
+    await page.getByRole("button", { name: /新建笔记/ }).first().click();
     await sleep(500);
 
-    if (await page.getByRole("button", { name: "展开右侧协作栏" }).isVisible().catch(() => false)) {
-      await page.getByRole("button", { name: "展开右侧协作栏" }).click();
-      await sleep(250);
+    const expandNoteRightBtn = page.getByRole("button", { name: /展开右侧(协作|边)栏|页面大纲与设置/ }).first();
+    if (await expandNoteRightBtn.isVisible().catch(() => false)) {
+      const rightRailVisible = await rightRail.isVisible().catch(() => false);
+      if (!rightRailVisible) {
+        await expandNoteRightBtn.click();
+        await sleep(250);
+      }
     }
     // Real unforced Playwright click on top-right right-rail split button!
     let normalClickSplitSucceeded = false;
@@ -669,9 +716,9 @@ async function main() {
     await captureShot("15-right-sidebar-split-1280x800-cramped.png", "Spacious Single-Tier Right Sidebar Split with single-row compact composer at 1280x800");
 
     // Verify closing & reopening Right Sidebar preserves miniChatOpen!
-    await rightRail.getByRole("button", { name: "收起右侧协作栏" }).click({ timeout: 2000 });
+    await rightRail.getByRole("button", { name: /收起右侧(协作|边)栏/ }).click({ timeout: 2000 });
     await sleep(250);
-    await page.getByRole("button", { name: "展开右侧协作栏" }).click({ timeout: 2000 });
+    await page.getByRole("button", { name: /展开右侧(协作|边)栏|页面大纲与设置/ }).first().click({ timeout: 2000 });
     await sleep(250);
     const miniChatSurvivedCloseReopen = await rightRail.locator("textarea").isVisible().catch(() => false);
     telemetry.featureChecks.rightSidebarAndPaperHeight = {
@@ -696,7 +743,7 @@ async function main() {
 
     await rightRail.locator("header").first().getByRole("button", { name: "页面" }).click();
     await sleep(200);
-    const toneButtons = rightRail.locator("button").filter({ has: page.locator(".silan-paper-swatch") });
+    const toneButtons = rightRail.locator("button.silan-paper-swatch");
     await toneButtons.nth(1).click(); // Warm paper
     await sleep(200);
     const lightDeskAndSheet = await page.evaluate(() => {
@@ -707,25 +754,26 @@ async function main() {
         sheetBg: sheet ? window.getComputedStyle(sheet).backgroundColor : null,
       };
     });
-    await captureShot("20-note-paper-tones-light.png", "Warm paper sheet floating cleanly over neutral studio desk (Light)");
+    await captureShot("20-note-paper-tones-light.png", "Warm paper sheet inside Single Inset Sheet + compact 3-column Page inspector (Light)");
 
-    await page.locator("button").filter({ hasText: "岚友 QA" }).first().click();
+    await page.getByRole("button", { name: "个人菜单与内测反馈" }).first().click();
     await sleep(200);
     await page.getByRole("menuitem", { name: /切换为深色外观/ }).click();
     await sleep(300);
-    const darkToneLabels = await toneButtons.allInnerTexts();
+    const darkToneLabels = await toneButtons.evaluateAll((els) => els.map((e) => e.getAttribute("aria-label") || ""));
     await runGeoScan("1440x900-dark-note-paper-tones");
-    await captureShot("21-note-paper-tones-dark.png", "Dark mode paper tones with semantic names & neutral desk");
+    await captureShot("21-note-paper-tones-dark.png", "Dark mode paper tones with circular swatches & 3-column cover grid");
 
-    await page.locator("button").filter({ hasText: "岚友 QA" }).first().click();
+    await page.getByRole("button", { name: "个人菜单与内测反馈" }).first().click();
     await sleep(200);
     await page.getByRole("menuitem", { name: /切换为浅色外观/ }).click();
     await sleep(250);
 
     await page.locator('textarea[aria-label="文档标题"]').fill("Notion 对标深度体验笔记");
     await sleep(700);
-    await page.reload({ waitUntil: "networkidle" });
-    await sleep(600);
+    await page.reload({ waitUntil: "domcontentloaded" });
+    await page.locator('[data-testid="paper-studio-sheet"], main').first().waitFor({ state: "visible", timeout: 8000 });
+    await sleep(750);
     const stayedInNoteAfterReload = await page.locator('[data-testid="paper-studio-sheet"]').isVisible().catch(() => false);
     if (!stayedInNoteAfterReload) {
       await page.getByText("Notion 对标深度体验笔记").first().click();
@@ -852,7 +900,17 @@ async function main() {
 
     const folderMainText = await page.locator("main").innerText();
     await runGeoScan("1440x900-light-space-folder-mounted");
-    await captureShot("22-space-folder-view.png", "Space Folder view (Velvet Cobalt CTA, aligned Note/Canvas cards, stripped Markdown, human folder copy)");
+    await captureShot("22-space-folder-view.png", "Craft 3 Space Folder view (Document Miniature Cards, 2-button header, Grid/List toggle)");
+
+    // Right-click first Note card to verify @base-ui ContextMenu with <Kbd> shortcuts!
+    const firstNoteCardTitle = page.locator("main").getByText("Notion 对标深度体验笔记").first();
+    if (await firstNoteCardTitle.isVisible().catch(() => false)) {
+      await firstNoteCardTitle.click({ button: "right" });
+      await sleep(250);
+      await captureShot("29-context-menu-craft-stationery-cards.png", "Right-click ContextMenu with <Kbd> shortcuts over Craft 3 Document Miniature Cards");
+      await page.keyboard.press("Escape");
+      await sleep(150);
+    }
 
     // Click 邀请成员 -> verify NOT upgraded before clicking confirm -> click 升级并生成邀请码 -> verify real inviteToken & migrated notes!
     await page.getByRole("button", { name: "邀请成员" }).first().click();

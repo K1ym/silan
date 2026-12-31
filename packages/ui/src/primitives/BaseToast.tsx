@@ -175,11 +175,11 @@ function BaseToastViewportList({ position }: { readonly position: BaseToastPosit
     <BaseUiToast.Portal>
       <BaseUiToast.Viewport
         className={cn(
-          "fixed z-[80] flex flex-col gap-2 w-[min(360px,calc(100%-32px))] pointer-events-none outline-none",
+          "fixed z-[80] flex flex-col gap-2 w-[min(300px,calc(100%-32px))] pointer-events-none outline-none",
           position === "bottom-right"
-            ? "bottom-5 right-5 items-end"
+            ? "bottom-4 right-4 items-end"
             : position === "top-right"
-              ? "top-4 right-4 items-end"
+              ? "top-12 right-4 items-end"
               : "bottom-6 left-1/2 -translate-x-1/2 items-center",
         )}
       >

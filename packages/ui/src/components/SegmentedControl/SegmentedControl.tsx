@@ -29,7 +29,7 @@ export function SegmentedControl<T extends string>({
       role="tablist"
       aria-label={ariaLabel}
       className={cn(
-        "items-center gap-1 p-1 rounded-pill bg-recessed whitespace-nowrap shrink-0",
+        "items-center gap-0.5 p-0.5 rounded-control border border-hairline bg-recessed whitespace-nowrap shrink-0",
         fullWidth ? "flex w-full sm:inline-flex sm:w-auto" : "inline-flex",
         className,
       )}
@@ -45,7 +45,7 @@ export function SegmentedControl<T extends string>({
             aria-label={opt.ariaLabel ?? opt.label}
             onClick={() => onValueChange(opt.value)}
             className={cn(
-              "inline-flex items-center justify-center gap-1 h-8 px-3 rounded-pill text-caption font-medium whitespace-nowrap transition-colors duration-150 cursor-pointer",
+              "inline-flex items-center justify-center gap-1 h-7 px-2.5 rounded-sm text-caption font-medium whitespace-nowrap transition-colors duration-150 cursor-pointer",
               fullWidth ? "flex-1 sm:flex-none shrink" : "shrink-0",
               "focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent",
               active

@@ -4,7 +4,7 @@ resolver = "2"
 
 [package]
 name = "silan-desktop"
-version = "2.0.0-alpha.4"
+version = "2.0.0-alpha.5"
 description = "Silan Agentic OS — Tauri v2 Native Desktop Thin Shell"
 authors = ["Silan Contributors"]
 license = "Apache-2.0"

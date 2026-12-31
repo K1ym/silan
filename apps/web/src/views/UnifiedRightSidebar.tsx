@@ -498,7 +498,7 @@ export function UnifiedRightSidebar({
   };
 
   const tabClass = (active: boolean) =>
-    `h-7 px-2 rounded-sm text-micro font-medium inline-flex items-center gap-1 transition-colors cursor-pointer shrink-0 ${
+    `h-7 px-1.5 rounded-sm text-micro font-medium inline-flex items-center gap-1 transition-colors cursor-pointer shrink-0 ${
       active ? "bg-nav-active text-ink" : "text-ink-muted hover:text-ink hover:bg-nav-hover"
     }`;
 
@@ -552,7 +552,7 @@ export function UnifiedRightSidebar({
             isTauriDesktop ? "md:pr-[140px]" : ""
           }`}
         >
-          <div className="flex items-center gap-0.5 min-w-0 overflow-x-auto">
+          <div className="flex-1 min-w-0 flex items-center gap-0.5 overflow-hidden">
             {portalTabs && portalTabs.items.length > 0 ? (
               portalTabs.items.map((tab) => {
                 const isActive =
@@ -616,21 +616,23 @@ export function UnifiedRightSidebar({
             ) : null}
           </div>
 
-          <div className="flex items-center gap-0.5 shrink-0">
+          <div className="flex items-center gap-0.5 shrink-0 pl-1 bg-inspector relative z-10">
             {destination !== "chat" || isStudioMode ? (
               <Tooltip content={miniChatOpen ? "收起分屏思岚" : "分屏开启思岚"} side="bottom">
                 <button
                   type="button"
                   aria-label={miniChatOpen ? "收起思岚" : "开启思岚"}
                   onClick={() => onMiniChatOpenChange(!miniChatOpen)}
-                  className={`h-7 px-2 rounded-sm text-micro font-medium inline-flex items-center gap-1 transition-colors cursor-pointer ${
+                  className={`${
+                    portalTabs && portalTabs.items.length > 0 ? "w-7 h-7 p-0 justify-center" : "h-7 px-2"
+                  } rounded-sm text-micro font-medium inline-flex items-center gap-1 transition-colors cursor-pointer ${
                     miniChatOpen
                       ? "bg-accent-soft text-accent-text"
                       : "text-ink-secondary hover:text-ink hover:bg-nav-hover"
                   }`}
                 >
                   <Icon name="message" size={13} />
-                  <span>思岚</span>
+                  {portalTabs && portalTabs.items.length > 0 ? null : <span>思岚</span>}
                 </button>
               </Tooltip>
             ) : null}
@@ -734,18 +736,6 @@ export function UnifiedRightSidebar({
                 : "flex-1 min-h-0 flex flex-col overflow-hidden"
             }
           >
-            {shellChrome.splitFromChatActive && shellChrome.returnToFullChat ? (
-              <div className="h-8 px-3 border-b border-hairline bg-surface flex items-center justify-between shrink-0">
-                <button
-                  type="button"
-                  onClick={shellChrome.returnToFullChat}
-                  className="inline-flex items-center gap-1 text-micro font-medium text-accent-text hover:underline cursor-pointer"
-                >
-                  <Icon name="arrowLeft" size={12} />
-                  <span>返回全屏对话</span>
-                </button>
-              </div>
-            ) : null}
             <div className="flex-1 min-h-0 flex flex-col overflow-hidden">{dockedChatElement}</div>
           </div>
         ) : null}

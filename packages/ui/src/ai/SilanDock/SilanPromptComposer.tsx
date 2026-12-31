@@ -395,7 +395,7 @@ export function SilanPromptComposer({
       onDragLeave={handleDragLeave}
       onDrop={handleDrop}
       className={cn(
-        "relative rounded-composer bg-surface border border-subtle transition-colors duration-150 focus-within:border-accent focus-within:ring-2 focus-within:ring-accent-soft",
+        "relative rounded-composer bg-surface border border-subtle transition-colors duration-150 focus-within:border-strong",
         dragActive && "border-accent bg-accent-soft/20",
         compact
           ? "px-3 py-1.5 space-y-1"

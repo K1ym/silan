@@ -154,7 +154,22 @@ export async function scanScreenGeometry(page, screenLabel) {
         return false;
       };
 
-      if (cx >= 0 && cx <= vw && cy >= 0 && cy <= vh) {
+      const isPointVisibleWithinScrollAncestors = (x, y) => {
+        let p = el.parentElement;
+        while (p && p !== document.body && p !== document.documentElement) {
+          const cs = window.getComputedStyle(p);
+          if (/(auto|scroll|hidden|clip)/.test(cs.overflowX + cs.overflowY)) {
+            const pr = p.getBoundingClientRect();
+            if (x < pr.left + 1 || x > pr.right - 1 || y < pr.top + 1 || y > pr.bottom - 1) {
+              return false;
+            }
+          }
+          p = p.parentElement;
+        }
+        return true;
+      };
+
+      if (cx >= 0 && cx <= vw && cy >= 0 && cy <= vh && isPointVisibleWithinScrollAncestors(cx, cy)) {
         const hit = document.elementFromPoint(cx, cy);
         if (!isHitSelf(hit)) {
           const hitRect = hit ? roundRect(hit.getBoundingClientRect()) : null;
@@ -176,7 +191,13 @@ export async function scanScreenGeometry(page, screenLabel) {
             { corner: "bottom-right", x: rect.right - insetX, y: rect.bottom - insetY },
           ];
           for (const pt of corners) {
-            if (pt.x >= 0 && pt.x <= vw && pt.y >= 0 && pt.y <= vh) {
+            if (
+              pt.x >= 0 &&
+              pt.x <= vw &&
+              pt.y >= 0 &&
+              pt.y <= vh &&
+              isPointVisibleWithinScrollAncestors(pt.x, pt.y)
+            ) {
               const cHit = document.elementFromPoint(pt.x, pt.y);
               if (!isHitSelf(cHit)) {
                 partialOcclusions.push({

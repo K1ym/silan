@@ -485,10 +485,10 @@ export function App() {
     (!isStudioMode && (destination === "chat" || (destination === "bots" && botWorkbenchOpen)));
 
   const centerViewHasOwnRightRailButton = Boolean(
-    (!isStudioMode && destination === "space" && workspace.activeSpace && !isMobileViewport) ||
-      (!isStudioMode && destination === "bots") ||
-      (!editor.note && workspace.activeCanvasId) ||
-      (!editor.note && !workspace.activeCanvasId && workspace.activeFilePath),
+    isStudioMode ||
+      (!isStudioMode && destination === "chat") ||
+      (!isStudioMode && destination === "space" && workspace.activeSpace && !isMobileViewport) ||
+      (!isStudioMode && destination === "bots"),
   );
 
   const inlineGovernanceNode = buildInlineGovernanceNode({

@@ -102,14 +102,22 @@ describe("Silan v2.0.0-alpha.4 Track C — Frameless Safe-Zone, Physical Feel, P
     const bar = screen.getByTestId("desktop-window-controls-bar");
     expect(bar.className).toContain("hidden");
     expect(bar.className).toContain("md:flex");
-    expect(bar.className).toContain("h-[32px]");
-    expect(bar.className).toContain("z-[70]");
-    expect(bar.className).not.toContain("fixed");
+    expect(bar.className).toContain("fixed");
+    expect(bar.className).toContain("top-0");
+    expect(bar.className).toContain("right-0");
+    expect(bar.className).toContain("h-8");
+    expect(bar.className).toContain("w-[138px]");
+    expect(bar.className).toContain("z-[80]");
 
-    const dragRegion = screen.getByLabelText("桌面窗口拖拽区");
-    expect(dragRegion.hasAttribute("data-tauri-drag-region")).toBe(true);
+    const captionButtons = bar.querySelectorAll("button");
+    expect(captionButtons.length).toBe(3);
+    for (const btn of captionButtons) {
+      expect(btn.className).toContain("w-[46px]");
+      expect(btn.className).toContain("h-8");
+      expect(btn.className).toContain("rounded-none");
+    }
     invokeSpy.mockClear();
-    fireEvent.mouseDown(dragRegion, { button: 0, detail: 1 });
+    fireEvent.mouseDown(bar, { button: 0, detail: 1 });
     // Tauri v2 handles [data-tauri-drag-region] natively — React onMouseDown MUST NOT duplicate start_dragging
     expect(invokeSpy).not.toHaveBeenCalledWith("plugin:window|start_dragging", expect.anything());
     cleanup();
@@ -494,7 +502,7 @@ describe("Silan v2.0.0-alpha.4 Track C — Frameless Safe-Zone, Physical Feel, P
     expect(within(rightRail).getByLabelText("思岚")).toBeTruthy();
 
     fireEvent.click(within(rightRail).getByRole("button", { name: "收起右侧协作栏" }));
-    fireEvent.click(screen.getByRole("button", { name: "展开右侧协作栏" }));
+    fireEvent.click(screen.getAllByRole("button", { name: /展开右侧协作栏|页面大纲与设置/ })[0]!);
     await waitFor(() => {
       expect(within(screen.getByLabelText("全局右侧协作栏")).getByLabelText("思岚")).toBeTruthy();
     });

@@ -173,7 +173,7 @@ export class McpConnectorManager {
       daemonHost: this.opts.getDaemonHost(), daemonPort: this.opts.getDaemonPort(),
       localAllowlist: opts?.localAllowlist, dnsLookup: this.opts.dnsLookup, authProvider,
     });
-    const client = new Client({ name: `silan-mcp-${spaceId}`, version: "2.0.0-alpha.4" });
+    const client = new Client({ name: `silan-mcp-${spaceId}`, version: "2.0.0-alpha.5" });
     try {
       await client.connect(transport);
       const pid = transport instanceof StdioClientTransport ? transport.pid : null;

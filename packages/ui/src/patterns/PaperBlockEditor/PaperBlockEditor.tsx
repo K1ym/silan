@@ -287,7 +287,9 @@ export function PaperBlockEditor({
       if (hostRect && (startCoords.top !== 0 || endCoords.top !== 0)) {
         const selTop = Math.min(startCoords.top, endCoords.top);
         const selBottom = Math.max(startCoords.bottom, endCoords.bottom);
-        const nearTop = selTop - hostRect.top < 56 || selTop < 120;
+        const titleEl = rootRef.current?.querySelector<HTMLElement>('[aria-label="文档标题"]');
+        const titleBottomRel = titleEl ? titleEl.getBoundingClientRect().bottom - hostRect.top : 64;
+        const nearTop = blockIdx === 0 || selTop - hostRect.top - 46 < titleBottomRel || selTop < 120;
         offsetTop = nearTop ? Math.max(0, Math.round(selBottom - hostRect.top + 8)) : Math.max(0, Math.round(selTop - hostRect.top - 44));
         const midX = (startCoords.left + endCoords.right) / 2 - hostRect.left - 130;
         offsetLeft = Math.max(0, Math.min(Math.round(midX), Math.max(0, Math.round(hostRect.width - 280))));

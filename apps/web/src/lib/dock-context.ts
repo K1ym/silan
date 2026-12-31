@@ -339,6 +339,13 @@ export function resolveTurnArtifactChips(params: {
       });
     } else if (kind === "note" && realTitle && !isGenericArtifactTitle(realTitle)) {
       orphanNoteTitles.push(realTitle);
+    } else if ((kind === "canvas" || kind === "bot") && realTitle && !isGenericArtifactTitle(realTitle)) {
+      upsert({
+        id: `title:${realTitle}`,
+        kind,
+        title: realTitle,
+        ...(spaceId ? { spaceId } : {}),
+      });
     }
   }
 

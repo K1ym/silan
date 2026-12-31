@@ -696,9 +696,9 @@ describe("Module 7 & Module 1.2 UI — Fixed Settings Geometry, Inline Custom Ga
     );
 
     const dialog = screen.getByRole("dialog", { name: "设置" });
-    expect(dialog.className).toContain("sm:w-[min(900px,92vw)]");
-    expect(dialog.className).toContain("sm:h-[640px]");
-    expect(dialog.className).toContain("sm:max-h-[86%]");
+    expect(dialog.className).toContain("sm:w-[min(860px,92vw)]");
+    expect(dialog.className).toContain("sm:h-[600px]");
+    expect(dialog.className).toContain("sm:max-h-[88%]");
     expect(dialog.className).not.toMatch(/\d+(?:vh|dvh|svh|lvh)/);
 
     const scrollPane = screen.getByTestId("settings-content-pane");
