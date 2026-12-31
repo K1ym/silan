@@ -11,6 +11,11 @@ import {
   DEFAULT_CLOUD_APP_ORIGIN,
   DEFAULT_CLOUD_RELAY_URL,
 } from "../../../../packages/contracts/src/index.ts";
+import {
+  DESKTOP_BOOTSTRAP_TOKEN_PREFIX,
+  isStrictDesktopLoopbackRequest,
+  type DesktopBootstrapTokenStore,
+} from "../services/diagnostics-buffer.ts";
 import { parseJsonBody } from "./helpers.ts";
 import { SESSION_COOKIE_NAME, SESSION_TTL_SECONDS } from "../security/session-auth.ts";
 import type { AuthSecurityDeps, DaemonAuthContext, DaemonVariables } from "../types.ts";
@@ -19,6 +24,10 @@ type AuthRouteDeps = Pick<
   AuthSecurityDeps,
   "allowedOrigins" | "getDynamicAllowedOrigins" | "cloudConnectService" | "authenticator" | "baseAuthenticator" | "sessionManager"
 >;
+
+export interface PublicAuthRouteOptions {
+  readonly desktopBootstrapStore?: DesktopBootstrapTokenStore;
+}
 
 export function effectiveAllowedOrigins(deps: Pick<AuthSecurityDeps, "allowedOrigins" | "getDynamicAllowedOrigins">): readonly string[] | undefined {
   const dynamic = deps.getDynamicAllowedOrigins?.() ?? [];
@@ -107,7 +116,10 @@ export async function authenticateAdminApiRequest(
 export function registerPublicAuthRoutes(
   app: Hono<{ Variables: DaemonVariables }>,
   deps: AuthRouteDeps,
+  opts?: PublicAuthRouteOptions,
 ): void {
+  const desktopBootstrapStore = opts?.desktopBootstrapStore;
+
   app.get("/api/auth/methods", (c) => {
     c.header("Cache-Control", "no-store");
     const status = deps.cloudConnectService?.getStatus();
@@ -177,18 +189,38 @@ export function registerPublicAuthRoutes(
     }
 
     const token = parsed.data.token;
-    let auth: DaemonAuthContext = /[\r\n]/.test(token)
-      ? { ok: false }
-      : await deps.baseAuthenticator({
-          authorization: `Bearer ${token}`,
-          url: reqUrl,
-          method: "POST",
+    let auth: DaemonAuthContext = { ok: false };
+    if (token.startsWith(DESKTOP_BOOTSTRAP_TOKEN_PREFIX)) {
+      if (
+        !isStrictDesktopLoopbackRequest({
           remoteAddress,
-          origin: originHeader,
-        });
-    if (!auth.ok && !/[\r\n]/.test(token) && deps.cloudConnectService) {
-      const cloudAuth = deps.cloudConnectService.consumeBootstrapCredential(token);
-      if (cloudAuth?.ok) auth = cloudAuth;
+          requestUrl: reqUrl,
+          getHeader: (name) => c.req.header(name),
+        })
+      ) {
+        deps.sessionManager.recordLoginFailure(remoteAddress);
+        return c.json({ error: "LoopbackOnly: desktop bootstrap token exchange requires direct loopback client" }, 403);
+      }
+      if (!/[\r\n]/.test(token) && desktopBootstrapStore) {
+        const consumed = desktopBootstrapStore.consume(token);
+        if (consumed?.ok) {
+          auth = consumed;
+        }
+      }
+    } else {
+      auth = /[\r\n]/.test(token)
+        ? { ok: false }
+        : await deps.baseAuthenticator({
+            authorization: `Bearer ${token}`,
+            url: reqUrl,
+            method: "POST",
+            remoteAddress,
+            origin: originHeader,
+          });
+      if (!auth.ok && !/[\r\n]/.test(token) && deps.cloudConnectService) {
+        const cloudAuth = deps.cloudConnectService.consumeBootstrapCredential(token);
+        if (cloudAuth?.ok) auth = cloudAuth;
+      }
     }
     if (!auth.ok) {
       deps.sessionManager.recordLoginFailure(remoteAddress);

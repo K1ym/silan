@@ -5,9 +5,9 @@ Silan Desktop is a pure **Ring-2** native thin shell built with **Tauri v2** (Ru
 ## Architecture Boundaries
 
 - **Strict 4-ring layering**: `apps/desktop` never imports or modifies `packages/kernel` (Ring-0) or `packages/vm` (Ring-1). All local data, cryptography, memory, and policies remain inside the managed Silan daemon.
-- **Zero UI fork**: `shell/index.html` is a minimal native boot screen that redirects the main window directly to the managed local daemon URL (`http://127.0.0.1:4731` by default, with safe loopback fallback if occupied).
-- **Least-privilege IPC**: `src-tauri/capabilities/default.json` scopes Tauri commands exclusively to the thin-shell `main` and `quick-summon` surfaces (`tauri://localhost`), with zero wildcard IPC and zero shell/filesystem plugin exposure. Once the main window navigates to `http://127.0.0.1:<port>`, `@silan/web` runs as a standard browser client without Tauri IPC access.
-- **Loopback token isolation**: `crates/silan-desktop-core` reads `<dataDir>/secrets/daemon.token` strictly inside the native Rust process and only connects to `127.0.0.1:<port>`. The raw token never enters WebView JS memory.
+- **Zero UI fork**: `shell/index.html` is a minimal frameless native boot screen that redirects the main window directly to the managed local daemon URL (`http://127.0.0.1:4731/#desktopBootstrap=slnd_...` by default, with safe loopback fallback if occupied).
+- **Least-privilege IPC**: `src-tauri/capabilities/default.json` grants strictly non-sensitive frameless window chrome controls (`minimize`, `maximize`, `toggle-maximize`, `close`, `start-dragging`) to `main` and `quick-summon` on `http://127.0.0.1:*` and `http://localhost:*`, with zero wildcard remote HTTPS and zero shell/filesystem plugin exposure.
+- **Zero-prompt loopback bootstrap & token isolation**: `crates/silan-desktop-core` reads `<dataDir>/secrets/daemon.token` strictly inside the native Rust process, mints a 60-second single-use `slnd_<base64url>` token via `POST /api/system/desktop-bootstrap`, and drains managed daemon `stderr` into a rotating 512 KiB `<dataDir>/logs/daemon-stderr.log`. Persistent `daemon.token` never enters WebView JS memory.
 
 ## Native Capabilities
 

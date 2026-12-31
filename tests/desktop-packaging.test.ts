@@ -9,6 +9,13 @@ import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
+import {
+  generateHeaderBmpBuffer,
+  generateSidebarBmpBuffer,
+  HEADER_DIMENSIONS,
+  parseAndValidateBmp24,
+  SIDEBAR_DIMENSIONS,
+} from "../apps/desktop/scripts/generate-nsis-assets.mjs";
 import { applyPendingUpgradeRollbackIfPresent } from "../packages/ports/src/backup/upgrade-snapshot.ts";
 import { BANNED_BRAND_TERMS } from "../scripts/brand-terms.ts";
 import {
@@ -62,7 +69,13 @@ test("DESKTOP-CONFIG-1: Tauri v2 config, least-privilege capabilities, icons, an
     identifier: string;
     build: { frontendDist: string };
     app: {
-      windows: Array<{ label: string }>;
+      windows: Array<{
+        label: string;
+        decorations?: boolean;
+        resizable?: boolean;
+        minWidth?: number;
+        minHeight?: number;
+      }>;
       security: { csp: string; capabilities: string[] };
     };
     bundle: {
@@ -70,7 +83,18 @@ test("DESKTOP-CONFIG-1: Tauri v2 config, least-privilege capabilities, icons, an
       icon: string[];
       resources: Record<string, string>;
       macOS?: { minimumSystemVersion?: string; signingIdentity?: string | null };
-      windows?: { nsis?: { installMode?: string } };
+      windows?: {
+        nsis?: {
+          installMode?: string;
+          installerIcon?: string;
+          headerImage?: string;
+          sidebarImage?: string;
+          installerHooks?: string;
+          languages?: string[];
+          displayLanguageSelector?: boolean;
+          startMenuFolder?: string;
+        };
+      };
     };
   };
 
@@ -81,7 +105,37 @@ test("DESKTOP-CONFIG-1: Tauri v2 config, least-privilege capabilities, icons, an
   assert.equal(conf.bundle.active, true);
   assert.equal(conf.bundle.resources["resources/runtime"], "runtime");
   assert.equal(conf.bundle.macOS?.signingIdentity, null, "Alpha phase ships unsigned by default");
-  assert.equal(conf.bundle.windows?.nsis?.installMode, "currentUser");
+
+  // Frameless modern main window contract
+  const mainWin = conf.app.windows.find((w) => w.label === "main");
+  assert.ok(mainWin, "Missing main window config in tauri.conf.json");
+  assert.equal(mainWin.decorations, false, "Main desktop window must be frameless (decorations: false)");
+  assert.equal(mainWin.resizable, true);
+  assert.equal(mainWin.minWidth, 960);
+  assert.equal(mainWin.minHeight, 640);
+
+  // Modern minimalist Windows NSIS installer configuration & verified 24-bit uncompressed BMP graphics
+  const nsis = conf.bundle.windows?.nsis;
+  assert.ok(nsis, "Missing bundle.windows.nsis configuration");
+  assert.equal(nsis.installMode, "currentUser");
+  assert.equal(nsis.installerIcon, "icons/icon.ico");
+  assert.equal(nsis.headerImage, "nsis/header.bmp");
+  assert.equal(nsis.sidebarImage, "nsis/sidebar.bmp");
+  assert.equal(nsis.installerHooks, "nsis/hooks.nsh");
+  assert.deepStrictEqual(nsis.languages, ["SimpChinese", "English"]);
+  assert.equal(nsis.displayLanguageSelector, false);
+  assert.equal(nsis.startMenuFolder, "Silan");
+
+  const headerBmpBuf = fs.readFileSync(path.join(ROOT, "apps", "desktop", "src-tauri", nsis.headerImage!));
+  const sidebarBmpBuf = fs.readFileSync(path.join(ROOT, "apps", "desktop", "src-tauri", nsis.sidebarImage!));
+  parseAndValidateBmp24(headerBmpBuf, HEADER_DIMENSIONS.width, HEADER_DIMENSIONS.height);
+  parseAndValidateBmp24(sidebarBmpBuf, SIDEBAR_DIMENSIONS.width, SIDEBAR_DIMENSIONS.height);
+  assert.ok(headerBmpBuf.equals(generateHeaderBmpBuffer()), "header.bmp must match reproducible generator output");
+  assert.ok(sidebarBmpBuf.equals(generateSidebarBmpBuffer()), "sidebar.bmp must match reproducible generator output");
+
+  const hooksNsh = fs.readFileSync(path.join(ROOT, "apps", "desktop", "src-tauri", nsis.installerHooks!), "utf8");
+  assert.ok(hooksNsh.includes("!macro NSIS_HOOK_PREINSTALL"));
+  assert.ok(hooksNsh.includes("!macro NSIS_HOOK_POSTINSTALL"));
 
   // Strict CSP on thin shell surfaces (no wildcard remote connect-src, blocks objects/frames)
   const csp = conf.app.security.csp;
@@ -90,21 +144,48 @@ test("DESKTOP-CONFIG-1: Tauri v2 config, least-privilege capabilities, icons, an
   assert.ok(csp.includes("frame-ancestors 'none'"));
   assert.doesNotMatch(csp, /connect-src[^;]*https?:\s*\*/i);
 
-  // Shell surfaces exist
-  assert.ok(fs.existsSync(path.join(ROOT, "apps", "desktop", "shell", "index.html")));
+  // Shell surfaces exist and preserve #desktopBootstrap=slnd_... hash handoff
+  const indexHtmlPath = path.join(ROOT, "apps", "desktop", "shell", "index.html");
+  assert.ok(fs.existsSync(indexHtmlPath));
   assert.ok(fs.existsSync(path.join(ROOT, "apps", "desktop", "shell", "quick-summon.html")));
+  const indexHtml = fs.readFileSync(indexHtmlPath, "utf8");
+  assert.ok(indexHtml.includes("#desktopBootstrap="), "shell/index.html must validate #desktopBootstrap= hash fragment");
+  assert.ok(indexHtml.includes("window.location.replace(info.url)"));
 
-  // Capabilities: least privilege, zero wildcards, zero shell/fs/remote grants
+  // Capabilities: least privilege, loopback-only window chrome IPC, zero wildcard HTTPS, zero shell/fs/os/http/process grants
   const capPath = path.join(ROOT, "apps", "desktop", "src-tauri", "capabilities", "default.json");
   const cap = JSON.parse(fs.readFileSync(capPath, "utf8")) as {
     identifier: string;
     windows: string[];
     permissions: string[];
-    remote?: unknown;
+    remote?: { urls?: string[] };
   };
   assert.equal(cap.identifier, "default");
   assert.deepStrictEqual(cap.windows, ["main", "quick-summon"]);
-  assert.equal(cap.remote, undefined, "Never expose Tauri IPC to remote origins");
+  assert.deepStrictEqual(
+    cap.remote,
+    { urls: ["http://127.0.0.1:*", "http://localhost:*"] },
+    "Remote capability scope must strictly permit loopback HTTP origins only",
+  );
+  for (const remoteUrl of cap.remote?.urls ?? []) {
+    assert.match(
+      remoteUrl,
+      /^http:\/\/(127\.0\.0\.1|localhost):\*$/,
+      `Non-loopback or HTTPS remote capability URL forbidden: ${remoteUrl}`,
+    );
+  }
+  const requiredWindowControls = [
+    "core:window:allow-minimize",
+    "core:window:allow-maximize",
+    "core:window:allow-unmaximize",
+    "core:window:allow-toggle-maximize",
+    "core:window:allow-close",
+    "core:window:allow-is-maximized",
+    "core:window:allow-start-dragging",
+  ];
+  for (const reqPerm of requiredWindowControls) {
+    assert.ok(cap.permissions.includes(reqPerm), `Missing required frameless window permission: ${reqPerm}`);
+  }
   for (const perm of cap.permissions) {
     assert.ok(!perm.includes("*"), `Wildcard IPC permission forbidden: ${perm}`);
     assert.doesNotMatch(perm, /^(shell|fs|http|os|process):/i, `Over-broad native plugin permission forbidden: ${perm}`);
@@ -138,7 +219,7 @@ test("DESKTOP-CONFIG-1: Tauri v2 config, least-privilege capabilities, icons, an
 
   // Zero banned legacy brand terms across desktop, docker, bundler, and workflow files
   const scanFiles = [
-    ...walkTextFiles(path.join(ROOT, "apps", "desktop"), new Set([".rs", ".html", ".json", ".toml", ".md", ".mjs"])),
+    ...walkTextFiles(path.join(ROOT, "apps", "desktop"), new Set([".rs", ".html", ".json", ".toml", ".md", ".mjs", ".nsh"])),
     ...walkTextFiles(path.join(ROOT, "distribution", "docker"), new Set([".yml", ".yaml", ".md"])),
     path.join(ROOT, "scripts", "build-desktop-runtime.mjs"),
     path.join(ROOT, ".github", "workflows", "desktop-release.yml"),

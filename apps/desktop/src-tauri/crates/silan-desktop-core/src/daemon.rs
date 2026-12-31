@@ -1,4 +1,5 @@
-use std::fs;
+use std::fs::{self, File, OpenOptions};
+use std::io::{BufRead, BufReader, Read, Write};
 use std::net::TcpListener;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
@@ -11,6 +12,10 @@ use crate::config::{
     DEFAULT_DAEMON_HOST, DEFAULT_DAEMON_PORT, PORT_FALLBACK_SCAN_SPAN,
 };
 use crate::security::read_local_daemon_token;
+
+pub const DAEMON_STDERR_LOG_REL_PATH: &str = "logs/daemon-stderr.log";
+pub const MAX_DAEMON_STDERR_LOG_BYTES: u64 = 512 * 1024;
+const MAX_STDERR_LINE_CHUNK_BYTES: usize = 16 * 1024;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum DaemonPortPlan {
@@ -222,6 +227,284 @@ fn build_hidden_node_command(node_bin: &Path) -> Command {
     cmd
 }
 
+fn is_token_body_byte(b: u8) -> bool {
+    b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.' | b'~' | b'+' | b'/' | b'=')
+}
+
+/// Best-effort linear-time secret scrubber for managed daemon stderr log lines.
+/// Redacts `Bearer <token>`, `sk-*`, `slnd_*`, `slnc_*`, `ghp_*`, `github_pat_*`, `AIza*`, `AKIA*`,
+/// `xox[baprs]-*`, and `x-silan-token:` headers while preserving UTF-8 prose and stack traces.
+pub fn scrub_stderr_line(raw: &str) -> String {
+    if raw.is_empty() {
+        return String::new();
+    }
+    let bytes = raw.as_bytes();
+    let len = bytes.len();
+    let mut out = String::with_capacity(len);
+    let mut cursor = 0usize;
+    let mut i = 0usize;
+
+    while i < len {
+        // Case-insensitive "Bearer <token>"
+        if i + 7 < len
+            && (i == 0 || !bytes[i - 1].is_ascii_alphanumeric())
+            && bytes[i..i + 6].eq_ignore_ascii_case(b"bearer")
+            && bytes[i + 6].is_ascii_whitespace()
+        {
+            let mut ws_end = i + 6;
+            while ws_end < len && (bytes[ws_end] == b' ' || bytes[ws_end] == b'\t') {
+                ws_end += 1;
+            }
+            let mut tok_end = ws_end;
+            while tok_end < len && is_token_body_byte(bytes[tok_end]) {
+                tok_end += 1;
+            }
+            if tok_end - ws_end >= 8 && !bytes[ws_end..tok_end].starts_with(b"[REDACTED") {
+                out.push_str(&raw[cursor..ws_end]);
+                out.push_str("[REDACTED]");
+                i = tok_end;
+                cursor = i;
+                continue;
+            }
+        }
+
+        // Case-insensitive "x-silan-token: <token>" or "x-api-key: <token>"
+        let mut header_matched = false;
+        for hdr in [b"x-silan-token".as_slice(), b"x-api-key".as_slice()] {
+            if i + hdr.len() + 2 < len
+                && (i == 0 || !bytes[i - 1].is_ascii_alphanumeric())
+                && bytes[i..i + hdr.len()].eq_ignore_ascii_case(hdr)
+                && (bytes[i + hdr.len()] == b':' || bytes[i + hdr.len()] == b'=')
+            {
+                let mut val_start = i + hdr.len() + 1;
+                while val_start < len
+                    && (bytes[val_start] == b' '
+                        || bytes[val_start] == b'\t'
+                        || bytes[val_start] == b'"'
+                        || bytes[val_start] == b'\'')
+                {
+                    val_start += 1;
+                }
+                let mut val_end = val_start;
+                while val_end < len && is_token_body_byte(bytes[val_end]) {
+                    val_end += 1;
+                }
+                if val_end - val_start >= 8 && !bytes[val_start..val_end].starts_with(b"[REDACTED")
+                {
+                    out.push_str(&raw[cursor..val_start]);
+                    out.push_str("[REDACTED]");
+                    i = val_end;
+                    cursor = i;
+                    header_matched = true;
+                    break;
+                }
+            }
+        }
+        if header_matched {
+            continue;
+        }
+
+        // Prefixed secret tokens (`sk-`, `slnd_`, `slnc_`, `ghp_`, `github_pat_`, `AIza`, `AKIA`, `xox*-`)
+        let at_word_start =
+            i == 0 || !(bytes[i - 1].is_ascii_alphanumeric() || bytes[i - 1] == b'_');
+        if at_word_start {
+            let matched_prefix: Option<(&[u8], usize, &str)> =
+                if bytes[i..].starts_with(b"slnd_") || bytes[i..].starts_with(b"slnc_") {
+                    Some((&bytes[i..i + 5], 8, "[REDACTED:bootstrap]"))
+                } else if bytes[i..].starts_with(b"sk-") || bytes[i..].starts_with(b"sk_live_") || bytes[i..].starts_with(b"rk_live_") {
+                    let p_len = if bytes[i..].starts_with(b"sk-") { 3 } else { 8 };
+                    Some((&bytes[i..i + p_len], 8, "[REDACTED:sk]"))
+                } else if bytes[i..].starts_with(b"github_pat_") {
+                    Some((b"github_pat_", 12, "[REDACTED:key]"))
+                } else if bytes[i..].starts_with(b"ghp_")
+                    || bytes[i..].starts_with(b"gho_")
+                    || bytes[i..].starts_with(b"ghu_")
+                    || bytes[i..].starts_with(b"ghs_")
+                    || bytes[i..].starts_with(b"ghr_")
+                    || bytes[i..].starts_with(b"AIza")
+                    || bytes[i..].starts_with(b"AKIA")
+                    || bytes[i..].starts_with(b"ASIA")
+                {
+                    Some((&bytes[i..i + 4], 12, "[REDACTED:key]"))
+                } else if bytes[i..].starts_with(b"xoxb-")
+                    || bytes[i..].starts_with(b"xoxp-")
+                    || bytes[i..].starts_with(b"xoxa-")
+                    || bytes[i..].starts_with(b"xoxr-")
+                    || bytes[i..].starts_with(b"xoxs-")
+                {
+                    Some((&bytes[i..i + 5], 10, "[REDACTED:key]"))
+                } else {
+                    None
+                };
+
+            if let Some((prefix, min_body_len, replacement)) = matched_prefix {
+                let body_start = i + prefix.len();
+                let mut tok_end = body_start;
+                while tok_end < len
+                    && (bytes[tok_end].is_ascii_alphanumeric()
+                        || matches!(bytes[tok_end], b'-' | b'_'))
+                {
+                    tok_end += 1;
+                }
+                if tok_end - body_start >= min_body_len {
+                    out.push_str(&raw[cursor..i]);
+                    out.push_str(replacement);
+                    i = tok_end;
+                    cursor = i;
+                    continue;
+                }
+            }
+        }
+
+        i += 1;
+    }
+
+    if cursor == 0 {
+        return raw.to_string();
+    }
+    if cursor < len {
+        out.push_str(&raw[cursor..]);
+    }
+    out
+}
+
+fn open_stderr_log_file(path: &Path, truncate: bool) -> std::io::Result<File> {
+    if let Ok(meta) = fs::symlink_metadata(path) {
+        if meta.file_type().is_symlink() {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::InvalidInput,
+                "refusing symlinked daemon-stderr.log",
+            ));
+        }
+    }
+    let mut opts = OpenOptions::new();
+    opts.create(true).write(true);
+    if truncate {
+        opts.truncate(true);
+    } else {
+        opts.append(true);
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        opts.mode(0o600);
+    }
+    opts.open(path)
+}
+
+fn truncate_utf8_prefix(s: &str, max_bytes: usize) -> &str {
+    if s.len() <= max_bytes {
+        return s;
+    }
+    let mut end = max_bytes;
+    while end > 0 && !s.is_char_boundary(end) {
+        end -= 1;
+    }
+    &s[..end]
+}
+
+/// Continuously drains a child process `stderr` stream into `<data_dir>/logs/daemon-stderr.log`,
+/// rotating to `daemon-stderr.log.1` when `max_bytes` is reached.
+/// Always drains `reader` until EOF even if filesystem writes fail, preventing 4 KiB Windows pipe deadlocks.
+pub fn drain_stderr_to_rotating_log<R: Read>(reader: R, data_dir: &Path, max_bytes: u64) {
+    let cap = max_bytes.max(1024);
+    let logs_dir = data_dir.join("logs");
+    let dir_ok = fs::create_dir_all(&logs_dir).is_ok()
+        && fs::symlink_metadata(&logs_dir)
+            .map(|m| m.is_dir() && !m.file_type().is_symlink())
+            .unwrap_or(false);
+    #[cfg(unix)]
+    if dir_ok {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = fs::set_permissions(&logs_dir, fs::Permissions::from_mode(0o700));
+    }
+
+    let log_path = logs_dir.join("daemon-stderr.log");
+    let backup_path = logs_dir.join("daemon-stderr.log.1");
+
+    let mut file: Option<File> = if dir_ok {
+        open_stderr_log_file(&log_path, false).ok()
+    } else {
+        None
+    };
+    let mut current_bytes: u64 = file
+        .as_ref()
+        .and_then(|f| f.metadata().ok())
+        .map(|m| m.len())
+        .unwrap_or(0);
+
+    let mut buf_reader = BufReader::with_capacity(8192, reader);
+    let mut line_buf: Vec<u8> = Vec::with_capacity(1024);
+
+    loop {
+        line_buf.clear();
+        let mut eof = false;
+        while line_buf.len() < MAX_STDERR_LINE_CHUNK_BYTES {
+            let available = match buf_reader.fill_buf() {
+                Ok([]) => {
+                    eof = true;
+                    break;
+                }
+                Ok(b) => b,
+                Err(ref e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
+                Err(_) => {
+                    eof = true;
+                    break;
+                }
+            };
+            if let Some(nl_pos) = available.iter().position(|&b| b == b'\n') {
+                let take = (nl_pos + 1).min(MAX_STDERR_LINE_CHUNK_BYTES - line_buf.len());
+                line_buf.extend_from_slice(&available[..take]);
+                let hit_nl = take == nl_pos + 1;
+                buf_reader.consume(take);
+                if hit_nl {
+                    break;
+                }
+            } else {
+                let take = available.len().min(MAX_STDERR_LINE_CHUNK_BYTES - line_buf.len());
+                line_buf.extend_from_slice(&available[..take]);
+                buf_reader.consume(take);
+            }
+        }
+
+        if line_buf.is_empty() && eof {
+            break;
+        }
+
+        if file.is_some() {
+            let raw_str = String::from_utf8_lossy(&line_buf);
+            let trimmed = raw_str.trim_end_matches(['\r', '\n']);
+            let scrubbed = scrub_stderr_line(trimmed);
+            let max_entry_body = (cap as usize).saturating_sub(1);
+            let bounded = truncate_utf8_prefix(&scrubbed, max_entry_body);
+            let entry_len = (bounded.len() + 1) as u64;
+
+            if current_bytes > 0 && current_bytes + entry_len > cap {
+                if let Some(mut f) = file.take() {
+                    let _ = f.flush();
+                }
+                let _ = fs::remove_file(&backup_path);
+                let _ = fs::rename(&log_path, &backup_path);
+                file = open_stderr_log_file(&log_path, true).ok();
+                current_bytes = 0;
+            }
+
+            if let Some(f) = file.as_mut() {
+                if f.write_all(bounded.as_bytes()).is_ok() && f.write_all(b"\n").is_ok() {
+                    let _ = f.flush();
+                    current_bytes += entry_len;
+                } else {
+                    file = None;
+                }
+            }
+        }
+
+        if eof {
+            break;
+        }
+    }
+}
+
 #[cfg(windows)]
 struct WindowsJobGuard {
     handle: windows_sys::Win32::Foundation::HANDLE,
@@ -342,6 +625,19 @@ impl ManagedDaemonHandle {
                         opts.runtime.cli_entry.display()
                     )
                 })?;
+
+                if let Some(child_stderr) = child.stderr.take() {
+                    let log_data_dir = opts.data_dir.clone();
+                    let _ = thread::Builder::new()
+                        .name("silan-daemon-stderr-drain".into())
+                        .spawn(move || {
+                            drain_stderr_to_rotating_log(
+                                child_stderr,
+                                &log_data_dir,
+                                MAX_DAEMON_STDERR_LOG_BYTES,
+                            );
+                        });
+                }
 
                 #[cfg(windows)]
                 let job_guard = WindowsJobGuard::attach(&child);
@@ -547,6 +843,82 @@ mod tests {
         );
 
         srv.join().unwrap();
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn scrubs_secrets_from_stderr_lines_preserving_utf8_and_stacks() {
+        let raw = "Error in 空间: Authorization: Bearer secret_daemon_tok_1234567890 key=sk-proj-1234567890abcdefghij boot=slnd_0123456789abcdef and slnc_abcdef0123456789";
+        let scrubbed = scrub_stderr_line(raw);
+        assert!(!scrubbed.contains("secret_daemon_tok"));
+        assert!(!scrubbed.contains("sk-proj-1234567890"));
+        assert!(!scrubbed.contains("slnd_0123456789"));
+        assert!(!scrubbed.contains("slnc_abcdef0123"));
+        assert!(scrubbed.contains("Error in 空间:"));
+        assert!(scrubbed.contains("Bearer [REDACTED]"));
+        assert!(scrubbed.contains("[REDACTED:sk]"));
+        assert!(scrubbed.contains("[REDACTED:bootstrap]"));
+    }
+
+    #[test]
+    fn drains_large_piped_stderr_without_pipe_deadlock_and_rotates_bounded_logs() {
+        let nonce = SystemTime::now()
+            .duration_since(SystemTime::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let dir = std::env::temp_dir().join(format!("silan-stderr-drain-{nonce}"));
+        fs::create_dir_all(&dir).unwrap();
+
+        // Spawn a real child emitting >200 KiB of stderr (50x Windows 4 KiB pipe buffer, >3x Linux 64 KiB pipe buffer).
+        #[cfg(unix)]
+        let mut cmd = {
+            let mut c = Command::new("sh");
+            c.arg("-c").arg(
+                "i=0; while [ $i -lt 2500 ]; do echo \"[daemon] warn $i Bearer super_secret_token_9876543210 sk-testSecretKey12345678\" >&2; i=$((i+1)); done",
+            );
+            c
+        };
+        #[cfg(windows)]
+        let mut cmd = {
+            let mut c = Command::new("cmd");
+            c.arg("/C").arg(
+                "for /L %i in (1,1,2500) do @echo [daemon] warn %i Bearer super_secret_token_9876543210 sk-testSecretKey12345678 1>&2",
+            );
+            c
+        };
+
+        cmd.stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::piped());
+        let mut child = cmd.spawn().unwrap();
+        let child_stderr = child.stderr.take().unwrap();
+        let drain_dir = dir.clone();
+        let cap: u64 = 32 * 1024; // 32 KiB cap to exercise multiple rotations deterministically
+        let drain_handle = thread::spawn(move || {
+            drain_stderr_to_rotating_log(child_stderr, &drain_dir, cap);
+        });
+
+        let status = child.wait().unwrap();
+        assert!(status.success());
+        drain_handle.join().unwrap();
+
+        let primary = dir.join("logs").join("daemon-stderr.log");
+        let backup = dir.join("logs").join("daemon-stderr.log.1");
+        assert!(primary.is_file(), "primary daemon-stderr.log must exist");
+        assert!(backup.is_file(), "rotated daemon-stderr.log.1 backup must exist");
+        assert!(fs::metadata(&primary).unwrap().len() <= cap);
+        assert!(fs::metadata(&backup).unwrap().len() <= cap);
+
+        let combined = format!(
+            "{}\n{}",
+            fs::read_to_string(&backup).unwrap(),
+            fs::read_to_string(&primary).unwrap()
+        );
+        assert!(!combined.contains("super_secret_token_9876543210"));
+        assert!(!combined.contains("sk-testSecretKey12345678"));
+        assert!(combined.contains("Bearer [REDACTED]"));
+        assert!(combined.contains("[REDACTED:sk]"));
+
         let _ = fs::remove_dir_all(&dir);
     }
 }

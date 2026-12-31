@@ -4,9 +4,10 @@ mod tray_ui;
 
 use serde::Serialize;
 use silan_desktop_core::{
-    read_local_daemon_token, resolve_default_data_dir, resolve_runtime_paths,
-    validate_loopback_url, DaemonLaunchOptions, DesktopSettings, LockTriggerCoordinator,
-    LockTriggerReason, ManagedDaemonHandle, QuickSummonRequest, TrayVisualState,
+    build_ready_workspace_url, read_local_daemon_token, resolve_default_data_dir,
+    resolve_runtime_paths, validate_loopback_url, DaemonLaunchOptions, DesktopSettings,
+    LockTriggerCoordinator, LockTriggerReason, ManagedDaemonHandle, QuickSummonRequest,
+    TrayVisualState,
 };
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
@@ -180,6 +181,18 @@ fn spawn_daemon_boot(app: AppHandle) {
                         return;
                     }
                 };
+                // Mint a short-lived single-use loopback bootstrap token (`slnd_...`) so WebView
+                // establishes an HttpOnly `silan_session` cookie automatically without ever
+                // exposing persistent `daemon.token` to WebView JS.
+                let bootstrap_token = match read_local_daemon_token(&state.data_dir) {
+                    Ok(Some(daemon_token)) => {
+                        handle.client().mint_desktop_bootstrap(&daemon_token).ok()
+                    }
+                    _ => None,
+                };
+                let ready_url =
+                    build_ready_workspace_url(&safe_url, bootstrap_token.as_deref())
+                        .unwrap_or(safe_url);
                 let managed = handle.managed_by_desktop;
                 let runtime_version = handle.runtime_version.clone();
                 {
@@ -188,7 +201,7 @@ fn spawn_daemon_boot(app: AppHandle) {
                 }
                 state.set_boot_status(
                     &app,
-                    BootStatusPayload::ready(safe_url, managed, runtime_version),
+                    BootStatusPayload::ready(ready_url, managed, runtime_version),
                 );
                 tray_ui::refresh_tray_once(&app);
             }

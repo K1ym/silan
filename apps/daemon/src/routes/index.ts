@@ -2,6 +2,10 @@ import { readFileSync } from "node:fs";
 import { Hono } from "hono";
 import { detectSharedSpaceIdFromRequest, PRE_REDACTED_SENTINEL_SPACE_ID } from "../security/shared-space-policy.ts";
 import {
+  DaemonDiagnosticsBuffer,
+  DesktopBootstrapTokenStore,
+} from "../services/diagnostics-buffer.ts";
+import {
   createDaemonHybridMemoryPort,
   createDaemonModelCatalogPort,
   createDaemonNoteMountPort,
@@ -89,9 +93,74 @@ export const DAEMON_VERSION: string = (() => {
 
 export function createDaemonRouter(deps: DaemonDeps): Hono<{ Variables: DaemonVariables }> {
   const app = new Hono<{ Variables: DaemonVariables }>();
+  const desktopBootstrapStore = new DesktopBootstrapTokenStore({ nowMs: deps.nowMs });
+  const diagnosticsBuffer = new DaemonDiagnosticsBuffer({
+    nowMs: deps.nowMs,
+    getRedactor: () => deps.redactor,
+    getScanner: () => deps.scanner,
+  });
+  const unhandledErrorRequests = new WeakSet<Request>();
 
-  app.onError((_err, c) => c.json({ error: "InternalServerError" }, 500));
+  app.onError((err, c) => {
+    unhandledErrorRequests.add(c.req.raw);
+    const reqPathname = (() => {
+      try {
+        return new URL(c.req.url).pathname;
+      } catch {
+        return c.req.path;
+      }
+    })();
+    diagnosticsBuffer.recordUnhandledError({
+      method: c.req.method,
+      path: reqPathname,
+      status: 500,
+      error: err,
+    });
+    return c.json({ error: "InternalServerError" }, 500);
+  });
   app.notFound((c) => c.json({ error: "NotFound" }, 404));
+
+  // Record non-streaming 5xx HTTP responses into the sanitized in-memory diagnostics ring buffer.
+  app.use("*", async (c, next) => {
+    await next();
+    if (!c.res || c.res.status < 500 || unhandledErrorRequests.has(c.req.raw)) {
+      return;
+    }
+    const contentType = c.res.headers.get("content-type") ?? "";
+    let summary = `HTTP ${c.res.status}`;
+    if (contentType.includes("application/json")) {
+      try {
+        const cloned = (await c.res.clone().json()) as { error?: unknown; message?: unknown };
+        if (typeof cloned?.error === "string" && cloned.error.trim()) {
+          summary = cloned.error.trim();
+        } else if (typeof cloned?.message === "string" && cloned.message.trim()) {
+          summary = cloned.message.trim();
+        }
+      } catch {
+        // preserve default status summary
+      }
+    } else if (contentType.startsWith("text/") && !contentType.includes("text/event-stream")) {
+      try {
+        const rawText = (await c.res.clone().text()).trim();
+        if (rawText) summary = rawText.slice(0, 500);
+      } catch {
+        // preserve default status summary
+      }
+    }
+    const reqPathname = (() => {
+      try {
+        return new URL(c.req.url).pathname;
+      } catch {
+        return c.req.path;
+      }
+    })();
+    diagnosticsBuffer.recordHttp5xx({
+      method: c.req.method,
+      path: reqPathname,
+      status: c.res.status,
+      summary,
+    });
+  });
 
   // Fail closed on any non-canonical / traversal pathname before routing or auth dispatch.
   app.use("*", async (c, next) => {
@@ -167,7 +236,7 @@ export function createDaemonRouter(deps: DaemonDeps): Hono<{ Variables: DaemonVa
   // Public RFC 9449 DPoP OAuth, RFC 9728/OAuth 2.1 Memory MCP & browser session endpoints (OUTSIDE `/api/*`).
   registerImeOAuthRoutes(app, deps);
   registerPublicMcpMemoryRoutes(app, deps);
-  registerPublicAuthRoutes(app, deps);
+  registerPublicAuthRoutes(app, deps, { desktopBootstrapStore });
   registerPublicCloudConnectRoutes(app, deps);
 
   app.use("/api/*", async (c, next) => {
@@ -283,7 +352,12 @@ export function createDaemonRouter(deps: DaemonDeps): Hono<{ Variables: DaemonVa
   registerWorkspaceGrantRoutes(app, deps);
   registerEffectsRoutes(app, deps);
   registerSecurityRoutes(app, deps);
-  registerSystemDesktopRoutes(app, deps, { wsHub: deps.wsHub });
+  registerSystemDesktopRoutes(app, deps, {
+    wsHub: deps.wsHub,
+    desktopBootstrapStore,
+    diagnosticsBuffer,
+    daemonVersion: DAEMON_VERSION,
+  });
   registerAdminCloudConnectRoutes(app, deps);
   if (deps.federationService) {
     registerFederationRoutes(app, deps, { federationService: deps.federationService });

@@ -41,7 +41,7 @@ pub fn validate_loopback_url(raw: &str) -> Result<String, String> {
     let rest = trimmed
         .strip_prefix("http://")
         .ok_or_else(|| "InvalidLoopbackUrl: scheme must be http:// for local daemon".to_string())?;
-    let authority = rest.split('/').next().unwrap_or("");
+    let authority = rest.split(['/', '?', '#']).next().unwrap_or("");
     if authority.is_empty() || authority.contains('@') || authority.contains('\\') {
         return Err("InvalidLoopbackUrl: malformed authority".into());
     }
@@ -76,6 +76,32 @@ pub fn validate_loopback_url(raw: &str) -> Result<String, String> {
         return Err("InvalidLoopbackUrl: port must be > 0".into());
     }
     Ok(trimmed.to_string())
+}
+
+/// Validates a single-use desktop loopback bootstrap token (`slnd_<base64url>`).
+pub fn is_valid_desktop_bootstrap_token(token: &str) -> bool {
+    let Some(rest) = token.strip_prefix("slnd_") else {
+        return false;
+    };
+    (16..=160).contains(&rest.len())
+        && rest
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_'))
+}
+
+/// Builds the loopback workspace ready URL, attaching `#desktopBootstrap=slnd_...` when a valid
+/// single-use bootstrap token was minted, or falling back cleanly to the bare loopback origin.
+pub fn build_ready_workspace_url(
+    base_url: &str,
+    bootstrap_token: Option<&str>,
+) -> Result<String, String> {
+    let safe_base = validate_loopback_url(base_url)?;
+    let Some(tok) = bootstrap_token.filter(|t| is_valid_desktop_bootstrap_token(t)) else {
+        return Ok(safe_base);
+    };
+    let normalized_base = safe_base.trim_end_matches('/');
+    let with_hash = format!("{normalized_base}/#desktopBootstrap={tok}");
+    validate_loopback_url(&with_hash)
 }
 
 /// Validates a global shortcut accelerator string (e.g. `CmdOrCtrl+Shift+Space`).
@@ -259,8 +285,25 @@ mod tests {
     fn validates_loopback_urls_strictly() {
         assert!(validate_loopback_url("http://127.0.0.1:4731").is_ok());
         assert!(validate_loopback_url("http://127.0.0.1:4731/").is_ok());
+        assert!(validate_loopback_url("http://127.0.0.1:4731/#desktopBootstrap=slnd_abcdef0123456789").is_ok());
+        assert!(validate_loopback_url("http://127.0.0.1:4731#desktopBootstrap=slnd_abcdef0123456789").is_ok());
         assert!(validate_loopback_url("http://localhost:4732/health").is_ok());
         assert!(validate_loopback_url("http://[::1]:4731").is_ok());
+
+        assert_eq!(
+            build_ready_workspace_url("http://127.0.0.1:4731", Some("slnd_AbCdEf0123456789_-xy"))
+                .unwrap(),
+            "http://127.0.0.1:4731/#desktopBootstrap=slnd_AbCdEf0123456789_-xy"
+        );
+        assert_eq!(
+            build_ready_workspace_url("http://127.0.0.1:4731/", None).unwrap(),
+            "http://127.0.0.1:4731/"
+        );
+        assert_eq!(
+            build_ready_workspace_url("http://127.0.0.1:4731", Some("not_a_valid_bootstrap"))
+                .unwrap(),
+            "http://127.0.0.1:4731"
+        );
 
         assert!(validate_loopback_url("https://127.0.0.1:4731").is_err());
         assert!(validate_loopback_url("http://example.com:4731").is_err());

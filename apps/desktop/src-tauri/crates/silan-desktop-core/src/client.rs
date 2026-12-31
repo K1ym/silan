@@ -37,6 +37,15 @@ pub struct SystemLockResponse {
     pub locked_at_ms: u64,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DesktopBootstrapResponse {
+    pub ok: bool,
+    pub token: String,
+    #[serde(default)]
+    pub expires_at_ms: Option<u64>,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct QuickSummonRequest {
@@ -179,6 +188,34 @@ impl LoopbackDaemonClient {
             ));
         }
         serde_json::from_slice(&body).map_err(|e| ClientError::InvalidResponse(e.to_string()))
+    }
+
+    /// Calls authenticated loopback `POST /api/system/desktop-bootstrap` to mint a short-lived
+    /// single-use `slnd_<base64url>` WebView session handoff token without exposing `daemon.token`.
+    pub fn mint_desktop_bootstrap(&self, daemon_token: &str) -> Result<String, ClientError> {
+        let (status, _, body) = self.request_raw(
+            "POST",
+            "/api/system/desktop-bootstrap",
+            Some(daemon_token),
+            Some(b"{}"),
+        )?;
+        if status == 401 || status == 403 {
+            return Err(ClientError::Unauthorized(status));
+        }
+        if !(200..300).contains(&status) {
+            return Err(ClientError::HttpStatus(
+                status,
+                String::from_utf8_lossy(&body).into_owned(),
+            ));
+        }
+        let parsed: DesktopBootstrapResponse = serde_json::from_slice(&body)
+            .map_err(|e| ClientError::InvalidResponse(e.to_string()))?;
+        if !parsed.ok || !crate::security::is_valid_desktop_bootstrap_token(&parsed.token) {
+            return Err(ClientError::InvalidResponse(
+                "daemon returned malformed slnd_ desktop bootstrap token".into(),
+            ));
+        }
+        Ok(parsed.token)
     }
 
     /// Streams `POST /api/quick-summon` (`stream: true`) and invokes `on_event` per SSE frame.
@@ -570,5 +607,35 @@ mod tests {
         assert_eq!(events[0].event, "meta");
         assert_eq!(events[1].event, "text_delta");
         assert_eq!(events[2].event, "done");
+    }
+
+    #[test]
+    fn mint_desktop_bootstrap_validates_slnd_token_and_auth() {
+        let body = r#"{"ok":true,"token":"slnd_0123456789abcdefABCDEF_-xyz9876543210","expiresAtMs":1700000060000}"#;
+        let resp = format!(
+            "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{}",
+            body.len(),
+            body
+        );
+        let (port, handle) = spawn_mock_server(resp);
+        let tok = LoopbackDaemonClient::new(port)
+            .mint_desktop_bootstrap("admin_daemon_token_0123456789")
+            .unwrap();
+        assert_eq!(tok, "slnd_0123456789abcdefABCDEF_-xyz9876543210");
+        let raw_req = handle.join().unwrap();
+        assert!(raw_req.contains("POST /api/system/desktop-bootstrap HTTP/1.1"));
+        assert!(raw_req.contains("Authorization: Bearer admin_daemon_token_0123456789"));
+
+        let bad_body = r#"{"ok":true,"token":"raw_not_slnd_token"}"#;
+        let bad_resp = format!(
+            "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{}",
+            bad_body.len(),
+            bad_body
+        );
+        let (port2, _h2) = spawn_mock_server(bad_resp);
+        assert!(matches!(
+            LoopbackDaemonClient::new(port2).mint_desktop_bootstrap("admin_daemon_token_0123456789"),
+            Err(ClientError::InvalidResponse(_))
+        ));
     }
 }

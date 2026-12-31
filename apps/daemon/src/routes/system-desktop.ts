@@ -1,8 +1,18 @@
 import type { Hono } from "hono";
 import type { DaemonEvent } from "../../../../packages/contracts/src/index.ts";
+import { getRequestRemoteAddress } from "../http-bridge.ts";
 import { isSpaceCompartmentShredded } from "../runtime/basis.ts";
 import { collectLiveMemoryExclusions } from "../runtime/bot-turn.ts";
 import { listSharedSpaceCompartmentIds } from "../security/shared-space-policy.ts";
+import {
+  CreateFeedbackBundleBodySchema,
+  DaemonDiagnosticsBuffer,
+  DesktopBootstrapTokenStore,
+  FeedbackBundleError,
+  isStrictDesktopLoopbackRequest,
+  writeFeedbackBundle,
+  type WriteFeedbackBundleResult,
+} from "../services/diagnostics-buffer.ts";
 import { listVisibleRing0Effects } from "../stores/effects.ts";
 import type {
   AuthSecurityDeps,
@@ -12,7 +22,7 @@ import type {
   RouteStorageCoreDeps,
   S2Deps,
 } from "../types.ts";
-import { isUnrestrictedHuman } from "./helpers.ts";
+import { isUnrestrictedHuman, parseJsonBody } from "./helpers.ts";
 
 export interface SystemLockedEventPayload { readonly locked: true; readonly lockEpoch: number; readonly lockedAtMs: number; }
 
@@ -28,7 +38,9 @@ export interface SystemDesktopWsBroadcaster {
 }
 
 export type SystemDesktopRouteDeps = Pick<RouteStorageCoreDeps, "dataDir" | "kernel" | "store" | "nowMs"> &
-  Partial<Pick<RouteStorageCoreDeps, "envelopeStore">> & Pick<AuthSecurityDeps, "kekManager"> &
+  Partial<Pick<RouteStorageCoreDeps, "envelopeStore" | "startupReport">> &
+  Pick<AuthSecurityDeps, "kekManager"> &
+  Partial<Pick<AuthSecurityDeps, "redactor" | "scanner">> &
   Pick<RouteMemoryWikiDeps, "memoryStore" | "commitmentStore"> &
   Partial<Pick<RouteMemoryWikiDeps, "backgroundCognitionBudgetStore">> &
   Partial<Pick<CognitionRuntimeDeps, "activeIsolatedRunAborts" | "activeCollaborationAborts">> &
@@ -36,13 +48,113 @@ export type SystemDesktopRouteDeps = Pick<RouteStorageCoreDeps, "dataDir" | "ker
     readonly wsHub?: SystemDesktopWsBroadcaster;
   };
 
-export interface SystemDesktopRouteOptions { readonly wsHub?: SystemDesktopWsBroadcaster; }
+export interface SystemDesktopRouteOptions {
+  readonly wsHub?: SystemDesktopWsBroadcaster;
+  readonly desktopBootstrapStore?: DesktopBootstrapTokenStore;
+  readonly diagnosticsBuffer?: DaemonDiagnosticsBuffer;
+  readonly daemonVersion?: string;
+}
+
 export interface SystemLockResponse { readonly ok: true; readonly locked: true; readonly lockEpoch: number; readonly lockedAtMs: number; }
 export interface SystemTraySummaryResponse {
   readonly ok: true; readonly status: "running"; readonly locked: boolean;
   readonly authorizationMode: string; readonly enableDetachedRuns: boolean;
   readonly pendingApprovalsCount: number; readonly activeBackgroundRunsCount: number;
   readonly todayPendingCount: number; readonly timestampMs: number;
+}
+export interface DesktopBootstrapMintResponse {
+  readonly ok: true;
+  readonly token: string;
+  readonly expiresAtMs: number;
+}
+export interface CoverGalleryItem {
+  readonly id: string;
+  readonly title: string;
+  readonly subtitle?: string;
+  readonly imageUrl: string;
+  readonly previewGradient: string;
+}
+export interface CoverGalleryResponse {
+  readonly covers: readonly CoverGalleryItem[];
+}
+export type { WriteFeedbackBundleResult };
+
+export const DEFAULT_COVER_GALLERY_BASE_URL = "https://silan.io/covers";
+
+const CURATED_COVER_GALLERY_META: ReadonlyArray<{
+  readonly id: string;
+  readonly title: string;
+  readonly subtitle: string;
+  readonly previewGradient: string;
+}> = [
+  {
+    id: "storm-cobalt",
+    title: "加利利海上的风暴",
+    subtitle: "伦勃朗 · 1633 · 钴蓝",
+    previewGradient: "linear-gradient(135deg, #12151F 0%, #123EC2 54%, #366DC2 100%)",
+  },
+  {
+    id: "collab-cobalt",
+    title: "触碰与勿忘我",
+    subtitle: "Silan · 丝绒钴蓝",
+    previewGradient: "linear-gradient(135deg, #0E319E 0%, #164CE0 52%, #88CAFF 100%)",
+  },
+  {
+    id: "memory-cobalt",
+    title: "勿忘我花落",
+    subtitle: "Silan · 丝绒钴蓝",
+    previewGradient: "linear-gradient(135deg, #171B26 0%, #164CE0 58%, #D6EBFF 100%)",
+  },
+  {
+    id: "hero-cobalt",
+    title: "钴蓝圣女与勿忘我",
+    subtitle: "维拉斯开兹 · 1645",
+    previewGradient: "linear-gradient(135deg, #12151F 0%, #0E319E 48%, #2F6BFF 100%)",
+  },
+  {
+    id: "sainte-adresse",
+    title: "圣阿德雷斯花园",
+    subtitle: "莫奈 · 1867",
+    previewGradient: "linear-gradient(135deg, #1E3F7A 0%, #4A7EC7 52%, #EBF1FF 100%)",
+  },
+  {
+    id: "vantage",
+    title: "观海胜境",
+    subtitle: "阿尔玛-塔德玛",
+    previewGradient: "linear-gradient(135deg, #223759 0%, #5B82B8 50%, #F4F4F5 100%)",
+  },
+  {
+    id: "ionian",
+    title: "爱奥尼亚海风",
+    subtitle: "阿尔玛-塔德玛",
+    previewGradient: "linear-gradient(135deg, #183464 0%, #3B6FB6 54%, #E8EEF8 100%)",
+  },
+  {
+    id: "chalk-cliffs",
+    title: "吕根岛白垩崖",
+    subtitle: "弗里德里希 · 1818",
+    previewGradient: "linear-gradient(135deg, #1C263B 0%, #4D6B9A 50%, #F5F5F6 100%)",
+  },
+  {
+    id: "monk-cobalt",
+    title: "海边僧侣 · 钴蓝",
+    subtitle: "弗里德里希 · 罩染",
+    previewGradient: "linear-gradient(135deg, #12151F 0%, #1C2B4B 55%, #3B5B8C 100%)",
+  },
+];
+
+function resolveCoverGalleryBaseUrl(): string {
+  const raw = process.env.SILAN_COVER_GALLERY_BASE_URL?.trim();
+  if (!raw) return DEFAULT_COVER_GALLERY_BASE_URL;
+  try {
+    const parsed = new URL(raw);
+    if ((parsed.protocol !== "https:" && parsed.protocol !== "http:") || parsed.username || parsed.password) {
+      return DEFAULT_COVER_GALLERY_BASE_URL;
+    }
+    return raw.replace(/\/+$/, "");
+  } catch {
+    return DEFAULT_COVER_GALLERY_BASE_URL;
+  }
 }
 
 function collectExcludedTodayCompartments(deps: SystemDesktopRouteDeps, unrestricted: boolean): Set<string> {
@@ -78,10 +190,35 @@ function countSuspendedFibers(
   return count;
 }
 
+function countActiveBackgroundRuns(
+  deps: SystemDesktopRouteDeps,
+  unrestricted: boolean,
+  boundSpaceId: string | null | undefined,
+): number {
+  let activeBackgroundRunsCount = 0;
+  for (const run of deps.activeS2RunAborts.values()) {
+    if (!run.controller.signal.aborted && (unrestricted || run.spaceId === boundSpaceId)) activeBackgroundRunsCount += 1;
+  }
+  for (const collab of deps.activeCollaborationAborts?.values() ?? []) {
+    if (!collab.controller.signal.aborted && (unrestricted || collab.spaceId === boundSpaceId)) activeBackgroundRunsCount += 1;
+  }
+  if (unrestricted) {
+    for (const ctrl of deps.activeIsolatedRunAborts?.values() ?? []) {
+      if (!ctrl.signal.aborted) activeBackgroundRunsCount += 1;
+    }
+    activeBackgroundRunsCount += deps.backgroundCognitionBudgetStore?.getActiveTaskCount() ?? 0;
+  }
+  return activeBackgroundRunsCount;
+}
+
 /**
- * Registers `v0.6` Tauri v2 desktop thin-shell native lock & tray summary bridge routes (0 raw SQL):
- * - `POST /api/system/lock` (unrestricted human only; zeroes RAM KEKs, advances lockEpoch, broadcasts sanitized `system.locked`)
- * - `GET /api/system/tray-summary` (authenticated lightweight read-only aggregation for desktop tray polling)
+ * Registers Tauri v2 desktop thin-shell native bridge, loopback bootstrap, feedback diagnostics,
+ * and online cover gallery routes (0 raw SQL):
+ * - `POST /api/system/lock`
+ * - `GET /api/system/tray-summary`
+ * - `POST /api/system/desktop-bootstrap`
+ * - `POST /api/system/feedback-bundle`
+ * - `GET /api/system/cover-gallery`
  */
 export function registerSystemDesktopRoutes(
   app: Hono<{ Variables: DaemonVariables }>,
@@ -89,6 +226,15 @@ export function registerSystemDesktopRoutes(
   opts?: SystemDesktopRouteOptions,
 ): void {
   const wsHub = opts?.wsHub ?? deps.wsHub;
+  const desktopBootstrapStore = opts?.desktopBootstrapStore ?? new DesktopBootstrapTokenStore({ nowMs: deps.nowMs });
+  const diagnosticsBuffer =
+    opts?.diagnosticsBuffer ??
+    new DaemonDiagnosticsBuffer({
+      nowMs: deps.nowMs,
+      getRedactor: () => deps.redactor,
+      getScanner: () => deps.scanner,
+    });
+  const daemonVersion = opts?.daemonVersion ?? "2.0.0-alpha.3";
 
   app.post("/api/system/lock", (c) => {
     c.header("Cache-Control", "no-store");
@@ -136,20 +282,7 @@ export function registerSystemDesktopRoutes(
     const pendingEffects = auth.isHuman ? listVisibleRing0Effects(deps, auth, { limit: 100, state: "Prepared" }) : [];
     const countedEffectIds = new Set(pendingEffects.map((e) => e.effectId));
     const pendingApprovalsCount = pendingEffects.length + (locked ? 0 : countSuspendedFibers(deps, visibleSpaces, countedEffectIds));
-
-    let activeBackgroundRunsCount = 0;
-    for (const run of deps.activeS2RunAborts.values()) {
-      if (!run.controller.signal.aborted && (unrestricted || run.spaceId === auth.spaceId)) activeBackgroundRunsCount += 1;
-    }
-    for (const collab of deps.activeCollaborationAborts?.values() ?? []) {
-      if (!collab.controller.signal.aborted && (unrestricted || collab.spaceId === auth.spaceId)) activeBackgroundRunsCount += 1;
-    }
-    if (unrestricted) {
-      for (const ctrl of deps.activeIsolatedRunAborts?.values() ?? []) {
-        if (!ctrl.signal.aborted) activeBackgroundRunsCount += 1;
-      }
-      activeBackgroundRunsCount += deps.backgroundCognitionBudgetStore?.getActiveTaskCount() ?? 0;
-    }
+    const activeBackgroundRunsCount = countActiveBackgroundRuns(deps, unrestricted, auth.spaceId);
 
     const excludedCmps = collectExcludedTodayCompartments(deps, unrestricted);
     const openCommitments = deps.commitmentStore.listCommitments({ ...(unrestricted ? {} : { spaceId: auth.spaceId ?? undefined }), openOnly: true });
@@ -167,5 +300,94 @@ export function registerSystemDesktopRoutes(
       timestampMs: deps.nowMs(),
     };
     return c.json(summary, 200);
+  });
+
+  app.post("/api/system/desktop-bootstrap", (c) => {
+    c.header("Cache-Control", "no-store");
+    const auth = c.get("auth");
+    if (!auth || !auth.ok) return c.json({ error: "Unauthorized" }, 401);
+    if (!isUnrestrictedHuman(auth)) {
+      return c.json({ error: "SovereignGateDenied: desktop bootstrap requires unrestricted human authority" }, 403);
+    }
+    const rawAuthorization = (c.req.header("authorization") ?? "").trim();
+    if (auth.authMethod === "cookie" || !/^Bearer\s+\S+/i.test(rawAuthorization)) {
+      return c.json({ error: "BearerTokenRequired: desktop bootstrap requires Authorization: Bearer <daemon.token>" }, 403);
+    }
+    const reqUrl = new URL(c.req.url);
+    if (
+      !isStrictDesktopLoopbackRequest({
+        remoteAddress: getRequestRemoteAddress(c.req.raw),
+        requestUrl: reqUrl,
+        getHeader: (name) => c.req.header(name),
+      })
+    ) {
+      return c.json({ error: "LoopbackOnly: desktop bootstrap minting is restricted to direct loopback clients" }, 403);
+    }
+
+    const minted = desktopBootstrapStore.mint(auth.principal ?? "local-human");
+    const res: DesktopBootstrapMintResponse = {
+      ok: true,
+      token: minted.token,
+      expiresAtMs: minted.expiresAtMs,
+    };
+    return c.json(res, 200);
+  });
+
+  app.post("/api/system/feedback-bundle", async (c) => {
+    c.header("Cache-Control", "no-store");
+    const auth = c.get("auth");
+    if (!auth || !auth.ok) return c.json({ error: "Unauthorized" }, 401);
+    if (!isUnrestrictedHuman(auth)) {
+      return c.json({ error: "SovereignGateDenied: writing diagnostics bundle requires unrestricted human authority" }, 403);
+    }
+
+    const parsed = await parseJsonBody(c.req.raw, CreateFeedbackBundleBodySchema);
+    if (!parsed.ok) {
+      return c.json({ error: parsed.error }, 400);
+    }
+
+    try {
+      const result = writeFeedbackBundle({
+        dataDir: deps.dataDir,
+        nowMs: deps.nowMs(),
+        input: parsed.data,
+        diagnosticsBuffer,
+        store: deps.store,
+        health: {
+          status: "ready",
+          version: daemonVersion,
+          locked: deps.kekManager.isLocked(),
+          chainValid: deps.startupReport?.chainValid ?? true,
+          authorizationMode: deps.authorizationMode ?? "legacy_trust_cell",
+          enableDetachedRuns: deps.enableDetachedRuns === true,
+          activeBackgroundRunsCount: countActiveBackgroundRuns(deps, true, undefined),
+        },
+        redactor: deps.redactor ?? null,
+        scanner: deps.scanner,
+      });
+      return c.json(result, 200);
+    } catch (err) {
+      if (err instanceof FeedbackBundleError) {
+        return c.json({ error: err.message }, err.status);
+      }
+      throw err;
+    }
+  });
+
+  app.get("/api/system/cover-gallery", (c) => {
+    c.header("Cache-Control", "private, max-age=300");
+    const auth = c.get("auth");
+    if (!auth || !auth.ok) return c.json({ error: "Unauthorized" }, 401);
+
+    const baseUrl = resolveCoverGalleryBaseUrl();
+    const covers: CoverGalleryItem[] = CURATED_COVER_GALLERY_META.map((item) => ({
+      id: item.id,
+      title: item.title,
+      subtitle: item.subtitle,
+      imageUrl: `${baseUrl}/${item.id}.webp`,
+      previewGradient: item.previewGradient,
+    }));
+    const res: CoverGalleryResponse = { covers };
+    return c.json(res, 200);
   });
 }
