@@ -6,7 +6,7 @@ export interface TurnToolDefinition {
   name: string;
   description: string;
   parameters: Record<string, unknown>;
-  tier: "core" | "heavy";
+  tier: "core" | "heavy" | "extended";
   priority?: number;
   /** Single source of truth indicating this tool mutates mounted files (gated by Bot `allowFileWrite`). */
   requiresFileWrite?: boolean;
@@ -118,9 +118,24 @@ function packCoreToolsUnderBudget(
 export function selectTurnTools(
   allTools: readonly TurnToolDefinition[],
   weight: TurnWeight,
-  opts?: { maxLightweightTokens?: number },
+  opts?: {
+    maxLightweightTokens?: number;
+    activateTool?: TurnToolDefinition | null;
+    canActivate?: boolean;
+  },
 ): ToolSelectionResult {
   if (weight === "heavyweight") {
+    const extended = allTools.filter((t) => t.tier === "extended");
+    if (extended.length > 0 && opts?.canActivate && opts?.activateTool) {
+      const baseTools = allTools.filter((t) => t.tier !== "extended" && t.name !== "activate_tools");
+      const tools = [...baseTools, opts.activateTool];
+      return {
+        weight,
+        tools,
+        estimatedTokens: estimateToolSchemaTokens(tools),
+        droppedToolNames: extended.map((t) => t.name),
+      };
+    }
     const tools = [...allTools];
     return {
       weight,

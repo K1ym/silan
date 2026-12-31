@@ -135,8 +135,8 @@ test("G1-BROWSER-SAFE: UTF-8 ceilings on S2ControlMessageTextSchema and S2Sandbo
   }
 });
 
-test("G1-C1: 128 events, 9/9 ThreadLedgerEvent kinds, 9/9 rules, and live daemon 409/410 shapes pass and fail closed", () => {
-  assert.equal(DAEMON_EVENT_TYPES.length, 128);
+test("G1-C1: 133 events, 9/9 ThreadLedgerEvent kinds, 9/9 rules, and live daemon 409/410 shapes pass and fail closed", () => {
+  assert.equal(DAEMON_EVENT_TYPES.length, 133);
   assert.equal(DaemonEventTypeSchema.parse("system.locked"), "system.locked");
   for (const evType of [
     "s2.run_started",
@@ -149,6 +149,11 @@ test("G1-C1: 128 events, 9/9 ThreadLedgerEvent kinds, 9/9 rules, and live daemon
     "canvas.deleted",
     "surface.record_saved",
     "surface.rules_resolved",
+    "collaboration.queued",
+    "collaboration.running",
+    "collaboration.step_progress",
+    "collaboration.failed",
+    "space.upgraded_to_shared",
   ] as const) {
     assert.equal(DaemonEventTypeSchema.parse(evType), evType);
   }

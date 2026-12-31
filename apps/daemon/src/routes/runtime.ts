@@ -3,7 +3,7 @@ import type { Hono } from "hono";
 import { buildResumeContext, buildSituationFrame, detectPreferredLocale, renderSituationFrameDynamicSlot, type S2DeliveredQueuedMessage } from "../../../../packages/cognition/src/index.ts";
 import { hasExplicitTurnSpendCap, PERSONAL_INBOX_COMPARTMENT_ID, PERSONAL_INBOX_SPACE_ID } from "../../../../packages/contracts/src/index.ts";
 import { BudgetExceededError, classifyOperationAvailability, mapModelErrorToPlainInfo } from "../../../../packages/ports/src/model/index.ts";
-import { registerSupervisedInteractiveSubtaskContext } from "../runtime/collaboration-async.ts";
+import { registerSupervisedInteractiveSubtaskContext } from "../s2/interactive-subtask-session.ts";
 import { composeSafeDeliveredTurnUserPrompt, resolveConfiguredStandaloneTurnHarness, selectStandaloneTurnTools, startStandaloneExecutorTurn } from "../runtime/executor-turn-bridge.ts";
 import { deriveActorId, parseJsonBody, readRawJsonBody, resolveAuthorizedSpaceId } from "./helpers.ts";
 import { redactCrossSpaceTensionHits } from "./cognition.ts";
@@ -123,10 +123,15 @@ export function registerRuntimeRoutes(app: Hono<{ Variables: DaemonVariables }>,
 
     const rawObj = { ...(rawBodyRes.raw as Record<string, unknown>) };
     const rawSpaceIdVal = rawObj.spaceId;
+    const explicitUserNamedPersonalSpace =
+      typeof rawSpaceIdVal === "string" &&
+      rawSpaceIdVal.trim() === "personal" &&
+      deps.store.getSpace("personal") !== undefined;
     if (
-      rawSpaceIdVal === undefined ||
-      rawSpaceIdVal === null ||
-      (typeof rawSpaceIdVal === "string" && isPersonalChatSpaceAlias(rawSpaceIdVal))
+      !explicitUserNamedPersonalSpace &&
+      (rawSpaceIdVal === undefined ||
+        rawSpaceIdVal === null ||
+        (typeof rawSpaceIdVal === "string" && isPersonalChatSpaceAlias(rawSpaceIdVal)))
     ) {
       const personalRes = resolveOrProvisionPersonalInboxSpace(deps, auth);
       if (!personalRes.ok) {
@@ -289,7 +294,11 @@ export function registerRuntimeRoutes(app: Hono<{ Variables: DaemonVariables }>,
     const conversationId = body.conversationId ?? `conv_${crypto.randomUUID()}`;
     const turnId = `turn_${crypto.randomUUID()}`;
     const candidateRunId = `run_${turnId}`;
-    if (body.stream === true || auth.authMethod === "cookie" || Boolean(deps.webDistDir)) {
+    if (
+      auth.authMethod === "cookie" ||
+      Boolean(deps.webDistDir) ||
+      (body.stream === true && body.explicitWeight !== "heavyweight")
+    ) {
       registerSupervisedInteractiveSubtaskContext(deps, {
         spaceId: space.id,
         runId: candidateRunId,

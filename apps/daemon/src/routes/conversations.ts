@@ -116,7 +116,12 @@ export function registerConversationRoutes(
     rawSpaceId: string,
   ): { ok: true; space: Space } | { ok: false; res: Response } => {
     const auth = c.get("auth");
-    if (rawSpaceId === PERSONAL_CHAT_SPACE_ALIAS || rawSpaceId === PERSONAL_INBOX_SPACE_ID) {
+    const explicitUserNamedPersonalSpace =
+      rawSpaceId === PERSONAL_CHAT_SPACE_ALIAS && deps.store.getSpace(PERSONAL_CHAT_SPACE_ALIAS) !== undefined;
+    if (
+      !explicitUserNamedPersonalSpace &&
+      (rawSpaceId === PERSONAL_CHAT_SPACE_ALIAS || rawSpaceId === PERSONAL_INBOX_SPACE_ID)
+    ) {
       const personalRes = resolveOrProvisionPersonalInboxSpace(deps, auth);
       if (!personalRes.ok) {
         if (personalRes.status === 410) {

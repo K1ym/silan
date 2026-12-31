@@ -10,8 +10,12 @@ import { redactOutboundWireText } from "../../../../packages/ports/src/executor/
 import { z } from "zod";
 import { deriveActorId } from "../routes/helpers.ts";
 import {
+  AsyncSubtaskStartInputSchema,
+  AsyncSubtaskTargetRefSchema,
   isSupervisedInteractiveSubtaskAllowed,
   registerSupervisedInteractiveSubtaskContext,
+  type AsyncSubtaskStartInput,
+  type AsyncSubtaskStartRawInput,
 } from "../s2/interactive-subtask-session.ts";
 import { scopeAuthToSpace } from "../s2/saga-backend.ts";
 import {
@@ -84,28 +88,12 @@ export const ASYNC_SUBTASK_ADVISORY = DEFAULT_S2_PROMPT_FRAGMENTS.delegation.adv
 export const ASYNC_SUBTASK_READ_ONLY_TOOLS = ["doc_catalog", "doc_read_window", "doc_search", "recall_evidence"] as const;
 export const ASYNC_SUBTASK_MCP_READ_ONLY_TOOLS = ["doc_catalog", "doc_read_window", "doc_search"] as const;
 
-export const AsyncSubtaskTargetRefSchema = z
-  .object({ kind: z.enum(["note", "file"]), ref: z.string().trim().min(1).max(1024) })
-  .strict();
-
-export const AsyncSubtaskStartInputSchema = z
-  .object({
-    goal: z.string().trim().min(1).max(2000),
-    brief: z.string().trim().min(1).max(4000).optional(),
-    executor: BotHarnessSchema.optional(),
-    botId: IdSchema.optional(),
-    provider: z.string().trim().min(1).max(64).optional(),
-    modelId: z.string().trim().min(1).max(128).optional(),
-    targetRefs: z.array(AsyncSubtaskTargetRefSchema).max(16).optional(),
-    allowWorkspaceRead: z.boolean().default(true),
-    includeVerbatimUserWords: z.boolean().default(false),
-    allowQueue: z.boolean().default(true),
-    maxCostUsd: z.number().finite().min(0.001).max(EXPLICIT_TURN_SPEND_CAP_MAX_USD).nullable().optional(),
-    idempotencyKey: z.string().trim().min(1).max(128).optional(),
-  })
-  .strict();
-export type AsyncSubtaskStartInput = z.infer<typeof AsyncSubtaskStartInputSchema>;
-export type AsyncSubtaskStartRawInput = z.input<typeof AsyncSubtaskStartInputSchema>;
+export {
+  AsyncSubtaskStartInputSchema,
+  AsyncSubtaskTargetRefSchema,
+  type AsyncSubtaskStartInput,
+  type AsyncSubtaskStartRawInput,
+};
 
 export interface AsyncSubtaskOriginMeta {
   readonly parentRunId: string;

@@ -33,7 +33,7 @@
       "description": "Run isolated zero-network Node or Python code (optional read-only /workspace/mounts/0..N) for exact math, tables, CSV, or validation."
     },
     "note_create": {
-      "tier": "heavy",
+      "tier": "extended",
       "priority": 77,
       "description": "Create a new Dynamic Note in the active Space with optional structured blocks and tags (works without mounted folders)."
     },
@@ -46,12 +46,12 @@
       }
     },
     "canvas_create": {
-      "tier": "heavy",
+      "tier": "extended",
       "priority": 76,
       "description": "Create a new Infinite Canvas in the active Space with optional nodes and edges (auto-lays out coordinates when x/y are omitted; works without mounted folders)."
     },
     "bot_create": {
-      "tier": "heavy",
+      "tier": "extended",
       "priority": 62,
       "description": "Create a new Silan Collaborator (Bot) with safe default permissions and optional binding to the current Space."
     },

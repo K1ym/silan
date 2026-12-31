@@ -16,8 +16,8 @@ import {
   type BotCapPreset,
   type Space,
 } from "../../../../packages/contracts/src/index.ts";
+import { AsyncSubtaskStartInputSchema } from "./interactive-subtask-session.ts";
 import {
-  AsyncSubtaskStartInputSchema,
   cancelAsyncSubtask,
   getAsyncSubtaskResult,
   getAsyncSubtaskStatus,

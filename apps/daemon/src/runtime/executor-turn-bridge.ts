@@ -302,6 +302,8 @@ export function selectStandaloneTurnTools(params: {
         })
       : selectTurnTools(effectiveAllTools, turnWeight, {
           maxLightweightTokens: params.maxLightweightTokens,
+          activateTool: actDesc ? s2DescriptorsToTurnTools([actDesc], params.promptBundle)[0] : null,
+          canActivate: canActivateTools,
         });
   const allowedToolNames = new Set(effectiveAllTools.map((t) => t.name));
   if (toolSelection.tools.some((t) => t.name === "activate_tools")) {

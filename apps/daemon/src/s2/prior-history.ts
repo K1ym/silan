@@ -1,10 +1,12 @@
 import {
+  buildS2SystemPromptSections,
   clampExternalActiveConstraintsBlock,
   computeHysteresisCompactionPlan,
   DEFAULT_EXTERNAL_CONSTRAINTS_MAX_TOKENS,
   DEFAULT_S2_PROMPT_FRAGMENTS,
   estimateS2MessageTokens,
   estimateS2MixedTokens,
+  getS2ToolDescriptors,
   renderSafePromptTemplate,
   type S2PromptFragments,
 } from "../../../../packages/cognition/src/index.ts";
@@ -400,7 +402,7 @@ export function selectBudgetedPriorTurns(params: {
     workingContextTargetTokens !== undefined
       ? Math.min(workingContextTargetTokens, effectiveHardWindow, params.contextWindow)
       : undefined;
-  const extraStaticPromptChars =
+  const modelRuntimeChars =
     params.modelProfile && effectiveWorkingContext
       ? formatModelRuntimePromptSection({
           provider: params.modelProfile.provider ?? "unknown",
@@ -416,6 +418,28 @@ export function selectBudgetedPriorTurns(params: {
           turnCapUsd: params.turnCapUsd,
         }).length
       : 0;
+  let s2PromptDeltaChars = 0;
+  if (!params.usingLegacyToolSet) {
+    const allDescs = getS2ToolDescriptors();
+    const authSet = new Set(params.authorizedTools);
+    const mountedSet = new Set(params.initialMountedTools);
+    const deferredDescs = allDescs.filter(
+      (d) => d.name !== "activate_tools" && authSet.has(d.name) && !mountedSet.has(d.name),
+    );
+    if (deferredDescs.length > 0) {
+      const sep = DEFAULT_S2_PROMPT_FRAGMENTS.systemSections.listSeparator;
+      const noticeHeader = renderSafePromptTemplate(
+        DEFAULT_S2_PROMPT_FRAGMENTS.systemSections.deferredToolsNotice,
+        { toolNames: deferredDescs.map((d) => d.name).join(sep) },
+      );
+      const deferredLinesChars = deferredDescs.reduce(
+        (sum, d) => sum + d.name.length + d.description.length + 8,
+        noticeHeader.length,
+      );
+      s2PromptDeltaChars = deferredLinesChars;
+    }
+  }
+  const extraStaticPromptChars = modelRuntimeChars + s2PromptDeltaChars;
   const budget = computePriorHistoryBudget({
     contextWindow: effectiveHardWindow,
     hardContextWindow: effectiveHardWindow,

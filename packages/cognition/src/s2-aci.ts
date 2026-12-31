@@ -35,7 +35,7 @@ export interface S2ToolDescriptor {
   readonly parameters: Record<string, unknown>;
   readonly effectClass: S2ToolEffectClass;
   readonly requiredRight: Right;
-  readonly tier: "core" | "heavy";
+  readonly tier: "core" | "heavy" | "extended";
   readonly priority: number;
   readonly requiresFileWrite?: boolean;
   readonly requiresSpace?: boolean;
@@ -677,10 +677,10 @@ export function buildS2ToolDescriptorsFromCatalog(
     S2_TOOL_NAMES.map((name) => {
       const entry = catalog.tools[name]!;
       const binding = S2_TOOL_SECURITY_BINDINGS[name];
-      if (entry.tier !== "core" && entry.tier !== "heavy") {
-        throw new Error(`S2AciCatalogSecurityError: builtin tool '${name}' tier must be 'core' or 'heavy' (got '${entry.tier}')`);
+      if (entry.tier !== "core" && entry.tier !== "heavy" && entry.tier !== "extended") {
+        throw new Error(`S2AciCatalogSecurityError: builtin tool '${name}' tier must be 'core', 'heavy', or 'extended' (got '${entry.tier}')`);
       }
-      if (binding.effectClass !== "pure_read" && entry.tier !== "heavy") {
+      if (binding.effectClass !== "pure_read" && entry.tier !== "heavy" && entry.tier !== "extended") {
         throw new Error(
           `S2AciCatalogSecurityError: non-pure_read tool '${name}' (${binding.effectClass}) cannot be promoted to tier '${entry.tier}'`,
         );
