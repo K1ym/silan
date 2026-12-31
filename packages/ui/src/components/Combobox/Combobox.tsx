@@ -41,8 +41,8 @@ export function Combobox({
   onValueChange,
   options,
   allowCustomValue = true,
-  variant = "recessed",
-  size = "md",
+  variant = "surface",
+  size = "sm",
   prefixIcon,
   clearable = false,
   label,
@@ -86,8 +86,9 @@ export function Combobox({
         clearable={clearable}
         leading={prefixIcon ? <Icon name={prefixIcon} size="sm" /> : undefined}
         className={cn(
+          variant === "recessed" && "bg-recessed border-hairline",
           variant === "surface" && "bg-surface border-subtle",
-          size === "sm" && "h-8 px-2.5",
+          size === "sm" ? "h-8 px-2.5" : "h-9 px-3",
           error && "border-danger focus-within:border-danger",
         )}
         inputClassName={inputClassName}

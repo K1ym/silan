@@ -126,7 +126,7 @@ export function BaseCombobox({
     >
       <BaseUiCombobox.InputGroup
         className={cn(
-          "relative flex items-center w-full h-10 rounded-control bg-recessed border border-hairline px-3 gap-2 transition-colors",
+          "relative flex items-center w-full h-8 rounded-control bg-surface border border-subtle px-2.5 gap-2 transition-colors",
           "focus-within:border-accent focus-within:bg-surface",
           disabled && "opacity-50 cursor-not-allowed",
           className,
@@ -164,10 +164,10 @@ export function BaseCombobox({
       </BaseUiCombobox.InputGroup>
 
       <BaseUiCombobox.Portal>
-        <BaseUiCombobox.Positioner sideOffset={6} align="start" className="z-50">
+        <BaseUiCombobox.Positioner sideOffset={6} align="start" className="z-[75]">
           <BaseUiCombobox.Popup
             className={cn(
-              "min-w-[var(--anchor-width)] max-h-[260px] overflow-y-auto rounded-control bg-surface border border-hairline p-1 text-ink outline-none",
+              "min-w-[var(--anchor-width)] max-h-[260px] overflow-y-auto rounded-control bg-surface p-1 text-ink outline-none",
               popupClassName,
             )}
             style={{ boxShadow: "var(--shadow-popover)" }}

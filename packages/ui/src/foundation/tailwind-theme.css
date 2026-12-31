@@ -17,6 +17,9 @@
   --color-recessed: var(--color-bg-recessed);
   --color-search: var(--color-bg-search);
   --color-sidebar: var(--color-bg-sidebar);
+  --color-inspector: var(--color-bg-inspector);
+  --color-nav-hover: var(--color-nav-hover);
+  --color-nav-active: var(--color-nav-active);
   --color-overlay: var(--color-bg-overlay);
   --color-island-surface: var(--color-island-surface);
   --color-island-surface-hover: var(--color-island-surface-hover);
@@ -37,10 +40,16 @@
 
   --color-border-hairline: var(--color-border-hairline);
   --color-hairline: var(--color-border-hairline);
+  --color-frame: var(--color-border-frame);
   --color-subtle: var(--color-border-subtle);
   --color-strong: var(--color-border-strong);
   --color-dotted: var(--color-border-dotted);
   --color-quote-bar: var(--color-quote-bar);
+  --color-win-hover: var(--color-win-btn-hover);
+  --color-win-close: var(--color-win-close-hover);
+  --color-win-close-fg: var(--color-win-close-fg);
+  --color-cover-scrim: var(--color-cover-scrim);
+  --color-cover-scrim-hover: var(--color-cover-scrim-hover);
 
   --color-accent: var(--color-accent-solid);
   --color-accent-hover: var(--color-accent-hover);
@@ -72,10 +81,13 @@
   --radius-control: var(--radius-control);
   --radius-card: var(--radius-card);
   --radius-sheet: var(--radius-sheet);
+  --radius-composer: var(--radius-composer);
   --radius-frame: var(--radius-frame);
   --radius-island: var(--radius-island);
   --radius-pill: var(--radius-pill);
 
+  --text-paper-title: var(--text-paper-title);
+  --text-paper-title--line-height: var(--leading-paper-title);
   --text-display: var(--text-display);
   --text-display--line-height: var(--leading-display);
   --text-title: var(--text-title);

@@ -14,13 +14,39 @@ export interface RightRailPortalRegistration {
   readonly suppressSpaceTab?: boolean;
 }
 
+export interface RightRailShellChrome {
+  readonly rightRailEffectiveOpen: boolean;
+  readonly toggleRightRail: () => void;
+  readonly openRightRail: (opts?: {
+    readonly upperTab?: "context" | "queue" | "space";
+    readonly miniChat?: boolean;
+  }) => void;
+  readonly reserveCenterWindowControlsInset: boolean;
+  readonly splitFromChatActive: boolean;
+  readonly returnToFullChat?: () => void;
+}
+
+const DEFAULT_SHELL_CHROME: RightRailShellChrome = {
+  rightRailEffectiveOpen: false,
+  toggleRightRail: () => {},
+  openRightRail: () => {},
+  reserveCenterWindowControlsInset: false,
+  splitFromChatActive: false,
+};
+
 const RightRailHostContext = createContext<HTMLDivElement | null>(null);
 const RightRailTabsSetterContext = createContext<
   ((reg: RightRailPortalRegistration | null) => void) | null
 >(null);
+const RightRailShellChromeContext = createContext<RightRailShellChrome>(DEFAULT_SHELL_CHROME);
 
 export const RightRailHostProvider = RightRailHostContext.Provider;
 export const RightRailTabsRegistryProvider = RightRailTabsSetterContext.Provider;
+export const RightRailShellChromeProvider = RightRailShellChromeContext.Provider;
+
+export function useRightRailShellChrome(): RightRailShellChrome {
+  return useContext(RightRailShellChromeContext);
+}
 
 function useIsDesktopMd(): boolean {
   const [isDesktop, setIsDesktop] = useState(() => {

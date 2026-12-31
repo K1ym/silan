@@ -60,14 +60,17 @@
 
     /* ── Neutral Luminous Surfaces (Craft-aligned) ── */
     --color-bg-app: #FFFFFF;
-    --color-bg-studio: #F4F4F5;
+    --color-bg-studio: #F3F3F5;
     --color-bg-surface: #FFFFFF;
     --color-bg-surface-elevated: #FFFFFF;
-    --color-bg-surface-hover: #F2F2F4;
-    --color-bg-surface-active: #EAEAEF;
-    --color-bg-recessed: #F5F5F6;
-    --color-bg-search: #F7F7F8;
-    --color-bg-sidebar: #F4F4F5;
+    --color-bg-surface-hover: #F1F2F5;
+    --color-bg-surface-active: #E8EAEF;
+    --color-bg-recessed: #F4F5F7;
+    --color-bg-search: #F6F7F9;
+    --color-bg-sidebar: #F3F3F5;
+    --color-bg-inspector: #FAFAFB;
+    --color-nav-hover: rgba(15, 23, 42, 0.045);
+    --color-nav-active: rgba(15, 23, 42, 0.075);
     --color-bg-glass: rgba(255, 255, 255, 0.80);
     --color-bg-glass-strong: rgba(255, 255, 255, 0.88);
     --color-bg-overlay: rgba(20, 21, 24, 0.26);
@@ -99,13 +102,19 @@
     --color-text-muted: #6C6C75;
     --color-text-on-dark: #F5F6F8;
 
-    /* ── Ultra-Delicate Hairlines ── */
+    /* ── Ultra-Delicate Hairlines & Native Window Chrome ── */
     --color-border-hairline: rgba(0, 0, 0, 0.065);
-    --color-border-subtle: rgba(0, 0, 0, 0.105);
+    --color-border-frame: rgba(0, 0, 0, 0.085);
+    --color-border-subtle: rgba(0, 0, 0, 0.11);
     --color-border-strong: rgba(0, 0, 0, 0.20);
     --color-border-dotted: rgba(0, 0, 0, 0.16);
     --color-border-glass: rgba(255, 255, 255, 0.88);
     --color-canvas-dot: rgba(0, 0, 0, 0.12);
+    --color-win-btn-hover: rgba(15, 23, 42, 0.065);
+    --color-win-close-hover: #E81123;
+    --color-win-close-fg: #FFFFFF;
+    --color-cover-scrim: rgba(15, 23, 42, 0.56);
+    --color-cover-scrim-hover: rgba(15, 23, 42, 0.72);
 
     /* ── Brand Accent: Velvet Cobalt (Website-Aligned, WCAG 6.68:1 / 8.42:1) ── */
     --color-ink-solid: #1A1A1D;
@@ -206,26 +215,35 @@
     --color-paper-cobalt-hover: #E6ECFA;
     --color-paper-cobalt-swatch: #E8EEFC;
 
-    /* ── Layered Airy Shadows ── */
+    /* ── Layered Airy Shadows & Subpixel Elevation Rings ── */
     --shadow-card: 0 1px 2px rgba(0, 0, 0, 0.045), 0 4px 12px rgba(0, 0, 0, 0.045);
     --shadow-card-hover: 0 2px 6px rgba(0, 0, 0, 0.07), 0 12px 26px -6px rgba(0, 0, 0, 0.10);
+    --shadow-secondary-btn: 0 0 0 1px rgba(0, 0, 0, 0.11), 0 1px 2px rgba(0, 0, 0, 0.04);
     --shadow-backdrop-frame: 0 2px 8px rgba(0, 0, 0, 0.055), 0 14px 34px -10px rgba(0, 0, 0, 0.095);
     --shadow-paper: 0 1px 3px rgba(0, 0, 0, 0.045), 0 8px 24px -8px rgba(0, 0, 0, 0.075);
     --shadow-pill: 0 1px 3px rgba(0, 0, 0, 0.06), 0 8px 22px -4px rgba(0, 0, 0, 0.11);
-    --shadow-popover: 0 4px 14px rgba(0, 0, 0, 0.07), 0 18px 44px -8px rgba(0, 0, 0, 0.16);
+    --shadow-popover: 0 0 0 1px rgba(0, 0, 0, 0.085), 0 6px 18px -4px rgba(0, 0, 0, 0.10), 0 18px 42px -10px rgba(0, 0, 0, 0.14);
+    --shadow-composer: 0 1px 3px rgba(15, 23, 42, 0.04), 0 8px 24px -10px rgba(15, 23, 42, 0.08);
+    --shadow-composer-focus: 0 0 0 3px rgba(22, 76, 224, 0.12), 0 4px 18px -6px rgba(22, 76, 224, 0.10);
     --shadow-island-dock: 0 0 0 1px rgba(15, 23, 42, 0.075), 0 8px 24px -6px rgba(15, 23, 42, 0.12), 0 2px 6px -1px rgba(15, 23, 42, 0.05);
     --shadow-island-sheet: 0 0 0 1px rgba(15, 23, 42, 0.08), 0 14px 36px -10px rgba(15, 23, 42, 0.14), 0 4px 10px -2px rgba(15, 23, 42, 0.05);
 
-    /* ── Canonical 4-Tier Radii (8 / 12 / 16 / 9999) ── */
-    --radius-xs: 8px;
-    --radius-sm: 8px;
-    --radius-md: 12px;
-    --radius-control: 12px;
-    --radius-card: 16px;
-    --radius-sheet: 16px;
-    --radius-frame: 16px;
-    --radius-island: 16px;
+    /* ── Calibrated 5-Tier Desktop Radii (4 / 6 / 8 / 10 / 12 / 14 / 9999) ── */
+    --radius-xs: 4px;
+    --radius-sm: 6px;
+    --radius-md: 8px;
+    --radius-control: 8px;
+    --radius-card: 10px;
+    --radius-sheet: 12px;
+    --radius-composer: 14px;
+    --radius-frame: 10px;
+    --radius-island: 12px;
     --radius-pill: 9999px;
+
+    /* ── Resizable Desktop Shell Default Geometry ── */
+    --left-rail-w: 248px;
+    --right-rail-w: 324px;
+    --right-split-ratio: 50%;
 
     /* ── Strict 4/8pt Spatial Scale (4 / 8 / 12 / 16 / 24 / 32 / 48) ── */
     --space-1: 4px;
@@ -243,6 +261,8 @@
     --font-wordmark: "Syne", -apple-system, BlinkMacSystemFont, system-ui, sans-serif;
     --font-mono: "JetBrains Mono Variable", "SF Mono", ui-monospace, "Cascadia Mono", Menlo, Consolas, monospace;
 
+    --text-paper-title: 30px;
+    --leading-paper-title: 38px;
     --text-display: 24px;
     --leading-display: 32px;
     --text-title: 18px;
@@ -300,14 +320,17 @@
 
     /* Restrained Deep-Sapphire Graphite Surfaces (Velvet Cobalt Kinship, Calm For Long Sessions) */
     --color-bg-app: #12151F;
-    --color-bg-studio: #171B26;
+    --color-bg-studio: #131722;
     --color-bg-surface: #1C202E;
     --color-bg-surface-elevated: #2A3042;
     --color-bg-surface-hover: #252B3C;
     --color-bg-surface-active: #2D3448;
     --color-bg-recessed: #222736;
     --color-bg-search: #202534;
-    --color-bg-sidebar: #171B26;
+    --color-bg-sidebar: #131722;
+    --color-bg-inspector: #181C29;
+    --color-nav-hover: rgba(255, 255, 255, 0.055);
+    --color-nav-active: rgba(255, 255, 255, 0.095);
     --color-bg-glass: rgba(28, 32, 46, 0.84);
     --color-bg-glass-strong: rgba(28, 32, 46, 0.92);
     --color-bg-overlay: rgba(5, 9, 22, 0.62);
@@ -337,10 +360,16 @@
     --color-text-muted: #8E97AD;
 
     --color-border-hairline: rgba(210, 224, 255, 0.09);
+    --color-border-frame: rgba(210, 224, 255, 0.11);
     --color-border-subtle: rgba(210, 224, 255, 0.15);
     --color-border-strong: rgba(210, 224, 255, 0.26);
     --color-border-glass: rgba(210, 224, 255, 0.13);
     --color-canvas-dot: rgba(210, 224, 255, 0.14);
+    --color-win-btn-hover: rgba(255, 255, 255, 0.08);
+    --color-win-close-hover: #E81123;
+    --color-win-close-fg: #FFFFFF;
+    --color-cover-scrim: rgba(10, 14, 24, 0.64);
+    --color-cover-scrim-hover: rgba(10, 14, 24, 0.80);
 
     --color-ink-solid: #2555D4;
     --color-ink-solid-hover: #3567EB;
@@ -436,9 +465,12 @@
 
     --shadow-card: 0 1px 2px rgba(0, 0, 0, 0.30), 0 6px 18px -4px rgba(0, 0, 0, 0.42);
     --shadow-card-hover: 0 4px 12px rgba(0, 0, 0, 0.40), 0 14px 30px -6px rgba(0, 0, 0, 0.56);
+    --shadow-secondary-btn: 0 0 0 1px rgba(210, 224, 255, 0.16), 0 1px 2px rgba(0, 0, 0, 0.28);
     --shadow-paper: 0 2px 6px rgba(0, 0, 0, 0.26), 0 12px 28px -8px rgba(0, 0, 0, 0.44);
     --shadow-pill: 0 2px 8px rgba(0, 0, 0, 0.36), 0 10px 26px -4px rgba(0, 0, 0, 0.52);
-    --shadow-popover: 0 10px 38px -4px rgba(0, 0, 0, 0.64), 0 2px 10px rgba(0, 0, 0, 0.36);
+    --shadow-popover: 0 0 0 1px rgba(210, 224, 255, 0.13), 0 12px 38px -6px rgba(0, 0, 0, 0.62), 0 2px 10px rgba(0, 0, 0, 0.36);
+    --shadow-composer: 0 2px 8px rgba(0, 0, 0, 0.28), 0 10px 26px -10px rgba(0, 0, 0, 0.42);
+    --shadow-composer-focus: 0 0 0 3px rgba(47, 107, 255, 0.22), 0 6px 22px -6px rgba(0, 0, 0, 0.45);
     --shadow-island-dock: 0 0 0 1px rgba(210, 224, 255, 0.12), 0 10px 28px -8px rgba(0, 0, 0, 0.50);
     --shadow-island-sheet: 0 0 0 1px rgba(210, 224, 255, 0.13), 0 16px 42px -10px rgba(0, 0, 0, 0.58);
   }
@@ -1210,7 +1242,7 @@
     display: flex;
     align-items: center;
     justify-content: space-between;
-    height: 32px;
+    height: 28px;
     padding: 0 72px 0 12px;
     border-bottom: 1px solid var(--color-border-hairline);
     font-family: var(--font-mono);
@@ -1223,7 +1255,7 @@
   .silan-prose [data-streamdown="code-block"] > div:has(> [data-streamdown="code-block-actions"]),
   .silan-prose-page [data-streamdown="code-block"] > div:has(> [data-streamdown="code-block-actions"]) {
     position: absolute;
-    top: 4px;
+    top: 2px;
     right: 8px;
     left: auto;
     z-index: 2;

@@ -32,8 +32,8 @@ const inputFrameVariants = cva(
       },
       size: {
         sm: "h-8 px-2.5 text-caption",
-        md: "h-10 px-3 text-ui",
-        lg: "h-11 px-3.5 text-body",
+        md: "h-9 px-3 text-ui",
+        lg: "h-10 px-3.5 text-body",
       },
     },
     compoundVariants: [
@@ -42,8 +42,8 @@ const inputFrameVariants = cva(
       { variant: "underline", size: "lg", className: "px-0" },
     ],
     defaultVariants: {
-      variant: "recessed",
-      size: "md",
+      variant: "surface",
+      size: "sm",
     },
   },
 );
@@ -70,8 +70,8 @@ export interface InputProps
 
 export function Input({
   ref,
-  variant = "recessed",
-  size = "md",
+  variant = "surface",
+  size = "sm",
   prefixIcon,
   suffix,
   clearable = false,

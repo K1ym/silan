@@ -7,6 +7,7 @@ export interface BaseSelectOption {
   readonly value: string;
   readonly label: string;
   readonly description?: string;
+  readonly disabled?: boolean;
 }
 
 export interface BaseSelectProps {
@@ -16,6 +17,7 @@ export interface BaseSelectProps {
   readonly placeholder?: string;
   readonly ariaLabel?: string;
   readonly disabled?: boolean;
+  readonly size?: "xs" | "sm" | "md";
   readonly triggerClassName?: string;
   readonly leading?: ReactNode;
 }
@@ -27,6 +29,7 @@ export function BaseSelect({
   placeholder = "请选择",
   ariaLabel,
   disabled = false,
+  size = "sm",
   triggerClassName,
   leading,
 }: BaseSelectProps) {
@@ -43,7 +46,10 @@ export function BaseSelect({
       <BaseUiSelect.Trigger
         aria-label={ariaLabel}
         className={cn(
-          "h-10 w-full px-3 rounded-sm bg-recessed hover:bg-surface-hover text-caption text-ink inline-flex items-center justify-between gap-2 transition-colors outline-none cursor-pointer",
+          "w-full rounded-control bg-surface border border-subtle hover:bg-surface-hover text-caption text-ink inline-flex items-center justify-between gap-2 transition-colors outline-none cursor-pointer",
+          size === "xs" && "h-7 px-2 text-micro rounded-sm",
+          size === "sm" && "h-8 px-2.5 text-caption",
+          size === "md" && "h-9 px-3 text-ui",
           "focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent",
           disabled && "opacity-50 cursor-not-allowed",
           triggerClassName,
@@ -60,7 +66,7 @@ export function BaseSelect({
         </BaseUiSelect.Icon>
       </BaseUiSelect.Trigger>
       <BaseUiSelect.Portal>
-        <BaseUiSelect.Positioner sideOffset={8} alignItemWithTrigger={false} className="z-50">
+        <BaseUiSelect.Positioner sideOffset={6} alignItemWithTrigger={false} className="z-[75]">
           <BaseUiSelect.Popup
             className="min-w-[200px] max-h-[280px] overflow-y-auto rounded-control bg-surface p-1 text-ink outline-none"
             style={{ boxShadow: "var(--shadow-popover)" }}
@@ -69,7 +75,11 @@ export function BaseSelect({
               <BaseUiSelect.Item
                 key={opt.value}
                 value={opt.value}
-                className="flex items-center justify-between gap-2 rounded-sm px-3 py-2 text-caption cursor-pointer outline-none select-none data-[highlighted]:bg-surface-hover"
+                disabled={opt.disabled}
+                className={cn(
+                  "flex items-center justify-between gap-2 min-h-[28px] rounded-sm px-2.5 py-1.5 text-caption cursor-pointer outline-none select-none data-[highlighted]:bg-surface-hover",
+                  opt.disabled && "opacity-45 cursor-not-allowed",
+                )}
               >
                 <div className="min-w-0">
                   <BaseUiSelect.ItemText className="block truncate font-medium text-ink">
@@ -80,7 +90,7 @@ export function BaseSelect({
                   ) : null}
                 </div>
                 <BaseUiSelect.ItemIndicator className="shrink-0 text-accent">
-                  <Check size={14} strokeWidth={2} />
+                  <Check size={13} strokeWidth={2.2} />
                 </BaseUiSelect.ItemIndicator>
               </BaseUiSelect.Item>
             ))}

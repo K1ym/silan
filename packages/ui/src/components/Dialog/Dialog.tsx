@@ -9,14 +9,16 @@ export interface DialogProps {
   readonly onOpenChange: (open: boolean) => void;
   readonly title: string;
   readonly subtitle?: string;
-  readonly width?: "md" | "lg" | "xl";
+  readonly width?: "sm" | "md" | "lg" | "xl";
   readonly size?: "default" | "settings";
   readonly fixedSize?: boolean;
+  readonly hideHeader?: boolean;
   readonly bodyClassName?: string;
   readonly children: ReactNode;
 }
 
-const DIALOG_WIDTH_CLASSES: Readonly<Record<"md" | "lg" | "xl", string>> = {
+const DIALOG_WIDTH_CLASSES: Readonly<Record<"sm" | "md" | "lg" | "xl", string>> = {
+  sm: "sm:w-[min(440px,calc(100%-32px))]",
   md: "sm:w-[min(520px,calc(100%-32px))]",
   lg: "sm:w-[min(740px,calc(100%-32px))]",
   xl: "sm:w-[min(880px,calc(100%-32px))]",
@@ -30,6 +32,7 @@ export function Dialog({
   width = "lg",
   size = "default",
   fixedSize = false,
+  hideHeader = false,
   bodyClassName,
   children,
 }: DialogProps) {
@@ -43,19 +46,21 @@ export function Dialog({
       description={subtitle}
       panelClassName={cn(
         "fixed z-50 bg-surface flex flex-col overflow-hidden",
-        "inset-0 rounded-none sm:inset-auto sm:left-1/2 sm:top-1/2 sm:-translate-x-1/2 sm:-translate-y-1/2 sm:rounded-card sm:max-h-[86%]",
-        isSettingsFixed ? "sm:w-[min(900px,92vw)] sm:h-[640px]" : DIALOG_WIDTH_CLASSES[width],
+        "inset-0 rounded-none sm:inset-auto sm:left-1/2 sm:top-1/2 sm:-translate-x-1/2 sm:-translate-y-1/2 sm:rounded-sheet sm:max-h-[88%]",
+        isSettingsFixed ? "sm:w-[min(860px,92vw)] sm:h-[600px]" : DIALOG_WIDTH_CLASSES[width],
       )}
     >
-      <div className="flex items-start justify-between gap-3 px-6 py-4 border-b border-hairline shrink-0">
-        <div className="min-w-0">
-          <h2 className="text-heading font-semibold text-ink">{title}</h2>
-          {subtitle ? <p className="text-micro text-ink-muted mt-1 text-pretty">{subtitle}</p> : null}
+      {!hideHeader ? (
+        <div className="flex items-start justify-between gap-3 px-5 py-3.5 border-b border-hairline shrink-0">
+          <div className="min-w-0">
+            <h2 className="text-heading font-semibold text-ink">{title}</h2>
+            {subtitle ? <p className="text-micro text-ink-muted mt-0.5 text-pretty">{subtitle}</p> : null}
+          </div>
+          <Button variant="ghost" size="iconSm" aria-label="关闭" onClick={() => onOpenChange(false)}>
+            <Icon name="x" size="md" />
+          </Button>
         </div>
-        <Button variant="ghost" size="icon" aria-label="关闭" onClick={() => onOpenChange(false)}>
-          <Icon name="x" size="md" />
-        </Button>
-      </div>
+      ) : null}
       <div
         className={cn(
           "flex-1 min-h-0",

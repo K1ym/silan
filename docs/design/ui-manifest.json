@@ -108,6 +108,7 @@
     "--color-bg-app",
     "--color-bg-glass",
     "--color-bg-glass-strong",
+    "--color-bg-inspector",
     "--color-bg-overlay",
     "--color-bg-recessed",
     "--color-bg-search",
@@ -118,6 +119,7 @@
     "--color-bg-surface-elevated",
     "--color-bg-surface-hover",
     "--color-border-dotted",
+    "--color-border-frame",
     "--color-border-glass",
     "--color-border-hairline",
     "--color-border-strong",
@@ -143,6 +145,8 @@
     "--color-cover-memory-cobalt",
     "--color-cover-monk-cobalt",
     "--color-cover-sainte-adresse",
+    "--color-cover-scrim",
+    "--color-cover-scrim-hover",
     "--color-cover-storm-cobalt",
     "--color-cover-vantage",
     "--color-danger-bg",
@@ -165,6 +169,8 @@
     "--color-island-specular-edge",
     "--color-island-surface",
     "--color-island-surface-hover",
+    "--color-nav-active",
+    "--color-nav-hover",
     "--color-paper-cobalt-hover",
     "--color-paper-cobalt-recessed",
     "--color-paper-cobalt-surface",
@@ -223,6 +229,9 @@
     "--color-welcome-line-strong",
     "--color-welcome-veil-desktop",
     "--color-welcome-veil-mobile",
+    "--color-win-btn-hover",
+    "--color-win-close-fg",
+    "--color-win-close-hover",
     "--duration-base",
     "--duration-fast",
     "--ease-silan",
@@ -242,9 +251,12 @@
     "--leading-display",
     "--leading-heading",
     "--leading-micro",
+    "--leading-paper-title",
     "--leading-title",
     "--leading-ui",
+    "--left-rail-w",
     "--radius-card",
+    "--radius-composer",
     "--radius-control",
     "--radius-frame",
     "--radius-island",
@@ -262,14 +274,19 @@
     "--rdp-day_button-width",
     "--rdp-selected-border",
     "--rdp-today-color",
+    "--right-rail-w",
+    "--right-split-ratio",
     "--shadow-backdrop-frame",
     "--shadow-card",
     "--shadow-card-hover",
+    "--shadow-composer",
+    "--shadow-composer-focus",
     "--shadow-island-dock",
     "--shadow-island-sheet",
     "--shadow-paper",
     "--shadow-pill",
     "--shadow-popover",
+    "--shadow-secondary-btn",
     "--shadow-welcome-heading",
     "--space-1",
     "--space-12",
@@ -283,6 +300,7 @@
     "--text-display",
     "--text-heading",
     "--text-micro",
+    "--text-paper-title",
     "--text-title",
     "--text-ui",
     "--weight-bold",
@@ -615,6 +633,11 @@
           "required": false
         },
         {
+          "name": "mentionItems",
+          "type": "readonly SilanMentionItem[]",
+          "required": false
+        },
+        {
           "name": "mode",
           "type": "SilanDockMode",
           "required": true
@@ -660,6 +683,16 @@
           "required": true
         },
         {
+          "name": "onEditUserTurn",
+          "type": "(turnId: string, nextContent: string) => void",
+          "required": false
+        },
+        {
+          "name": "onExpandToFullChat",
+          "type": "() => void",
+          "required": false
+        },
+        {
           "name": "onMobileBack",
           "type": "() => void",
           "required": false
@@ -675,8 +708,28 @@
           "required": false
         },
         {
+          "name": "onOpenProviderSettings",
+          "type": "(providerId?: string) => void",
+          "required": false
+        },
+        {
+          "name": "onRegenerateTurn",
+          "type": "( turnId: string, overrideProviderId?: string, overrideModelId?: string, ) => void",
+          "required": false
+        },
+        {
           "name": "onRemoveAttachment",
           "type": "(attachmentId: string) => void",
+          "required": false
+        },
+        {
+          "name": "onRenameConversation",
+          "type": "(nextTitle: string) => void",
+          "required": false
+        },
+        {
+          "name": "onSaveTurnAsNote",
+          "type": "(content: string, turnId: string) => void",
           "required": false
         },
         {
@@ -687,6 +740,11 @@
         {
           "name": "onSelectProvider",
           "type": "(providerId: string) => void",
+          "required": false
+        },
+        {
+          "name": "onStartNewConversation",
+          "type": "() => void",
           "required": false
         },
         {
@@ -715,6 +773,11 @@
           "required": true
         },
         {
+          "name": "onToggleRightRail",
+          "type": "() => void",
+          "required": false
+        },
+        {
           "name": "onUndoReceipt",
           "type": "(receiptId: string) => void",
           "required": false
@@ -737,6 +800,21 @@
         {
           "name": "providerOptions",
           "type": "readonly SilanPromptProviderOption[]",
+          "required": false
+        },
+        {
+          "name": "quickPrompts",
+          "type": "readonly string[]",
+          "required": false
+        },
+        {
+          "name": "reserveWindowControlsInset",
+          "type": "boolean",
+          "required": false
+        },
+        {
+          "name": "rightRailOpen",
+          "type": "boolean",
           "required": false
         },
         {
@@ -894,6 +972,11 @@
           "required": false
         },
         {
+          "name": "coverToken",
+          "type": "ArtifactCoverToken | null",
+          "required": false
+        },
+        {
           "name": "headerAction",
           "type": "ReactNode",
           "required": false
@@ -921,6 +1004,11 @@
         {
           "name": "onSpaceClick",
           "type": "() => void",
+          "required": false
+        },
+        {
+          "name": "paperTone",
+          "type": "PaperTone",
           "required": false
         },
         {
@@ -956,6 +1044,11 @@
         {
           "name": "updatedLabel",
           "type": "string",
+          "required": false
+        },
+        {
+          "name": "viewMode",
+          "type": "\"grid\" | \"list\"",
           "required": false
         }
       ],
@@ -1321,6 +1414,51 @@
       ]
     },
     {
+      "id": "components/ContextMenu",
+      "name": "ContextMenu",
+      "layer": "components",
+      "entry": "packages/ui/src/components/ContextMenu/ContextMenu.tsx",
+      "barrel": "packages/ui/src/components/index.ts",
+      "exportName": "ContextMenu",
+      "props": [
+        {
+          "name": "children",
+          "type": "ReactNode",
+          "required": true
+        },
+        {
+          "name": "className",
+          "type": "string",
+          "required": false
+        },
+        {
+          "name": "disabled",
+          "type": "boolean",
+          "required": false
+        },
+        {
+          "name": "items",
+          "type": "readonly ContextMenuItem[]",
+          "required": true
+        },
+        {
+          "name": "popupClassName",
+          "type": "string",
+          "required": false
+        }
+      ],
+      "slots": [
+        "children"
+      ],
+      "examples": [
+        {
+          "name": "ContextMenuExample",
+          "file": "packages/ui/src/components/ContextMenu/ContextMenu.examples.tsx",
+          "exportName": "ContextMenuExample"
+        }
+      ]
+    },
+    {
       "id": "components/Dialog",
       "name": "Dialog",
       "layer": "components",
@@ -1340,6 +1478,11 @@
         },
         {
           "name": "fixedSize",
+          "type": "boolean",
+          "required": false
+        },
+        {
+          "name": "hideHeader",
           "type": "boolean",
           "required": false
         },
@@ -1370,7 +1513,7 @@
         },
         {
           "name": "width",
-          "type": "\"md\" | \"lg\" | \"xl\"",
+          "type": "\"sm\" | \"md\" | \"lg\" | \"xl\"",
           "required": false
         }
       ],
@@ -1520,6 +1663,16 @@
           "name": "items",
           "type": "readonly DropdownMenuItem[]",
           "required": true
+        },
+        {
+          "name": "onOpenChange",
+          "type": "(open: boolean) => void",
+          "required": false
+        },
+        {
+          "name": "open",
+          "type": "boolean",
+          "required": false
         },
         {
           "name": "popupClassName",
@@ -1757,6 +1910,54 @@
       ]
     },
     {
+      "id": "components/InlineRenameInput",
+      "name": "InlineRenameInput",
+      "layer": "components",
+      "entry": "packages/ui/src/components/InlineRenameInput/InlineRenameInput.tsx",
+      "barrel": "packages/ui/src/components/index.ts",
+      "exportName": "InlineRenameInput",
+      "props": [
+        {
+          "name": "ariaLabel",
+          "type": "string",
+          "required": false
+        },
+        {
+          "name": "className",
+          "type": "string",
+          "required": false
+        },
+        {
+          "name": "onCancel",
+          "type": "() => void",
+          "required": true
+        },
+        {
+          "name": "onCommit",
+          "type": "(nextValue: string) => void",
+          "required": true
+        },
+        {
+          "name": "placeholder",
+          "type": "string",
+          "required": false
+        },
+        {
+          "name": "value",
+          "type": "string",
+          "required": true
+        }
+      ],
+      "slots": [],
+      "examples": [
+        {
+          "name": "InlineRenameInputExample",
+          "file": "packages/ui/src/components/InlineRenameInput/InlineRenameInput.examples.tsx",
+          "exportName": "InlineRenameInputExample"
+        }
+      ]
+    },
+    {
       "id": "components/Input",
       "name": "Input",
       "layer": "components",
@@ -1838,6 +2039,41 @@
           "name": "InputVariantsExample",
           "file": "packages/ui/src/components/Input/Input.examples.tsx",
           "exportName": "InputVariantsExample"
+        }
+      ]
+    },
+    {
+      "id": "components/Kbd",
+      "name": "Kbd",
+      "layer": "components",
+      "entry": "packages/ui/src/components/Kbd/Kbd.tsx",
+      "barrel": "packages/ui/src/components/index.ts",
+      "exportName": "Kbd",
+      "props": [
+        {
+          "name": "children",
+          "type": "ReactNode",
+          "required": false
+        },
+        {
+          "name": "className",
+          "type": "string",
+          "required": false
+        },
+        {
+          "name": "keys",
+          "type": "readonly string[]",
+          "required": false
+        }
+      ],
+      "slots": [
+        "children"
+      ],
+      "examples": [
+        {
+          "name": "KbdExample",
+          "file": "packages/ui/src/components/Kbd/Kbd.examples.tsx",
+          "exportName": "KbdExample"
         }
       ]
     },
@@ -1992,6 +2228,92 @@
       ]
     },
     {
+      "id": "components/ProviderGlyph",
+      "name": "ProviderGlyph",
+      "layer": "components",
+      "entry": "packages/ui/src/components/ProviderGlyph/ProviderGlyph.tsx",
+      "barrel": "packages/ui/src/components/index.ts",
+      "exportName": "ProviderGlyph",
+      "props": [
+        {
+          "name": "className",
+          "type": "string",
+          "required": false
+        },
+        {
+          "name": "provider",
+          "type": "string | null",
+          "required": false
+        },
+        {
+          "name": "size",
+          "type": "number",
+          "required": false
+        }
+      ],
+      "slots": [],
+      "examples": [
+        {
+          "name": "ProviderGlyphExample",
+          "file": "packages/ui/src/components/ProviderGlyph/ProviderGlyph.examples.tsx",
+          "exportName": "ProviderGlyphExample"
+        }
+      ]
+    },
+    {
+      "id": "components/ResizeHandle",
+      "name": "ResizeHandle",
+      "layer": "components",
+      "entry": "packages/ui/src/components/ResizeHandle/ResizeHandle.tsx",
+      "barrel": "packages/ui/src/components/index.ts",
+      "exportName": "ResizeHandle",
+      "props": [
+        {
+          "name": "ariaLabel",
+          "type": "string",
+          "required": true
+        },
+        {
+          "name": "className",
+          "type": "string",
+          "required": false
+        },
+        {
+          "name": "onDoubleClickReset",
+          "type": "() => void",
+          "required": false
+        },
+        {
+          "name": "onDragDelta",
+          "type": "(deltaFromStartPx: number, clientPosPx: number) => void",
+          "required": true
+        },
+        {
+          "name": "onDragEnd",
+          "type": "(deltaFromStartPx: number, clientPosPx: number) => void",
+          "required": false
+        },
+        {
+          "name": "onDragStart",
+          "type": "() => void",
+          "required": false
+        },
+        {
+          "name": "orientation",
+          "type": "\"vertical\" | \"horizontal\"",
+          "required": true
+        }
+      ],
+      "slots": [],
+      "examples": [
+        {
+          "name": "ResizeHandleExample",
+          "file": "packages/ui/src/components/ResizeHandle/ResizeHandle.examples.tsx",
+          "exportName": "ResizeHandleExample"
+        }
+      ]
+    },
+    {
       "id": "components/SegmentedControl",
       "name": "SegmentedControl",
       "layer": "components",
@@ -2075,6 +2397,11 @@
         {
           "name": "placeholder",
           "type": "string",
+          "required": false
+        },
+        {
+          "name": "size",
+          "type": "\"xs\" | \"sm\" | \"md\"",
           "required": false
         },
         {

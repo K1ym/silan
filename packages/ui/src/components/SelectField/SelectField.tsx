@@ -11,6 +11,7 @@ export interface SelectFieldProps {
   readonly ariaLabel?: string;
   readonly disabled?: boolean;
   readonly triggerClassName?: string;
+  readonly size?: "xs" | "sm" | "md";
   readonly leading?: ReactNode;
 }
 

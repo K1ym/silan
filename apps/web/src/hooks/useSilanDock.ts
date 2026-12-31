@@ -837,6 +837,36 @@ export function useSilanDock({
     setMode("sheet");
   }, []);
 
+  const renameConversation = useCallback(
+    async (convId: string, nextTitle: string) => {
+      const trimmed = nextTitle.trim();
+      if (!trimmed) return;
+      setConversations((prev) =>
+        prev.map((c) => (c.conversationId === convId ? { ...c, preview: trimmed } : c)),
+      );
+    },
+    [],
+  );
+
+  const editAndResendTurn = useCallback(
+    async (_turnId: string, nextContent: string) => {
+      const trimmed = nextContent.trim();
+      if (!trimmed) return;
+      await submitPrompt(trimmed);
+    },
+    [submitPrompt],
+  );
+
+  const regenerateTurn = useCallback(
+    async (_turnId: string, overrideProviderId?: string, overrideModelId?: string) => {
+      if (overrideProviderId !== undefined) setSelectedProviderId(overrideProviderId);
+      if (overrideModelId !== undefined) setSelectedModelId(overrideModelId);
+      const lastUser = [...turns].reverse().find((t) => t.role === "user");
+      if (lastUser?.content) await submitPrompt(lastUser.content);
+    },
+    [submitPrompt, turns],
+  );
+
   return {
     mode,
     setMode,
@@ -860,6 +890,7 @@ export function useSilanDock({
     selectConversation,
     startNewConversation,
     deleteConversation,
+    renameConversation,
     refreshConversations,
     loadingHistory,
     error,
@@ -869,6 +900,8 @@ export function useSilanDock({
     latestReceipt,
     busyAction,
     submitPrompt,
+    editAndResendTurn,
+    regenerateTurn,
     applyRealtimeCollaborationEvent,
     steer,
     stop,

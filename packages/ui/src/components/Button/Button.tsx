@@ -26,8 +26,9 @@ const buttonVariants = cva(
       },
       size: {
         xs: "h-7 px-2 text-micro rounded-sm gap-1",
-        sm: "h-8 px-3 text-caption rounded-control gap-2",
-        md: "h-10 px-4 text-ui rounded-control gap-2",
+        sm: "h-8 px-3 text-caption rounded-control gap-1.5",
+        md: "h-9 px-3.5 text-ui rounded-control gap-2",
+        iconSm: "h-7 w-7 p-0 rounded-sm",
         icon: "h-8 w-8 p-0 rounded-sm",
       },
     },
@@ -65,7 +66,7 @@ export function Button({
       disabled={disabled}
       style={
         variant === "secondary" && !disabled
-          ? { boxShadow: "var(--shadow-card)", ...style }
+          ? { boxShadow: "var(--shadow-secondary-btn)", ...style }
           : style
       }
       className={cn(

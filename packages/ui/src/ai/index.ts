@@ -34,11 +34,17 @@ export type { ToolCallStepItem, ToolStepStatus, ToolTraceProps } from "./ToolTra
 export { SilanDock } from "./SilanDock/SilanDock.tsx";
 export type {
   SilanDockApproval,
+  SilanDockAttachment,
   SilanDockMode,
   SilanDockProps,
   SilanDockReceipt,
+  SilanDockReceiptArtifact,
   SilanDockStatus,
   SilanDockTask,
   SilanDockTurn,
+  SilanMentionItem,
+  SilanPromptModelOption,
+  SilanPromptProviderOption,
+  SilanSubAgentItem,
   SilanThinkingEffort,
 } from "./SilanDock/SilanDock.tsx";

@@ -42,6 +42,15 @@ export interface SilanDockAttachment {
   readonly kind: "image" | "pdf" | "table" | "text";
   readonly status?: "parsing" | "ready" | "error";
   readonly summary?: string;
+  readonly previewText?: string;
+}
+
+export interface SilanMentionItem {
+  readonly id: string;
+  readonly kind: "note" | "canvas" | "file" | "bot";
+  readonly label: string;
+  readonly subtitle?: string;
+  readonly insertText?: string;
 }
 
 export interface SilanSubAgentItem {
@@ -147,6 +156,22 @@ export interface SilanDockProps {
   readonly conversationTitle?: string;
   readonly pageHeaderExtra?: ReactNode;
   readonly pageHeaderSpaceLabel?: string;
+  readonly rightRailOpen?: boolean;
+  readonly onToggleRightRail?: () => void;
+  readonly reserveWindowControlsInset?: boolean;
+  readonly onStartNewConversation?: () => void;
+  readonly onRenameConversation?: (nextTitle: string) => void;
+  readonly onOpenProviderSettings?: (providerId?: string) => void;
+  readonly onSaveTurnAsNote?: (content: string, turnId: string) => void;
+  readonly onEditUserTurn?: (turnId: string, nextContent: string) => void;
+  readonly onRegenerateTurn?: (
+    turnId: string,
+    overrideProviderId?: string,
+    overrideModelId?: string,
+  ) => void;
+  readonly mentionItems?: readonly SilanMentionItem[];
+  readonly quickPrompts?: readonly string[];
+  readonly onExpandToFullChat?: () => void;
   readonly onSubmit: (prompt: string) => void;
   readonly onSteer?: (instruction: string) => void;
   readonly onStop?: () => void;

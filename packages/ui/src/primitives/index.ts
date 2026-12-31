@@ -8,6 +8,8 @@ export type {
   BaseComboboxOptionInput,
   BaseComboboxProps,
 } from "./BaseCombobox.tsx";
+export { BaseContextMenu } from "./BaseContextMenu.tsx";
+export type { BaseContextMenuProps } from "./BaseContextMenu.tsx";
 export { BaseDialog } from "./BaseDialog.tsx";
 export type { BaseDialogProps } from "./BaseDialog.tsx";
 export { BaseDrawer } from "./BaseDrawer.tsx";
