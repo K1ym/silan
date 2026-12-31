@@ -1,7 +1,25 @@
 import { useMemo, useState } from "react";
 import type { CanvasDocument, NoteDocument, Space } from "@silan/contracts";
-import { Badge, Button, CollapsibleSection, Icon, Input, Tooltip } from "@silan/ui/components";
+import {
+  Badge,
+  Button,
+  CollapsibleSection,
+  ContextMenu,
+  Icon,
+  InlineRenameInput,
+  Input,
+  Tooltip,
+} from "@silan/ui/components";
+import { silanApi, spaceGovernanceApi } from "../transport/api.ts";
 import type { PrimaryDestination } from "./AppSidebar.tsx";
+import {
+  buildCanvasContextMenuItems,
+  buildNoteContextMenuItems,
+  buildSpaceContextMenuItems,
+  renameCanvasTitle,
+  renameNoteTitle,
+  type ArtifactMutationBridge,
+} from "./ArtifactContextMenuHelper.ts";
 
 export interface SidebarSpacesSectionProps {
   readonly variant: "desktop" | "sheet";
@@ -15,12 +33,19 @@ export interface SidebarSpacesSectionProps {
   readonly activeCanvasId: string | null;
   readonly pinnedCanvasIds?: ReadonlySet<string>;
   readonly onTogglePinCanvas?: (canvasId: string) => void;
+  readonly mutationBridge?: ArtifactMutationBridge;
   readonly onSelectSpace: (spaceId: string) => void;
   readonly onCreateSpace: (name: string) => Promise<void>;
+  readonly onRenameSpace?: (spaceId: string, nextName: string) => Promise<void> | void;
+  readonly onArchiveOrForgetSpace?: (spaceId: string) => Promise<void> | void;
+  readonly onRequestMountSpaceFolder?: (spaceId: string) => void;
+  readonly onRequestInviteSpace?: (spaceId: string) => void;
   readonly onWakeSpace?: (spaceId: string) => Promise<void>;
   readonly onCreateNote?: (spaceId?: string) => void;
+  readonly onCreateCanvas?: (spaceId?: string) => void;
   readonly onOpenNote: (noteId: string) => void;
   readonly onOpenCanvas: (canvasId: string) => void;
+  readonly onOpenSplitWithSilan?: (kind: "note" | "canvas", id: string, spaceId: string) => void;
   readonly onViewAllSpaceArtifacts?: (spaceId: string) => void;
   readonly onCloseSheet?: () => void;
 }
@@ -28,18 +53,6 @@ export interface SidebarSpacesSectionProps {
 function isWikiNote(note: NoteDocument): boolean {
   return Boolean(
     note.tags?.includes("wiki") || note.pageKind === "wiki" || note.spaceId === "personal",
-  );
-}
-
-function SpaceAvatarTile({ active }: { readonly active: boolean }) {
-  return (
-    <span
-      className={`size-6 rounded-sm inline-flex items-center justify-center shrink-0 ${
-        active ? "bg-accent-soft text-accent" : "bg-recessed text-ink-secondary"
-      }`}
-    >
-      <Icon name={active ? "folderOpen" : "folder"} size="sm" />
-    </span>
   );
 }
 
@@ -55,12 +68,19 @@ export function SidebarSpacesSection({
   activeCanvasId,
   pinnedCanvasIds,
   onTogglePinCanvas,
+  mutationBridge,
   onSelectSpace,
   onCreateSpace,
+  onRenameSpace,
+  onArchiveOrForgetSpace,
+  onRequestMountSpaceFolder,
+  onRequestInviteSpace,
   onWakeSpace,
   onCreateNote,
+  onCreateCanvas,
   onOpenNote,
   onOpenCanvas,
+  onOpenSplitWithSilan,
   onViewAllSpaceArtifacts,
   onCloseSheet,
 }: SidebarSpacesSectionProps) {
@@ -75,10 +95,39 @@ export function SidebarSpacesSection({
   const [spaceNameError, setSpaceNameError] = useState<string | null>(null);
   const [submittingSpace, setSubmittingSpace] = useState(false);
 
+  const [renamingKey, setRenamingKey] = useState<string | null>(null);
+  const [localTitleOverrides, setLocalTitleOverrides] = useState<Record<string, string>>({});
+
+  const fallbackBridge = useMemo<ArtifactMutationBridge>(
+    () =>
+      mutationBridge ?? {
+        spaces,
+        upsertNote: (n) => setLocalTitleOverrides((p) => ({ ...p, [`note:${n.id}`]: n.title })),
+        removeNote: () => {},
+        upsertCanvas: (c) => setLocalTitleOverrides((p) => ({ ...p, [`canvas:${c.id}`]: c.title })),
+        removeCanvas: () => {},
+        togglePinNote: async (spaceId, noteId, nextPinned) => {
+          const cur = (await silanApi.getNote(spaceId, noteId)).note;
+          const base = (cur.tags ?? []).filter((t) => t !== "pinned");
+          const tags = (nextPinned ?? !cur.tags?.includes("pinned")) ? [...base, "pinned"] : base;
+          const res = await silanApi.editNote(spaceId, noteId, {
+            baseRevision: cur.revision,
+            tags,
+            operations: [],
+          });
+          return res.note;
+        },
+        onToast: () => {},
+      },
+    [mutationBridge, spaces],
+  );
+
   const visibleSpaces = useMemo(() => {
     const presentIds = new Set(spaces.map((s) => s.id));
     return spaces.filter((sp) => {
       if (sp.spaceKind === "shared") return true;
+      const ext = sp as Space & { readonly upgradedToSharedSpaceId?: string | null };
+      if (ext.upgradedToSharedSpaceId && presentIds.has(ext.upgradedToSharedSpaceId)) return false;
       const upgradedTag = sp.tags?.find((t) => t.startsWith("upgraded_to_shared:"));
       if (!upgradedTag) return true;
       const targetSharedId = upgradedTag.slice("upgraded_to_shared:".length).trim();
@@ -92,6 +141,16 @@ export function SidebarSpacesSection({
 
   const toggleSpaceTree = (spaceId: string) => {
     setExpandedSpaceIds((prev) => ({ ...prev, [spaceId]: !prev[spaceId] }));
+  };
+
+  const commitSpaceRename = async (space: Space, nextName: string) => {
+    setRenamingKey(null);
+    setLocalTitleOverrides((prev) => ({ ...prev, [`space:${space.id}`]: nextName }));
+    if (onRenameSpace) {
+      await onRenameSpace(space.id, nextName);
+    } else {
+      await silanApi.patchSpace(space.id, { name: nextName }).catch(() => undefined);
+    }
   };
 
   const handleCreateSpace = async (e: React.FormEvent) => {
@@ -147,17 +206,17 @@ export function SidebarSpacesSection({
               <span>已归档空间 ({archivedSpaces.length})</span>
             </span>
           }
-          panelClassName="pt-1 space-y-1"
+          panelClassName="pt-1 space-y-0.5"
         >
           {archivedSpaces.map((sp) => (
             <div
               key={sp.id}
               className={`px-2 rounded-sm flex items-center justify-between gap-2 text-ink-muted ${
-                isSheet ? "min-h-10" : "h-8"
+                isSheet ? "min-h-10" : "h-7"
               }`}
             >
               <span className="inline-flex items-center gap-2 min-w-0 text-caption">
-                <Icon name="folder" size="sm" className="shrink-0 opacity-60" />
+                <Icon name="folder" size={14} className="shrink-0 opacity-60" />
                 <span className="truncate">{sp.name}</span>
               </span>
               {onWakeSpace ? (
@@ -189,45 +248,114 @@ export function SidebarSpacesSection({
       <div
         className={
           isSheet
-            ? "pl-8 pr-2 pb-1 space-y-1"
-            : "ml-3 pl-3 border-l border-hairline space-y-1"
+            ? "pl-7 pr-2 pb-1 space-y-0.5"
+            : "ml-2.5 pl-2.5 border-l border-hairline space-y-0.5"
         }
       >
-        {sNotes.slice(0, noteLimit).map((note) => (
-          <button
-            key={note.id}
-            type="button"
-            onClick={() => {
-              onOpenNote(note.id);
-              onCloseSheet?.();
-            }}
-            className={`w-full px-2 rounded-sm flex items-center gap-2 text-left text-caption transition-colors cursor-pointer ${
-              isSheet ? "min-h-10 px-3" : "h-8"
-            } ${
-              activeNoteId === note.id
-                ? "bg-recessed text-ink font-medium"
-                : "text-ink-muted hover:bg-surface-hover hover:text-ink"
-            }`}
-          >
-            <Icon
-              name={isWikiNote(note) ? "bookOpen" : "fileText"}
-              size="sm"
-              className="shrink-0 opacity-75"
-            />
-            <span className="truncate">{note.title || "未命名笔记"}</span>
-          </button>
-        ))}
-        {sCanvases.slice(0, canvasLimit).map((canvas) => {
-          const isPinned = Boolean(pinnedCanvasIds?.has(canvas.id));
-          return (
-            <div
-              key={canvas.id}
-              className={`group/cv w-full rounded-sm flex items-center justify-between gap-1 transition-colors ${
-                isSheet ? "min-h-10 px-3" : "h-8 px-2"
+        {sNotes.slice(0, noteLimit).map((note) => {
+          const noteKey = `note:${note.id}`;
+          const displayTitle = localTitleOverrides[noteKey] ?? (note.title || "未命名笔记");
+          const isRenaming = renamingKey === noteKey;
+          const active = activeNoteId === note.id;
+
+          const rowNode = isRenaming ? (
+            <div className="w-full h-7 px-2 flex items-center gap-1.5">
+              <Icon
+                name={isWikiNote(note) ? "bookOpen" : "fileText"}
+                size={14}
+                className="shrink-0 text-ink-muted"
+              />
+              <InlineRenameInput
+                value={displayTitle}
+                ariaLabel={`重命名笔记 ${displayTitle}`}
+                onCommit={(nextTitle) => {
+                  setRenamingKey(null);
+                  setLocalTitleOverrides((p) => ({ ...p, [noteKey]: nextTitle }));
+                  void renameNoteTitle(note, nextTitle, fallbackBridge);
+                }}
+                onCancel={() => setRenamingKey(null)}
+              />
+            </div>
+          ) : (
+            <button
+              type="button"
+              onClick={() => {
+                onOpenNote(note.id);
+                onCloseSheet?.();
+              }}
+              onKeyDown={(e) => {
+                if (e.key === "F2") {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  setRenamingKey(noteKey);
+                }
+              }}
+              className={`w-full px-2 rounded-sm flex items-center gap-1.5 text-left text-caption transition-colors cursor-pointer ${
+                isSheet ? "min-h-10 px-3" : "h-7"
               } ${
-                activeCanvasId === canvas.id
-                  ? "bg-recessed text-ink font-medium"
-                  : "text-ink-muted hover:bg-surface-hover hover:text-ink"
+                active
+                  ? "bg-nav-active text-ink font-medium"
+                  : "text-ink-muted hover:bg-nav-hover hover:text-ink"
+              }`}
+            >
+              <Icon
+                name={isWikiNote(note) ? "bookOpen" : "fileText"}
+                size={14}
+                className={active ? "shrink-0 text-ink" : "shrink-0 text-ink-muted"}
+              />
+              <span className="truncate">{displayTitle}</span>
+            </button>
+          );
+
+          if (isSheet) return <div key={note.id}>{rowNode}</div>;
+          return (
+            <ContextMenu
+              key={note.id}
+              items={buildNoteContextMenuItems({
+                note,
+                bridge: fallbackBridge,
+                onOpen: () => onOpenNote(note.id),
+                onOpenSplitWithSilan: () => {
+                  if (onOpenSplitWithSilan) onOpenSplitWithSilan("note", note.id, note.spaceId);
+                  else onOpenNote(note.id);
+                },
+                onStartRename: () => setRenamingKey(noteKey),
+              })}
+            >
+              {rowNode}
+            </ContextMenu>
+          );
+        })}
+
+        {sCanvases.slice(0, canvasLimit).map((canvas) => {
+          const cvKey = `canvas:${canvas.id}`;
+          const displayTitle = localTitleOverrides[cvKey] ?? (canvas.title || "未命名画布");
+          const isRenaming = renamingKey === cvKey;
+          const isPinned = Boolean(pinnedCanvasIds?.has(canvas.id));
+          const active = activeCanvasId === canvas.id;
+
+          const rowNode = isRenaming ? (
+            <div className="w-full h-7 px-2 flex items-center gap-1.5">
+              <Icon name="layers" size={14} className="shrink-0 text-ink-muted" />
+              <InlineRenameInput
+                value={displayTitle}
+                ariaLabel={`重命名画布 ${displayTitle}`}
+                onCommit={(nextTitle) => {
+                  setRenamingKey(null);
+                  setLocalTitleOverrides((p) => ({ ...p, [cvKey]: nextTitle }));
+                  void renameCanvasTitle(canvas, nextTitle, fallbackBridge);
+                }}
+                onCancel={() => setRenamingKey(null)}
+              />
+            </div>
+          ) : (
+            <div
+              className={`group/cv w-full rounded-sm flex items-center justify-between gap-1 transition-colors ${
+                isSheet ? "min-h-10 px-3" : "h-7 px-2"
+              } ${
+                active
+                  ? "bg-nav-active text-ink font-medium"
+                  : "text-ink-muted hover:bg-nav-hover hover:text-ink"
               }`}
             >
               <button
@@ -236,10 +364,21 @@ export function SidebarSpacesSection({
                   onOpenCanvas(canvas.id);
                   onCloseSheet?.();
                 }}
-                className="flex-1 min-w-0 flex items-center gap-2 text-left text-caption cursor-pointer"
+                onKeyDown={(e) => {
+                  if (e.key === "F2") {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    setRenamingKey(cvKey);
+                  }
+                }}
+                className="flex-1 min-w-0 flex items-center gap-1.5 text-left text-caption cursor-pointer"
               >
-                <Icon name="layers" size="sm" className="shrink-0 opacity-75" />
-                <span className="truncate">{canvas.title || "未命名画布"}</span>
+                <Icon
+                  name="layers"
+                  size={14}
+                  className={active ? "shrink-0 text-ink" : "shrink-0 text-ink-muted"}
+                />
+                <span className="truncate">{displayTitle}</span>
               </button>
               {onTogglePinCanvas && !isSheet ? (
                 <button
@@ -250,18 +389,40 @@ export function SidebarSpacesSection({
                     e.stopPropagation();
                     onTogglePinCanvas(canvas.id);
                   }}
-                  className={`size-5 rounded-sm items-center justify-center cursor-pointer shrink-0 ${
+                  className={`size-5 rounded-xs items-center justify-center cursor-pointer shrink-0 ${
                     isPinned
                       ? "inline-flex text-accent"
                       : "hidden group-hover/cv:inline-flex text-ink-muted hover:text-ink"
                   }`}
                 >
-                  <Icon name="pin" size="sm" />
+                  <Icon name="pin" size={12} />
                 </button>
               ) : null}
             </div>
           );
+
+          if (isSheet) return <div key={canvas.id}>{rowNode}</div>;
+          return (
+            <ContextMenu
+              key={canvas.id}
+              items={buildCanvasContextMenuItems({
+                canvas,
+                isPinned,
+                onTogglePin: onTogglePinCanvas ? () => onTogglePinCanvas(canvas.id) : undefined,
+                bridge: fallbackBridge,
+                onOpen: () => onOpenCanvas(canvas.id),
+                onOpenSplitWithSilan: () => {
+                  if (onOpenSplitWithSilan) onOpenSplitWithSilan("canvas", canvas.id, canvas.spaceId);
+                  else onOpenCanvas(canvas.id);
+                },
+                onStartRename: () => setRenamingKey(cvKey),
+              })}
+            >
+              {rowNode}
+            </ContextMenu>
+          );
         })}
+
         {truncated ? (
           <button
             type="button"
@@ -273,7 +434,7 @@ export function SidebarSpacesSection({
               }
               onCloseSheet?.();
             }}
-            className={`w-full px-2 rounded-sm flex items-center justify-between text-left text-micro font-medium text-accent-text hover:bg-surface-hover transition-colors cursor-pointer ${
+            className={`w-full px-2 rounded-sm flex items-center justify-between text-left text-micro font-medium text-accent-text hover:bg-nav-hover transition-colors cursor-pointer ${
               isSheet ? "min-h-9 px-3" : "h-7"
             }`}
           >
@@ -354,19 +515,21 @@ export function SidebarSpacesSection({
                       setExpandedSpaceIds((prev) => ({ ...prev, [space.id]: true }));
                       onCloseSheet?.();
                     }}
-                    className="flex-1 min-w-0 min-h-11 pl-3 pr-2 flex items-center gap-3 text-left cursor-pointer"
+                    className="flex-1 min-w-0 min-h-11 pl-3 pr-2 flex items-center gap-2.5 text-left cursor-pointer"
                   >
-                    <SpaceAvatarTile active={isActiveSpace} />
+                    <Icon
+                      name={space.spaceKind === "shared" ? "users" : "folder"}
+                      size="md"
+                      className="shrink-0 text-ink-secondary"
+                    />
                     <span className="text-body truncate flex-1">{space.name}</span>
                     {space.spaceKind === "shared" ? (
-                      <Badge tone="accent" size="xs">共享</Badge>
+                      <Badge tone="accent" size="xs">
+                        共享
+                      </Badge>
                     ) : null}
                     {isActiveSpace ? (
                       <Icon name="check" size="md" strokeWidth={2} className="text-accent shrink-0" />
-                    ) : artifactCount > 0 ? (
-                      <Badge tone="neutral" size="xs" className="tabular-nums">
-                        {artifactCount}
-                      </Badge>
                     ) : null}
                   </button>
                   {artifactCount > 0 ? (
@@ -395,16 +558,16 @@ export function SidebarSpacesSection({
   }
 
   return (
-    <div className="pt-3 border-t border-hairline space-y-1">
-      {/* Non-nested sibling buttons header (>= 24×24px hit targets, gap-1) */}
-      <div className="px-2 py-1 flex items-center justify-between gap-1">
+    <div className="pt-2 border-t border-hairline space-y-0.5">
+      {/* Non-nested sibling buttons header */}
+      <div className="px-2 h-6 flex items-center justify-between gap-1">
         <button
           type="button"
           aria-expanded={spacesExpanded}
           onClick={() => setSpacesExpanded((v) => !v)}
-          className="min-h-[24px] flex-1 min-w-0 inline-flex items-center gap-1 text-left text-micro font-semibold text-ink-muted hover:text-ink transition-colors cursor-pointer"
+          className="h-6 flex-1 min-w-0 inline-flex items-center gap-1 text-left text-micro font-medium text-ink-muted hover:text-ink transition-colors cursor-pointer"
         >
-          <Icon name={spacesExpanded ? "chevronDown" : "chevronRight"} size="sm" />
+          <Icon name={spacesExpanded ? "chevronDown" : "chevronRight"} size={12} />
           <span>空间</span>
         </button>
         <Tooltip content="新建空间" side="right">
@@ -416,7 +579,7 @@ export function SidebarSpacesSection({
               setSpaceNameError(null);
               setCreatingSpace((v) => !v);
             }}
-            className="w-6 h-6 min-w-[24px] min-h-[24px] rounded-sm inline-flex items-center justify-center text-ink-muted hover:text-ink hover:bg-surface-hover transition-colors cursor-pointer shrink-0"
+            className="size-5 rounded-xs inline-flex items-center justify-center text-ink-muted hover:text-ink hover:bg-nav-hover transition-colors cursor-pointer shrink-0"
           >
             <Icon name="plus" size="sm" />
           </button>
@@ -424,11 +587,11 @@ export function SidebarSpacesSection({
       </div>
 
       {spacesExpanded ? (
-        <div className="pt-1 space-y-1">
+        <div className="pt-0.5 space-y-0.5">
           {creatingSpace ? (
             <form
               onSubmit={(e) => void handleCreateSpace(e)}
-              className="px-1 pb-2 flex items-start gap-1"
+              className="px-1 pb-1.5 flex items-start gap-1"
             >
               <div className="flex-1 min-w-0">
                 <Input
@@ -465,6 +628,9 @@ export function SidebarSpacesSection({
           ) : null}
 
           {visibleSpaces.map((space) => {
+            const spaceKey = `space:${space.id}`;
+            const displaySpaceName = localTitleOverrides[spaceKey] ?? space.name;
+            const isRenaming = renamingKey === spaceKey;
             const isActiveSpace =
               destination === "space" &&
               activeSpace?.id === space.id &&
@@ -475,70 +641,125 @@ export function SidebarSpacesSection({
             const sCanvases = allCanvases.filter((c) => c.spaceId === space.id);
             const artifactCount = sNotes.length + sCanvases.length;
 
-            return (
-              <div key={space.id} className="space-y-1">
-                <div
-                  className={`group flex items-center h-8 rounded-sm transition-colors ${
-                    isActiveSpace
-                      ? "bg-recessed text-ink font-semibold"
-                      : "text-ink-secondary hover:bg-surface-hover hover:text-ink"
-                  }`}
+            const spaceRowNode = isRenaming ? (
+              <div className="h-7 px-2 flex items-center gap-1.5">
+                <Icon
+                  name={space.spaceKind === "shared" ? "users" : "folder"}
+                  size={15}
+                  className="shrink-0 text-ink-muted"
+                />
+                <InlineRenameInput
+                  value={displaySpaceName}
+                  ariaLabel={`重命名空间 ${displaySpaceName}`}
+                  onCommit={(nextName) => void commitSpaceRename(space, nextName)}
+                  onCancel={() => setRenamingKey(null)}
+                />
+              </div>
+            ) : (
+              <div
+                className={`group/space flex items-center h-7 px-1.5 rounded-sm transition-colors ${
+                  isActiveSpace
+                    ? "bg-nav-active text-ink font-medium"
+                    : "text-ink-secondary hover:bg-nav-hover hover:text-ink"
+                }`}
+              >
+                {/* Single 18×18px leading slot: folder/users icon at rest -> morphs to chevron on hover */}
+                <button
+                  type="button"
+                  aria-label={`展开或收起 ${displaySpaceName}`}
+                  onClick={() => toggleSpaceTree(space.id)}
+                  className="w-[18px] h-[18px] rounded-xs inline-flex items-center justify-center text-ink-muted hover:text-ink shrink-0 cursor-pointer"
                 >
-                  {artifactCount > 0 ? (
+                  <span className="inline-flex group-hover/space:hidden">
+                    <Icon
+                      name={space.spaceKind === "shared" ? "users" : "folder"}
+                      size={15}
+                      className={isActiveSpace ? "text-ink" : "text-ink-muted"}
+                    />
+                  </span>
+                  <span className="hidden group-hover/space:inline-flex">
+                    <Icon name={isExpanded ? "chevronDown" : "chevronRight"} size={14} />
+                  </span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    onSelectSpace(space.id);
+                    if (artifactCount > 0) {
+                      setExpandedSpaceIds((prev) => ({ ...prev, [space.id]: true }));
+                    }
+                  }}
+                  onDoubleClick={(e) => {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    setRenamingKey(spaceKey);
+                  }}
+                  onKeyDown={(e) => {
+                    if (e.key === "F2") {
+                      e.preventDefault();
+                      e.stopPropagation();
+                      setRenamingKey(spaceKey);
+                    }
+                  }}
+                  className="flex-1 min-w-0 h-7 pl-1.5 pr-1 flex items-center gap-1.5 text-left text-caption cursor-pointer"
+                >
+                  <span className="truncate flex-1">{displaySpaceName}</span>
+                  {space.spaceKind === "shared" ? (
+                    <Badge tone="accent" size="xs" className="shrink-0">
+                      共享
+                    </Badge>
+                  ) : null}
+                </button>
+
+                {onCreateNote ? (
+                  <Tooltip content={`在「${displaySpaceName}」新建笔记`} side="right">
                     <button
                       type="button"
-                      aria-label={`展开或收起 ${space.name}`}
-                      onClick={() => toggleSpaceTree(space.id)}
-                      className="w-6 h-6 min-w-[24px] min-h-[24px] inline-flex items-center justify-center text-ink-muted hover:text-ink shrink-0 cursor-pointer"
+                      aria-label={`在 ${displaySpaceName} 新建笔记`}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        onCreateNote(space.id);
+                      }}
+                      className="opacity-0 group-hover/space:opacity-100 focus-visible:opacity-100 size-5 rounded-xs inline-flex items-center justify-center text-ink-muted hover:text-ink hover:bg-nav-active transition-opacity cursor-pointer shrink-0"
                     >
-                      <Icon name={isExpanded ? "chevronDown" : "chevronRight"} size="sm" />
+                      <Icon name="plus" size={13} />
                     </button>
-                  ) : (
-                    <span className="w-2 shrink-0" aria-hidden="true" />
-                  )}
-                  <button
-                    type="button"
-                    onClick={() => {
+                  </Tooltip>
+                ) : null}
+              </div>
+            );
+
+            return (
+              <div key={space.id} className="space-y-0.5">
+                <ContextMenu
+                  items={buildSpaceContextMenuItems({
+                    space,
+                    onCreateNote: () => onCreateNote?.(space.id),
+                    onCreateCanvas: () => {
+                      if (onCreateCanvas) onCreateCanvas(space.id);
+                      else onSelectSpace(space.id);
+                    },
+                    onStartRename: () => setRenamingKey(spaceKey),
+                    onMountFolder: () => {
                       onSelectSpace(space.id);
-                      if (artifactCount > 0) {
-                        setExpandedSpaceIds((prev) => ({ ...prev, [space.id]: true }));
+                      onRequestMountSpaceFolder?.(space.id);
+                    },
+                    onInviteMembers: () => {
+                      onSelectSpace(space.id);
+                      onRequestInviteSpace?.(space.id);
+                    },
+                    onArchiveOrForget: () => {
+                      if (onArchiveOrForgetSpace) {
+                        void onArchiveOrForgetSpace(space.id);
+                      } else {
+                        void spaceGovernanceApi.archiveSpace(space.id).catch(() => undefined);
                       }
-                    }}
-                    className="flex-1 min-w-0 h-8 pr-1 flex items-center gap-2 text-left text-caption cursor-pointer"
-                  >
-                    <SpaceAvatarTile active={isActiveSpace || (isExpanded && artifactCount > 0)} />
-                    <span className="truncate flex-1">{space.name}</span>
-                    {space.spaceKind === "shared" ? (
-                      <Badge tone="accent" size="xs" className="shrink-0">共享</Badge>
-                    ) : null}
-                  </button>
-                  <div className="pr-2 shrink-0 flex items-center">
-                    {onCreateNote ? (
-                      <Tooltip content={`在「${space.name}」新建笔记`} side="right">
-                        <button
-                          type="button"
-                          aria-label={`在 ${space.name} 新建笔记`}
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            onCreateNote(space.id);
-                          }}
-                          className="hidden group-hover:inline-flex w-6 h-6 min-w-[24px] min-h-[24px] rounded-sm items-center justify-center text-ink-muted hover:text-ink hover:bg-surface-active cursor-pointer"
-                        >
-                          <Icon name="plus" size="sm" />
-                        </button>
-                      </Tooltip>
-                    ) : null}
-                    {artifactCount > 0 ? (
-                      <span
-                        className={`text-micro text-ink-muted tabular-nums ${
-                          onCreateNote ? "group-hover:hidden" : ""
-                        }`}
-                      >
-                        {artifactCount}
-                      </span>
-                    ) : null}
-                  </div>
-                </div>
+                    },
+                  })}
+                >
+                  {spaceRowNode}
+                </ContextMenu>
 
                 {isExpanded && artifactCount > 0
                   ? renderSpaceChildren(space, sNotes, sCanvases, artifactCount)

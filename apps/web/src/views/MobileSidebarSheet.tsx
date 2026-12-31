@@ -17,9 +17,6 @@ export interface MobileSidebarSheetProps {
   readonly activeNoteId: string | null;
   readonly activeCanvasId: string | null;
   readonly todayDayNum: number;
-  readonly totalArtifacts: number;
-  readonly wikiCount: number;
-  readonly botCount: number;
   readonly pendingCount: number;
   readonly isDark: boolean;
   readonly connectedDeviceLabel?: string | null;
@@ -51,9 +48,6 @@ export function MobileSidebarSheet({
   activeNoteId,
   activeCanvasId,
   todayDayNum,
-  totalArtifacts,
-  wikiCount,
-  botCount,
   pendingCount,
   isDark,
   connectedDeviceLabel,
@@ -86,8 +80,8 @@ export function MobileSidebarSheet({
   const cellClass = (active: boolean) =>
     `min-h-11 px-3 rounded-control flex items-center justify-between gap-2 text-left text-caption transition-colors cursor-pointer ${
       active
-        ? "bg-accent-soft text-accent-text font-semibold"
-        : "bg-recessed/70 text-ink hover:bg-surface-hover"
+        ? "bg-nav-active text-ink font-semibold"
+        : "bg-recessed text-ink hover:bg-surface-hover"
     }`;
 
   return (
@@ -142,22 +136,19 @@ export function MobileSidebarSheet({
 
             <button type="button" onClick={() => selectFromSheet("bots")} className={cellClass(isBotsActive)}>
               <span className="inline-flex items-center gap-2 min-w-0">
-                <Icon name="bot" size="sm" className="text-accent shrink-0" />
+                <Icon name="bot" size="sm" className="text-ink-secondary shrink-0" />
                 <span className="truncate">协作</span>
               </span>
-              {botCount > 0 ? (
-                <Badge tone="neutral" size="xs" className="tabular-nums">
-                  {botCount}
-                </Badge>
-              ) : null}
             </button>
 
             <button type="button" onClick={() => selectFromSheet("today")} className={cellClass(isTodayActive)}>
               <span className="inline-flex items-center gap-2 min-w-0">
                 <span
                   aria-hidden="true"
-                  className={`size-5 rounded-sm inline-flex items-center justify-center text-micro font-semibold tabular-nums shrink-0 ${
-                    isTodayActive ? "bg-accent text-accent-fg" : "bg-accent-soft text-accent-text"
+                  className={`size-5 rounded-xs inline-flex items-center justify-center text-micro font-medium tabular-nums shrink-0 ${
+                    isTodayActive
+                      ? "bg-accent text-accent-fg"
+                      : "border border-subtle text-ink-secondary"
                   }`}
                 >
                   {todayDayNum}
@@ -168,31 +159,21 @@ export function MobileSidebarSheet({
 
             <button type="button" onClick={() => selectFromSheet("artifacts")} className={cellClass(isArtifactsActive)}>
               <span className="inline-flex items-center gap-2 min-w-0">
-                <Icon name="layoutGrid" size="sm" className="text-accent shrink-0" />
+                <Icon name="layoutGrid" size="sm" className="text-ink-secondary shrink-0" />
                 <span className="truncate">成果</span>
               </span>
-              {totalArtifacts > 0 ? (
-                <Badge tone="neutral" size="xs" className="tabular-nums">
-                  {totalArtifacts}
-                </Badge>
-              ) : null}
             </button>
 
             <button type="button" onClick={() => selectFromSheet("knowledge")} className={cellClass(isKnowledgeActive)}>
               <span className="inline-flex items-center gap-2 min-w-0">
-                <Icon name="bookMarked" size="sm" className="text-accent shrink-0" />
+                <Icon name="bookMarked" size="sm" className="text-ink-secondary shrink-0" />
                 <span className="truncate">知识库</span>
               </span>
-              {wikiCount > 0 ? (
-                <Badge tone="neutral" size="xs" className="tabular-nums">
-                  {wikiCount}
-                </Badge>
-              ) : null}
             </button>
 
             <button type="button" onClick={() => selectFromSheet("shared-spaces")} className={cellClass(isSharedActive)}>
               <span className="inline-flex items-center gap-2 min-w-0">
-                <Icon name="users" size="sm" className="text-accent shrink-0" />
+                <Icon name="users" size="sm" className="text-ink-secondary shrink-0" />
                 <span className="truncate">共享空间</span>
               </span>
             </button>

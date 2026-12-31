@@ -109,7 +109,7 @@ function deriveMonogram(profile: UserProfileData, fallbackName?: string | null):
 export function UserAvatarBadge({
   profile,
   fallbackName,
-  size = 28,
+  size = 24,
 }: {
   readonly profile: UserProfileData;
   readonly fallbackName?: string | null;
@@ -143,6 +143,7 @@ export function UserAvatarBadge({
 export interface UserAvatarProfileMenuProps {
   readonly variant: "collapsed" | "expanded";
   readonly principalName?: string | null;
+  readonly modelLabel?: string;
   readonly modelStatusLabel: string;
   readonly modelConfigured: boolean;
   readonly isDark: boolean;
@@ -154,6 +155,7 @@ export interface UserAvatarProfileMenuProps {
 export function UserAvatarProfileMenu({
   variant,
   principalName,
+  modelLabel,
   modelStatusLabel,
   modelConfigured,
   isDark,
@@ -180,18 +182,16 @@ export function UserAvatarProfileMenu({
     (principalName ? principalName.replace(/^human:/i, "") : "") ||
     "个人工作区";
 
+  const statusTooltipText = modelConfigured
+    ? `当前就绪 · ${modelLabel || modelStatusLabel}`
+    : "尚未配置模型密钥 · 点击前往配置";
+
   const menuItems: DropdownMenuItem[] = [
     {
       id: "edit-avatar",
       label: "个人头像与资料",
       icon: "user",
       onSelect: () => setEditorOpen(true),
-    },
-    {
-      id: "beta-feedback",
-      label: "内测反馈（Ctrl+Shift+F）",
-      icon: "message",
-      onSelect: onOpenFeedback,
     },
     ...(onToggleTheme
       ? [
@@ -204,9 +204,17 @@ export function UserAvatarProfileMenu({
         ]
       : []),
     {
+      id: "beta-feedback",
+      label: "内测反馈",
+      icon: "message",
+      shortcut: "Ctrl+Shift+F",
+      onSelect: onOpenFeedback,
+    },
+    {
       id: "open-settings",
       label: "设置",
       icon: "settings",
+      separatorBefore: true,
       onSelect: onOpenSettings,
     },
   ];
@@ -224,14 +232,9 @@ export function UserAvatarProfileMenu({
   };
 
   const profileEditorDialog = (
-    <Dialog
-      open={editorOpen}
-      onOpenChange={setEditorOpen}
-      title="个人头像与资料"
-      width="md"
-    >
-      <div className="p-6 space-y-5">
-        <div className="flex items-center gap-4">
+    <Dialog open={editorOpen} onOpenChange={setEditorOpen} title="个人头像与资料" width="sm">
+      <div className="p-5 space-y-4">
+        <div className="flex items-center gap-3">
           <UserAvatarBadge
             profile={{
               displayName: draftName,
@@ -240,12 +243,12 @@ export function UserAvatarProfileMenu({
               avatarDataUrl: draftAvatarUrl,
             }}
             fallbackName={principalName}
-            size={48}
+            size={44}
           />
           <div className="flex flex-wrap items-center gap-2">
             <Button
               variant="secondary"
-              size="sm"
+              size="xs"
               onClick={() => {
                 void pickAvatarImageImperatively().then((dataUrl) => {
                   if (dataUrl) setDraftAvatarUrl(dataUrl);
@@ -253,11 +256,11 @@ export function UserAvatarProfileMenu({
               }}
             >
               <Icon name="image" size="sm" />
-              上传图片头像
+              上传头像
             </Button>
             {draftAvatarUrl ? (
-              <Button variant="ghost" size="sm" onClick={() => setDraftAvatarUrl(null)}>
-                使用字母徽章
+              <Button variant="ghost" size="xs" onClick={() => setDraftAvatarUrl(null)}>
+                恢复徽章
               </Button>
             ) : null}
           </div>
@@ -266,21 +269,23 @@ export function UserAvatarProfileMenu({
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
           <Input
             label="显示名称"
+            size="sm"
             value={draftName}
             onValueChange={setDraftName}
             placeholder="例如：Lev"
           />
           <Input
             label="头像缩写（1–2 字）"
+            size="sm"
             value={draftMonogram}
             onValueChange={(v) => setDraftMonogram(v.slice(0, 2))}
             placeholder="例如：L 或 岚"
           />
         </div>
 
-        <div className="space-y-2">
+        <div className="space-y-1.5">
           <div className="text-micro font-medium text-ink-secondary">徽章配色</div>
-          <div className="flex flex-wrap items-center gap-3">
+          <div className="flex flex-wrap items-center gap-2.5">
             {TONE_OPTIONS.map((opt) => {
               const selected = draftTone === opt.id && !draftAvatarUrl;
               return (
@@ -293,7 +298,7 @@ export function UserAvatarProfileMenu({
                       setDraftTone(opt.id);
                       setDraftAvatarUrl(null);
                     }}
-                    className={`w-[28px] h-[28px] min-w-[28px] min-h-[28px] rounded-pill border border-subtle inline-flex items-center justify-center transition-transform cursor-pointer ${
+                    className={`size-7 rounded-pill border border-subtle inline-flex items-center justify-center transition-transform cursor-pointer ${
                       opt.className
                     } ${selected ? "ring-2 ring-accent ring-offset-2 ring-offset-surface" : "opacity-85 hover:opacity-100"}`}
                   >
@@ -305,7 +310,7 @@ export function UserAvatarProfileMenu({
           </div>
         </div>
 
-        <div className="pt-2 flex items-center justify-end gap-2">
+        <div className="pt-1 flex items-center justify-end gap-2">
           <Button variant="ghost" size="sm" onClick={() => setEditorOpen(false)}>
             取消
           </Button>
@@ -322,8 +327,7 @@ export function UserAvatarProfileMenu({
       <>
         <div
           aria-label="个人资料与设置"
-          className="w-[44px] py-2 rounded-pill bg-surface flex flex-col items-center gap-1"
-          style={{ boxShadow: "var(--shadow-paper)" }}
+          className="w-10 py-1.5 rounded-sheet bg-surface border border-hairline flex flex-col items-center gap-1"
         >
           <DropdownMenu
             side="right"
@@ -333,22 +337,17 @@ export function UserAvatarProfileMenu({
               <button
                 type="button"
                 aria-label="个人菜单与内测反馈"
-                title={`${effectiveDisplayName} · 个人菜单与内测反馈`}
-                className="w-8 h-8 min-w-[32px] min-h-[32px] rounded-pill inline-flex items-center justify-center hover:opacity-90 transition-opacity cursor-pointer"
+                title={`${effectiveDisplayName} · ${statusTooltipText}`}
+                className="w-8 h-8 min-w-[32px] min-h-[32px] rounded-sm hover:bg-nav-hover inline-flex items-center justify-center transition-colors cursor-pointer"
               >
-                <UserAvatarBadge profile={profile} fallbackName={principalName} size={28} />
+                <UserAvatarBadge profile={profile} fallbackName={principalName} size={24} />
               </button>
             }
           />
           <Tooltip content="设置" side="right">
-            <button
-              type="button"
-              aria-label="设置"
-              onClick={onOpenSettings}
-              className="w-8 h-8 min-w-[32px] min-h-[32px] rounded-pill text-ink-muted hover:text-ink hover:bg-surface-hover inline-flex items-center justify-center transition-colors cursor-pointer"
-            >
+            <Button variant="ghost" size="iconSm" aria-label="设置" onClick={onOpenSettings}>
               <Icon name="settings" size="sm" />
-            </button>
+            </Button>
           </Tooltip>
         </div>
         {profileEditorDialog}
@@ -358,70 +357,43 @@ export function UserAvatarProfileMenu({
 
   return (
     <>
-      <div className="px-3 py-2 border-t border-hairline flex items-center justify-between gap-2 shrink-0">
-        <DropdownMenu
-          side="top"
-          align="start"
-          items={menuItems}
-          trigger={
-            <button
-              type="button"
-              aria-label="个人菜单与内测反馈"
-              className="h-9 px-1.5 rounded-control hover:bg-surface-hover flex items-center gap-2 min-w-0 text-left transition-colors cursor-pointer"
-            >
-              <UserAvatarBadge profile={profile} fallbackName={principalName} size={26} />
-              <div className="min-w-0">
-                <div className="text-caption font-medium text-ink truncate leading-tight">
-                  {effectiveDisplayName}
-                </div>
-                <div className="flex items-center gap-1 text-micro text-ink-muted leading-tight">
+      <div className="h-10 px-2.5 border-t border-hairline flex items-center justify-between gap-2 shrink-0">
+        <Tooltip content={statusTooltipText} side="top">
+          <div className="min-w-0 flex-1">
+            <DropdownMenu
+              side="top"
+              align="start"
+              items={menuItems}
+              trigger={
+                <button
+                  type="button"
+                  aria-label="个人菜单与内测反馈"
+                  className="max-w-full h-7 px-1.5 rounded-sm hover:bg-nav-hover inline-flex items-center gap-2 min-w-0 text-left transition-colors cursor-pointer"
+                >
+                  <UserAvatarBadge profile={profile} fallbackName={principalName} size={24} />
+                  <span className="text-caption font-medium text-ink truncate">
+                    {effectiveDisplayName}
+                  </span>
                   <span
                     className={`size-1.5 rounded-pill shrink-0 ${
-                      modelConfigured ? "bg-success-dot" : "bg-ink-muted/40"
+                      modelConfigured ? "bg-success-dot" : "bg-ink-muted opacity-45"
                     }`}
                     aria-hidden="true"
                   />
-                  <span className="truncate">{modelStatusLabel}</span>
-                </div>
-              </div>
-            </button>
-          }
-        />
+                  <span className="sr-only">
+                    {modelConfigured ? modelStatusLabel : "未配置模型"}
+                  </span>
+                </button>
+              }
+            />
+          </div>
+        </Tooltip>
 
-        <div className="flex items-center gap-0.5 shrink-0">
-          <Tooltip content="内测反馈" shortcut="Ctrl+Shift+F" side="top">
-            <button
-              type="button"
-              aria-label="内测反馈"
-              onClick={onOpenFeedback}
-              className="size-8 rounded-sm text-ink-muted hover:text-ink hover:bg-surface-hover inline-flex items-center justify-center transition-colors cursor-pointer"
-            >
-              <Icon name="message" size="sm" />
-            </button>
-          </Tooltip>
-          {onToggleTheme ? (
-            <Tooltip content={isDark ? "切换浅色" : "切换深色"} side="top">
-              <button
-                type="button"
-                aria-label={isDark ? "切换到浅色主题" : "切换到深色主题"}
-                onClick={onToggleTheme}
-                className="size-8 rounded-sm text-ink-muted hover:text-ink hover:bg-surface-hover inline-flex items-center justify-center transition-colors cursor-pointer"
-              >
-                <Icon name={isDark ? "sun" : "moon"} size="sm" />
-              </button>
-            </Tooltip>
-          ) : null}
-          <Tooltip content="设置" side="top">
-            <button
-              type="button"
-              aria-label="设置"
-              onClick={onOpenSettings}
-              className="size-8 rounded-sm text-ink-muted hover:text-ink hover:bg-surface-hover inline-flex items-center justify-center transition-colors cursor-pointer"
-            >
-              <Icon name="settings" size="sm" />
-            </button>
-          </Tooltip>
-        </div>
+        <Tooltip content="设置" side="top">
+          <Button variant="ghost" size="iconSm" aria-label="设置" onClick={onOpenSettings}>
+            <Icon name="settings" size="sm" />
+          </Button>
+        </Tooltip>
       </div>
       {profileEditorDialog}
     </>

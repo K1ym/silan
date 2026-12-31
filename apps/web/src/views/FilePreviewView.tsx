@@ -1,5 +1,6 @@
-import { Badge, Button, ErrorBanner, Icon } from "@silan/ui/components";
+import { Badge, Button, ErrorBanner, Icon, Tooltip } from "@silan/ui/components";
 import type { ReadFileView } from "../transport/api.ts";
+import { useRightRailShellChrome } from "./RightRailPortal.tsx";
 
 export interface FilePreviewViewProps {
   readonly file: ReadFileView | null;
@@ -22,41 +23,63 @@ export function FilePreviewView({
   onCreateAnnotationNote,
   onAskSilanAboutFile,
 }: FilePreviewViewProps) {
+  const shellChrome = useRightRailShellChrome();
   const fileName = file?.path.split("/").pop() ?? "原件查看";
 
   return (
-    <div className="h-full overflow-y-auto bg-studio">
-      <div className="max-w-[784px] mx-auto px-4 sm:px-6 pt-3 pb-2 flex items-center justify-between gap-2">
-        <Button variant="ghost" size="xs" onClick={onBack}>
-          <Icon name="arrowLeft" size="sm" />
-          <span>{spaceName ?? "返回空间"}</span>
-        </Button>
-        {file ? (
-          <div className="flex items-center gap-2">
-            <Button variant="secondary" size="xs" onClick={() => onCreateAnnotationNote(file)}>
-              <Icon name="filePlus" size="sm" />
-              新建批注笔记
+    <div className="h-full w-full flex flex-col bg-surface overflow-hidden">
+      <div
+        data-tauri-drag-region=""
+        className={`h-10 px-4 border-b border-hairline flex items-center justify-between gap-2 shrink-0 select-none ${
+          shellChrome.reserveCenterWindowControlsInset ? "md:pr-[140px]" : ""
+        }`}
+      >
+        <div className="flex items-center gap-1.5 min-w-0">
+          <Button variant="ghost" size="xs" onClick={onBack}>
+            <Icon name="arrowLeft" size="sm" />
+            <span>{spaceName ?? "返回空间"}</span>
+          </Button>
+          <span className="text-ink-muted">/</span>
+          <span className="text-caption font-medium text-ink truncate">{fileName}</span>
+        </div>
+
+        <div className="flex items-center gap-1.5 shrink-0">
+          {file ? (
+            <>
+              <Button variant="secondary" size="xs" onClick={() => onCreateAnnotationNote(file)}>
+                <Icon name="filePlus" size="sm" />
+                <span>新建批注笔记</span>
+              </Button>
+              <Button variant="primary" size="xs" onClick={() => onAskSilanAboutFile(file)}>
+                问思岚
+              </Button>
+            </>
+          ) : null}
+          <Tooltip
+            content={shellChrome.rightRailEffectiveOpen ? "收起右侧栏" : "展开右侧协作栏"}
+            side="bottom"
+          >
+            <Button
+              variant="ghost"
+              size="iconSm"
+              aria-label={
+                shellChrome.rightRailEffectiveOpen ? "收起右侧协作栏" : "展开右侧协作栏"
+              }
+              onClick={shellChrome.toggleRightRail}
+              className="hidden md:inline-flex"
+            >
+              <Icon name="panelRight" size="sm" />
             </Button>
-            <Button variant="primary" size="xs" onClick={() => onAskSilanAboutFile(file)}>
-              在底部问 Silan
-            </Button>
-          </div>
-        ) : null}
+          </Tooltip>
+        </div>
       </div>
 
-      <div className="px-0 sm:px-6 pb-32 flex justify-center">
-        <article
-          className="w-full max-w-[744px] rounded-none sm:rounded-card bg-surface p-6 sm:p-8 space-y-4"
-          style={{ boxShadow: "var(--shadow-paper)" }}
-        >
+      <div className="flex-1 min-h-0 overflow-y-auto px-4 sm:px-8 pt-6 pb-28 flex justify-center">
+        <article className="w-full max-w-[744px] space-y-4">
           {loading ? (
             <div className="py-12 text-center text-caption text-ink-muted">正在读取原件…</div>
           ) : error ? (
-            <ErrorBanner
-              title="无法读取该原件"
-              message={error}
-              onRetry={onRetry}
-            />
+            <ErrorBanner title="无法读取该原件" message={error} onRetry={onRetry} />
           ) : file ? (
             <>
               <div className="space-y-2 border-b border-hairline pb-4">
@@ -70,10 +93,7 @@ export function FilePreviewView({
                 </div>
               </div>
 
-              <pre
-                className="text-caption text-ink whitespace-pre-wrap break-words bg-recessed rounded-control p-4 overflow-x-auto"
-                style={{ fontFamily: "var(--font-mono)" }}
-              >
+              <pre className="font-mono text-caption text-ink whitespace-pre-wrap break-words bg-recessed border border-hairline rounded-control p-4 overflow-x-auto">
                 {file.content}
               </pre>
             </>

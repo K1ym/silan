@@ -126,13 +126,17 @@ describe("v2.0.0-alpha.3 Track 4 — Shell, 3-Part Sidebar, Decoupled Chat, Unif
     expect(screen.queryByLabelText("桌面窗口控制")).toBeNull();
     unmount();
 
-    // Tauri environment renders frameless drag strip + minimize/maximize/close controls
+    // Tauri environment renders penetrating Win11 WCO (3×46×32 = 138×32px) with zero 32px forehead strip
     const invokeSpy = vi.fn().mockResolvedValue(undefined);
     (window as unknown as Record<string, unknown>).__TAURI_INTERNALS__ = { invoke: invokeSpy };
     render(<DesktopWindowControls />);
-    expect(screen.getByLabelText("桌面窗口拖拽区").hasAttribute("data-tauri-drag-region")).toBe(true);
+    const wcoBar = screen.getByTestId("desktop-window-controls-bar");
+    expect(wcoBar.className).toContain("fixed");
+    expect(wcoBar.className).toContain("w-[138px]");
+    expect(screen.getByTestId("win11-maximize-glyph")).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "最小化" }));
     fireEvent.click(screen.getByRole("button", { name: "最大化" }));
+    expect(screen.getByTestId("win11-restore-glyph")).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "关闭窗口" }));
     await waitFor(() => {
       expect(invokeSpy).toHaveBeenCalledWith("plugin:window|minimize", { label: "main" });
@@ -251,23 +255,26 @@ describe("v2.0.0-alpha.3 Track 4 — Shell, 3-Part Sidebar, Decoupled Chat, Unif
     expect(navHtml.indexOf("思岚对话")).toBeLessThan(navHtml.indexOf("协作"));
     expect(navHtml.indexOf("协作")).toBeLessThan(navHtml.indexOf("今天"));
 
-    // Inline + New Chat & Chevron History Dropdown
+    // Inline + New Chat & Chevron History Dropdown (recent conversations default open when present)
     fireEvent.click(within(expanded).getByRole("button", { name: "新建对话" }));
     expect(onStartNewConv).toHaveBeenCalledTimes(1);
 
-    fireEvent.click(within(expanded).getByRole("button", { name: "展开或收起近期对话" }));
+    if (!within(expanded).queryByRole("button", { name: "整理秋季书目" })) {
+      fireEvent.click(within(expanded).getByRole("button", { name: "展开或收起近期对话" }));
+    }
     const convBtn = within(expanded).getByRole("button", { name: "整理秋季书目" });
     fireEvent.click(convBtn);
     expect(onSelectConv).toHaveBeenCalledWith("conv_1");
     fireEvent.click(within(expanded).getByRole("button", { name: "删除对话 整理秋季书目" }));
     expect(onDeleteConv).toHaveBeenCalledWith("conv_1");
 
-    // Bot visibility toggle & pinning to 置顶
+    // Bot visibility toggle via ContextMenu & pinning to 置顶
     expect(within(expanded).getByText("校对助手")).toBeTruthy();
     fireEvent.click(within(expanded).getByRole("button", { name: "置顶协作者 校对助手" }));
     expect(within(expanded).getByLabelText("置顶")).toBeTruthy();
 
-    fireEvent.click(within(expanded).getByRole("button", { name: "隐藏侧栏协作者列表" }));
+    fireEvent.contextMenu(within(expanded).getByRole("button", { name: "协作" }));
+    fireEvent.click(await screen.findByText("隐藏侧栏协作者列表"));
     expect(within(expanded).queryByLabelText("侧栏协作者快捷列表")).toBeNull();
     // Still visible under 置顶!
     expect(within(within(expanded).getByLabelText("置顶")).getByText("校对助手")).toBeTruthy();

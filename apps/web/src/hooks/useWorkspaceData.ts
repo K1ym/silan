@@ -1,5 +1,12 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
-import type { CanvasDocument, ModelGatewayConfig, NoteDocument, Space } from "@silan/contracts";
+import type { CanvasDocument, NoteDocument, Space } from "@silan/contracts";
+import {
+  buildPromptCascadeProviders,
+  deduplicateUpgradedArtifacts,
+  resolveSupersededSpaceIds,
+  type PromptCascadeModelItem,
+  type PromptCascadeProviderItem,
+} from "../lib/shell-layout.ts";
 import {
   SilanApiError,
   cognitionApi,
@@ -8,141 +15,13 @@ import {
   type BotItem,
   type CommitmentItem,
   type ModelCatalogEntry,
-  type ModelsStatusProviderView,
   type ReadFileView,
   type SpaceActivityViewModel,
   type SpaceContentsView,
   type TodayWidgetItem,
 } from "../transport/api.ts";
 
-export interface PromptCascadeModelItem {
-  readonly id: string;
-  readonly label: string;
-  readonly reasoning?: boolean;
-}
-
-export interface PromptCascadeProviderItem {
-  readonly id: string;
-  readonly label: string;
-  readonly configured: boolean;
-  readonly isCustomGateway?: boolean;
-  readonly models: readonly PromptCascadeModelItem[];
-}
-
-const PROVIDER_DISPLAY_LABELS: Readonly<Record<string, string>> = {
-  deepseek: "DeepSeek",
-  anthropic: "Anthropic",
-  openai: "OpenAI",
-  google: "Google Gemini",
-  gemini: "Google Gemini",
-  xai: "xAI",
-  openrouter: "OpenRouter",
-  ollama: "Ollama 本地",
-};
-
-function formatProviderLabel(providerId: string): string {
-  const lower = providerId.toLowerCase();
-  return PROVIDER_DISPLAY_LABELS[lower] ?? providerId;
-}
-
-function buildPromptCascadeProviders(input: {
-  readonly statusProviders?: readonly ModelsStatusProviderView[];
-  readonly catalog: readonly ModelCatalogEntry[];
-  readonly customGateways: readonly ModelGatewayConfig[];
-  readonly configuredMap: Readonly<Record<string, boolean>>;
-}): PromptCascadeProviderItem[] {
-  const byId = new Map<string, PromptCascadeProviderItem>();
-
-  if (input.statusProviders && input.statusProviders.length > 0) {
-    for (const p of input.statusProviders) {
-      byId.set(p.providerId, {
-        id: p.providerId,
-        label: p.label,
-        configured: p.configured,
-        isCustomGateway: p.isCustomGateway,
-        models: p.models,
-      });
-    }
-  } else {
-    const grouped = new Map<string, PromptCascadeModelItem[]>();
-    for (const entry of input.catalog) {
-      if (entry.modelType !== "chat") continue;
-      const pid = entry.providerFamily.trim();
-      if (!pid) continue;
-      const list = grouped.get(pid) ?? [];
-      if (!list.some((m) => m.id === entry.id)) {
-        list.push({
-          id: entry.id,
-          label: entry.displayName || entry.id,
-          reasoning: /reasoner|r1|thinking|o1|o3/i.test(entry.id),
-        });
-      }
-      grouped.set(pid, list);
-    }
-
-    const fallbackBuiltin: ReadonlyArray<{
-      readonly id: string;
-      readonly models: readonly PromptCascadeModelItem[];
-    }> = [
-      {
-        id: "deepseek",
-        models: [
-          { id: "deepseek-chat", label: "DeepSeek Chat" },
-          { id: "deepseek-reasoner", label: "DeepSeek Reasoner", reasoning: true },
-        ],
-      },
-      {
-        id: "anthropic",
-        models: [
-          { id: "claude-sonnet-4-5", label: "Claude Sonnet 4.5", reasoning: true },
-          { id: "claude-haiku-3-5", label: "Claude Haiku 3.5" },
-        ],
-      },
-      {
-        id: "openai",
-        models: [
-          { id: "gpt-4.1", label: "GPT-4.1" },
-          { id: "o3-mini", label: "o3-mini", reasoning: true },
-        ],
-      },
-    ];
-
-    for (const fb of fallbackBuiltin) {
-      if (!grouped.has(fb.id)) {
-        grouped.set(fb.id, [...fb.models]);
-      }
-    }
-
-    for (const [pid, models] of grouped) {
-      if (models.length === 0) continue;
-      byId.set(pid, {
-        id: pid,
-        label: formatProviderLabel(pid),
-        configured: input.configuredMap[pid] ?? false,
-        models,
-      });
-    }
-  }
-
-  for (const gw of input.customGateways) {
-    if (!gw.enabled) continue;
-    const models: PromptCascadeModelItem[] = gw.models.map((m) => ({
-      id: m.id,
-      label: m.name || m.id,
-      reasoning: m.reasoning,
-    }));
-    if (models.length === 0) continue;
-    byId.set(gw.providerId, {
-      id: gw.providerId,
-      label: gw.label || gw.providerId,
-      configured: true,
-      isCustomGateway: true,
-      models,
-    });
-  }
-
-  return [...byId.values()];
-}
+export type { PromptCascadeModelItem, PromptCascadeProviderItem };
 
 export function consumeDesktopBootstrapToken(): string | null {
   if (typeof window === "undefined") return null;
@@ -215,27 +94,66 @@ export function useWorkspaceData({
   const [fileLoading, setFileLoading] = useState(false);
   const [fileError, setFileError] = useState<string | null>(null);
 
-  const upsertNote = useCallback((saved: NoteDocument) => {
-    setSpaceNotes((prev) => prev.map((n) => (n.id === saved.id ? saved : n)));
-    setAllNotes((prev) => prev.map((n) => (n.id === saved.id ? saved : n)));
-    setSpaceContents((prev) =>
-      prev ? { ...prev, notes: prev.notes.map((n) => (n.id === saved.id ? saved : n)) } : prev,
-    );
-  }, []);
+  const upsertNote = useCallback(
+    (saved: NoteDocument) => {
+      setSpaceNotes((prev) => {
+        if (prev.some((n) => n.id === saved.id)) return prev.map((n) => (n.id === saved.id ? saved : n));
+        return saved.spaceId === activeSpaceId ? [saved, ...prev] : prev;
+      });
+      setAllNotes((prev) =>
+        prev.some((n) => n.id === saved.id)
+          ? prev.map((n) => (n.id === saved.id ? saved : n))
+          : [saved, ...prev],
+      );
+      setSpaceContents((prev) => {
+        if (!prev) return prev;
+        if (prev.notes.some((n) => n.id === saved.id)) {
+          return { ...prev, notes: prev.notes.map((n) => (n.id === saved.id ? saved : n)) };
+        }
+        return saved.spaceId === activeSpaceId ? { ...prev, notes: [saved, ...prev.notes] } : prev;
+      });
+    },
+    [activeSpaceId],
+  );
 
   const removeNote = useCallback((deletedId: string) => {
     setSpaceNotes((prev) => prev.filter((n) => n.id !== deletedId));
     setAllNotes((prev) => prev.filter((n) => n.id !== deletedId));
+    setSpaceContents((prev) =>
+      prev ? { ...prev, notes: prev.notes.filter((n) => n.id !== deletedId) } : prev,
+    );
   }, []);
 
-  const upsertCanvas = useCallback((updated: CanvasDocument) => {
-    setSpaceCanvases((prev) => prev.map((c) => (c.id === updated.id ? updated : c)));
-    setAllCanvases((prev) => prev.map((c) => (c.id === updated.id ? updated : c)));
-  }, []);
+  const upsertCanvas = useCallback(
+    (updated: CanvasDocument) => {
+      setSpaceCanvases((prev) => {
+        if (prev.some((c) => c.id === updated.id)) return prev.map((c) => (c.id === updated.id ? updated : c));
+        return updated.spaceId === activeSpaceId ? [updated, ...prev] : prev;
+      });
+      setAllCanvases((prev) =>
+        prev.some((c) => c.id === updated.id)
+          ? prev.map((c) => (c.id === updated.id ? updated : c))
+          : [updated, ...prev],
+      );
+      setSpaceContents((prev) => {
+        if (!prev) return prev;
+        if (prev.canvases.some((c) => c.id === updated.id)) {
+          return { ...prev, canvases: prev.canvases.map((c) => (c.id === updated.id ? updated : c)) };
+        }
+        return updated.spaceId === activeSpaceId
+          ? { ...prev, canvases: [updated, ...prev.canvases] }
+          : prev;
+      });
+    },
+    [activeSpaceId],
+  );
 
   const removeCanvas = useCallback((deletedId: string) => {
     setSpaceCanvases((prev) => prev.filter((c) => c.id !== deletedId));
     setAllCanvases((prev) => prev.filter((c) => c.id !== deletedId));
+    setSpaceContents((prev) =>
+      prev ? { ...prev, canvases: prev.canvases.filter((c) => c.id !== deletedId) } : prev,
+    );
     setActiveCanvasId((cur) => (cur === deletedId ? null : cur));
   }, []);
 
@@ -400,9 +318,10 @@ export function useWorkspaceData({
         ]);
 
         if (chosen) {
+          const supersededIds = resolveSupersededSpaceIds(activeSpaces);
           await loadSpaceData(chosen);
-          // Load ALL remaining spaces without silent truncation (batched to avoid request storms).
-          const others = activeSpaces.filter((s) => s.id !== chosen.id);
+          // Load ALL remaining non-superseded spaces without silent truncation.
+          const others = activeSpaces.filter((s) => s.id !== chosen.id && !supersededIds.has(s.id));
           if (others.length > 0) {
             void (async () => {
               const batchSize = 6;
@@ -508,29 +427,41 @@ export function useWorkspaceData({
     [spaces, activeSpaceId],
   );
 
+  const supersededSpaceIds = useMemo(() => resolveSupersededSpaceIds(spaces), [spaces]);
+
+  const dedupedAllNotes = useMemo(
+    () => deduplicateUpgradedArtifacts(allNotes, spaces, supersededSpaceIds),
+    [allNotes, spaces, supersededSpaceIds],
+  );
+
+  const dedupedAllCanvases = useMemo(
+    () => deduplicateUpgradedArtifacts(allCanvases, spaces, supersededSpaceIds),
+    [allCanvases, spaces, supersededSpaceIds],
+  );
+
   const activeCanvas = useMemo(
     () =>
       spaceCanvases.find((c) => c.id === activeCanvasId) ??
-      allCanvases.find((c) => c.id === activeCanvasId) ??
+      dedupedAllCanvases.find((c) => c.id === activeCanvasId) ??
       null,
-    [spaceCanvases, allCanvases, activeCanvasId],
+    [spaceCanvases, dedupedAllCanvases, activeCanvasId],
   );
 
   const notesBySpace = useMemo<Readonly<Record<string, readonly NoteDocument[]>>>(() => {
     const grouped: Record<string, NoteDocument[]> = {};
-    for (const note of allNotes) {
+    for (const note of dedupedAllNotes) {
       (grouped[note.spaceId] ??= []).push(note);
     }
     return grouped;
-  }, [allNotes]);
+  }, [dedupedAllNotes]);
 
   const canvasesBySpace = useMemo<Readonly<Record<string, readonly CanvasDocument[]>>>(() => {
     const grouped: Record<string, CanvasDocument[]> = {};
-    for (const cv of allCanvases) {
+    for (const cv of dedupedAllCanvases) {
       (grouped[cv.spaceId] ??= []).push(cv);
     }
     return grouped;
-  }, [allCanvases]);
+  }, [dedupedAllCanvases]);
 
   const mountsBySpace = useMemo<Readonly<Record<string, readonly string[]>>>(() => {
     const grouped: Record<string, readonly string[]> = {};
@@ -698,6 +629,37 @@ export function useWorkspaceData({
     [loadSpaceData, onToast, spaces],
   );
 
+  const renameSpace = useCallback(
+    async (spaceId: string, nextName: string): Promise<Space | null> => {
+      const clean = nextName.trim();
+      if (!clean) return null;
+      try {
+        const res = await silanApi.patchSpace(spaceId, { name: clean });
+        setSpaces((prev) => prev.map((s) => (s.id === spaceId ? res.space : s)));
+        onToast(`已重命名空间为「${res.space.name}」`);
+        return res.space;
+      } catch (err) {
+        onToast(`重命名空间失败：${err instanceof Error ? err.message : "未知错误"}`);
+        return null;
+      }
+    },
+    [onToast],
+  );
+
+  const archiveSpace = useCallback(
+    async (spaceId: string): Promise<void> => {
+      try {
+        await spaceGovernanceApi.archiveSpace(spaceId);
+        clearActiveItems();
+        await bootstrapWorkspace();
+        onToast("已归档该空间");
+      } catch (err) {
+        onToast(`归档空间失败：${err instanceof Error ? err.message : "未知错误"}`);
+      }
+    },
+    [bootstrapWorkspace, clearActiveItems, onToast],
+  );
+
   const forgetSpace = useCallback(
     async (spaceId: string) => {
       await silanApi.deleteSpace(spaceId);
@@ -809,8 +771,8 @@ export function useWorkspaceData({
     activeSpace,
     spaceNotes,
     spaceCanvases,
-    allNotes,
-    allCanvases,
+    allNotes: dedupedAllNotes,
+    allCanvases: dedupedAllCanvases,
     notesBySpace,
     canvasesBySpace,
     mountsBySpace,
@@ -851,6 +813,8 @@ export function useWorkspaceData({
     createCanvas,
     togglePinNote,
     wakeArchivedSpace,
+    renameSpace,
+    archiveSpace,
     mountFolder,
     forgetSpace,
     createCommitment,

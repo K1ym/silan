@@ -431,32 +431,32 @@ export function FirstSpaceOnboarding({
 
   const handleSelectPreset = async (preset: HumanFirstSpacePreset) => {
     if (creating || importingId) return;
-    const chosenName = name.trim() || preset.label;
-    setImportingId(preset.id);
     setNameError(null);
     setErrorMessage(null);
-    try {
-      if (preset.recipeTemplateId && onSpaceImported) {
+    if (preset.recipeTemplateId && onSpaceImported) {
+      const chosenName = name.trim() || preset.label;
+      setImportingId(preset.id);
+      try {
         const imported = await automationApi.importSpaceRecipe({
           templateId: preset.recipeTemplateId,
           spaceName: chosenName,
         } as never);
         onSpaceImported(imported.space);
         onToast?.(`已创建空间「${imported.space.name}」`);
-      } else {
-        await onCreateSpace(chosenName);
+        setName("");
+      } catch (err) {
+        setErrorMessage(err instanceof Error ? err.message : "创建空间失败，请重试");
+      } finally {
+        setImportingId(null);
       }
-      setName("");
-    } catch (err) {
-      setErrorMessage(err instanceof Error ? err.message : "创建空间失败，请重试");
-    } finally {
-      setImportingId(null);
+      return;
     }
+    setName(preset.label);
   };
 
   return (
-    <div className="h-full overflow-y-auto bg-surface md:bg-studio flex items-center justify-center p-6">
-      <div className="w-full max-w-[520px] rounded-card bg-surface p-8 space-y-6 md:shadow-[var(--shadow-paper)]">
+    <div className="h-full overflow-y-auto bg-surface flex items-center justify-center p-6">
+      <div className="w-full max-w-[520px] rounded-card border border-hairline bg-surface p-7 space-y-5">
         <h1 className="font-editorial text-display font-semibold tracking-tight text-ink">
           创建你的第一个空间
         </h1>
@@ -484,55 +484,63 @@ export function FirstSpaceOnboarding({
               })
               .finally(() => setCreating(false));
           }}
-          className="space-y-3"
+          className="space-y-2"
         >
-          <Input
-            aria-label="空间名称"
-            size="lg"
-            value={name}
-            onValueChange={(next) => {
-              setName(next);
-              if (nameError) setNameError(null);
-            }}
-            error={nameError ?? undefined}
-            placeholder="例如：个人日常、秋季旅行、新书策划"
-            autoFocus
-          />
-          <Button
-            type="submit"
-            variant="primary"
-            size="md"
-            disabled={creating || importingId !== null}
-            className="w-full rounded-control"
-          >
-            {creating ? "正在创建…" : "创建空间"}
-          </Button>
+          <div className="flex items-center gap-2">
+            <div className="flex-1 min-w-0">
+              <Input
+                aria-label="空间名称"
+                size="md"
+                variant="surface"
+                value={name}
+                onValueChange={(next) => {
+                  setName(next);
+                  if (nameError) setNameError(null);
+                }}
+                placeholder="给第一个空间起个名字…"
+                autoFocus
+              />
+            </div>
+            <Button
+              type="submit"
+              variant="primary"
+              size="md"
+              disabled={creating || importingId !== null}
+              className="shrink-0 whitespace-nowrap"
+            >
+              {creating ? "正在创建…" : "创建空间"}
+            </Button>
+          </div>
+          {nameError ? <p className="text-micro text-danger">{nameError}</p> : null}
         </form>
 
-        <section aria-label="场景起步模板" className="pt-4 border-t border-hairline space-y-3">
-          <h2 className="text-caption font-semibold text-ink-secondary">或从场景起步</h2>
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+        <section aria-label="场景起步模板" className="pt-4 border-t border-hairline space-y-2.5">
+          <h2 className="text-micro font-medium text-ink-muted">或从场景起步</h2>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
             {presets.map((preset) => {
               const busy = importingId === preset.id;
+              const selected = name.trim() === preset.label;
               return (
                 <button
                   key={preset.id}
                   type="button"
                   disabled={creating || importingId !== null}
                   onClick={() => void handleSelectPreset(preset)}
-                  className="rounded-control bg-recessed hover:bg-surface-hover p-3 text-left space-y-1 transition-colors cursor-pointer disabled:opacity-50"
+                  className={`rounded-control border p-2.5 text-left space-y-1 transition-colors cursor-pointer disabled:opacity-50 ${
+                    selected
+                      ? "border-accent bg-accent-soft"
+                      : "border-hairline bg-surface hover:bg-surface-hover"
+                  }`}
                 >
                   <div className="flex items-center justify-between gap-2">
-                    <span className="text-caption font-semibold text-ink">
-                      {preset.label}
-                    </span>
+                    <span className="text-caption font-medium text-ink">{preset.label}</span>
                     <Icon
                       name={busy ? "loader" : "arrowRight"}
                       size="sm"
                       className={busy ? "animate-spin text-accent-text shrink-0" : "text-ink-muted shrink-0"}
                     />
                   </div>
-                  <p className="text-micro text-ink-secondary leading-relaxed">{preset.summary}</p>
+                  <p className="text-micro text-ink-secondary line-clamp-1">{preset.summary}</p>
                 </button>
               );
             })}

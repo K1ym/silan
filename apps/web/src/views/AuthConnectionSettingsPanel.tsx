@@ -284,8 +284,8 @@ export function AuthConnectionSettingsPanel({
         </div>
 
         {connectedDeviceLabel && onSwitchDevice ? (
-          <div className="rounded-control bg-recessed p-4 flex flex-wrap items-center justify-between gap-3">
-            <div className="min-w-0 space-y-1">
+          <div className="rounded-card border border-hairline bg-surface px-4 py-3 flex flex-wrap items-center justify-between gap-3">
+            <div className="min-w-0 space-y-0.5">
               <div className="flex items-center gap-2">
                 <span className="text-caption font-medium text-ink">当前远程连接设备</span>
                 <Badge tone="success" size="xs" dot>已连接</Badge>
@@ -320,123 +320,122 @@ export function AuthConnectionSettingsPanel({
         ) : null}
       </div>
 
-      {/* 2. Local Access Key (Status / Copy / Rotate for Web Pairing) */}
-      <section
-        aria-label="本机访问密钥"
-        className="pt-6 border-t border-hairline space-y-4"
-      >
+      {/* 2. Local Access Key (De-Nested Grouped Settings Table + Figma-Style 36px Inline Token Bars) */}
+      <section aria-label="本机访问密钥" className="space-y-2.5">
         <div className="flex flex-wrap items-center gap-2">
-          <h3 className="text-ui font-semibold text-ink">本机访问密钥</h3>
+          <h3 className="text-caption font-medium text-ink-muted">本机访问密钥</h3>
           <Badge tone={localKey.configured ? "success" : "neutral"} size="xs" dot={localKey.configured}>
             {localKey.configured ? "已启用保护" : "未生成"}
           </Badge>
-        </div>
-
-        <div className="rounded-control bg-recessed px-4 py-3 flex flex-wrap items-center justify-between gap-3">
-          <div className="min-w-0 flex flex-wrap items-center gap-2 text-micro">
-            <span className="text-ink-muted">本机网页访问地址：</span>
-            <span className="font-mono text-ink break-all">{webPairingOrigin}</span>
-          </div>
-          <Button
-            variant="secondary"
-            size="xs"
-            onClick={() => void handleCopyText(webPairingOrigin, "已复制本机网页访问地址")}
-          >
-            <Icon name="copy" size="sm" />
-            复制网页地址
-          </Button>
         </div>
 
         {localKeyError ? (
           <ErrorBanner message={localKeyError} onDismiss={() => setLocalKeyError(null)} />
         ) : null}
 
-        <div className="rounded-control bg-recessed p-4 space-y-3">
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <div className="min-w-0 space-y-1">
-              <div className="text-caption font-medium text-ink">浏览器直连配对密钥</div>
-              <div
+        <div className="rounded-card border border-hairline bg-surface divide-y divide-hairline">
+          <div className="px-4 py-3 space-y-2">
+            <div className="text-caption font-medium text-ink">本机网页访问地址</div>
+            <div className="rounded-control border border-subtle bg-recessed px-3 h-9 flex items-center justify-between gap-2">
+              <span className="font-mono text-micro text-ink truncate">{webPairingOrigin}</span>
+              <Button
+                variant="secondary"
+                size="xs"
+                aria-label="复制网页地址"
+                onClick={() => void handleCopyText(webPairingOrigin, "已复制本机网页访问地址")}
+              >
+                <Icon name="copy" size="sm" />
+                复制
+              </Button>
+            </div>
+          </div>
+
+          <div className="px-4 py-3 space-y-2">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="text-caption font-medium text-ink">浏览器直连配对密钥</span>
+              {localKey.rotatedAtMs ? (
+                <span className="text-micro text-ink-muted tabular-nums">
+                  最近更新：{formatTime(localKey.rotatedAtMs)}
+                </span>
+              ) : null}
+            </div>
+
+            <div className="rounded-control border border-subtle bg-recessed px-3 h-9 flex items-center justify-between gap-2">
+              <span
                 data-testid="local-access-key-display"
-                className="font-mono text-micro text-ink-secondary break-all"
+                className="font-mono text-micro text-ink truncate"
               >
                 {revealLocalKey && localKey.token
                   ? localKey.token
                   : (localKey.maskedToken ?? "••••••••••••")}
-              </div>
-              {localKey.rotatedAtMs ? (
-                <div className="text-micro text-ink-muted tabular-nums">
-                  最近更新：{formatTime(localKey.rotatedAtMs)}
-                </div>
-              ) : null}
-            </div>
+              </span>
 
-            <div className="flex flex-wrap items-center gap-2 shrink-0">
-              <Button
-                variant="ghost"
-                size="xs"
-                onClick={() => void handleToggleRevealLocalKey()}
-              >
-                <Icon name={revealLocalKey && localKey.token ? "eyeOff" : "eye"} size="sm" />
-                {revealLocalKey && localKey.token ? "隐藏" : "查看"}
-              </Button>
-              <Button
-                variant="secondary"
-                size="xs"
-                onClick={() => void handleCopyLocalAccessKey()}
-              >
-                <Icon name="copy" size="sm" />
-                复制访问密钥
-              </Button>
-
-              {!confirmRotateKey ? (
+              <div className="flex items-center gap-1 shrink-0">
+                <Button
+                  variant="ghost"
+                  size="xs"
+                  onClick={() => void handleToggleRevealLocalKey()}
+                >
+                  <Icon name={revealLocalKey && localKey.token ? "eyeOff" : "eye"} size="sm" />
+                  {revealLocalKey && localKey.token ? "隐藏" : "查看"}
+                </Button>
                 <Button
                   variant="secondary"
                   size="xs"
-                  disabled={rotatingKey}
-                  onClick={() => setConfirmRotateKey(true)}
+                  aria-label="复制访问密钥"
+                  onClick={() => void handleCopyLocalAccessKey()}
                 >
-                  <Icon name="refresh" size="sm" />
-                  轮换密钥
+                  <Icon name="copy" size="sm" />
+                  复制
                 </Button>
-              ) : (
-                <div className="flex items-center gap-2">
+                {!confirmRotateKey ? (
                   <Button
-                    variant="danger"
+                    variant="secondary"
                     size="xs"
+                    aria-label="轮换密钥"
                     disabled={rotatingKey}
-                    onClick={() => void handleRotateLocalKey()}
+                    onClick={() => setConfirmRotateKey(true)}
                   >
-                    {rotatingKey ? "轮换中…" : "确认轮换"}
+                    <Icon name="refresh" size="sm" />
+                    轮换
                   </Button>
-                  <Button
-                    variant="ghost"
-                    size="xs"
-                    disabled={rotatingKey}
-                    onClick={() => setConfirmRotateKey(false)}
-                  >
-                    取消
-                  </Button>
-                </div>
-              )}
+                ) : (
+                  <>
+                    <Button
+                      variant="danger"
+                      size="xs"
+                      disabled={rotatingKey}
+                      onClick={() => void handleRotateLocalKey()}
+                    >
+                      {rotatingKey ? "轮换中…" : "确认轮换"}
+                    </Button>
+                    <Button
+                      variant="ghost"
+                      size="xs"
+                      disabled={rotatingKey}
+                      onClick={() => setConfirmRotateKey(false)}
+                    >
+                      取消
+                    </Button>
+                  </>
+                )}
+              </div>
             </div>
-          </div>
 
-          {confirmRotateKey ? (
-            <p className="text-micro text-confirm">
-              轮换后，使用旧密钥登录的浏览器窗口需凭新密钥重新连接。
-            </p>
-          ) : null}
+            {confirmRotateKey ? (
+              <p className="text-micro text-confirm">
+                轮换后，使用旧密钥登录的浏览器窗口需凭新密钥重新连接。
+              </p>
+            ) : null}
+          </div>
         </div>
       </section>
 
       {/* 3. Bound & Authorized Devices + Session */}
-      <section
-        aria-label="已绑定设备"
-        className="pt-6 border-t border-hairline space-y-3"
-      >
+      <section aria-label="已绑定设备" className="space-y-2.5">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-2">
-            <h3 className="text-ui font-semibold text-ink">已绑定设备</h3>
+            <h3 className="text-caption font-medium text-ink-muted">已绑定设备</h3>
             <Badge tone="neutral" size="xs" className="tabular-nums">
               {boundDevices.length} 台在线授权
             </Badge>
@@ -457,14 +456,16 @@ export function AuthConnectionSettingsPanel({
         ) : loadingDevices && boundDevices.length === 0 ? (
           <p className="text-caption text-ink-muted py-2">正在加载已绑定设备…</p>
         ) : boundDevices.length === 0 ? (
-          <EmptyState compact icon="smartphone" title="当前无额外绑定设备" />
+          <div className="rounded-card border border-hairline bg-surface">
+            <EmptyState compact icon="smartphone" title="当前无额外绑定设备" />
+          </div>
         ) : (
-          <div className="divide-y divide-hairline">
+          <div className="rounded-card border border-hairline bg-surface divide-y divide-hairline">
             {boundDevices.map((dev) => {
               const busy = revokingKey === dev.entryKey;
               const roleLabel = dev.role === "ime_session" ? "输入法设备" : "协作算力节点";
               return (
-                <div key={dev.entryKey} className="py-3 flex flex-wrap items-center justify-between gap-3">
+                <div key={dev.entryKey} className="px-4 py-3 flex flex-wrap items-center justify-between gap-3">
                   <div className="min-w-0 space-y-1">
                     <div className="flex flex-wrap items-center gap-2">
                       <span className="text-caption font-medium text-ink">{dev.label}</span>

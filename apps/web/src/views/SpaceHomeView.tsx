@@ -1,27 +1,122 @@
-import { useState } from "react";
+import { useEffect, useMemo, useState, type DragEvent } from "react";
 import type { CanvasDocument, NoteDocument, Space } from "@silan/contracts";
 import {
   ArtifactCard,
   Badge,
   Button,
-  Dialog,
+  ContextMenu,
   DropdownMenu,
   EmptyState,
   ErrorBanner,
   Icon,
-  Input,
+  InlineRenameInput,
   MobileGlassButton,
+  Tooltip,
+  toast,
+  type ArtifactCoverToken,
 } from "@silan/ui/components";
+import {
+  NOTE_VIEW_PREFS_EVENT,
+  normalizePaperToneId,
+  type PaperToneId,
+} from "../hooks/usePaperEditor.ts";
+import { isCustomCoverUrl, type DocumentCoverId } from "../lib/covers.ts";
 import { extractNoteSnippet, formatRelativeTime } from "../lib/note-ops.ts";
+import { markdownToNotePayload } from "../lib/shell-layout.ts";
 import {
   silanApi,
   type SpaceActivityViewModel,
   type SpaceContentsView,
-  type SpaceMountEntryView,
-  type SpaceMountRootView,
-  type UpgradeSharedSpaceResult,
 } from "../transport/api.ts";
+import {
+  buildCanvasContextMenuItems,
+  buildNoteContextMenuItems,
+  renameCanvasTitle,
+  renameNoteTitle,
+  type ArtifactMutationBridge,
+} from "./ArtifactContextMenuHelper.ts";
+import { useRightRailShellChrome } from "./RightRailPortal.tsx";
+import {
+  SpaceInviteUpgradeDialog,
+  SpaceMountedBrowserSection,
+  SpaceMountFolderDialog,
+} from "./SpaceFolderDialogs.tsx";
 import type { SpaceDrawerKind } from "./SpaceGovernanceDrawers.tsx";
+
+const SPACE_VIEW_MODE_KEY = "silan.space.view-mode.v1";
+const COVER_STORAGE_KEY = "silan.note.covers.v1";
+const VIEW_PREFS_STORAGE_KEY = "silan.note.view-prefs.v1";
+
+const CURATED_COVER_TOKENS = new Set<ArtifactCoverToken>([
+  "storm-cobalt",
+  "collab-cobalt",
+  "memory-cobalt",
+  "hero-cobalt",
+  "sainte-adresse",
+  "vantage",
+  "ionian",
+  "chalk-cliffs",
+  "monk-cobalt",
+]);
+
+type SpaceSortMode = "updated" | "title";
+
+function loadSavedViewMode(): "grid" | "list" {
+  try {
+    return localStorage.getItem(SPACE_VIEW_MODE_KEY) === "list" ? "list" : "grid";
+  } catch {
+    return "grid";
+  }
+}
+
+function loadNoteStationeryMaps(): {
+  readonly tones: Record<string, PaperToneId>;
+  readonly covers: Record<string, DocumentCoverId>;
+} {
+  let tones: Record<string, PaperToneId> = {};
+  let covers: Record<string, DocumentCoverId> = {};
+  try {
+    const rawPrefs = localStorage.getItem(VIEW_PREFS_STORAGE_KEY);
+    if (rawPrefs) {
+      const parsed = JSON.parse(rawPrefs) as Record<string, { paperTone?: unknown }>;
+      for (const [id, entry] of Object.entries(parsed)) {
+        if (entry && typeof entry === "object") {
+          tones[id] = normalizePaperToneId(entry.paperTone);
+        }
+      }
+    }
+  } catch {
+    tones = {};
+  }
+  try {
+    const rawCovers = localStorage.getItem(COVER_STORAGE_KEY);
+    if (rawCovers) {
+      covers = JSON.parse(rawCovers) as Record<string, DocumentCoverId>;
+    }
+  } catch {
+    covers = {};
+  }
+  return { tones, covers };
+}
+
+function resolveCardCoverVisual(coverId: DocumentCoverId | undefined): {
+  readonly coverToken: ArtifactCoverToken | null;
+  readonly coverSrc: string | null;
+} {
+  if (!coverId || coverId === "none") return { coverToken: null, coverSrc: null };
+  const normalized = coverId === "parasol" || coverId === "parasol-sky" ? "collab-cobalt" : coverId;
+  if (CURATED_COVER_TOKENS.has(normalized as ArtifactCoverToken)) {
+    return { coverToken: normalized as ArtifactCoverToken, coverSrc: null };
+  }
+  if (isCustomCoverUrl(normalized)) {
+    return { coverToken: null, coverSrc: normalized.trim() };
+  }
+  return { coverToken: null, coverSrc: null };
+}
+
+function isWikiNote(note: NoteDocument): boolean {
+  return Boolean(note.tags?.includes("wiki") || note.pageKind === "wiki");
+}
 
 export interface SpaceHomeViewProps {
   readonly space: Space;
@@ -29,11 +124,17 @@ export interface SpaceHomeViewProps {
   readonly activity: SpaceActivityViewModel | null;
   readonly loading: boolean;
   readonly error?: string | null;
+  readonly mutationBridge?: ArtifactMutationBridge;
+  readonly externalMountOpenTick?: number;
+  readonly externalInviteOpenTick?: number;
   readonly onOpenNote: (note: NoteDocument) => void;
   readonly onOpenCanvas: (canvas: CanvasDocument) => void;
+  readonly onOpenSplitWithSilan?: (kind: "note" | "canvas", id: string, spaceId: string) => void;
   readonly onOpenFile: (filePath: string) => void;
   readonly onCreateNote: () => void;
   readonly onCreateCanvas: () => void;
+  readonly onRenameSpace?: (spaceId: string, nextName: string) => Promise<void> | void;
+  readonly onNoteImported?: (note: NoteDocument) => void;
   readonly onMountFolder: (folderPath: string) => Promise<void>;
   readonly onRefresh: () => void;
   readonly onInspectApproval: () => void;
@@ -47,21 +148,23 @@ export interface SpaceHomeViewProps {
   readonly onMobileBackHome?: () => void;
 }
 
-function isWikiNote(note: NoteDocument): boolean {
-  return Boolean(note.tags?.includes("wiki") || note.pageKind === "wiki");
-}
-
 export function SpaceHomeView({
   space,
   contents,
   activity,
   loading,
   error,
+  mutationBridge,
+  externalMountOpenTick = 0,
+  externalInviteOpenTick = 0,
   onOpenNote,
   onOpenCanvas,
+  onOpenSplitWithSilan,
   onOpenFile,
   onCreateNote,
   onCreateCanvas,
+  onRenameSpace,
+  onNoteImported,
   onMountFolder,
   onRefresh,
   onInspectApproval,
@@ -72,607 +175,622 @@ export function SpaceHomeView({
   onOpenSpacesDrawer,
   onMobileBackHome,
 }: SpaceHomeViewProps) {
+  const shellChrome = useRightRailShellChrome();
+  const [viewMode, setViewMode] = useState<"grid" | "list">(loadSavedViewMode);
+  const [sortMode, setSortMode] = useState<SpaceSortMode>("updated");
+  const [stationery, setStationery] = useState(loadNoteStationeryMaps);
+
+  const [renamingSpaceTitle, setRenamingSpaceTitle] = useState(false);
+  const [renamingArtifactKey, setRenamingArtifactKey] = useState<string | null>(null);
+  const [localSpaceTitle, setLocalSpaceTitle] = useState<string | null>(null);
+
   const [mounting, setMounting] = useState(false);
-  const [mountInput, setMountInput] = useState("");
-  const [mountBusy, setMountBusy] = useState(false);
-
-  const [expandedMountRef, setExpandedMountRef] = useState<string | null>(null);
-  const [mountSubpath, setMountSubpath] = useState<string | undefined>(undefined);
-  const [mountEntries, setMountEntries] = useState<readonly SpaceMountEntryView[]>([]);
-  const [mountLoading, setMountLoading] = useState(false);
-  const [mountError, setMountError] = useState<string | null>(null);
-
   const [inviteOpen, setInviteOpen] = useState(false);
-  const [upgradingShared, setUpgradingShared] = useState(false);
-  const [inviteError, setInviteError] = useState<string | null>(null);
-  const [inviteResult, setInviteResult] = useState<UpgradeSharedSpaceResult | null>(null);
+  const [dragImporting, setDragImporting] = useState(false);
 
-  const loadMount = async (mount: SpaceMountRootView, subpath?: string) => {
-    setExpandedMountRef(mount.snapshotRef);
-    setMountSubpath(subpath);
-    setMountLoading(true);
-    setMountError(null);
-    try {
-      const entries = await silanApi.browseMountFolder(space.id, mount, subpath);
-      setMountEntries(entries);
-    } catch (err) {
-      setMountError(err instanceof Error ? err.message : "目录暂不可读取，请刷新文件夹");
-      setMountEntries([]);
-    } finally {
-      setMountLoading(false);
-    }
-  };
+  useEffect(() => {
+    setLocalSpaceTitle(null);
+    setRenamingSpaceTitle(false);
+  }, [space.id, space.name]);
 
-  const handleMountSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    const trimmed = mountInput.trim();
-    if (!trimmed) return;
-    setMountBusy(true);
+  useEffect(() => {
+    if (externalMountOpenTick > 0) setMounting(true);
+  }, [externalMountOpenTick]);
+
+  useEffect(() => {
+    if (externalInviteOpenTick > 0) setInviteOpen(true);
+  }, [externalInviteOpenTick]);
+
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const sync = () => setStationery(loadNoteStationeryMaps());
+    window.addEventListener(NOTE_VIEW_PREFS_EVENT, sync);
+    window.addEventListener("storage", sync);
+    return () => {
+      window.removeEventListener(NOTE_VIEW_PREFS_EVENT, sync);
+      window.removeEventListener("storage", sync);
+    };
+  }, [contents]);
+
+  const fallbackBridge = useMemo<ArtifactMutationBridge>(
+    () =>
+      mutationBridge ?? {
+        spaces: [space],
+        upsertNote: () => onRefresh(),
+        removeNote: () => onRefresh(),
+        upsertCanvas: () => onRefresh(),
+        removeCanvas: () => onRefresh(),
+        togglePinNote: async (spaceId, noteId, nextPinned) => {
+          const cur = (await silanApi.getNote(spaceId, noteId)).note;
+          const base = (cur.tags ?? []).filter((t) => t !== "pinned");
+          const tags = (nextPinned ?? !cur.tags?.includes("pinned")) ? [...base, "pinned"] : base;
+          const res = await silanApi.editNote(spaceId, noteId, {
+            baseRevision: cur.revision,
+            tags,
+            operations: [],
+          });
+          onRefresh();
+          return res.note;
+        },
+        onToast: (msg) => onToast?.(msg),
+      },
+    [mutationBridge, onRefresh, onToast, space],
+  );
+
+  const updateViewMode = (next: "grid" | "list") => {
+    setViewMode(next);
     try {
-      await onMountFolder(trimmed);
-      setMountInput("");
-      setMounting(false);
-    } finally {
-      setMountBusy(false);
+      localStorage.setItem(SPACE_VIEW_MODE_KEY, next);
+    } catch {
+      // Ignore private-mode storage failures
     }
   };
 
   const handleOpenSpaceDetails = () => {
-    if (onOpenSpaceDetails) {
-      onOpenSpaceDetails();
-    } else if (onOpenDrawer) {
-      onOpenDrawer("cognition");
-    }
+    if (onOpenSpaceDetails) onOpenSpaceDetails();
+    else if (onOpenDrawer) onOpenDrawer("cognition");
   };
 
-  const handleUpgradeAndInvite = async () => {
-    setUpgradingShared(true);
-    setInviteError(null);
-    try {
-      const res = await silanApi.upgradeSpaceToShared(space.id);
-      setInviteResult(res);
-      onToast?.("已升级为共享空间并生成邀请码");
-      onSpaceUpgraded?.(res.sharedSpaceId);
+  const handleDropFiles = async (e: DragEvent<HTMLDivElement>) => {
+    e.preventDefault();
+    setDragImporting(false);
+    const rawFiles = Array.from(e.dataTransfer?.files ?? []);
+    const importable = rawFiles.filter(
+      (f) =>
+        /\.(md|markdown|txt)$/i.test(f.name) ||
+        f.type === "text/markdown" ||
+        f.type === "text/plain",
+    );
+    if (importable.length === 0) {
+      if (rawFiles.length > 0) onToast?.("当前支持拖拽导入 .md 或 .txt 文稿");
+      return;
+    }
+
+    let count = 0;
+    for (const file of importable) {
+      try {
+        const text = await file.text();
+        const fallbackTitle = file.name.replace(/\.(md|markdown|txt)$/i, "").trim() || "导入文稿";
+        const parsed = markdownToNotePayload(text, fallbackTitle);
+        const created = await silanApi.createNote(space.id, {
+          title: parsed.title,
+          blocks: parsed.blocks,
+        });
+        onNoteImported?.(created.note);
+        count += 1;
+      } catch {
+        // Continue importing remaining valid files
+      }
+    }
+
+    if (count > 0) {
       onRefresh();
-    } catch (err) {
-      setInviteError(err instanceof Error ? err.message : "升级共享空间失败，请稍后重试");
-    } finally {
-      setUpgradingShared(false);
+      const msg = `已导入 ${count} 篇文稿`;
+      toast.success(msg);
+      onToast?.(msg);
     }
   };
 
-  const notes = contents?.notes ?? [];
-  const canvases = contents?.canvases ?? [];
+  const sortedNotes = useMemo(() => {
+    const raw = [...(contents?.notes ?? [])];
+    if (sortMode === "title") return raw.sort((a, b) => a.title.localeCompare(b.title, "zh-CN"));
+    return raw.sort((a, b) => b.updatedAtMs - a.updatedAtMs);
+  }, [contents?.notes, sortMode]);
+
+  const sortedCanvases = useMemo(() => {
+    const raw = [...(contents?.canvases ?? [])];
+    if (sortMode === "title") return raw.sort((a, b) => a.title.localeCompare(b.title, "zh-CN"));
+    return raw.sort((a, b) => b.updatedAtMs - a.updatedAtMs);
+  }, [contents?.canvases, sortMode]);
+
   const mounts = contents?.mounts ?? [];
   const pendingApprovals = activity?.pendingApprovals ?? [];
   const unverifiedEffects = activity?.unverifiedEffects ?? [];
-  const isFolderEmpty = notes.length === 0 && canvases.length === 0 && mounts.length === 0;
+  const isFolderEmpty =
+    sortedNotes.length === 0 && sortedCanvases.length === 0 && mounts.length === 0;
+  const effectiveSpaceName = localSpaceTitle ?? space.name;
 
   return (
-    <div className="h-full w-full flex flex-col bg-surface md:bg-studio overflow-hidden">
-      <div className="flex-1 min-h-0 px-0 md:p-3 flex">
-        <div className="flex-1 min-h-0 overflow-y-auto rounded-none md:rounded-card bg-surface md:shadow-[var(--shadow-paper)]">
-          <div className="@container max-w-[1120px] mx-auto px-4 sm:px-8 pt-6 sm:pt-8 pb-24 md:pb-32 space-y-6">
-            {/* Pure Folder Header */}
-            <header className="flex items-start md:items-center justify-between gap-3">
-              <div className="min-w-0 flex items-center gap-3">
-                {onMobileBackHome ? (
-                  <div className="md:hidden shrink-0">
-                    <MobileGlassButton ariaLabel="返回首页" onClick={onMobileBackHome}>
-                      <Icon name="arrowLeft" size="md" />
-                    </MobileGlassButton>
-                  </div>
-                ) : null}
-                <div className="min-w-0">
-                  <div className="inline-flex items-center gap-2 max-w-full">
-                    <h1
-                      onClick={() => {
-                        if (
-                          onOpenSpacesDrawer &&
-                          typeof window !== "undefined" &&
-                          window.innerWidth < 768
-                        ) {
-                          onOpenSpacesDrawer();
-                        }
-                      }}
-                      className={`font-editorial text-display font-semibold tracking-tight text-ink truncate ${
-                        onOpenSpacesDrawer ? "cursor-pointer md:cursor-default" : ""
-                      }`}
-                    >
-                      {space.name}
-                    </h1>
-                    {space.spaceKind === "shared" ? (
-                      <Badge tone="accent" size="xs">
-                        共享空间
-                      </Badge>
-                    ) : null}
-                  </div>
-                  {space.description ? (
-                    <p className="hidden md:block text-caption text-ink-muted mt-1 line-clamp-1">
-                      {space.description}
-                    </p>
-                  ) : null}
-                </div>
-              </div>
-
-              {/* Mobile & Foldable (< 768px): Compact + & Folder Actions */}
-              <div className="flex md:hidden items-center gap-2 shrink-0">
-                <button
-                  type="button"
-                  aria-label="新建笔记"
-                  onClick={onCreateNote}
-                  className="size-10 rounded-control bg-accent text-accent-fg hover:bg-accent-hover inline-flex items-center justify-center transition-colors cursor-pointer"
-                >
-                  <Icon name="plus" size="md" strokeWidth={2} />
-                </button>
-                <DropdownMenu
-                  align="end"
-                  trigger={
-                    <button
-                      type="button"
-                      aria-label="更多空间操作"
-                      className="size-10 rounded-control bg-surface border border-hairline text-ink-secondary hover:bg-surface-hover inline-flex items-center justify-center transition-colors cursor-pointer"
-                    >
-                      <Icon name="more" size="md" />
-                    </button>
-                  }
-                  items={[
-                    { id: "new-note", label: "新建笔记", icon: "filePlus", onSelect: onCreateNote },
-                    { id: "new-canvas", label: "新建画布", icon: "layers", onSelect: onCreateCanvas },
-                    {
-                      id: "mount",
-                      label: "关联文件夹",
-                      icon: "folderOpen",
-                      onSelect: () => setMounting((v) => !v),
-                    },
-                    {
-                      id: "invite",
-                      label: "邀请成员",
-                      icon: "users",
-                      onSelect: () => {
-                        setInviteError(null);
-                        setInviteResult(null);
-                        setInviteOpen(true);
-                      },
-                    },
-                    {
-                      id: "details",
-                      label: "空间详情",
-                      icon: "sliders",
-                      onSelect: handleOpenSpaceDetails,
-                    },
-                  ]}
-                />
-              </div>
-
-              {/* Compact Desktop (768px..1279px, e.g. 960x640): Preserve Full Folder Title + Overflow Menu */}
-              <div className="hidden md:flex xl:hidden items-center justify-end gap-2 shrink-0 pr-10">
-                <button
-                  type="button"
-                  onClick={onCreateCanvas}
-                  className="h-8 px-3 rounded-control bg-surface border border-hairline text-ink hover:bg-surface-hover text-caption font-medium inline-flex items-center gap-2 transition-colors cursor-pointer"
-                >
-                  <Icon name="layers" size="sm" />
-                  <span>新建画布</span>
-                </button>
-                <Button variant="primary" size="sm" onClick={onCreateNote}>
-                  <Icon name="plus" size="sm" />
-                  新建笔记
-                </Button>
-                <DropdownMenu
-                  align="end"
-                  trigger={
-                    <button
-                      type="button"
-                      aria-label="更多空间操作"
-                      className="size-8 rounded-control bg-surface border border-hairline text-ink-secondary hover:bg-surface-hover inline-flex items-center justify-center transition-colors cursor-pointer"
-                    >
-                      <Icon name="more" size="sm" />
-                    </button>
-                  }
-                  items={[
-                    {
-                      id: "mount",
-                      label: "关联文件夹",
-                      icon: "folderOpen",
-                      onSelect: () => setMounting((v) => !v),
-                    },
-                    {
-                      id: "invite",
-                      label: "邀请成员",
-                      icon: "users",
-                      onSelect: () => {
-                        setInviteError(null);
-                        setInviteResult(null);
-                        setInviteOpen(true);
-                      },
-                    },
-                    {
-                      id: "details",
-                      label: "空间详情",
-                      icon: "sliders",
-                      onSelect: handleOpenSpaceDetails,
-                    },
-                  ]}
-                />
-              </div>
-
-              {/* Wide Desktop (>= 1280px): Pure Folder Actions */}
-              <div className="hidden xl:flex flex-wrap items-center justify-end gap-2 shrink-0 pr-10">
-                <button
-                  type="button"
-                  onClick={() => {
-                    setInviteError(null);
-                    setInviteResult(null);
-                    setInviteOpen(true);
-                  }}
-                  className="h-8 px-3 rounded-control bg-surface border border-hairline text-ink hover:bg-surface-hover text-caption font-medium inline-flex items-center gap-2 transition-colors cursor-pointer"
-                >
-                  <Icon name="users" size="sm" />
-                  <span>邀请成员</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={handleOpenSpaceDetails}
-                  className="h-8 px-3 rounded-control bg-surface border border-hairline text-ink hover:bg-surface-hover text-caption font-medium inline-flex items-center gap-2 transition-colors cursor-pointer"
-                >
-                  <Icon name="sliders" size="sm" />
-                  <span>空间详情</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setMounting((v) => !v)}
-                  className="h-8 px-3 rounded-control bg-surface border border-hairline text-ink hover:bg-surface-hover text-caption font-medium inline-flex items-center gap-2 transition-colors cursor-pointer"
-                >
-                  <Icon name="folderOpen" size="sm" />
-                  <span>关联文件夹</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={onCreateCanvas}
-                  className="h-8 px-3 rounded-control bg-surface border border-hairline text-ink hover:bg-surface-hover text-caption font-medium inline-flex items-center gap-2 transition-colors cursor-pointer"
-                >
-                  <Icon name="layers" size="sm" />
-                  <span>新建画布</span>
-                </button>
-                <Button variant="primary" size="sm" onClick={onCreateNote}>
-                  <Icon name="plus" size="sm" />
-                  新建笔记
-                </Button>
-              </div>
-            </header>
-
-            {error ? (
-              <ErrorBanner title="文件夹同步异常" message={error} onRetry={onRefresh} />
-            ) : null}
-
-            {mounting ? (
-              <form
-                onSubmit={(e) => void handleMountSubmit(e)}
-                className="rounded-control bg-recessed p-4 flex flex-col sm:flex-row items-stretch sm:items-center gap-3"
-              >
-                <div className="flex-1 min-w-0">
-                  <Input
-                    variant="surface"
-                    prefixIcon="folder"
-                    aria-label="本机目录绝对路径"
-                    value={mountInput}
-                    onValueChange={setMountInput}
-                    placeholder="输入本机目录绝对路径…"
-                  />
-                </div>
-                <div className="flex items-center gap-2 justify-end shrink-0">
-                  <Button variant="ghost" size="sm" onClick={() => setMounting(false)}>
-                    取消
-                  </Button>
-                  <Button type="submit" variant="primary" size="sm" disabled={mountBusy}>
-                    {mountBusy ? "关联中…" : "确认关联"}
-                  </Button>
-                </div>
-              </form>
-            ) : null}
-
-            {/* Pending Confirmations — Whisper-Light Single-Line Tonal Strip */}
-            {pendingApprovals.length > 0 || unverifiedEffects.length > 0 ? (
-              <section aria-label="待确认与核实" className="space-y-2">
-                {pendingApprovals.map((item) => (
-                  <div
-                    key={item.id}
-                    className="rounded-control bg-recessed px-4 py-3 flex items-center justify-between gap-3"
-                  >
-                    <div className="flex items-center gap-3 min-w-0">
-                      <Badge tone="confirm" size="xs" dot>
-                        待确认
-                      </Badge>
-                      <div className="text-caption sm:text-ui font-medium text-ink truncate">
-                        {item.label}
-                      </div>
-                    </div>
-                    <Button
-                      variant="secondary"
-                      size="xs"
-                      className="shrink-0"
-                      onClick={onInspectApproval}
-                    >
-                      查看
-                    </Button>
-                  </div>
-                ))}
-                {unverifiedEffects.map((item) => (
-                  <ErrorBanner
-                    key={item.id}
-                    tone="confirm"
-                    title={item.label}
-                    message={
-                      item.outcome === "approved_unverified"
-                        ? "已批准待核实"
-                        : "外部结果未知，未自动重放"
-                    }
-                  />
-                ))}
-              </section>
-            ) : null}
-
-            {/* Unified Folder Contents: Mounted Directories, Notes & Canvases */}
-            <section aria-label="文件夹内容" className="@container space-y-5">
-              {mounts.length > 0 ? (
-                <div className="space-y-3">
-                  {contents && contents.unavailableMountCount > 0 ? (
-                    <ErrorBanner
-                      tone="confirm"
-                      message={`有 ${contents.unavailableMountCount} 个挂载目录当前不可访问，其余可见目录仍可正常浏览。`}
-                      onRetry={onRefresh}
-                    />
-                  ) : null}
-
-                  <div className="flex flex-wrap items-center gap-2">
-                    {mounts.map((mnt) => {
-                      const active = expandedMountRef === mnt.snapshotRef;
-                      return (
-                        <button
-                          key={mnt.snapshotRef}
-                          type="button"
-                          onClick={() => {
-                            if (active) {
-                              setExpandedMountRef(null);
-                              setMountSubpath(undefined);
-                            } else {
-                              void loadMount(mnt);
-                            }
-                          }}
-                          className={`inline-flex items-center gap-2 h-9 px-3.5 rounded-control text-caption font-medium transition-colors cursor-pointer ${
-                            active
-                              ? "bg-accent-soft text-accent-text"
-                              : "bg-recessed text-ink-secondary hover:bg-surface-hover hover:text-ink"
-                          }`}
-                        >
-                          <Icon name={active ? "folderOpen" : "folder"} size="sm" />
-                          <span>
-                            {mnt.name}
-                            {mnt.duplicateNameOrdinal ? ` (${mnt.duplicateNameOrdinal})` : ""}
-                          </span>
-                        </button>
-                      );
-                    })}
-                    <Button variant="ghost" size="xs" onClick={onRefresh}>
-                      <Icon name="refresh" size="sm" />
-                      刷新目录
-                    </Button>
-                  </div>
-
-                  {expandedMountRef ? (
-                    <div className="rounded-control bg-recessed overflow-hidden">
-                      <div className="px-4 py-2.5 flex items-center justify-between gap-2 text-micro text-ink-muted border-b border-hairline">
-                        <span className="truncate">
-                          {mountSubpath ? `目录：${mountSubpath}` : "本机挂载目录"}
-                        </span>
-                        {mountSubpath ? (
-                          <button
-                            type="button"
-                            onClick={() => {
-                              const mnt = mounts.find((m) => m.snapshotRef === expandedMountRef);
-                              if (mnt) void loadMount(mnt, undefined);
-                            }}
-                            className="text-accent-text hover:underline cursor-pointer shrink-0"
-                          >
-                            返回上一级
-                          </button>
-                        ) : null}
-                      </div>
-                      {mountLoading ? (
-                        <div className="px-4 py-6 text-caption text-ink-muted">正在读取目录条目…</div>
-                      ) : mountError ? (
-                        <div className="p-3">
-                          <ErrorBanner
-                            message={mountError}
-                            onRetry={() => {
-                              const mnt = mounts.find((m) => m.snapshotRef === expandedMountRef);
-                              if (mnt) void loadMount(mnt, mountSubpath);
-                            }}
-                          />
-                        </div>
-                      ) : mountEntries.length === 0 ? (
-                        <EmptyState compact icon="folderOpen" title="此目录下暂无可见文件" />
-                      ) : (
-                        <div className="divide-y divide-hairline max-h-64 overflow-y-auto">
-                          {mountEntries.map((entry) => (
-                            <button
-                              key={entry.relativePath}
-                              type="button"
-                              onClick={() => {
-                                const mnt = mounts.find((m) => m.snapshotRef === expandedMountRef);
-                                if (entry.kind === "directory" && mnt) {
-                                  void loadMount(mnt, entry.relativePath);
-                                } else {
-                                  onOpenFile(entry.relativePath);
-                                }
-                              }}
-                              className="w-full px-4 py-2.5 flex items-center justify-between gap-3 text-left hover:bg-surface-hover transition-colors cursor-pointer"
-                            >
-                              <span className="inline-flex items-center gap-3 min-w-0 text-caption text-ink">
-                                <Icon
-                                  name={entry.kind === "directory" ? "folder" : "file"}
-                                  size="sm"
-                                  className="text-ink-muted shrink-0"
-                                />
-                                <span className="truncate">{entry.name}</span>
-                              </span>
-                              <span className="text-micro text-ink-muted shrink-0">
-                                {entry.kind === "directory"
-                                  ? "打开目录"
-                                  : entry.sizeBytes !== null
-                                    ? `${Math.max(1, Math.round(entry.sizeBytes / 1024))} KB`
-                                    : "查看原件"}
-                              </span>
-                            </button>
-                          ))}
-                        </div>
-                      )}
-                    </div>
-                  ) : null}
-                </div>
-              ) : null}
-
-              {loading ? (
-                <div className="py-8 text-caption text-ink-muted">正在加载文件夹内容…</div>
-              ) : isFolderEmpty ? (
-                <div className="rounded-card bg-recessed">
-                  <EmptyState
-                    icon="folderOpen"
-                    title="这个文件夹还是空的"
-                    description="从右上角新建笔记、画布或关联本地文件夹开始。"
-                  />
-                </div>
-              ) : notes.length > 0 || canvases.length > 0 ? (
-                <div className="grid grid-cols-1 @sm:grid-cols-2 @2xl:grid-cols-3 @4xl:grid-cols-4 gap-3 sm:gap-4">
-                  {notes.map((note) => (
-                    <ArtifactCard
-                      key={note.id}
-                      title={note.title}
-                      snippet={extractNoteSnippet(note)}
-                      kindLabel={
-                        isWikiNote(note)
-                          ? "Wiki 词条"
-                          : note.pageKind === "daily" || note.tags?.includes("daily")
-                            ? "每日页"
-                            : "笔记"
-                      }
-                      icon={isWikiNote(note) ? "bookOpen" : "fileText"}
-                      updatedLabel={formatRelativeTime(note.updatedAtMs)}
-                      mountedBadge={note.spaceId !== space.id}
-                      onClick={() => onOpenNote(note)}
-                    />
-                  ))}
-                  {canvases.map((cv) => {
-                    const summary = cv as CanvasDocument & {
-                      readonly nodeCount?: number;
-                      readonly edgeCount?: number;
-                    };
-                    const nodeCount = summary.nodeCount ?? cv.nodes?.length ?? 0;
-                    const edgeCount = summary.edgeCount ?? cv.edges?.length ?? 0;
-                    return (
-                      <ArtifactCard
-                        key={cv.id}
-                        title={cv.title}
-                        snippet={`包含 ${nodeCount} 个画布节点与 ${edgeCount} 条连线`}
-                        kindLabel="画布"
-                        icon="layoutGrid"
-                        rimTone="neutral"
-                        updatedLabel={formatRelativeTime(cv.updatedAtMs)}
-                        onClick={() => onOpenCanvas(cv)}
-                      />
-                    );
-                  })}
-                </div>
-              ) : null}
-            </section>
+    <div
+      onDragOver={(e) => {
+        if (e.dataTransfer?.types.includes("Files")) {
+          e.preventDefault();
+          if (!dragImporting) setDragImporting(true);
+        }
+      }}
+      onDragLeave={(e) => {
+        if (e.currentTarget === e.target) setDragImporting(false);
+      }}
+      onDrop={(e) => void handleDropFiles(e)}
+      className="h-full w-full flex flex-col bg-surface overflow-hidden relative"
+    >
+      {dragImporting ? (
+        <div
+          data-testid="space-drop-import-overlay"
+          className="pointer-events-none absolute inset-3 z-30 rounded-card border-2 border-dashed border-accent bg-accent-soft flex items-center justify-center"
+        >
+          <div className="inline-flex items-center gap-2 text-ui font-medium text-accent-text">
+            <Icon name="filePlus" size="md" />
+            <span>释放以导入 .md / .txt 文稿到「{effectiveSpaceName}」</span>
           </div>
+        </div>
+      ) : null}
+
+      {/* Integrated 40px Top Drag-Region Toolbar */}
+      <div
+        data-tauri-drag-region=""
+        className={`h-10 px-4 border-b border-hairline flex items-center justify-between gap-2 shrink-0 select-none ${
+          shellChrome.reserveCenterWindowControlsInset ? "md:pr-[140px]" : ""
+        }`}
+      >
+        <div className="flex items-center gap-2 min-w-0">
+          {onMobileBackHome ? (
+            <div className="md:hidden shrink-0">
+              <MobileGlassButton ariaLabel="返回首页" onClick={onMobileBackHome}>
+                <Icon name="arrowLeft" size="md" />
+              </MobileGlassButton>
+            </div>
+          ) : null}
+          <Icon
+            name={space.spaceKind === "shared" ? "users" : "folder"}
+            size="sm"
+            className="text-ink-muted shrink-0"
+          />
+          <span className="text-caption font-medium text-ink-secondary truncate">
+            {effectiveSpaceName}
+          </span>
+          {space.spaceKind === "shared" ? (
+            <Badge tone="accent" size="xs" className="shrink-0">
+              共享空间
+            </Badge>
+          ) : null}
+        </div>
+
+        <div className="flex items-center gap-1 shrink-0">
+          <div
+            role="group"
+            aria-label="视图模式"
+            className="inline-flex items-center p-0.5 rounded-sm bg-recessed border border-hairline"
+          >
+            <button
+              type="button"
+              aria-label="网格视图"
+              aria-pressed={viewMode === "grid"}
+              onClick={() => updateViewMode("grid")}
+              className={`h-6 px-2 rounded-xs inline-flex items-center gap-1 text-micro font-medium transition-colors cursor-pointer ${
+                viewMode === "grid" ? "bg-surface text-ink" : "text-ink-muted hover:text-ink"
+              }`}
+            >
+              <Icon name="layoutGrid" size={12} />
+              <span className="hidden sm:inline">网格</span>
+            </button>
+            <button
+              type="button"
+              aria-label="列表视图"
+              aria-pressed={viewMode === "list"}
+              onClick={() => updateViewMode("list")}
+              className={`h-6 px-2 rounded-xs inline-flex items-center gap-1 text-micro font-medium transition-colors cursor-pointer ${
+                viewMode === "list" ? "bg-surface text-ink" : "text-ink-muted hover:text-ink"
+              }`}
+            >
+              <Icon name="list" size={12} />
+              <span className="hidden sm:inline">列表</span>
+            </button>
+          </div>
+
+          <DropdownMenu
+            align="end"
+            items={[
+              {
+                id: "sort-updated",
+                label: "最近更新",
+                icon: "clock",
+                checked: sortMode === "updated",
+                onSelect: () => setSortMode("updated"),
+              },
+              {
+                id: "sort-title",
+                label: "标题 A-Z",
+                icon: "list",
+                checked: sortMode === "title",
+                onSelect: () => setSortMode("title"),
+              },
+            ]}
+            trigger={
+              <button
+                type="button"
+                aria-label="排序方式"
+                className="h-7 px-2 rounded-sm text-micro font-medium text-ink-secondary hover:text-ink hover:bg-nav-hover inline-flex items-center gap-1 transition-colors cursor-pointer"
+              >
+                <span>{sortMode === "updated" ? "最近更新" : "标题 A-Z"}</span>
+                <Icon name="chevronDown" size={12} />
+              </button>
+            }
+          />
+
+          <Tooltip content="关联本地文件夹" side="bottom">
+            <Button
+              variant="ghost"
+              size="iconSm"
+              aria-label="关联文件夹"
+              onClick={() => setMounting(true)}
+            >
+              <Icon name="folderOpen" size="sm" />
+            </Button>
+          </Tooltip>
+
+          <Tooltip content="邀请成员协作" side="bottom">
+            <Button
+              variant="ghost"
+              size="iconSm"
+              aria-label="邀请成员"
+              onClick={() => setInviteOpen(true)}
+            >
+              <Icon name="users" size="sm" />
+            </Button>
+          </Tooltip>
+
+          <Tooltip content="空间详情" side="bottom">
+            <Button
+              variant="ghost"
+              size="iconSm"
+              aria-label="空间详情"
+              onClick={handleOpenSpaceDetails}
+            >
+              <Icon name="sliders" size="sm" />
+            </Button>
+          </Tooltip>
+
+          <Tooltip
+            content={shellChrome.rightRailEffectiveOpen ? "收起右侧栏" : "展开右侧协作栏"}
+            side="bottom"
+          >
+            <Button
+              variant="ghost"
+              size="iconSm"
+              aria-label={
+                shellChrome.rightRailEffectiveOpen ? "收起右侧协作栏" : "展开右侧协作栏"
+              }
+              onClick={shellChrome.toggleRightRail}
+              className="hidden md:inline-flex"
+            >
+              <Icon name="panelRight" size="sm" />
+            </Button>
+          </Tooltip>
         </div>
       </div>
 
-      {/* 1-Step Personal Space Direct Invite -> Auto-Upgrade to Shared Space Dialog */}
-      <Dialog
-        open={inviteOpen}
-        onOpenChange={(next) => {
-          setInviteOpen(next);
-          if (!next) {
-            setInviteError(null);
-          }
-        }}
-        title="邀请成员协作"
-        width="md"
-      >
-        <div className="p-6 space-y-5">
-          <div className="rounded-control bg-recessed p-4 space-y-2">
-            <div className="text-ui font-medium text-ink">
-              {space.spaceKind === "shared"
-                ? `生成「${space.name}」协作邀请码`
-                : `将「${space.name}」升级为共享空间`}
+      {/* Main Scrollable Folder Stage */}
+      <div className="flex-1 min-h-0 overflow-y-auto">
+        <div className="@container max-w-[1120px] mx-auto px-4 sm:px-8 pt-6 pb-24 md:pb-28 space-y-6">
+          {/* Clean Hero Header: Inline-Renameable Space Title + Strictly 2 Action Buttons */}
+          <header className="flex flex-wrap items-center justify-between gap-3">
+            <div className="min-w-0 flex-1">
+              {renamingSpaceTitle ? (
+                <div className="max-w-[360px]">
+                  <InlineRenameInput
+                    value={effectiveSpaceName}
+                    ariaLabel="重命名空间标题"
+                    className="text-title font-semibold py-1"
+                    onCommit={(nextName) => {
+                      setRenamingSpaceTitle(false);
+                      setLocalSpaceTitle(nextName);
+                      if (onRenameSpace) {
+                        void onRenameSpace(space.id, nextName);
+                      } else {
+                        void silanApi
+                          .patchSpace(space.id, { name: nextName })
+                          .then(() => onRefresh())
+                          .catch(() => undefined);
+                      }
+                    }}
+                    onCancel={() => setRenamingSpaceTitle(false)}
+                  />
+                </div>
+              ) : (
+                <h1
+                  tabIndex={0}
+                  onClick={() => {
+                    if (
+                      onOpenSpacesDrawer &&
+                      typeof window !== "undefined" &&
+                      window.innerWidth < 768
+                    ) {
+                      onOpenSpacesDrawer();
+                      return;
+                    }
+                    setRenamingSpaceTitle(true);
+                  }}
+                  onKeyDown={(e) => {
+                    if (e.key === "F2" || e.key === "Enter") {
+                      e.preventDefault();
+                      setRenamingSpaceTitle(true);
+                    }
+                  }}
+                  title="点击或按 F2 重命名空间"
+                  className="font-editorial text-display font-semibold tracking-tight text-ink truncate cursor-text outline-none focus-visible:ring-1 focus-visible:ring-accent rounded-xs inline-block max-w-full"
+                >
+                  {effectiveSpaceName}
+                </h1>
+              )}
+              {space.description ? (
+                <p className="hidden md:block text-caption text-ink-muted mt-0.5 line-clamp-1">
+                  {space.description}
+                </p>
+              ) : null}
             </div>
-            <p className="text-caption text-ink-secondary">
-              邀请协作成员后，此文件夹将自动升级为端到端加密的共享空间。所有成员改动与代理授权均保持独立边界与清晰溯源。
-            </p>
-          </div>
 
-          {inviteError ? (
-            <ErrorBanner message={inviteError} onDismiss={() => setInviteError(null)} />
+            <div className="flex items-center gap-2 shrink-0">
+              <Button variant="secondary" size="sm" onClick={onCreateCanvas}>
+                <Icon name="layers" size="sm" />
+                <span>新建画布</span>
+              </Button>
+              <Button variant="primary" size="sm" onClick={onCreateNote}>
+                <Icon name="plus" size="sm" />
+                <span>新建笔记</span>
+              </Button>
+            </div>
+          </header>
+
+          {error ? (
+            <ErrorBanner title="文件夹同步异常" message={error} onRetry={onRefresh} />
           ) : null}
 
-          {inviteResult ? (
-            <div className="space-y-4">
-              <div className="space-y-1.5">
-                <div className="text-micro font-medium text-ink-secondary">协作邀请链接 / 邀请码</div>
+          {pendingApprovals.length > 0 || unverifiedEffects.length > 0 ? (
+            <section aria-label="待确认与核实" className="space-y-2">
+              {pendingApprovals.map((item) => (
                 <div
-                  className="rounded-control bg-code px-3.5 py-2.5 text-caption text-ink break-all"
-                  style={{ fontFamily: "var(--font-mono)" }}
+                  key={item.id}
+                  className="rounded-control border border-hairline bg-confirm-surface px-3.5 py-2.5 flex items-center justify-between gap-3"
                 >
-                  {inviteResult.inviteLink ||
-                    (inviteResult.inviteCode
-                      ? `silan://join/${inviteResult.inviteCode}`
-                      : `silan://join/${inviteResult.sharedSpaceId ?? space.id}`)}
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    <Badge tone="confirm" size="xs" dot>
+                      待确认
+                    </Badge>
+                    <div className="text-caption font-medium text-ink truncate">{item.label}</div>
+                  </div>
+                  <Button
+                    variant="secondary"
+                    size="xs"
+                    className="shrink-0"
+                    onClick={onInspectApproval}
+                  >
+                    查看
+                  </Button>
                 </div>
-              </div>
+              ))}
+              {unverifiedEffects.map((item) => (
+                <ErrorBanner
+                  key={item.id}
+                  tone="confirm"
+                  title={item.label}
+                  message={
+                    item.outcome === "approved_unverified"
+                      ? "已批准待核实"
+                      : "外部结果未知，未自动重放"
+                  }
+                />
+              ))}
+            </section>
+          ) : null}
 
-              <div className="flex items-center justify-end gap-2">
-                <Button
-                  variant="secondary"
-                  size="sm"
-                  onClick={() => {
-                    const copyValue =
-                      inviteResult.inviteLink ||
-                      (inviteResult.inviteCode
-                        ? `silan://join/${inviteResult.inviteCode}`
-                        : `silan://join/${inviteResult.sharedSpaceId ?? space.id}`);
-                    void navigator.clipboard?.writeText(copyValue);
-                    onToast?.("已复制邀请码");
-                  }}
-                >
-                  <Icon name="copy" size="sm" />
-                  复制邀请码
-                </Button>
-                <Button variant="primary" size="sm" onClick={() => setInviteOpen(false)}>
-                  完成
-                </Button>
+          {/* Unified Folder Contents */}
+          <section aria-label="文件夹内容" className="@container space-y-5">
+            <SpaceMountedBrowserSection
+              spaceId={space.id}
+              mounts={mounts}
+              unavailableMountCount={contents?.unavailableMountCount ?? 0}
+              onOpenFile={onOpenFile}
+              onRefresh={onRefresh}
+            />
+
+            {loading ? (
+              <div className="py-8 text-caption text-ink-muted">正在加载文件夹内容…</div>
+            ) : isFolderEmpty ? (
+              <div className="rounded-card border border-hairline bg-inspector">
+                <EmptyState
+                  icon="folderOpen"
+                  title="这个文件夹还是空的"
+                  description="新建笔记、画布，或直接将本机 .md / .txt 文稿拖入此处。"
+                />
               </div>
-            </div>
-          ) : (
-            <div className="flex items-center justify-end gap-2">
-              <Button variant="ghost" size="sm" onClick={() => setInviteOpen(false)}>
-                取消
-              </Button>
-              <Button
-                variant="primary"
-                size="sm"
-                disabled={upgradingShared}
-                onClick={() => void handleUpgradeAndInvite()}
+            ) : (
+              <div
+                data-testid="space-artifacts-container"
+                data-view-mode={viewMode}
+                className={
+                  viewMode === "list"
+                    ? "rounded-card border border-hairline bg-surface divide-y divide-hairline p-1"
+                    : "grid grid-cols-1 @sm:grid-cols-2 @2xl:grid-cols-3 @4xl:grid-cols-4 gap-3.5"
+                }
               >
-                <Icon name="users" size="sm" />
-                {upgradingShared ? "正在升级并生成…" : "升级并生成邀请码"}
-              </Button>
-            </div>
-          )}
+                {sortedNotes.map((note) => {
+                  const key = `note:${note.id}`;
+                  const tone = stationery.tones[note.id] ?? "pure";
+                  const coverVisual = resolveCardCoverVisual(stationery.covers[note.id]);
+                  if (renamingArtifactKey === key) {
+                    return (
+                      <div
+                        key={note.id}
+                        className="rounded-card border border-accent bg-surface p-3 flex items-center gap-2"
+                      >
+                        <Icon name="fileText" size="sm" className="text-ink-muted shrink-0" />
+                        <InlineRenameInput
+                          value={note.title}
+                          ariaLabel={`重命名笔记 ${note.title}`}
+                          onCommit={(nextTitle) => {
+                            setRenamingArtifactKey(null);
+                            void renameNoteTitle(note, nextTitle, fallbackBridge);
+                          }}
+                          onCancel={() => setRenamingArtifactKey(null)}
+                        />
+                      </div>
+                    );
+                  }
+                  return (
+                    <ContextMenu
+                      key={note.id}
+                      items={buildNoteContextMenuItems({
+                        note,
+                        bridge: fallbackBridge,
+                        onOpen: () => onOpenNote(note),
+                        onOpenSplitWithSilan: () => {
+                          if (onOpenSplitWithSilan) {
+                            onOpenSplitWithSilan("note", note.id, note.spaceId);
+                          } else {
+                            onOpenNote(note);
+                            shellChrome.openRightRail({ miniChat: true });
+                          }
+                        },
+                        onStartRename: () => setRenamingArtifactKey(key),
+                      })}
+                    >
+                      <div
+                        onKeyDown={(e) => {
+                          if (e.key === "F2") {
+                            e.preventDefault();
+                            setRenamingArtifactKey(key);
+                          }
+                        }}
+                      >
+                        <ArtifactCard
+                          title={note.title}
+                          snippet={extractNoteSnippet(note)}
+                          kindLabel={
+                            isWikiNote(note)
+                              ? "Wiki 词条"
+                              : note.pageKind === "daily" || note.tags?.includes("daily")
+                                ? "每日页"
+                                : "笔记"
+                          }
+                          icon={isWikiNote(note) ? "bookOpen" : "fileText"}
+                          paperTone={tone}
+                          coverSrc={coverVisual.coverSrc}
+                          coverToken={coverVisual.coverToken}
+                          viewMode={viewMode}
+                          statusLabel={note.tags?.includes("pinned") ? "已置顶" : undefined}
+                          statusTone="accent"
+                          updatedLabel={formatRelativeTime(note.updatedAtMs)}
+                          mountedBadge={note.spaceId !== space.id}
+                          onClick={() => onOpenNote(note)}
+                        />
+                      </div>
+                    </ContextMenu>
+                  );
+                })}
+
+                {sortedCanvases.map((cv) => {
+                  const key = `canvas:${cv.id}`;
+                  const summary = cv as CanvasDocument & {
+                    readonly nodeCount?: number;
+                    readonly edgeCount?: number;
+                  };
+                  const nodeCount = summary.nodeCount ?? cv.nodes?.length ?? 0;
+                  const edgeCount = summary.edgeCount ?? cv.edges?.length ?? 0;
+
+                  if (renamingArtifactKey === key) {
+                    return (
+                      <div
+                        key={cv.id}
+                        className="rounded-card border border-accent bg-surface p-3 flex items-center gap-2"
+                      >
+                        <Icon name="layoutGrid" size="sm" className="text-ink-muted shrink-0" />
+                        <InlineRenameInput
+                          value={cv.title}
+                          ariaLabel={`重命名画布 ${cv.title}`}
+                          onCommit={(nextTitle) => {
+                            setRenamingArtifactKey(null);
+                            void renameCanvasTitle(cv, nextTitle, fallbackBridge);
+                          }}
+                          onCancel={() => setRenamingArtifactKey(null)}
+                        />
+                      </div>
+                    );
+                  }
+
+                  return (
+                    <ContextMenu
+                      key={cv.id}
+                      items={buildCanvasContextMenuItems({
+                        canvas: cv,
+                        isPinned: Boolean(cv.tags?.includes("pinned")),
+                        bridge: fallbackBridge,
+                        onOpen: () => onOpenCanvas(cv),
+                        onOpenSplitWithSilan: () => {
+                          if (onOpenSplitWithSilan) {
+                            onOpenSplitWithSilan("canvas", cv.id, cv.spaceId);
+                          } else {
+                            onOpenCanvas(cv);
+                            shellChrome.openRightRail({ miniChat: true });
+                          }
+                        },
+                        onStartRename: () => setRenamingArtifactKey(key),
+                      })}
+                    >
+                      <div
+                        onKeyDown={(e) => {
+                          if (e.key === "F2") {
+                            e.preventDefault();
+                            setRenamingArtifactKey(key);
+                          }
+                        }}
+                      >
+                        <ArtifactCard
+                          title={cv.title}
+                          snippet={`包含 ${nodeCount} 个画布节点与 ${edgeCount} 条连线`}
+                          kindLabel="画布"
+                          icon="layoutGrid"
+                          viewMode={viewMode}
+                          updatedLabel={formatRelativeTime(cv.updatedAtMs)}
+                          onClick={() => onOpenCanvas(cv)}
+                        />
+                      </div>
+                    </ContextMenu>
+                  );
+                })}
+              </div>
+            )}
+          </section>
         </div>
-      </Dialog>
+      </div>
+
+      <SpaceMountFolderDialog
+        open={mounting}
+        onOpenChange={setMounting}
+        spaceName={effectiveSpaceName}
+        onMountFolder={onMountFolder}
+        onToast={onToast}
+      />
+
+      <SpaceInviteUpgradeDialog
+        open={inviteOpen}
+        onOpenChange={setInviteOpen}
+        space={space}
+        spaceName={effectiveSpaceName}
+        onSpaceUpgraded={onSpaceUpgraded}
+        onRefresh={onRefresh}
+        onToast={onToast}
+      />
     </div>
   );
 }

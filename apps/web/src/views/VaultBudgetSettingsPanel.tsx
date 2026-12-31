@@ -283,8 +283,8 @@ export function VaultBudgetSettingsPanel({
           <ErrorBanner title="预算与用量提示" message={spendError} onRetry={() => void loadSpend()} />
         ) : null}
 
-        <div className="rounded-control bg-recessed p-4 space-y-4">
-          <div className="flex items-center justify-between gap-4">
+        <div className="rounded-card border border-hairline bg-surface divide-y divide-hairline">
+          <div className="px-4 py-3 flex items-center justify-between gap-4">
             <div className="text-caption font-medium text-ink">启用费用预算硬性上限</div>
             <Switch
               checked={budgetEnabled}
@@ -293,11 +293,12 @@ export function VaultBudgetSettingsPanel({
             />
           </div>
           {budgetEnabled ? (
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div className="px-4 py-3 grid grid-cols-1 sm:grid-cols-2 gap-3">
               <Input
                 label="每日上限（USD）"
                 aria-label="每日预算上限"
                 size="sm"
+                variant="surface"
                 type="number"
                 min="0.01"
                 step="0.5"
@@ -309,6 +310,7 @@ export function VaultBudgetSettingsPanel({
                 label="单任务上限（USD，可选）"
                 aria-label="单任务预算上限"
                 size="sm"
+                variant="surface"
                 type="number"
                 min="0.01"
                 step="0.1"
@@ -318,7 +320,7 @@ export function VaultBudgetSettingsPanel({
               />
             </div>
           ) : null}
-          <div className="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-hairline">
+          <div className="px-4 py-3 flex flex-wrap items-center justify-between gap-3">
             <div className="flex items-center gap-2">
               <Switch
                 checked={allowUnpriced}
@@ -339,9 +341,9 @@ export function VaultBudgetSettingsPanel({
         </div>
 
         {spend && spend.records.length > 0 ? (
-          <div className="divide-y divide-hairline">
+          <div className="rounded-card border border-hairline bg-surface divide-y divide-hairline">
             {spend.records.slice(0, 6).map((rec) => (
-              <div key={rec.id} className="py-2 flex flex-wrap items-center justify-between gap-2">
+              <div key={rec.id} className="px-4 py-2.5 flex flex-wrap items-center justify-between gap-2">
                 <div className="min-w-0">
                   <span className="text-caption font-medium text-ink">
                     {rec.provider} / {rec.model}
@@ -392,12 +394,13 @@ export function VaultBudgetSettingsPanel({
           />
         ) : null}
 
-        <div className="rounded-control bg-recessed p-4 space-y-3">
+        <div className="rounded-card border border-hairline bg-surface p-4 space-y-3">
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
             <Input
               label="凭据名称"
               aria-label="新增密钥名称"
               size="sm"
+              variant="surface"
               value={newName}
               onValueChange={setNewName}
               placeholder="例如 CUSTOM_API_KEY"
@@ -434,6 +437,7 @@ export function VaultBudgetSettingsPanel({
                 label="凭据内容"
                 aria-label="新增密钥内容"
                 size="sm"
+                variant="surface"
                 type="password"
                 revealable
                 autoComplete="off"
@@ -459,12 +463,12 @@ export function VaultBudgetSettingsPanel({
         ) : secrets.length === 0 ? (
           <EmptyState compact icon="key" title="保险库暂无凭据" />
         ) : (
-          <div className="divide-y divide-hairline">
+          <div className="rounded-card border border-hairline bg-surface divide-y divide-hairline">
             {secrets.map((sec) => {
               const busy = mutatingId === sec.id;
               const display = formatFriendlySecretName(sec.name);
               return (
-                <div key={sec.id} className="py-3 space-y-2">
+                <div key={sec.id} className="px-4 py-3 space-y-2">
                   <div className="flex flex-wrap items-start justify-between gap-3">
                     <div className="min-w-0 space-y-1">
                       <div className="flex flex-wrap items-center gap-2">
