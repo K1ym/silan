@@ -1,6 +1,7 @@
 import type {
   CanvasDocument,
   ConversationTurnItem,
+  DaemonEvent,
   NoteDocument,
   Space,
   WorkspaceGrantDecision,
@@ -12,10 +13,20 @@ import type {
   ApprovalGrantProposal,
   ApprovalSlipDiff,
   SilanDockApproval,
+  SilanDockProps,
   SilanDockReceipt,
   SilanDockTurn,
+  ToolCallStepItem,
 } from "@silan/ui/ai";
-import type { ReadFileView, S2FiberDetail } from "../transport/api.ts";
+import {
+  deriveSubAgentFromToolStep,
+  type ReadFileView,
+  type RuntimeAllowedImageMime,
+  type RuntimeTurnAttachmentPayload,
+  type S2FiberDetail,
+  type S2ResumeResult,
+  type TurnExecutionResult,
+} from "../transport/api.ts";
 import type { PrimaryDestination } from "../views/AppSidebar.tsx";
 import type { ThemeChoice } from "../views/SettingsDialogView.tsx";
 
@@ -240,8 +251,16 @@ export function persistedTurnsToDockTurns(
 ): SilanDockTurn[] {
   const out: SilanDockTurn[] = [];
   items.forEach((turn, idx) => {
+    const ext = turn as ConversationTurnItem & {
+      readonly thinking?: string;
+      readonly thinkingDurationMs?: number;
+      readonly toolCalls?: readonly ToolCallStepItem[];
+      readonly subAgents?: SilanDockTurn["subAgents"];
+    };
+    const userId = `${turn.id}:user`;
     out.push({
-      id: `${turn.id}:user`,
+      id: userId,
+      renderKey: userId,
       role: "user",
       content: turn.userPrompt,
     });
@@ -263,10 +282,42 @@ export function persistedTurnsToDockTurns(
           }
         : undefined;
 
+    const derivedSubAgents =
+      ext.subAgents && ext.subAgents.length > 0
+        ? ext.subAgents
+        : (ext.toolCalls ?? [])
+            .map((tc) =>
+              deriveSubAgentFromToolStep(
+                tc.callId,
+                tc.toolName,
+                tc.status,
+                tc.arguments,
+                tc.outputPreview,
+                tc.durationMs,
+              ),
+            )
+            .filter((item): item is NonNullable<typeof item> => item !== null)
+            .map((item) => ({
+              id: item.id,
+              agentName: item.agentName,
+              role: item.role,
+              objective: item.objective,
+              status: item.status,
+              summary: item.summary,
+              durationMs: item.durationMs,
+            }));
+
     out.push({
       id: turn.id,
+      renderKey: turn.id,
       role: "assistant",
       content: turn.assistantReply,
+      ...(ext.thinking ? { thinking: ext.thinking } : {}),
+      ...(typeof ext.thinkingDurationMs === "number"
+        ? { thinkingDurationMs: ext.thinkingDurationMs }
+        : {}),
+      ...(ext.toolCalls && ext.toolCalls.length > 0 ? { toolCalls: ext.toolCalls } : {}),
+      ...(derivedSubAgents.length > 0 ? { subAgents: derivedSubAgents } : {}),
       citations: (turn.citations ?? []).map((c) => ({
         id: c.id,
         title: c.title,
@@ -347,7 +398,7 @@ export function buildDockContext({
   activeCanvas,
   activeFilePath,
   fileView,
-  activeSpace,
+  activeSpace: _activeSpace,
   destination,
 }: DockContextInput): DockContextValue {
   if (activeNote) {
@@ -372,42 +423,262 @@ export function buildDockContext({
   }
   if (destination === "chat") {
     return {
-      label: activeSpace ? `空间 · ${activeSpace.name}` : undefined,
-      prefix: activeSpace ? `[当前所在空间「${activeSpace.name}」]` : null,
+      label: undefined,
+      prefix: null,
     };
   }
   if (destination === "today") {
     return {
       label: "今天",
-      prefix: "[当前正在查看「今天」日历与双向跟进]",
+      prefix: null,
     };
   }
   if (destination === "artifacts") {
     return {
       label: "成果",
-      prefix: "[当前正在查看跨空间「成果」库]",
+      prefix: null,
     };
   }
   if (destination === "knowledge") {
     return {
       label: "知识库",
-      prefix: "[当前正在查看「知识库」个人总空间]",
+      prefix: null,
     };
   }
   if (destination === "bots") {
     return {
-      label: "协作者",
-      prefix: "[当前正在查看具名协作者]",
+      label: "协作",
+      prefix: null,
     };
   }
   if (destination === "shared-spaces") {
     return {
       label: "共享空间",
-      prefix: "[当前正在查看端到端加密共享空间]",
+      prefix: null,
     };
   }
   return {
-    label: activeSpace ? `空间 · ${activeSpace.name}` : undefined,
-    prefix: activeSpace ? `[当前所在空间「${activeSpace.name}」]` : null,
+    label: undefined,
+    prefix: null,
   };
+}
+
+export type DockAttachmentChip = NonNullable<SilanDockProps["attachments"]>[number];
+export type DockSubAgentItem = NonNullable<SilanDockTurn["subAgents"]>[number];
+
+function arrayBufferToBase64(buf: ArrayBuffer): string {
+  const bytes = new Uint8Array(buf);
+  let binary = "";
+  for (let i = 0; i < bytes.length; i += 0x8000) {
+    binary += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+  }
+  return btoa(binary);
+}
+
+export function formatAttachmentSize(bytes: number): string {
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${Math.max(1, Math.round(bytes / 1024))} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}
+
+export function inferAttachmentKindFromFile(file: File): DockAttachmentChip["kind"] {
+  if (file.type.startsWith("image/")) return "image";
+  const lower = file.name.toLowerCase();
+  if (lower.endsWith(".pdf")) return "pdf";
+  if (lower.endsWith(".csv") || lower.endsWith(".tsv") || file.type === "text/csv") return "table";
+  return "text";
+}
+
+export async function fileToAttachmentPayload(file: File): Promise<{
+  readonly kind: DockAttachmentChip["kind"];
+  readonly payload: RuntimeTurnAttachmentPayload;
+}> {
+  const lowerName = file.name.toLowerCase();
+  const mime = file.type.toLowerCase();
+
+  if (mime === "image/png" || mime === "image/jpeg" || mime === "image/webp" || mime === "image/gif") {
+    const buf = await file.arrayBuffer();
+    return {
+      kind: "image",
+      payload: {
+        kind: "image",
+        mimeType: mime as RuntimeAllowedImageMime,
+        dataBase64: arrayBufferToBase64(buf),
+        filename: file.name,
+      },
+    };
+  }
+  if (mime === "application/pdf" || lowerName.endsWith(".pdf")) {
+    const buf = await file.arrayBuffer();
+    return {
+      kind: "pdf",
+      payload: { kind: "pdf", dataBase64: arrayBufferToBase64(buf), filename: file.name },
+    };
+  }
+  if (lowerName.endsWith(".csv") || lowerName.endsWith(".tsv") || mime === "text/csv") {
+    const text = await file.text();
+    return {
+      kind: "table",
+      payload: {
+        kind: "table",
+        format: lowerName.endsWith(".tsv") ? "tsv" : "csv",
+        text,
+        filename: file.name,
+      },
+    };
+  }
+  const text = await file.text();
+  return {
+    kind: "text",
+    payload: {
+      kind: "text",
+      format: lowerName.endsWith(".md") || lowerName.endsWith(".markdown") ? "markdown" : "text",
+      text,
+      filename: file.name,
+    },
+  };
+}
+
+export function upsertDockToolStep(
+  list: readonly ToolCallStepItem[] | undefined,
+  callId: string,
+  patch: Partial<ToolCallStepItem> & { toolName: string },
+): ToolCallStepItem[] {
+  const next = [...(list ?? [])];
+  const idx = next.findIndex((item) => item.callId === callId);
+  if (idx === -1) next.push({ callId, status: "running", ...patch });
+  else next[idx] = { ...next[idx]!, ...patch };
+  return next;
+}
+
+export function upsertDockSubAgent(
+  list: readonly DockSubAgentItem[] | undefined,
+  item: DockSubAgentItem,
+): DockSubAgentItem[] {
+  const next = [...(list ?? [])];
+  const idx = next.findIndex((x) => x.id === item.id);
+  if (idx === -1) next.push(item);
+  else next[idx] = { ...next[idx]!, ...item };
+  return next;
+}
+
+export function parseRealtimeCollaborationSubAgent(ev: DaemonEvent): DockSubAgentItem | null {
+  if (!ev.type.startsWith("collaboration.")) return null;
+  const payload =
+    ev.payload && typeof ev.payload === "object" ? (ev.payload as Record<string, unknown>) : {};
+  const id =
+    (typeof ev.entityId === "string" && ev.entityId) ||
+    (typeof payload.collaborationId === "string" && payload.collaborationId) ||
+    `collab_${ev.cursor}`;
+  const agentName =
+    (typeof payload.botName === "string" && payload.botName) ||
+    (typeof payload.agentName === "string" && payload.agentName) ||
+    "协作者";
+  const objective =
+    (typeof payload.objective === "string" && payload.objective) ||
+    (typeof payload.goal === "string" && payload.goal) ||
+    (typeof payload.topic === "string" && payload.topic) ||
+    "执行多方协作任务";
+  const status: DockSubAgentItem["status"] =
+    ev.type === "collaboration.completed"
+      ? "done"
+      : ev.type === "collaboration.stalled" ||
+          ev.type === "collaboration.cancelled" ||
+          ev.type === "collaboration.revoked" ||
+          ev.type === "collaboration.evidence_rejected"
+        ? "error"
+        : "running";
+  const summary =
+    (typeof payload.summary === "string" && payload.summary) ||
+    (typeof payload.outcomeSummary === "string" && payload.outcomeSummary) ||
+    undefined;
+  return {
+    id,
+    agentName,
+    role: typeof payload.role === "string" ? payload.role : undefined,
+    objective,
+    status,
+    summary,
+  };
+}
+
+export function buildTurnExecutionReceipt(res: TurnExecutionResult): SilanDockReceipt {
+  if (res.modifiedNoteIds.length > 0) {
+    return {
+      id: res.batchId ?? `rcpt_${Date.now().toString(36)}`,
+      status: "done",
+      headline: `已更新 ${res.modifiedNoteIds.length} 份成果`,
+      detail: "已保存至本机并保留你的手改，未触发外部发送。",
+      artifactId: res.modifiedNoteIds[0],
+      artifactLabel: "打开原稿",
+      undoable: Boolean(res.batchId),
+    };
+  }
+  if (res.isLocalFallback) {
+    return {
+      id: `rcpt_${Date.now().toString(36)}`,
+      status: "unknown",
+      headline: "仅整理了本机上下文",
+      detail: "未配置云端模型密钥，原稿未被修改。",
+    };
+  }
+  return {
+    id: `rcpt_${Date.now().toString(36)}`,
+    status: res.status === "interrupted" ? "interrupted" : res.status === "unknown" ? "unknown" : "done",
+    headline: res.status === "waiting" ? "等待你确认后继续" : "回复已完成（原稿未改动）",
+    detail: res.status === "waiting" ? "批准前不会写入磁盘或外发。" : "仅在对话中回复，未修改任何文件或笔记。",
+  };
+}
+
+export function buildFiberResumeOutcome(approve: boolean, res: S2ResumeResult): {
+  readonly receipt: SilanDockReceipt;
+  readonly approvalStatus: SilanDockApproval["status"];
+} {
+  const failedStatus =
+    res.status === "action_failed" ||
+    res.status === "rolled_back" ||
+    res.status === "wake_rejected" ||
+    res.actionStatus === "failed" ||
+    res.actionStatus === "revoked";
+
+  const receipt: SilanDockReceipt = !approve
+    ? {
+        id: `res_${Date.now().toString(36)}`,
+        status: "interrupted",
+        headline: "已暂缓该操作",
+        detail: res.twoLineReceipt?.actionLine ?? "未写入或外发，原稿保持不变。",
+      }
+    : res.applied
+      ? {
+          id: res.batchId ?? `res_${Date.now().toString(36)}`,
+          status: "done",
+          headline: res.twoLineReceipt?.actionLine ?? "已按确认执行",
+          detail: res.twoLineReceipt?.remainingLine ?? "动作已提交并刷新原稿。",
+          artifactId: res.touchedNotes?.[0]?.noteId,
+          artifactLabel: res.touchedNotes?.[0] ? "打开原稿" : undefined,
+          undoable: Boolean(res.batchId),
+        }
+      : failedStatus
+        ? {
+            id: `res_${Date.now().toString(36)}`,
+            status: "interrupted",
+            headline: "确认执行未完成",
+            detail: res.actionError ?? res.error ?? res.reason ?? "操作未能完成，请检查最新状态。",
+          }
+        : {
+            id: `res_${Date.now().toString(36)}`,
+            status: "unknown",
+            headline: "已提交确认（结果待核实）",
+            detail: res.twoLineReceipt?.actionLine ?? "动作已派发但尚未核实最终结果，未自动重放。",
+          };
+
+  const approvalStatus: SilanDockApproval["status"] = !approve
+    ? "rejected"
+    : res.applied
+      ? "approved"
+      : failedStatus
+        ? "rejected"
+        : "unknown";
+
+  return { receipt, approvalStatus };
 }

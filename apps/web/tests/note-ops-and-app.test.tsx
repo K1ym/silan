@@ -104,11 +104,11 @@ describe("App shell", () => {
       expect(screen.getByText("创建你的第一个空间")).toBeTruthy();
     });
     const sidebar = within(screen.getByLabelText("主侧栏"));
-    expect(sidebar.getByText("Silan 对话")).toBeTruthy();
+    expect(sidebar.getByText("思岚对话")).toBeTruthy();
+    expect(sidebar.getByText("协作")).toBeTruthy();
     expect(sidebar.getByText("今天")).toBeTruthy();
     expect(sidebar.getByText("成果")).toBeTruthy();
     expect(sidebar.getByText("知识库")).toBeTruthy();
-    expect(sidebar.getByText("协作者")).toBeTruthy();
     expect(sidebar.getByText("共享空间")).toBeTruthy();
     expect(sidebar.getByText("未配置模型")).toBeTruthy();
 

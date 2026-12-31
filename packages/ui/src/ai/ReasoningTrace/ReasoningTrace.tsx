@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Streamdown } from "streamdown";
 import { cjk } from "@streamdown/cjk";
 import { Icon } from "../../components/Icon/Icon.tsx";
@@ -22,8 +22,9 @@ function formatDuration(ms?: number): string {
 }
 
 /**
- * Adapted from prompt-kit's MIT `Reasoning` + `TextShimmer` on native Base UI Collapsible:
- * Auto-opens smoothly while thinking streams, then auto-folds into a whisper-quiet single row.
+ * Calm, non-oscillating reasoning trace:
+ * Opens smoothly once when thinking begins, stays steady at compact height across
+ * intermediate tool calls without bouncing open/closed, and folds once when answer text starts.
  */
 export function ReasoningTrace({
   content,
@@ -33,17 +34,29 @@ export function ReasoningTrace({
   className,
 }: ReasoningTraceProps) {
   const [open, setOpen] = useState(defaultOpen || isStreaming);
-  const [wasAutoOpened, setWasAutoOpened] = useState(isStreaming);
+  const prevStreamingRef = useRef(isStreaming);
+  const hasAutoSettledRef = useRef(false);
+  const userToggledRef = useRef(false);
 
   useEffect(() => {
-    if (isStreaming && !wasAutoOpened) {
-      setOpen(true);
-      setWasAutoOpened(true);
-    } else if (!isStreaming && wasAutoOpened) {
-      setOpen(false);
-      setWasAutoOpened(false);
+    if (!content.trim() && isStreaming) {
+      hasAutoSettledRef.current = false;
+      userToggledRef.current = false;
     }
-  }, [isStreaming, wasAutoOpened]);
+
+    if (isStreaming && !prevStreamingRef.current) {
+      if (!hasAutoSettledRef.current && !userToggledRef.current) {
+        setOpen(true);
+      }
+    } else if (!isStreaming && prevStreamingRef.current) {
+      hasAutoSettledRef.current = true;
+      if (!userToggledRef.current && !defaultOpen) {
+        setOpen(false);
+      }
+    }
+
+    prevStreamingRef.current = isStreaming;
+  }, [content, defaultOpen, isStreaming]);
 
   if (!content.trim() && !isStreaming) return null;
 
@@ -52,7 +65,10 @@ export function ReasoningTrace({
   return (
     <BaseCollapsible
       open={open}
-      onOpenChange={setOpen}
+      onOpenChange={(next) => {
+        userToggledRef.current = true;
+        setOpen(next);
+      }}
       className={cn("group/reasoning", className)}
       triggerClassName="inline-flex items-center gap-2 py-1 text-caption text-ink-muted hover:text-ink transition-colors select-none"
       trigger={
@@ -81,7 +97,7 @@ export function ReasoningTrace({
       }
       panelClassName="pt-2 pb-1"
     >
-      <div className="border-l border-subtle pl-4 text-caption text-ink-secondary space-y-2 max-h-[256px] overflow-y-auto">
+      <div className="border-l border-subtle pl-4 text-caption text-ink-secondary space-y-2 max-h-[168px] overflow-y-auto">
         {content.trim() ? (
           <Streamdown plugins={REASONING_PLUGINS} isAnimating={isStreaming}>
             {content}

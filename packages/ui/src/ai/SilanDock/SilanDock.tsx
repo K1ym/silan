@@ -16,11 +16,45 @@ import { BotAvatar, normalizeSilanBotStatus } from "../BotAvatar/BotAvatar.tsx";
 import type { SourceCitationItem } from "../SourceCitations/SourceCitations.tsx";
 import type { ToolCallStepItem } from "../ToolTrace/ToolTrace.tsx";
 import { SilanConversationStream } from "./SilanConversationStream.tsx";
+import { SilanPromptComposer } from "./SilanPromptComposer.tsx";
 
 export type SilanDockMode = "pill" | "sheet" | "docked" | "full" | "page";
 export type SilanDockStatus = "idle" | "running" | "waiting" | "done" | "interrupted" | "unknown";
 export type SilanLiveStatus = SilanDockStatus;
 export type SilanThinkingEffort = "off" | "low" | "medium" | "high";
+
+export interface SilanPromptModelOption {
+  readonly id: string;
+  readonly label: string;
+  readonly reasoning?: boolean;
+}
+
+export interface SilanPromptProviderOption {
+  readonly id: string;
+  readonly label: string;
+  readonly configured?: boolean;
+  readonly isCustomGateway?: boolean;
+  readonly models: readonly SilanPromptModelOption[];
+}
+
+export interface SilanDockAttachment {
+  readonly id: string;
+  readonly filename: string;
+  readonly kind: "image" | "pdf" | "table" | "text";
+  readonly status?: "parsing" | "ready" | "error";
+  readonly summary?: string;
+}
+
+export interface SilanSubAgentItem {
+  readonly id: string;
+  readonly agentName: string;
+  readonly role?: string;
+  readonly roleLabel?: string;
+  readonly objective: string;
+  readonly status: "running" | "done" | "error";
+  readonly summary?: string;
+  readonly durationMs?: number;
+}
 
 export interface SilanDockApproval {
   readonly id: string;
@@ -45,12 +79,16 @@ export interface SilanDockReceipt {
 
 export interface SilanDockTurn {
   readonly id: string;
+  /** Stable client-side React render key that never mutates when server turnId arrives. */
+  readonly renderKey?: string;
   readonly role: "user" | "assistant";
   readonly content: string;
+  readonly attachmentNames?: readonly string[];
   readonly thinking?: string;
   readonly thinkingStreaming?: boolean;
   readonly thinkingDurationMs?: number;
   readonly toolCalls?: readonly ToolCallStepItem[];
+  readonly subAgents?: readonly SilanSubAgentItem[];
   readonly citations?: readonly SourceCitationItem[];
   readonly modelLabel?: string;
   readonly costLabel?: string;
@@ -67,12 +105,15 @@ export interface SilanDockTask {
   readonly deviceLabel: string;
   readonly costLabel: string;
   readonly detail?: string;
+  readonly elapsedLabel?: string;
   readonly staleSourceNotice?: string;
 }
 
 export interface SilanDockProps {
   readonly mode: SilanDockMode;
   readonly onModeChange: (mode: SilanDockMode) => void;
+  /** When true, renders docked chat cleanly inside UnifiedRightSidebar without a second outer aside wrapper. */
+  readonly embedded?: boolean;
   readonly status: SilanDockStatus;
   readonly statusSummary?: string;
   readonly contextLabel?: string;
@@ -85,8 +126,16 @@ export interface SilanDockProps {
   readonly activeApproval?: SilanDockApproval | null;
   readonly latestReceipt?: SilanDockReceipt | null;
   readonly modelLabel?: string;
+  readonly providerOptions?: readonly SilanPromptProviderOption[];
+  readonly selectedProviderId?: string;
+  readonly onSelectProvider?: (providerId: string) => void;
+  readonly selectedModelId?: string;
+  readonly onSelectModel?: (modelId: string) => void;
   readonly thinkingEffort?: SilanThinkingEffort;
   readonly onThinkingEffortChange?: (next: SilanThinkingEffort) => void;
+  readonly attachments?: readonly SilanDockAttachment[];
+  readonly onAttachFiles?: (files: readonly File[]) => void;
+  readonly onRemoveAttachment?: (attachmentId: string) => void;
   readonly placeholder?: string;
   readonly busyAction?: boolean;
   readonly hideMobileBar?: boolean;
@@ -118,14 +167,6 @@ const STATUS_CN: Readonly<Record<SilanDockStatus, string>> = {
   unknown: "状态未知",
 };
 
-const EFFORT_CYCLE: readonly SilanThinkingEffort[] = ["low", "medium", "high"];
-const EFFORT_LABEL: Readonly<Record<SilanThinkingEffort, string>> = {
-  off: "快答",
-  low: "轻思考",
-  medium: "思考",
-  high: "深思考",
-};
-
 function useMediaMinWidth(minWidthPx: number): boolean {
   const query = `(min-width: ${minWidthPx}px)`;
   const [matches, setMatches] = useState(() => {
@@ -148,6 +189,7 @@ function useMediaMinWidth(minWidthPx: number): boolean {
 export function SilanDock({
   mode,
   onModeChange,
+  embedded = false,
   status,
   statusSummary,
   contextLabel,
@@ -160,9 +202,17 @@ export function SilanDock({
   activeApproval,
   latestReceipt,
   modelLabel,
+  providerOptions,
+  selectedProviderId,
+  onSelectProvider,
+  selectedModelId,
+  onSelectModel,
   thinkingEffort,
   onThinkingEffortChange,
-  placeholder = "直接告诉 Silan…",
+  attachments = [],
+  onAttachFiles,
+  onRemoveAttachment,
+  placeholder = "直接告诉思岚…",
   busyAction = false,
   hideMobileBar = false,
   pageHeaderExtra,
@@ -186,22 +236,25 @@ export function SilanDock({
   const [copiedTurnId, setCopiedTurnId] = useState<string | null>(null);
 
   useEffect(() => {
-    if (mode !== "docked" || isDesktopLg || typeof window === "undefined") return;
+    if (mode !== "docked" || embedded || isDesktopLg || typeof window === "undefined") return;
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === "Escape") onModeChange("pill");
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [mode, isDesktopLg, onModeChange]);
+  }, [embedded, mode, isDesktopLg, onModeChange]);
+
+  const hasReadyAttachments = attachments.some((a) => a.status !== "error" && a.status !== "parsing");
 
   const handleSend = () => {
     const trimmed = draft.trim();
-    if (!trimmed) return;
+    if (!trimmed && !hasReadyAttachments) return;
+    const outbound = trimmed || "请阅读并分析所附文件";
     if (status === "running" && onSteer) {
-      onSteer(trimmed);
+      onSteer(outbound);
       return;
     }
-    onSubmit(trimmed);
+    onSubmit(outbound);
   };
 
   const handleCopyTurn = (turnId: string, content: string) => {
@@ -213,119 +266,34 @@ export function SilanDock({
   };
 
   const shortContextLabel = contextLabel ? contextLabel.replace(/^[^·]+·\s*/, "") : undefined;
-  const hasDraft = draft.trim().length > 0;
+  const hasDraft = draft.trim().length > 0 || hasReadyAttachments;
   const botStatus = normalizeSilanBotStatus(status);
 
   const renderEditorialComposer = (isPage: boolean) => (
-    <div
-      className={cn(
-        "bg-surface rounded-card shadow-[var(--shadow-card)] transition-shadow focus-within:shadow-[var(--shadow-card-hover)]",
-        isPage ? "p-4 space-y-3" : "p-3 space-y-2",
-      )}
-    >
-      <textarea
-        value={draft}
-        onChange={(e) => onDraftChange(e.target.value)}
-        onKeyDown={(e) => {
-          if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
-            e.preventDefault();
-            handleSend();
-          }
-        }}
-        rows={isPage ? 2 : 1}
-        placeholder={
-          status === "running"
-            ? "运行中可随时插话更正…"
-            : isPage
-              ? "和 Silan 聊聊，或把一件事交给我…"
-              : placeholder
-        }
-        className={cn(
-          "w-full bg-transparent text-ink placeholder:text-ink-muted outline-none resize-none field-sizing-content",
-          isPage ? "text-body max-h-40 min-h-[28px]" : "text-ui max-h-28",
-        )}
-      />
-
-      <div className="flex items-center justify-between gap-2">
-        <div className="flex items-center gap-2 min-w-0">
-          {shortContextLabel ? (
-            <button
-              type="button"
-              onClick={onToggleContext}
-              className={cn(
-                "inline-flex items-center gap-1 h-7 px-3 rounded-pill text-micro transition-colors cursor-pointer max-w-[184px]",
-                contextAttached
-                  ? "bg-recessed text-ink-secondary hover:text-ink"
-                  : "text-ink-muted hover:bg-surface-hover hover:text-ink-secondary",
-              )}
-            >
-              <Icon name="fileText" size="sm" className="shrink-0 opacity-75" />
-              <span className="truncate">{shortContextLabel}</span>
-              {contextAttached ? <Icon name="x" size="sm" className="shrink-0 opacity-65" /> : null}
-            </button>
-          ) : null}
-        </div>
-
-        <div className="flex items-center gap-2 shrink-0">
-          {thinkingEffort && onThinkingEffortChange ? (
-            <button
-              type="button"
-              onClick={() => {
-                const idx = EFFORT_CYCLE.indexOf(thinkingEffort);
-                const next = EFFORT_CYCLE[(idx + 1) % EFFORT_CYCLE.length] ?? "medium";
-                onThinkingEffortChange(next);
-              }}
-              title="切换思考深度"
-              className={cn(
-                "inline-flex items-center gap-1 h-7 px-2 rounded-pill text-micro transition-colors cursor-pointer",
-                thinkingEffort === "high"
-                  ? "bg-accent-soft text-accent-text font-medium"
-                  : "text-ink-muted hover:bg-surface-hover hover:text-ink-secondary",
-              )}
-            >
-              <Icon name="sparkles" size="sm" className="shrink-0" />
-              <span>{EFFORT_LABEL[thinkingEffort]}</span>
-            </button>
-          ) : null}
-          {modelLabel ? (
-            <span
-              className={cn(
-                "text-micro text-ink-muted truncate max-w-[136px]",
-                isPage && "hidden sm:inline",
-              )}
-            >
-              {modelLabel}
-            </span>
-          ) : null}
-          {status === "running" && onStop ? (
-            <button
-              type="button"
-              aria-label="停止任务"
-              onClick={onStop}
-              className="h-8 w-8 rounded-pill bg-solid text-solid-fg hover:bg-solid-hover inline-flex items-center justify-center shrink-0 transition-colors cursor-pointer"
-            >
-              <Icon name="stop" size="sm" />
-            </button>
-          ) : null}
-          {status !== "running" || !onStop || (onSteer && hasDraft) ? (
-            <button
-              type="button"
-              aria-label={status === "running" ? "发送更正" : "发送给 Silan"}
-              disabled={!hasDraft}
-              onClick={handleSend}
-              className={cn(
-                "h-8 w-8 rounded-pill inline-flex items-center justify-center shrink-0 transition-colors cursor-pointer disabled:cursor-default",
-                hasDraft
-                  ? "bg-accent text-accent-fg hover:bg-accent-hover"
-                  : "bg-recessed text-ink-muted",
-              )}
-            >
-              <Icon name="arrowUp" size="md" strokeWidth={2} />
-            </button>
-          ) : null}
-        </div>
-      </div>
-    </div>
+    <SilanPromptComposer
+      isPage={isPage}
+      draft={draft}
+      onDraftChange={onDraftChange}
+      status={status}
+      placeholder={placeholder}
+      shortContextLabel={shortContextLabel}
+      contextAttached={contextAttached}
+      onToggleContext={onToggleContext}
+      modelLabel={modelLabel}
+      providerOptions={providerOptions}
+      selectedProviderId={selectedProviderId}
+      onSelectProvider={onSelectProvider}
+      selectedModelId={selectedModelId}
+      onSelectModel={onSelectModel}
+      thinkingEffort={thinkingEffort}
+      onThinkingEffortChange={onThinkingEffortChange}
+      attachments={attachments}
+      onAttachFiles={onAttachFiles}
+      onRemoveAttachment={onRemoveAttachment}
+      onSend={handleSend}
+      onStop={onStop}
+      canSteer={Boolean(onSteer)}
+    />
   );
 
   const renderStream = (isPage: boolean) => (
@@ -383,9 +351,15 @@ export function SilanDock({
 
   const renderPanelContent = (isFull: boolean) => (
     <div className="flex flex-col h-full w-full overflow-hidden">
-      {/* Whisper-Clean Borderless Top Strip */}
-      <header className="h-12 px-4 flex items-center justify-between gap-2 shrink-0 select-none">
-        {renderPanelTabs()}
+      <header className="h-11 px-4 flex items-center justify-between gap-2 shrink-0 select-none">
+        {embedded ? (
+          <span className="inline-flex items-center gap-2 text-caption font-semibold text-ink">
+            <BotAvatar role="core" size={18} status={botStatus} decorative />
+            <span>思岚小对话</span>
+          </span>
+        ) : (
+          renderPanelTabs()
+        )}
 
         <div className="flex items-center gap-1 shrink-0">
           {onClearConversation && turns.length > 0 ? (
@@ -415,27 +389,34 @@ export function SilanDock({
         </div>
       </header>
 
-      {/* Scrollable Streamdown + StickToBottom Conversation / Queue */}
       {renderStream(false)}
 
-      {/* Sculpted Editorial Composer Inside Floating Panel */}
-      <div className="px-4 pb-4 pt-1 shrink-0">
+      <div className="px-3 pb-3 pt-1 shrink-0">
         {renderEditorialComposer(false)}
       </div>
     </div>
   );
 
-  // Dedicated First-Class Silan Chat Surface (Claude / ChatGPT Editorial Rhythm on Desktop & Mobile!)
+  // Dedicated First-Class Silan Chat Surface (Frameless Immersion, Zero Heavy Top Banner!)
   if (mode === "page") {
     const isEmptyChat = panelTab === "chat" && turns.length === 0;
+    const hasLegacyHeaderExtras = Boolean(pageHeaderSpaceLabel || pageHeaderExtra);
+    const showCornerControls = Boolean(
+      onMobileBack || hasLegacyHeaderExtras || (onClearConversation && turns.length > 0),
+    );
+
     return (
       <div className="h-full w-full flex flex-col bg-surface md:bg-studio overflow-hidden">
         <div className="flex-1 min-h-0 px-0 md:p-3 flex">
-          <div className="flex-1 min-h-0 flex flex-col rounded-none md:rounded-card bg-surface md:shadow-[var(--shadow-paper)] overflow-hidden">
-            {/* Borderless Whisper-Clean Top Strip (Strict 4/8pt Alignment) */}
-            <header className="shrink-0">
-              <div className="max-w-[740px] mx-auto px-4 sm:px-8 h-14 md:h-12 flex items-center justify-between gap-2 select-none">
-                <div className="flex items-center gap-2 min-w-0">
+          <div className="flex-1 min-h-0 flex flex-col rounded-none md:rounded-card bg-surface md:shadow-[var(--shadow-paper)] overflow-hidden relative">
+            {showCornerControls ? (
+              <div
+                className={cn(
+                  "shrink-0 px-4 sm:px-6 pt-3 flex items-center justify-between gap-2 select-none",
+                  !hasLegacyHeaderExtras && "pointer-events-none absolute inset-x-0 top-0 z-10",
+                )}
+              >
+                <div className="pointer-events-auto flex items-center gap-2 min-w-0">
                   {onMobileBack ? (
                     <button
                       type="button"
@@ -446,15 +427,14 @@ export function SilanDock({
                       <Icon name="arrowLeft" size="md" />
                     </button>
                   ) : null}
-                  {renderPanelTabs()}
                   {pageHeaderSpaceLabel ? (
-                    <span className="hidden md:inline text-micro text-ink-muted truncate max-w-[184px]">
-                      · {pageHeaderSpaceLabel}
+                    <span className="text-micro text-ink-muted truncate max-w-[184px]">
+                      {pageHeaderSpaceLabel}
                     </span>
                   ) : null}
                 </div>
 
-                <div className="flex items-center gap-1 shrink-0">
+                <div className="pointer-events-auto flex items-center gap-1 shrink-0">
                   {pageHeaderExtra}
                   {onClearConversation && turns.length > 0 ? (
                     <Button
@@ -463,7 +443,7 @@ export function SilanDock({
                       aria-label="新对话"
                       title="新对话"
                       onClick={onClearConversation}
-                      className="whitespace-nowrap"
+                      className="whitespace-nowrap bg-surface/90"
                     >
                       <Icon name="plus" size="sm" />
                       <span className="hidden sm:inline">新对话</span>
@@ -471,7 +451,7 @@ export function SilanDock({
                   ) : null}
                 </div>
               </div>
-            </header>
+            ) : null}
 
             {isEmptyChat ? (
               <div className="flex-1 min-h-0 flex flex-col justify-center px-4 sm:px-8 pb-12">
@@ -506,8 +486,18 @@ export function SilanDock({
     );
   }
 
-  // Desktop Detached Floating Right Companion Panel (>=1024px) OR Responsive Overlay Sheet (<1024px Tablet/Mobile)
+  // Docked Mode (Embedded in UnifiedRightSidebar OR Standalone Companion Panel)
   if (mode === "docked") {
+    if (embedded) {
+      return (
+        <section
+          aria-label="思岚小对话"
+          className="h-full w-full flex flex-col overflow-hidden bg-surface"
+        >
+          {renderPanelContent(false)}
+        </section>
+      );
+    }
     if (!isDesktopLg) {
       return (
         <div
@@ -579,7 +569,7 @@ export function SilanDock({
   }
 
   // Desktop Floating Bottom Liquid-Glass PromptBar <-> Dynamically Shrunk Island
-  // + Mobile Non-Floating Docked Bottom Footer Bar (ZERO floating occlusion on phones!)
+  // + Mobile Non-Floating Docked Bottom Footer Bar
   const isShrunk = mode === "pill";
   const hasApproval = Boolean(activeApproval && activeApproval.status === "pending");
   const hasReceipt = Boolean(latestReceipt && !hasApproval);
@@ -593,7 +583,6 @@ export function SilanDock({
           aria-label="移动端 Silan 底栏"
           className="pointer-events-none absolute inset-x-0 bottom-0 w-full silan-mobile-dock-fade px-4 pt-4 pb-[max(16px,env(safe-area-inset-bottom))] z-20"
         >
-          {/* Real Konsta UI v5.6 iOS 26 Liquid Glass Single Studio Pill */}
           <div className="pointer-events-auto w-full max-w-[540px] mx-auto">
             <Glass className="min-h-[52px] rounded-pill pl-3 pr-2 flex items-center gap-2 focus-within:ring-1 focus-within:ring-accent">
               <BotAvatar role="core" size={22} status={botStatus} decorative />
@@ -677,238 +666,199 @@ export function SilanDock({
           "pointer-events-auto overflow-hidden",
           isShrunk
             ? "silan-glass-dock rounded-pill w-fit max-w-[360px]"
-            : "silan-glass-overlay w-[min(520px,calc(100%-24px))]",
-          !isShrunk && (hasStackPanel ? "rounded-card" : "rounded-pill"),
+            : "silan-glass-overlay w-[min(580px,calc(100%-24px))] rounded-card",
         )}
       >
         <AnimatePresence mode="popLayout" initial={false}>
-        {isShrunk ? (
-          <motion.div
-            key="island-compact"
-            initial={{ opacity: 0, scale: 0.96 }}
-            animate={{ opacity: 1, scale: 1 }}
-            exit={{ opacity: 0, scale: 0.96 }}
-            transition={{ duration: 0.16 }}
-            className="h-10 pl-2 pr-3 flex items-center gap-2 select-none"
-          >
-            <button
-              type="button"
-              onClick={() => onModeChange("sheet")}
-              className="flex items-center gap-2 min-w-0 text-left cursor-pointer group"
-              aria-label="展开 Silan 输入栏"
+          {isShrunk ? (
+            <motion.div
+              key="island-compact"
+              initial={{ opacity: 0, scale: 0.96 }}
+              animate={{ opacity: 1, scale: 1 }}
+              exit={{ opacity: 0, scale: 0.96 }}
+              transition={{ duration: 0.16 }}
+              className="h-10 pl-2 pr-3 flex items-center gap-2 select-none"
             >
-              <BotAvatar role="core" size={22} status={botStatus} decorative />
-              {status === "running" ? (
-                <span className="flex items-center gap-1 h-4 shrink-0" aria-hidden="true">
-                  <span className="silan-wave-bar" />
-                  <span className="silan-wave-bar" />
-                  <span className="silan-wave-bar" />
-                  <span className="silan-wave-bar" />
-                </span>
-              ) : status === "waiting" ? (
-                <span className="h-2 w-2 rounded-pill bg-island-confirm shrink-0" />
-              ) : status === "done" ? (
-                <Icon name="checkCircle" size="sm" className="text-island-accent shrink-0" />
-              ) : status === "interrupted" ? (
-                <Icon name="alert" size="sm" className="text-island-danger shrink-0" />
-              ) : null}
-              <span className="text-caption font-medium text-island-ink truncate max-w-[184px]">
-                {status === "idle" ? "Silan" : statusSummary ?? STATUS_CN[status]}
-              </span>
-              {status === "idle" ? (
-                <span className="ml-1 px-2 h-5 inline-flex items-center rounded-pill bg-island-surface text-micro font-medium text-island-muted tracking-tight">
-                  ⌘J
-                </span>
-              ) : null}
-            </button>
-
-            {status === "running" && onStop ? (
-              <button
-                type="button"
-                onClick={onStop}
-                className="h-6 px-3 rounded-pill bg-island-surface hover:bg-island-surface-hover text-micro font-medium text-island-ink transition-colors cursor-pointer shrink-0"
-              >
-                停止
-              </button>
-            ) : null}
-
-            {status === "waiting" ? (
               <button
                 type="button"
                 onClick={() => onModeChange("sheet")}
-                className="h-6 px-3 rounded-pill bg-accent hover:bg-accent-hover text-accent-fg text-micro font-medium transition-colors cursor-pointer shrink-0"
+                className="flex items-center gap-2 min-w-0 text-left cursor-pointer group"
+                aria-label="展开 Silan 输入栏"
               >
-                查看
-              </button>
-            ) : null}
-
-            {status === "done" && latestReceipt?.artifactId && onOpenArtifact ? (
-              <button
-                type="button"
-                onClick={() => onOpenArtifact(latestReceipt.artifactId!)}
-                className="h-6 px-3 rounded-pill bg-island-surface hover:bg-island-surface-hover text-micro font-medium text-island-ink transition-colors cursor-pointer shrink-0"
-              >
-                打开
-              </button>
-            ) : null}
-          </motion.div>
-        ) : (
-          <motion.div
-            key="island-promptbar"
-            initial={{ opacity: 0, scale: 0.98 }}
-            animate={{ opacity: 1, scale: 1 }}
-            exit={{ opacity: 0, scale: 0.98 }}
-            transition={{ duration: 0.16 }}
-            className={cn(hasStackPanel ? "divide-y divide-hairline" : "")}
-          >
-            {status === "running" ? (
-              <div className="px-4 py-3 flex items-center justify-between gap-2">
-                <div className="flex items-center gap-2 min-w-0">
+                <BotAvatar role="core" size={22} status={botStatus} decorative />
+                {status === "running" ? (
                   <span className="flex items-center gap-1 h-4 shrink-0" aria-hidden="true">
                     <span className="silan-wave-bar" />
                     <span className="silan-wave-bar" />
                     <span className="silan-wave-bar" />
                     <span className="silan-wave-bar" />
                   </span>
-                  <span className="text-caption font-medium text-promptbar-ink truncate">
-                    {statusSummary ?? "正在处理当前工作…"}
-                  </span>
-                </div>
-                {onStop ? (
-                  <Button variant="secondary" size="xs" onClick={onStop}>
-                    停止
-                  </Button>
+                ) : status === "waiting" ? (
+                  <span className="h-2 w-2 rounded-pill bg-island-confirm shrink-0" />
+                ) : status === "done" ? (
+                  <Icon name="checkCircle" size="sm" className="text-island-accent shrink-0" />
+                ) : status === "interrupted" ? (
+                  <Icon name="alert" size="sm" className="text-island-danger shrink-0" />
                 ) : null}
-              </div>
-            ) : null}
-
-            {hasApproval && activeApproval && (onDecideApproval || onApproveWithGrant) ? (
-              <div className="p-3">
-                <ApprovalSlip
-                  id={activeApproval.id}
-                  title={activeApproval.title}
-                  summary={activeApproval.summary}
-                  scopeText={activeApproval.scopeText}
-                  actorLabel={activeApproval.actorLabel}
-                  status={activeApproval.status}
-                  unifiedDiffs={activeApproval.unifiedDiffs}
-                  grantProposal={activeApproval.grantProposal}
-                  busy={busyAction}
-                  onApprove={(note) => onDecideApproval?.(activeApproval.id, true, note)}
-                  onApproveWithGrant={
-                    onApproveWithGrant
-                      ? (reason, grantDecision) =>
-                          onApproveWithGrant(activeApproval.id, reason, grantDecision)
-                      : undefined
-                  }
-                  onApproveAndContinue={
-                    onApproveAndContinue
-                      ? (note) => onApproveAndContinue(activeApproval.id, note)
-                      : undefined
-                  }
-                  onReject={(note) => onDecideApproval?.(activeApproval.id, false, note)}
-                />
-              </div>
-            ) : null}
-
-            {hasReceipt && latestReceipt ? (
-              <div className="px-4 py-3 space-y-1">
-                <div className="flex items-center justify-between gap-2">
-                  <span className="text-caption font-semibold text-ink">{latestReceipt.headline}</span>
-                  <div className="flex items-center gap-2 shrink-0">
-                    {latestReceipt.artifactId && onOpenArtifact ? (
-                      <button
-                        type="button"
-                        onClick={() => onOpenArtifact(latestReceipt.artifactId!)}
-                        className="text-micro text-accent hover:underline cursor-pointer"
-                      >
-                        {latestReceipt.artifactLabel ?? "打开原稿"}
-                      </button>
-                    ) : null}
-                    {latestReceipt.undoable && onUndoReceipt ? (
-                      <button
-                        type="button"
-                        onClick={() => onUndoReceipt(latestReceipt.id)}
-                        className="text-micro text-ink-muted hover:text-ink cursor-pointer"
-                      >
-                        撤回
-                      </button>
-                    ) : null}
-                  </div>
-                </div>
-                <p className="text-caption text-ink-secondary">{latestReceipt.detail}</p>
-              </div>
-            ) : null}
-
-            <div className="h-12 pl-3 pr-2 flex items-center gap-2">
-              <BotAvatar role="core" size={22} status={botStatus} decorative />
-
-              {contextLabel && contextAttached ? (
-                <span className="inline-flex items-center gap-1 h-6 px-2 rounded-pill bg-promptbar-surface text-promptbar-muted text-micro font-medium max-w-[136px] shrink-0">
-                  <span className="truncate">{contextLabel.replace(/^[^·]+·\s*/, "")}</span>
-                  <button
-                    type="button"
-                    aria-label="取消附着当前上下文"
-                    onClick={onToggleContext}
-                    className="text-promptbar-muted hover:text-promptbar-ink cursor-pointer"
-                  >
-                    <Icon name="x" size="sm" />
-                  </button>
+                <span className="text-caption font-medium text-island-ink truncate max-w-[184px]">
+                  {status === "idle" ? "思岚" : statusSummary ?? STATUS_CN[status]}
                 </span>
+                {status === "idle" ? (
+                  <span className="ml-1 px-2 h-5 inline-flex items-center rounded-pill bg-island-surface text-micro font-medium text-island-muted tracking-tight">
+                    ⌘J
+                  </span>
+                ) : null}
+              </button>
+
+              {status === "running" && onStop ? (
+                <button
+                  type="button"
+                  onClick={onStop}
+                  className="h-6 px-3 rounded-pill bg-island-surface hover:bg-island-surface-hover text-micro font-medium text-island-ink transition-colors cursor-pointer shrink-0"
+                >
+                  停止
+                </button>
               ) : null}
 
-              <input
-                type="text"
-                value={draft}
-                onChange={(e) => onDraftChange(e.target.value)}
-                onKeyDown={(e) => {
-                  if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
-                    e.preventDefault();
-                    handleSend();
-                  } else if (e.key === "Escape") {
-                    onModeChange("pill");
-                  }
-                }}
-                placeholder={status === "running" ? "运行中可随时插话更正…" : placeholder}
-                className="flex-1 min-w-0 bg-transparent text-ui text-promptbar-ink placeholder:text-promptbar-muted outline-none py-1"
-              />
+              {status === "waiting" ? (
+                <button
+                  type="button"
+                  onClick={() => onModeChange("sheet")}
+                  className="h-6 px-3 rounded-pill bg-accent hover:bg-accent-hover text-accent-fg text-micro font-medium transition-colors cursor-pointer shrink-0"
+                >
+                  查看
+                </button>
+              ) : null}
 
-              <div className="flex items-center gap-1 shrink-0">
+              {status === "done" && latestReceipt?.artifactId && onOpenArtifact ? (
                 <button
                   type="button"
-                  aria-label="缩小为灵动岛"
-                  title="缩小为灵动岛"
-                  onClick={() => onModeChange("pill")}
-                  className="size-8 rounded-pill inline-flex items-center justify-center text-promptbar-muted hover:text-promptbar-ink hover:bg-promptbar-surface-hover transition-colors cursor-pointer"
+                  onClick={() => onOpenArtifact(latestReceipt.artifactId!)}
+                  className="h-6 px-3 rounded-pill bg-island-surface hover:bg-island-surface-hover text-micro font-medium text-island-ink transition-colors cursor-pointer shrink-0"
                 >
-                  <Icon name="minimize" size="sm" />
+                  打开
                 </button>
-                <button
-                  type="button"
-                  aria-label="右侧对话"
-                  title="停靠右侧悬浮对话"
-                  onClick={() => onModeChange("docked")}
-                  className="size-8 rounded-pill inline-flex items-center justify-center text-promptbar-muted hover:text-promptbar-ink hover:bg-promptbar-surface-hover transition-colors cursor-pointer"
-                >
-                  <Icon name="panelRight" size="sm" />
-                </button>
-                <button
-                  type="button"
-                  aria-label={status === "running" ? "发送更正" : "发送给 Silan"}
-                  onClick={handleSend}
-                  className={cn(
-                    "size-8 rounded-pill inline-flex items-center justify-center shrink-0 transition-colors cursor-pointer",
-                    hasDraft || status === "running"
-                      ? "bg-accent text-accent-fg hover:bg-accent-hover"
-                      : "bg-promptbar-surface text-promptbar-muted hover:bg-accent hover:text-accent-fg",
-                  )}
-                >
-                  <Icon name="arrowUp" size="md" strokeWidth={2} />
-                </button>
+              ) : null}
+            </motion.div>
+          ) : (
+            <motion.div
+              key="island-promptbar"
+              initial={{ opacity: 0, scale: 0.98 }}
+              animate={{ opacity: 1, scale: 1 }}
+              exit={{ opacity: 0, scale: 0.98 }}
+              transition={{ duration: 0.16 }}
+              className={cn(hasStackPanel ? "divide-y divide-hairline" : "")}
+            >
+              {status === "running" ? (
+                <div className="px-4 py-3 flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-2 min-w-0">
+                    <span className="flex items-center gap-1 h-4 shrink-0" aria-hidden="true">
+                      <span className="silan-wave-bar" />
+                      <span className="silan-wave-bar" />
+                      <span className="silan-wave-bar" />
+                      <span className="silan-wave-bar" />
+                    </span>
+                    <span className="text-caption font-medium text-promptbar-ink truncate">
+                      {statusSummary ?? "正在处理当前工作…"}
+                    </span>
+                  </div>
+                  {onStop ? (
+                    <Button variant="secondary" size="xs" onClick={onStop}>
+                      停止
+                    </Button>
+                  ) : null}
+                </div>
+              ) : null}
+
+              {hasApproval && activeApproval && (onDecideApproval || onApproveWithGrant) ? (
+                <div className="p-3">
+                  <ApprovalSlip
+                    id={activeApproval.id}
+                    title={activeApproval.title}
+                    summary={activeApproval.summary}
+                    scopeText={activeApproval.scopeText}
+                    actorLabel={activeApproval.actorLabel}
+                    status={activeApproval.status}
+                    unifiedDiffs={activeApproval.unifiedDiffs}
+                    grantProposal={activeApproval.grantProposal}
+                    busy={busyAction}
+                    onApprove={(note) => onDecideApproval?.(activeApproval.id, true, note)}
+                    onApproveWithGrant={
+                      onApproveWithGrant
+                        ? (reason, grantDecision) =>
+                            onApproveWithGrant(activeApproval.id, reason, grantDecision)
+                        : undefined
+                    }
+                    onApproveAndContinue={
+                      onApproveAndContinue
+                        ? (note) => onApproveAndContinue(activeApproval.id, note)
+                        : undefined
+                    }
+                    onReject={(note) => onDecideApproval?.(activeApproval.id, false, note)}
+                  />
+                </div>
+              ) : null}
+
+              {hasReceipt && latestReceipt ? (
+                <div className="px-4 py-3 space-y-1">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-caption font-semibold text-ink">{latestReceipt.headline}</span>
+                    <div className="flex items-center gap-2 shrink-0">
+                      {latestReceipt.artifactId && onOpenArtifact ? (
+                        <button
+                          type="button"
+                          onClick={() => onOpenArtifact(latestReceipt.artifactId!)}
+                          className="text-micro text-accent hover:underline cursor-pointer"
+                        >
+                          {latestReceipt.artifactLabel ?? "打开原稿"}
+                        </button>
+                      ) : null}
+                      {latestReceipt.undoable && onUndoReceipt ? (
+                        <button
+                          type="button"
+                          onClick={() => onUndoReceipt(latestReceipt.id)}
+                          className="text-micro text-ink-muted hover:text-ink cursor-pointer"
+                        >
+                          撤回
+                        </button>
+                      ) : null}
+                    </div>
+                  </div>
+                  <p className="text-caption text-ink-secondary">{latestReceipt.detail}</p>
+                </div>
+              ) : null}
+
+              <div className="p-2.5 space-y-2">
+                <div className="flex items-center justify-between gap-2 px-1">
+                  <div className="flex items-center gap-2 min-w-0">
+                    <BotAvatar role="core" size={20} status={botStatus} decorative />
+                    <span className="text-micro font-medium text-promptbar-muted">思岚协作栏</span>
+                  </div>
+                  <div className="flex items-center gap-1 shrink-0">
+                    <button
+                      type="button"
+                      aria-label="缩小为灵动岛"
+                      title="缩小为灵动岛"
+                      onClick={() => onModeChange("pill")}
+                      className="size-7 rounded-pill inline-flex items-center justify-center text-promptbar-muted hover:text-promptbar-ink hover:bg-promptbar-surface-hover transition-colors cursor-pointer"
+                    >
+                      <Icon name="minimize" size="sm" />
+                    </button>
+                    <button
+                      type="button"
+                      aria-label="右侧对话"
+                      title="停靠到右侧思岚小对话"
+                      onClick={() => onModeChange("docked")}
+                      className="size-7 rounded-pill inline-flex items-center justify-center text-promptbar-muted hover:text-promptbar-ink hover:bg-promptbar-surface-hover transition-colors cursor-pointer"
+                    >
+                      <Icon name="panelRight" size="sm" />
+                    </button>
+                  </div>
+                </div>
+                {renderEditorialComposer(false)}
               </div>
-            </div>
-          </motion.div>
-        )}
+            </motion.div>
+          )}
         </AnimatePresence>
       </motion.section>
     </div>

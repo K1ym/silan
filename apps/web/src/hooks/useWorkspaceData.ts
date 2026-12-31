@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
-import type { CanvasDocument, NoteDocument, Space } from "@silan/contracts";
+import type { CanvasDocument, ModelGatewayConfig, NoteDocument, Space } from "@silan/contracts";
 import {
   SilanApiError,
   cognitionApi,
@@ -7,11 +7,160 @@ import {
   spaceGovernanceApi,
   type BotItem,
   type CommitmentItem,
+  type ModelCatalogEntry,
+  type ModelsStatusProviderView,
   type ReadFileView,
   type SpaceActivityViewModel,
   type SpaceContentsView,
   type TodayWidgetItem,
 } from "../transport/api.ts";
+
+export interface PromptCascadeModelItem {
+  readonly id: string;
+  readonly label: string;
+  readonly reasoning?: boolean;
+}
+
+export interface PromptCascadeProviderItem {
+  readonly id: string;
+  readonly label: string;
+  readonly configured: boolean;
+  readonly isCustomGateway?: boolean;
+  readonly models: readonly PromptCascadeModelItem[];
+}
+
+const PROVIDER_DISPLAY_LABELS: Readonly<Record<string, string>> = {
+  deepseek: "DeepSeek",
+  anthropic: "Anthropic",
+  openai: "OpenAI",
+  google: "Google Gemini",
+  gemini: "Google Gemini",
+  xai: "xAI",
+  openrouter: "OpenRouter",
+  ollama: "Ollama 本地",
+};
+
+function formatProviderLabel(providerId: string): string {
+  const lower = providerId.toLowerCase();
+  return PROVIDER_DISPLAY_LABELS[lower] ?? providerId;
+}
+
+function buildPromptCascadeProviders(input: {
+  readonly statusProviders?: readonly ModelsStatusProviderView[];
+  readonly catalog: readonly ModelCatalogEntry[];
+  readonly customGateways: readonly ModelGatewayConfig[];
+  readonly configuredMap: Readonly<Record<string, boolean>>;
+}): PromptCascadeProviderItem[] {
+  const byId = new Map<string, PromptCascadeProviderItem>();
+
+  if (input.statusProviders && input.statusProviders.length > 0) {
+    for (const p of input.statusProviders) {
+      byId.set(p.providerId, {
+        id: p.providerId,
+        label: p.label,
+        configured: p.configured,
+        isCustomGateway: p.isCustomGateway,
+        models: p.models,
+      });
+    }
+  } else {
+    const grouped = new Map<string, PromptCascadeModelItem[]>();
+    for (const entry of input.catalog) {
+      if (entry.modelType !== "chat") continue;
+      const pid = entry.providerFamily.trim();
+      if (!pid) continue;
+      const list = grouped.get(pid) ?? [];
+      if (!list.some((m) => m.id === entry.id)) {
+        list.push({
+          id: entry.id,
+          label: entry.displayName || entry.id,
+          reasoning: /reasoner|r1|thinking|o1|o3/i.test(entry.id),
+        });
+      }
+      grouped.set(pid, list);
+    }
+
+    const fallbackBuiltin: ReadonlyArray<{
+      readonly id: string;
+      readonly models: readonly PromptCascadeModelItem[];
+    }> = [
+      {
+        id: "deepseek",
+        models: [
+          { id: "deepseek-chat", label: "DeepSeek Chat" },
+          { id: "deepseek-reasoner", label: "DeepSeek Reasoner", reasoning: true },
+        ],
+      },
+      {
+        id: "anthropic",
+        models: [
+          { id: "claude-sonnet-4-5", label: "Claude Sonnet 4.5", reasoning: true },
+          { id: "claude-haiku-3-5", label: "Claude Haiku 3.5" },
+        ],
+      },
+      {
+        id: "openai",
+        models: [
+          { id: "gpt-4.1", label: "GPT-4.1" },
+          { id: "o3-mini", label: "o3-mini", reasoning: true },
+        ],
+      },
+    ];
+
+    for (const fb of fallbackBuiltin) {
+      if (!grouped.has(fb.id)) {
+        grouped.set(fb.id, [...fb.models]);
+      }
+    }
+
+    for (const [pid, models] of grouped) {
+      if (models.length === 0) continue;
+      byId.set(pid, {
+        id: pid,
+        label: formatProviderLabel(pid),
+        configured: input.configuredMap[pid] ?? false,
+        models,
+      });
+    }
+  }
+
+  for (const gw of input.customGateways) {
+    if (!gw.enabled) continue;
+    const models: PromptCascadeModelItem[] = gw.models.map((m) => ({
+      id: m.id,
+      label: m.name || m.id,
+      reasoning: m.reasoning,
+    }));
+    if (models.length === 0) continue;
+    byId.set(gw.providerId, {
+      id: gw.providerId,
+      label: gw.label || gw.providerId,
+      configured: true,
+      isCustomGateway: true,
+      models,
+    });
+  }
+
+  return [...byId.values()];
+}
+
+export function consumeDesktopBootstrapToken(): string | null {
+  if (typeof window === "undefined") return null;
+  const rawHash = window.location.hash.startsWith("#")
+    ? window.location.hash.slice(1)
+    : window.location.hash;
+  if (!rawHash || !rawHash.includes("desktopBootstrap=")) return null;
+
+  const params = new URLSearchParams(rawHash);
+  const token = params.get("desktopBootstrap")?.trim() ?? "";
+  if (!token) return null;
+
+  params.delete("desktopBootstrap");
+  const remaining = params.toString();
+  const cleanUrl = `${window.location.pathname}${window.location.search}${remaining ? `#${remaining}` : ""}`;
+  window.history.replaceState(null, "", cleanUrl);
+  return token;
+}
 
 export interface CreateNotePreset {
   readonly spaceId?: string;
@@ -30,6 +179,7 @@ export function useWorkspaceData({ onToast, deferAuthProbe = false }: UseWorkspa
   const [booting, setBooting] = useState(true);
   const [needsAuth, setNeedsAuth] = useState(false);
   const [sessionAuthenticated, setSessionAuthenticated] = useState(false);
+  const [sessionPrincipal, setSessionPrincipal] = useState<string | null>(null);
   const [startupError, setStartupError] = useState<string | null>(null);
 
   const [spaces, setSpaces] = useState<Space[]>([]);
@@ -48,6 +198,9 @@ export function useWorkspaceData({ onToast, deferAuthProbe = false }: UseWorkspa
   const [modelLabel, setModelLabel] = useState<string>("本机上下文");
   const [modelConfigured, setModelConfigured] = useState<boolean>(false);
   const [modelDisplayMap, setModelDisplayMap] = useState<Record<string, string>>({});
+  const [defaultProviderId, setDefaultProviderId] = useState<string | null>(null);
+  const [defaultModelId, setDefaultModelId] = useState<string | null>(null);
+  const [promptProviders, setPromptProviders] = useState<PromptCascadeProviderItem[]>([]);
   const [loadingSpace, setLoadingSpace] = useState(false);
 
   const [activeCanvasId, setActiveCanvasId] = useState<string | null>(null);
@@ -97,21 +250,58 @@ export function useWorkspaceData({ onToast, deferAuthProbe = false }: UseWorkspa
   }, []);
 
   const refreshModelSummary = useCallback(async () => {
-    const [res, catalog, probe] = await Promise.all([
+    const [res, catalog, probe, modelsStatus] = await Promise.all([
       silanApi.getModelSettings().catch(() => null),
-      silanApi.getModelCatalog().catch(() => []),
+      silanApi.getModelCatalog().catch(() => [] as ModelCatalogEntry[]),
       silanApi.getOnboardingProbe().catch(() => null),
+      silanApi.getModelsStatus().catch(() => null),
     ]);
     const displayMap: Record<string, string> = {};
     for (const entry of catalog) {
       if (entry.displayName) displayMap[entry.id] = entry.displayName;
     }
+    for (const gw of res?.settings?.customGateways ?? []) {
+      for (const gm of gw.models) {
+        if (gm.name) displayMap[gm.id] = gm.name;
+      }
+    }
     setModelDisplayMap(displayMap);
-    const rawId = res?.activeDefaultModel?.modelId ?? res?.settings?.defaultModelId ?? null;
+
+    const configuredMap: Record<string, boolean> = {};
+    if (probe && typeof probe === "object") {
+      const providersArr = (probe as unknown as { providers?: Array<{ provider?: string; configured?: boolean }> }).providers;
+      if (Array.isArray(providersArr)) {
+        for (const p of providersArr) {
+          if (typeof p?.provider === "string") configuredMap[p.provider] = p.configured === true;
+        }
+      }
+    }
+
+    const cascade = buildPromptCascadeProviders({
+      statusProviders: modelsStatus?.providers,
+      catalog,
+      customGateways: res?.settings?.customGateways ?? [],
+      configuredMap,
+    });
+    setPromptProviders(cascade);
+
+    const rawProvider =
+      res?.activeDefaultModel?.provider ??
+      res?.settings?.defaultProvider ??
+      modelsStatus?.defaultProvider ??
+      null;
+    const rawId =
+      res?.activeDefaultModel?.modelId ??
+      res?.settings?.defaultModelId ??
+      modelsStatus?.defaultModelId ??
+      null;
+    setDefaultProviderId(rawProvider);
+    setDefaultModelId(rawId);
+
     const configured =
       probe !== null
         ? probe.anyConfigured === true
-        : Boolean(res?.activeDefaultModel?.modelId);
+        : Boolean(rawId || cascade.some((p) => p.configured));
     setModelConfigured(configured);
     if (!rawId) {
       setModelLabel("本机上下文");
@@ -260,7 +450,7 @@ export function useWorkspaceData({ onToast, deferAuthProbe = false }: UseWorkspa
   );
 
   // Local / already-authenticated instances enter workspace immediately;
-  // Web instances (e.g. app.silan.io) without an active session show the editorial WelcomeView.
+  // Tauri Desktop instances with `#desktopBootstrap=slnd_...` exchange session BEFORE probing auth so WelcomeView never flashes!
   useEffect(() => {
     if (deferAuthProbe) {
       setNeedsAuth(true);
@@ -272,6 +462,18 @@ export function useWorkspaceData({ onToast, deferAuthProbe = false }: UseWorkspa
     let cancelled = false;
     void (async () => {
       try {
+        const desktopBootstrapToken = consumeDesktopBootstrapToken();
+        if (desktopBootstrapToken) {
+          const loginRes = await silanApi.loginSession(desktopBootstrapToken).catch(() => null);
+          if (cancelled) return;
+          if (loginRes?.authenticated) {
+            setSessionAuthenticated(true);
+            setNeedsAuth(false);
+            await bootstrapWorkspace();
+            return;
+          }
+        }
+
         const session = await silanApi.getAuthSession().catch(() => null);
         if (cancelled) return;
         if (session && typeof session.authenticated === "boolean") {
@@ -281,6 +483,7 @@ export function useWorkspaceData({ onToast, deferAuthProbe = false }: UseWorkspa
             return;
           }
           setSessionAuthenticated(true);
+          setSessionPrincipal(typeof session.principal === "string" ? session.principal : null);
           setNeedsAuth(false);
         }
         await bootstrapWorkspace();
@@ -587,6 +790,7 @@ export function useWorkspaceData({ onToast, deferAuthProbe = false }: UseWorkspa
     booting,
     needsAuth,
     sessionAuthenticated,
+    sessionPrincipal,
     startupError,
     setStartupError,
     spaces,
@@ -608,6 +812,9 @@ export function useWorkspaceData({ onToast, deferAuthProbe = false }: UseWorkspa
     bots,
     modelLabel,
     modelConfigured,
+    defaultProviderId,
+    defaultModelId,
+    promptProviders,
     resolveModelLabel,
     loadingSpace,
     activeCanvasId,

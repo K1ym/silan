@@ -1,8 +1,7 @@
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { CanvasDocument, NoteDocument, Space } from "@silan/contracts";
 import {
-  Button, DropdownMenu, ErrorBanner, Icon, Toaster, TooltipProvider, toast,
-  type CommandPaletteItem,
+  Button, ErrorBanner, Icon, Toaster, TooltipProvider, toast, type CommandPaletteItem,
 } from "@silan/ui/components";
 import { SilanDock, type ApprovalGrantDecision, type SilanDockTurn } from "@silan/ui/ai";
 import { useHostedConnection } from "./hooks/useHostedConnection.ts";
@@ -12,20 +11,23 @@ import { useSilanDock } from "./hooks/useSilanDock.ts";
 import { useWorkspaceData, type CreateNotePreset } from "./hooks/useWorkspaceData.ts";
 import { useWorkspaceRealtime } from "./hooks/useWorkspaceRealtime.ts";
 import { buildCommandPaletteItems } from "./lib/command-palette.ts";
+import { installDiagnosticsCollector, setDiagnosticsRouteTag } from "./lib/diagnostics-collector.ts";
 import { applyThemeChoice, buildDockContext, loadThemeChoice, normalizeApprovalDiffs } from "./lib/dock-context.ts";
 import { useLabMode } from "./lib/lab-mode.ts";
 import { silanApi, type GlobalSearchHit } from "./transport/api.ts";
 import { AppShellOverlays } from "./views/AppShellOverlays.tsx";
 import { AppSidebar, type PrimaryDestination } from "./views/AppSidebar.tsx";
 import { AppStudioStage } from "./views/AppStudioStage.tsx";
+import { DesktopWindowControls } from "./views/DesktopWindowControls.tsx";
 import type { KnowledgeTab } from "./views/KnowledgeSpaceView.tsx";
 import { MobileBottomNav } from "./views/MobileBottomNav.tsx";
 import { MobileHomeView } from "./views/MobileHomeView.tsx";
 import { RightRailHostProvider } from "./views/RightRailPortal.tsx";
 import type { SettingsTab, ThemeChoice } from "./views/SettingsDialogView.tsx";
-import type { SpaceDrawerKind } from "./views/SpaceGovernanceDrawers.tsx";
+import { SpaceGovernanceDrawers, type SpaceDrawerKind } from "./views/SpaceGovernanceDrawers.tsx";
 import { SpaceHomeView } from "./views/SpaceHomeView.tsx";
 import type { TodayTab } from "./views/TodayView.tsx";
+import { UnifiedRightSidebar, type UnifiedRightUpperTab } from "./views/UnifiedRightSidebar.tsx";
 
 const LazyArtifactsLibraryView = lazy(() =>
   import("./views/ArtifactsLibraryView.tsx").then((m) => ({ default: m.ArtifactsLibraryView })),
@@ -49,6 +51,26 @@ const LazyFirstSpaceOnboarding = lazy(() =>
   import("./views/WelcomeView.tsx").then((m) => ({ default: m.FirstSpaceOnboarding })),
 );
 
+function resolveRouteLabel(input: {
+  readonly settingsOpen: boolean;
+  readonly hasNote: boolean;
+  readonly hasCanvas: boolean;
+  readonly hasFile: boolean;
+  readonly destination: PrimaryDestination;
+}): string {
+  if (input.settingsOpen) return "设置";
+  if (input.hasNote) return "动态笔记";
+  if (input.hasCanvas) return "无边画布";
+  if (input.hasFile) return "原件预览";
+  if (input.destination === "chat") return "思岚对话";
+  if (input.destination === "bots") return "协作";
+  if (input.destination === "today") return "今天";
+  if (input.destination === "artifacts") return "成果";
+  if (input.destination === "knowledge") return "知识库";
+  if (input.destination === "shared-spaces") return "共享空间";
+  return "空间文件夹";
+}
+
 export function App() {
   const isMobileViewport = useIsMobileViewport();
   const [labMode] = useLabMode();
@@ -64,20 +86,32 @@ export function App() {
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
   const [rightRailHost, setRightRailHost] = useState<HTMLDivElement | null>(null);
+  const [rightSidebarOpen, setRightSidebarOpen] = useState(true);
+  const [rightUpperOpen, setRightUpperOpen] = useState(false);
+  const [rightUpperTab, setRightUpperTab] = useState<UnifiedRightUpperTab>("context");
+  const [miniChatOpen, setMiniChatOpen] = useState(false);
+  const [workQueueRefreshTick, setWorkQueueRefreshTick] = useState(0);
+
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [paletteQuery, setPaletteQuery] = useState("");
   const [searchHits, setSearchHits] = useState<GlobalSearchHit[]>([]);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [settingsTab, setSettingsTab] = useState<SettingsTab | undefined>(undefined);
   const [quickCaptureOpen, setQuickCaptureOpen] = useState(false);
+  const [feedbackOpen, setFeedbackOpen] = useState(false);
   const [activeDrawer, setActiveDrawer] = useState<SpaceDrawerKind | null>(null);
+
+  useEffect(() => installDiagnosticsCollector(), []);
 
   const openSettings = useCallback((nextTab?: SettingsTab) => {
     setSettingsTab(nextTab);
     setSettingsOpen(true);
   }, []);
-  const toggleDrawer = useCallback((drawer: SpaceDrawerKind) => {
-    setActiveDrawer((cur) => (cur === drawer ? null : drawer));
+  const openSpaceGovernanceInRightSidebar = useCallback((drawer: SpaceDrawerKind | null) => {
+    setActiveDrawer(drawer);
+    setRightSidebarOpen(true);
+    setRightUpperOpen(true);
+    setRightUpperTab("space");
   }, []);
   const showToast = useCallback((msg: string) => { toast(msg); }, []);
 
@@ -109,6 +143,43 @@ export function App() {
 
   useEffect(() => { applyThemeChoice(theme); }, [theme]);
 
+  const currentRouteLabel = useMemo(
+    () => resolveRouteLabel({
+      settingsOpen,
+      hasNote: Boolean(editor.note),
+      hasCanvas: Boolean(workspace.activeCanvasId),
+      hasFile: Boolean(workspace.activeFilePath),
+      destination,
+    }),
+    [destination, editor.note, settingsOpen, workspace.activeCanvasId, workspace.activeFilePath],
+  );
+  useEffect(() => { setDiagnosticsRouteTag(currentRouteLabel); }, [currentRouteLabel]);
+
+  const dockContext = useMemo(
+    () => buildDockContext({
+      activeNote: editor.note, activeNoteTitle: editor.title,
+      activeCanvasId: workspace.activeCanvasId, activeCanvas: workspace.activeCanvas,
+      activeFilePath: workspace.activeFilePath, fileView: workspace.fileView,
+      activeSpace: workspace.activeSpace, destination,
+    }),
+    [destination, editor.note, editor.title, workspace.activeCanvas, workspace.activeCanvasId, workspace.activeFilePath, workspace.activeSpace, workspace.fileView],
+  );
+
+  const handleArtifactsChanged = useCallback(async (modifiedNoteIds: readonly string[]) => {
+    if (workspace.activeSpace) await workspace.loadSpaceData(workspace.activeSpace);
+    await editor.refreshActive(modifiedNoteIds);
+  }, [editor, workspace]);
+
+  const dock = useSilanDock({
+    activeSpaceId: workspace.activeSpaceId,
+    usePersonalGlobalChat: true,
+    contextLabel: dockContext.label ?? null,
+    contextPromptPrefix: dockContext.prefix,
+    resolveModelLabel: workspace.resolveModelLabel,
+    onArtifactsChanged: handleArtifactsChanged,
+    onToast: showToast,
+  });
+
   useWorkspaceRealtime({
     enabled: !workspace.booting && !workspace.needsAuth && !workspace.startupError,
     endpointKey: hosted.activeEndpointKey,
@@ -123,19 +194,33 @@ export function App() {
     onActiveNoteDeleted: editor.closeNote,
     onCanvasUpdated: workspace.upsertCanvas,
     onActiveCanvasDeleted: () => workspace.setActiveCanvasId(null),
+    onBotsChanged: workspace.refreshBots,
+    onWorkQueueEvent: () => setWorkQueueRefreshTick((v) => v + 1),
+    onCollaborationEvent: dock.applyRealtimeCollaborationEvent,
     onToast: showToast,
   });
 
+  const handleDockModeChange = useCallback((nextMode: typeof dock.mode) => {
+    if (nextMode === "docked") {
+      setRightSidebarOpen(true);
+      setMiniChatOpen(true);
+      dock.setMode("pill");
+      return;
+    }
+    if (nextMode === "pill" && miniChatOpen) setMiniChatOpen(false);
+    dock.setMode(nextMode);
+  }, [dock, miniChatOpen]);
+
   const openNote = useCallback(async (note: NoteDocument) => {
     workspace.clearActiveItems();
+    setRightUpperTab("context");
     await editor.openNote(note);
   }, [editor, workspace]);
 
   const openNoteById = useCallback((noteId: string) => {
     const found = workspace.spaceNotes.find((n) => n.id === noteId) ?? workspace.allNotes.find((n) => n.id === noteId);
-    if (found) {
-      void openNote(found);
-    } else if (workspace.activeSpaceId) {
+    if (found) void openNote(found);
+    else if (workspace.activeSpaceId) {
       void silanApi.getNote(workspace.activeSpaceId, noteId).then((res) => void openNote(res.note)).catch(() => showToast("未找到该笔记"));
     }
   }, [openNote, showToast, workspace.activeSpaceId, workspace.allNotes, workspace.spaceNotes]);
@@ -143,6 +228,7 @@ export function App() {
   const openCanvas = useCallback((canvas: CanvasDocument) => {
     editor.closeNote();
     workspace.closeMountedFile();
+    setRightUpperTab("context");
     workspace.setActiveCanvasId(canvas.id);
   }, [editor, workspace]);
 
@@ -183,16 +269,11 @@ export function App() {
     if (created) openCanvas(created);
   }, [openCanvas, workspace]);
 
-  const handleTogglePinNote = useCallback(
-    async (spaceId: string, noteId: string, nextPinned?: boolean) => {
-      const updated = await workspace.togglePinNote(spaceId, noteId, nextPinned);
-      if (updated && editor.note?.id === updated.id) {
-        await editor.refreshActive([updated.id]);
-      }
-      return updated;
-    },
-    [editor, workspace],
-  );
+  const handleTogglePinNote = useCallback(async (spaceId: string, noteId: string, nextPinned?: boolean) => {
+    const updated = await workspace.togglePinNote(spaceId, noteId, nextPinned);
+    if (updated && editor.note?.id === updated.id) await editor.refreshActive([updated.id]);
+    return updated;
+  }, [editor, workspace]);
 
   const handleForgetSpace = useCallback(async (spaceId: string) => {
     editor.closeNote();
@@ -222,32 +303,13 @@ export function App() {
     void workspace.bootstrapWorkspace(imported.id);
   }, [clearStudioViews, workspace]);
 
-  const dockContext = useMemo(
-    () => buildDockContext({
-      activeNote: editor.note, activeNoteTitle: editor.title,
-      activeCanvasId: workspace.activeCanvasId, activeCanvas: workspace.activeCanvas,
-      activeFilePath: workspace.activeFilePath, fileView: workspace.fileView,
-      activeSpace: workspace.activeSpace, destination,
-    }),
-    [destination, editor.note, editor.title, workspace.activeCanvas, workspace.activeCanvasId, workspace.activeFilePath, workspace.activeSpace, workspace.fileView],
-  );
-
-  const handleArtifactsChanged = useCallback(async (modifiedNoteIds: readonly string[]) => {
-    if (workspace.activeSpace) await workspace.loadSpaceData(workspace.activeSpace);
-    await editor.refreshActive(modifiedNoteIds);
-  }, [editor, workspace]);
-
-  const dock = useSilanDock({
-    activeSpaceId: workspace.activeSpaceId,
-    contextLabel: dockContext.label ?? null,
-    contextPromptPrefix: dockContext.prefix,
-    resolveModelLabel: workspace.resolveModelLabel,
-    onArtifactsChanged: handleArtifactsChanged,
-    onToast: showToast,
-  });
-
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && e.shiftKey && e.key.toLowerCase() === "f") {
+        e.preventDefault();
+        setFeedbackOpen((v) => !v);
+        return;
+      }
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
         e.preventDefault();
         setPaletteOpen((v) => !v);
@@ -265,10 +327,7 @@ export function App() {
 
   const handlePaletteQueryChange = useCallback((q: string) => {
     setPaletteQuery(q);
-    if (!q.trim()) {
-      setSearchHits([]);
-      return;
-    }
+    if (!q.trim()) { setSearchHits([]); return; }
     void silanApi
       .globalSearch(q, { allowCrossSpace: true, discloseCrossSpace: true })
       .then(setSearchHits)
@@ -291,10 +350,10 @@ export function App() {
         onOpenQuickCapture: () => setQuickCaptureOpen(true),
         onOpenArtifacts: () => { clearStudioViews(); setArtifactsSpaceId(null); setDestination("artifacts"); },
         onSummonSilan: () => dock.setMode("sheet"),
-        onOpenConversationHistory: () => setActiveDrawer("history"),
-        onOpenSpaceCognition: () => setActiveDrawer("cognition"),
-        onOpenSpaceAuthority: () => setActiveDrawer("authority"),
-        onOpenSpaceAutomation: () => setActiveDrawer("automation"),
+        onOpenConversationHistory: () => { clearStudioViews(); setDestination("chat"); },
+        onOpenSpaceCognition: () => openSpaceGovernanceInRightSidebar("cognition"),
+        onOpenSpaceAuthority: () => openSpaceGovernanceInRightSidebar("authority"),
+        onOpenSpaceAutomation: () => openSpaceGovernanceInRightSidebar("automation"),
         onOpenConnectorsMcp: () => openSettings("connectors"),
         onOpenSharedSpaces: () => { clearStudioViews(); setDestination("shared-spaces"); },
         onOpenSettings: () => openSettings("models"),
@@ -316,27 +375,19 @@ export function App() {
         },
         onOpenKnowledge: () => { clearStudioViews(); setKnowledgeInitialTab("wiki"); setDestination("knowledge"); },
       }),
-    [clearStudioViews, dock, handleCreateCanvas, handleCreateNote, handleSelectSpace, labMode, openCanvas, openNote, openNoteById, openSettings, paletteQuery, searchHits, showToast, workspace.activeSpace, workspace.allCanvases, workspace.allNotes, workspace.spaces],
+    [clearStudioViews, dock, handleCreateCanvas, handleCreateNote, handleSelectSpace, labMode, openCanvas, openNote, openNoteById, openSettings, openSpaceGovernanceInRightSidebar, paletteQuery, searchHits, showToast, workspace.activeSpace, workspace.allCanvases, workspace.allNotes, workspace.spaces],
   );
 
   const normalizedDockTurns = useMemo<SilanDockTurn[]>(
-    () =>
-      dock.turns.map((turn) =>
-        turn.approval
-          ? { ...turn, approval: normalizeApprovalDiffs(turn.approval) ?? undefined }
-          : turn,
-      ),
+    () => dock.turns.map((turn) => (turn.approval ? { ...turn, approval: normalizeApprovalDiffs(turn.approval) ?? undefined } : turn)),
     [dock.turns],
   );
-
-  const normalizedActiveApproval = useMemo(
-    () => normalizeApprovalDiffs(dock.activeApproval),
-    [dock.activeApproval],
-  );
+  const normalizedActiveApproval = useMemo(() => normalizeApprovalDiffs(dock.activeApproval), [dock.activeApproval]);
 
   if (workspace.booting) {
     return (
       <TooltipProvider>
+        <DesktopWindowControls />
         <Toaster position="top-right" />
         <div className="h-full w-full bg-studio flex items-center justify-center text-sm text-ink-muted">
           正在载入工作区…
@@ -348,31 +399,24 @@ export function App() {
   if (workspace.needsAuth) {
     return (
       <TooltipProvider>
+        <DesktopWindowControls />
         <Toaster position="top-right" />
         <Suspense fallback={<div className="h-full w-full bg-studio" />}>
-          <LazyWelcomeView
-            onSignedIn={workspace.handleSignedIn}
-            hosted={hosted.isHosted ? hosted : undefined}
-          />
+          <LazyWelcomeView onSignedIn={workspace.handleSignedIn} hosted={hosted.isHosted ? hosted : undefined} />
         </Suspense>
       </TooltipProvider>
     );
   }
 
-  const pendingCount =
-    (workspace.spaceActivity?.pendingApprovals.length ?? 0) + (dock.activeApproval ? 1 : 0);
-
+  const pendingCount = (workspace.spaceActivity?.pendingApprovals.length ?? 0) + (dock.activeApproval ? 1 : 0);
   const handleCopySilanMessage = (content: string) => {
     void navigator.clipboard?.writeText(content);
     showToast("已复制回复内容");
   };
-
   const isStudioMode = Boolean(editor.note || workspace.activeCanvasId || workspace.activeFilePath);
-  const showTabletHistoryButton =
-    Boolean(workspace.activeSpaceId) && destination !== "space" && destination !== "chat";
 
   const sharedDockProps = {
-    onModeChange: dock.setMode,
+    onModeChange: handleDockModeChange,
     status: dock.status,
     statusSummary: dock.statusSummary,
     contextLabel: dockContext.label,
@@ -381,8 +425,16 @@ export function App() {
     draft: dock.draft,
     onDraftChange: dock.setDraft,
     modelLabel: workspace.modelLabel,
+    providerOptions: workspace.promptProviders,
+    selectedProviderId: dock.selectedProviderId,
+    onSelectProvider: dock.setSelectedProviderId,
+    selectedModelId: dock.selectedModelId,
+    onSelectModel: dock.setSelectedModelId,
     thinkingEffort: dock.thinkingEffort,
     onThinkingEffortChange: dock.setThinkingEffort,
+    attachments: dock.attachments,
+    onAttachFiles: (files: readonly File[]) => void dock.attachFiles(files),
+    onRemoveAttachment: dock.removeAttachment,
     turns: normalizedDockTurns,
     tasks: dock.tasks,
     activeApproval: normalizedActiveApproval,
@@ -391,122 +443,59 @@ export function App() {
     onSubmit: (p: string) => void dock.submitPrompt(p),
     onSteer: (instruction: string) => void dock.steer(instruction),
     onStop: dock.stop,
-    onDecideApproval: (id: string, approve: boolean, note?: string) =>
-      void dock.decideApproval(id, approve, note),
-    onApproveWithGrant: (id: string, reason?: string, grantDecision?: ApprovalGrantDecision) =>
-      void dock.approveWithGrant(id, reason, grantDecision),
-    onApproveAndContinue: (id: string, note?: string) =>
-      void dock.decideApproval(id, true, { reason: note, continueRun: true }),
+    onDecideApproval: (id: string, approve: boolean, note?: string) => void dock.decideApproval(id, approve, note),
+    onApproveWithGrant: (id: string, reason?: string, grantDecision?: ApprovalGrantDecision) => void dock.approveWithGrant(id, reason, grantDecision),
+    onApproveAndContinue: (id: string, note?: string) => void dock.decideApproval(id, true, { reason: note, continueRun: true }),
     onUndoReceipt: (id: string) => void dock.undoReceipt(id),
     onOpenArtifact: (id: string) => openNoteById(id),
     onClearConversation: dock.clearConversation,
     onCopyMessage: handleCopySilanMessage,
   };
 
-  const chatPageHeaderExtra = (
-    <>
-      {/* Mobile (< sm): Compact single-row icon controls so tabs never wrap on 390px */}
-      <div className="flex sm:hidden items-center gap-1">
-        {workspace.activeSpace ? (
-          <Button
-            variant={activeDrawer === "history" ? "secondary" : "ghost"}
-            size="icon"
-            aria-label="对话历史"
-            title="对话历史"
-            onClick={() => toggleDrawer("history")}
-          >
-            <Icon name="clock" size="sm" />
-          </Button>
-        ) : null}
-        {workspace.spaces.length > 1 ? (
-          <DropdownMenu
-            align="end"
-            trigger={
-              <Button variant="ghost" size="icon" aria-label="更多对话操作" title="更多操作">
-                <Icon name="more" size="sm" />
-              </Button>
-            }
-            items={[
-              {
-                id: "quick-capture",
-                label: "快速录入",
-                icon: "sparkles",
-                onSelect: () => setQuickCaptureOpen(true),
-              },
-              ...workspace.spaces.map((sp) => ({
-                id: `space:${sp.id}`,
-                label: `切换空间：${sp.name}`,
-                icon: sp.id === workspace.activeSpaceId ? ("folderOpen" as const) : ("folder" as const),
-                onSelect: () => { workspace.selectSpace(sp.id); },
-              })),
-            ]}
-          />
-        ) : (
-          <Button
-            variant="ghost"
-            size="icon"
-            aria-label="快速录入"
-            title="快速录入"
-            onClick={() => setQuickCaptureOpen(true)}
-          >
-            <Icon name="sparkles" size="sm" />
-          </Button>
-        )}
-      </div>
-
-      {/* Tablet & Desktop (sm+): Full labeled controls */}
-      <div className="hidden sm:flex items-center gap-1">
-        {workspace.spaces.length > 1 ? (
-          <DropdownMenu
-            align="end"
-            trigger={
-              <Button variant="ghost" size="xs" className="whitespace-nowrap">
-                <Icon name="folder" size="sm" />
-                <span>切换空间</span>
-                <Icon name="chevronDown" size="sm" />
-              </Button>
-            }
-            items={workspace.spaces.map((sp) => ({
-              id: sp.id,
-              label: sp.name,
-              icon: sp.id === workspace.activeSpaceId ? ("folderOpen" as const) : ("folder" as const),
-              onSelect: () => { workspace.selectSpace(sp.id); },
-            }))}
-          />
-        ) : null}
-        <Button variant="ghost" size="xs" onClick={() => setQuickCaptureOpen(true)} className="whitespace-nowrap">
-          <Icon name="sparkles" size="sm" />
-          <span>快速录入</span>
-        </Button>
-        {workspace.activeSpace ? (
-          <Button
-            variant={activeDrawer === "history" ? "secondary" : "ghost"}
-            size="xs"
-            onClick={() => toggleDrawer("history")}
-            className="whitespace-nowrap"
-          >
-            <Icon name="clock" size="sm" />
-            <span>对话历史</span>
-          </Button>
-        ) : null}
-      </div>
-    </>
-  );
-
-  const silanDockElement = (
-    <SilanDock {...sharedDockProps} mode={dock.mode} hideMobileBar={!isStudioMode} />
+  const bottomSilanDock = <SilanDock {...sharedDockProps} mode={dock.mode} hideMobileBar={!isStudioMode} />;
+  const embeddedRightMiniChat = (
+    <SilanDock
+      {...sharedDockProps}
+      mode="docked"
+      embedded
+      onModeChange={(next) => {
+        if (next === "pill") setMiniChatOpen(false);
+        else if (next === "full") { setMiniChatOpen(false); dock.setMode("full"); }
+      }}
+    />
   );
 
   const suppressBottomDock =
-    dock.mode === "docked" ||
-    (!isStudioMode && (destination === "chat" || (destination === "bots" && botWorkbenchOpen)));
+    miniChatOpen || (!isStudioMode && (destination === "chat" || (destination === "bots" && botWorkbenchOpen)));
+
+  const inlineGovernanceNode = activeDrawer ? (
+    <SpaceGovernanceDrawers
+      activeDrawer={activeDrawer}
+      onClose={() => setActiveDrawer(null)}
+      space={workspace.activeSpace}
+      labMode={labMode}
+      activeConversationId={dock.activeConversationId ?? null}
+      onSelectConversation={(convId) => { void dock.selectConversation(convId); setActiveDrawer(null); }}
+      onStartNewConversation={() => { dock.startNewConversation(); setActiveDrawer(null); }}
+      onDeletedConversation={(convId) => {
+        if (dock.activeConversationId === convId) dock.startNewConversation();
+        void dock.refreshConversations();
+      }}
+      onResumeRecovery={({ conversationId }) => { void dock.selectConversation(conversationId); setActiveDrawer(null); }}
+      onOpenNoteId={openNoteById}
+      onApplyDelegationPrompt={(prompt) => dock.askAboutSelection(prompt)}
+      onSpaceUpdated={handleSpaceLifecycleUpdated}
+      onSpaceImported={handleSpaceRecipeImported}
+      onToast={showToast}
+    />
+  ) : null;
 
   return (
     <TooltipProvider>
+      <DesktopWindowControls />
       <Toaster position="top-right" />
       <RightRailHostProvider value={rightRailHost}>
         <div className="h-full w-full flex overflow-hidden text-ink bg-surface md:bg-studio">
-          {/* Column 1: Unified Left Sidebar */}
           <AppSidebar
             spaces={workspace.spaces}
             archivedSpaces={workspace.archivedSpaces}
@@ -516,9 +505,17 @@ export function App() {
             allCanvases={workspace.allCanvases}
             activeNoteId={editor.note?.id ?? null}
             activeCanvasId={workspace.activeCanvasId}
+            bots={workspace.bots}
             botCount={workspace.bots.length}
             pendingCount={pendingCount}
             silanStatus={dock.status}
+            conversations={dock.conversations}
+            activeConversationId={dock.activeConversationId}
+            onStartNewConversation={dock.startNewConversation}
+            onSelectConversation={(convId) => void dock.selectConversation(convId)}
+            onDeleteConversation={(convId) => void dock.deleteConversation(convId)}
+            onSummonBot={(bot) => { clearStudioViews(); setDestination("chat"); dock.setDraft(`@${bot.handle} `); }}
+            principalName={workspace.sessionPrincipal}
             modelLabel={workspace.modelLabel}
             modelConfigured={workspace.modelConfigured}
             theme={theme}
@@ -537,55 +534,35 @@ export function App() {
             onCreateSpace={handleCreateSpace}
             onWakeSpace={workspace.wakeArchivedSpace}
             onCreateNote={(spaceId) => void handleCreateNote(spaceId ? { spaceId } : undefined)}
+            onOpenQuickCapture={() => setQuickCaptureOpen(true)}
             onOpenNote={openNoteById}
             onOpenCanvas={openCanvasById}
-            onViewAllSpaceArtifacts={(spaceId) => {
-              setArtifactsSpaceId(spaceId);
-              setDestination("artifacts");
-              clearStudioViews();
-            }}
+            onViewAllSpaceArtifacts={(spaceId) => { setArtifactsSpaceId(spaceId); setDestination("artifacts"); clearStudioViews(); }}
             onOpenSearch={() => setPaletteOpen(true)}
             onOpenSettings={() => openSettings("models")}
+            onOpenFeedback={() => setFeedbackOpen(true)}
             connectedDeviceLabel={hosted.activeDevice?.label ?? null}
             onSwitchDevice={hosted.isHosted ? hosted.switchDevice : undefined}
           />
 
-          {/* Main Work Column */}
           <div className="flex-1 min-w-0 h-full flex flex-col relative overflow-hidden">
-            {/* Tablet-Only (768..1023px) Quiet Drawer Bar */}
             {!isStudioMode ? (
-              <header className="hidden md:flex lg:hidden h-12 px-3 bg-studio items-center justify-between shrink-0">
+              <header className="hidden md:flex lg:hidden h-11 px-3 bg-studio items-center justify-between shrink-0">
                 <button
-                  type="button"
-                  aria-label="打开导航"
-                  onClick={() => setMobileNavOpen(true)}
+                  type="button" aria-label="打开导航" onClick={() => setMobileNavOpen(true)}
                   className="size-8 rounded-sm text-ink-secondary hover:text-ink hover:bg-surface-hover inline-flex items-center justify-center transition-colors cursor-pointer"
                 >
                   <Icon name="menu" size="md" />
                 </button>
                 <div className="flex items-center gap-1 shrink-0">
-                  {showTabletHistoryButton ? (
-                    <button
-                      type="button"
-                      aria-label="对话历史"
-                      onClick={() => toggleDrawer("history")}
-                      className="size-8 rounded-sm text-ink-secondary hover:text-ink hover:bg-surface-hover inline-flex items-center justify-center transition-colors cursor-pointer"
-                    >
-                      <Icon name="clock" size="md" />
-                    </button>
-                  ) : null}
                   <button
-                    type="button"
-                    aria-label="搜索"
-                    onClick={() => setPaletteOpen(true)}
+                    type="button" aria-label="搜索" onClick={() => setPaletteOpen(true)}
                     className="size-8 rounded-sm text-ink-secondary hover:text-ink hover:bg-surface-hover inline-flex items-center justify-center transition-colors cursor-pointer"
                   >
                     <Icon name="search" size="md" />
                   </button>
                   <button
-                    type="button"
-                    aria-label="设置"
-                    onClick={() => openSettings("models")}
+                    type="button" aria-label="设置" onClick={() => openSettings("models")}
                     className="size-8 rounded-sm text-ink-secondary hover:text-ink hover:bg-surface-hover inline-flex items-center justify-center transition-colors cursor-pointer"
                   >
                     <Icon name="settings" size="md" />
@@ -611,7 +588,7 @@ export function App() {
                   spaces={workspace.spaces}
                   activeSpaceName={workspace.activeSpace?.name}
                   spaceNotes={workspace.spaceNotes}
-                  hideRightRail={dock.mode === "docked" || activeDrawer !== null}
+                  hideRightRail={false}
                   noteStudio={
                     editor.note
                       ? {
@@ -640,11 +617,7 @@ export function App() {
                             const target = editor.note;
                             if (!target) return;
                             void handleTogglePinNote(target.spaceId, target.id)
-                              .then((updated) => {
-                                if (updated) {
-                                  showToast(updated.tags?.includes("pinned") ? "已置顶该笔记" : "已取消置顶");
-                                }
-                              })
+                              .then((updated) => { if (updated) showToast(updated.tags?.includes("pinned") ? "已置顶该笔记" : "已取消置顶"); })
                               .catch((err) => showToast(err instanceof Error ? err.message : "更新置顶状态失败"));
                           },
                         }
@@ -661,38 +634,25 @@ export function App() {
                   onCanvasDeleted={workspace.removeCanvas}
                   onCloseCanvas={() => workspace.setActiveCanvasId(null)}
                   onCloseFile={workspace.closeMountedFile}
-                  onRetryFile={() => {
-                    if (workspace.activeFilePath) void openMountedFile(workspace.activeFilePath);
-                  }}
+                  onRetryFile={() => { if (workspace.activeFilePath) void openMountedFile(workspace.activeFilePath); }}
                   onCreateAnnotationNote={(f) => {
                     const name = f.path.split("/").pop() ?? f.path;
                     void handleCreateNote({
                       title: `批注 · ${name}`,
-                      blocks: [
-                        { kind: "quote", content: `关联本机原件：${f.path}` },
-                        { kind: "paragraph", content: "" },
-                      ],
+                      blocks: [{ kind: "quote", content: `关联本机原件：${f.path}` }, { kind: "paragraph", content: "" }],
                     });
                   }}
                   onAskSilan={dock.askAboutSelection}
-                  onEditorFocus={() => {
-                    if (dock.mode === "sheet" && dock.status === "idle") dock.setMode("pill");
-                  }}
+                  onEditorFocus={() => { if (dock.mode === "sheet" && dock.status === "idle") dock.setMode("pill"); }}
                   onToast={showToast}
                 />
               ) : destination === "chat" ? (
-                <SilanDock
-                  {...sharedDockProps}
-                  mode="page"
-                  pageHeaderSpaceLabel={workspace.activeSpace?.name}
-                  pageHeaderExtra={chatPageHeaderExtra}
-                  onMobileBack={() => setDestination(returnDest)}
-                />
+                <SilanDock {...sharedDockProps} mode="page" onMobileBack={() => setDestination(returnDest)} />
               ) : destination === "today" ? (
                 <Suspense fallback={<div className="h-full w-full bg-studio" />}>
                   <LazyTodayView
                     activeSpaceId={workspace.activeSpaceId}
-                    hideRightRail={dock.mode === "docked" || activeDrawer !== null}
+                    hideRightRail={false}
                     initialTab={todayInitialTab}
                     commitments={workspace.commitments}
                     widgets={workspace.todayWidgets}
@@ -719,9 +679,7 @@ export function App() {
                     onOpenSpace={handleSelectSpace}
                     onCreateNote={(spaceId) => void handleCreateNote({ spaceId })}
                     onCreateCanvas={(spaceId) => void handleCreateCanvas(spaceId)}
-                    onTogglePinNote={async (spaceId, noteId, nextPinned) => {
-                      await handleTogglePinNote(spaceId, noteId, nextPinned);
-                    }}
+                    onTogglePinNote={async (spaceId, noteId, nextPinned) => { await handleTogglePinNote(spaceId, noteId, nextPinned); }}
                     onOpenMobileMenu={() => setMobileNavOpen(true)}
                     onToast={showToast}
                   />
@@ -739,8 +697,7 @@ export function App() {
               ) : destination === "shared-spaces" ? (
                 <Suspense fallback={<div className="h-full w-full bg-studio" />}>
                   <LazySharedSpacesPanel
-                    standalone
-                    open
+                    standalone open
                     personalSpaces={workspace.spaces}
                     activeSpaceId={workspace.activeSpaceId}
                     onOpenMobileMenu={() => setMobileNavOpen(true)}
@@ -756,9 +713,7 @@ export function App() {
                     activeSpaceId={workspace.activeSpaceId}
                     initialTab={knowledgeInitialTab}
                     onOpenNote={openNoteById}
-                    onCreateWikiNote={() =>
-                      void handleCreateNote({ title: "未命名 Wiki 词条", tags: ["wiki"] })
-                    }
+                    onCreateWikiNote={() => void handleCreateNote({ title: "未命名 Wiki 词条", tags: ["wiki"] })}
                     onToast={showToast}
                   />
                 </Suspense>
@@ -769,15 +724,9 @@ export function App() {
                     allNotes={workspace.allNotes}
                     allCanvases={workspace.allCanvases}
                     pendingCount={pendingCount}
-                    onSelectSpace={(spaceId) => {
-                      handleSelectSpace(spaceId);
-                      setMobileSpaceDrilled(true);
-                    }}
+                    onSelectSpace={(spaceId) => { handleSelectSpace(spaceId); setMobileSpaceDrilled(true); }}
                     onCreateSpace={handleCreateSpace}
-                    onOpenArtifacts={() => {
-                      setArtifactsSpaceId(null);
-                      setDestination("artifacts");
-                    }}
+                    onOpenArtifacts={() => { setArtifactsSpaceId(null); setDestination("artifacts"); }}
                     onOpenKnowledge={() => setDestination("knowledge")}
                     onOpenSharedSpaces={() => setDestination("shared-spaces")}
                     onOpenNote={(n) => void openNote(n)}
@@ -786,10 +735,7 @@ export function App() {
                     onCreateCanvas={() => void handleCreateCanvas()}
                     onOpenSearch={() => setPaletteOpen(true)}
                     onOpenSettings={() => openSettings("models")}
-                    onOpenPending={() => {
-                      setReturnDest("space");
-                      setDestination("chat");
-                    }}
+                    onOpenPending={() => { setReturnDest("space"); setDestination("chat"); }}
                   />
                 ) : (
                   <SpaceHomeView
@@ -804,46 +750,30 @@ export function App() {
                     onOpenFile={(path) => void openMountedFile(path)}
                     onCreateNote={() => void handleCreateNote()}
                     onCreateCanvas={() => void handleCreateCanvas()}
-                    onOpenQuickCapture={() => setQuickCaptureOpen(true)}
-                    onMountFolder={(folderPath) => {
-                      if (workspace.activeSpace) {
-                        return workspace.mountFolder(workspace.activeSpace.id, folderPath);
-                      }
-                      return Promise.resolve();
-                    }}
-                    onRefresh={() => {
-                      if (workspace.activeSpace) void workspace.loadSpaceData(workspace.activeSpace);
-                    }}
+                    onMountFolder={(folderPath) =>
+                      workspace.activeSpace ? workspace.mountFolder(workspace.activeSpace.id, folderPath) : Promise.resolve()
+                    }
+                    onRefresh={() => { if (workspace.activeSpace) void workspace.loadSpaceData(workspace.activeSpace); }}
+                    onSpaceUpgraded={() => { void workspace.bootstrapWorkspace(workspace.activeSpaceId ?? undefined); }}
+                    onOpenSpaceDetails={() => { setRightSidebarOpen(true); setRightUpperOpen(true); setRightUpperTab("space"); }}
+                    onToast={showToast}
                     onMobileBackHome={() => setMobileSpaceDrilled(false)}
                     activeDrawer={activeDrawer}
-                    onOpenDrawer={toggleDrawer}
+                    onOpenDrawer={(drawer) => openSpaceGovernanceInRightSidebar(drawer)}
                     onInspectApproval={() => {
-                      if (isMobileViewport) {
-                        setReturnDest("space");
-                        setDestination("chat");
-                      } else {
-                        dock.setMode("sheet");
-                      }
+                      if (isMobileViewport) { setReturnDest("space"); setDestination("chat"); }
+                      else dock.setMode("sheet");
                     }}
                   />
                 )
               ) : workspace.startupError ? (
                 <div className="h-full overflow-y-auto bg-surface md:bg-studio flex items-center justify-center p-6">
                   <div className="w-full max-w-[460px] rounded-card bg-surface p-6 space-y-4 md:shadow-[var(--shadow-paper)]">
-                    <ErrorBanner
-                      title="无法连接工作区"
-                      message={workspace.startupError}
-                      onRetry={workspace.retryBootstrap}
-                      retryLabel="重新连接"
-                    />
+                    <ErrorBanner title="无法连接工作区" message={workspace.startupError} onRetry={workspace.retryBootstrap} retryLabel="重新连接" />
                     {hosted.isHosted ? (
                       <div className="flex flex-wrap items-center gap-2">
-                        <Button variant="secondary" size="sm" onClick={hosted.switchDevice}>
-                          切换其他设备
-                        </Button>
-                        <Button variant="ghost" size="sm" onClick={() => void hosted.signOutCloud()}>
-                          退出账号
-                        </Button>
+                        <Button variant="secondary" size="sm" onClick={hosted.switchDevice}>切换其他设备</Button>
+                        <Button variant="ghost" size="sm" onClick={() => void hosted.signOutCloud()}>退出账号</Button>
                       </div>
                     ) : null}
                   </div>
@@ -869,28 +799,46 @@ export function App() {
                   clearStudioViews();
                 }}
                 onOpenSpacesDrawer={() => setMobileSpaceDrilled(false)}
-                onOpenSilan={() => {
-                  setReturnDest(destination);
-                  setDestination("chat");
-                  clearStudioViews();
-                }}
+                onOpenSilan={() => { setReturnDest(destination); setDestination("chat"); clearStudioViews(); }}
               />
             ) : null}
-            {!suppressBottomDock ? silanDockElement : null}
+            {!suppressBottomDock ? bottomSilanDock : null}
           </div>
 
-          {/* Column 3: Desktop Detached Floating Right Companion Slot */}
-          {dock.mode === "docked" ? (
-            silanDockElement
-          ) : (
-            <div ref={setRightRailHost} className="hidden lg:flex shrink-0 h-full" />
-          )}
+          <UnifiedRightSidebar
+            open={rightSidebarOpen}
+            onOpenChange={setRightSidebarOpen}
+            upperOpen={rightUpperOpen}
+            onUpperOpenChange={setRightUpperOpen}
+            upperTab={rightUpperTab}
+            onUpperTabChange={setRightUpperTab}
+            miniChatOpen={miniChatOpen}
+            onMiniChatOpenChange={setMiniChatOpen}
+            destination={destination}
+            isStudioMode={isStudioMode}
+            activeSpace={workspace.activeSpace}
+            spaceActivity={workspace.spaceActivity}
+            activeDrawer={activeDrawer}
+            onSelectSpaceGovernance={(drawer) => setActiveDrawer(drawer)}
+            dockStatus={dock.status}
+            dockStatusSummary={dock.statusSummary}
+            dockTasks={dock.tasks}
+            activeApproval={normalizedActiveApproval}
+            workQueueRefreshTick={workQueueRefreshTick}
+            onInspectApproval={() => { if (destination !== "chat" && !miniChatOpen) dock.setMode("sheet"); }}
+            onOpenNoteById={openNoteById}
+            onOpenCanvasById={openCanvasById}
+            onRightRailHostRef={setRightRailHost}
+            governanceContent={inlineGovernanceNode}
+            dockedChatElement={embeddedRightMiniChat}
+          />
 
           <AppShellOverlays
             activeSpace={workspace.activeSpace}
             activeSpaceId={workspace.activeSpaceId}
             spaces={workspace.spaces}
             labMode={labMode}
+            renderMobileGovernanceDrawers={isMobileViewport}
             activeDrawer={activeDrawer}
             onCloseDrawer={() => setActiveDrawer(null)}
             activeConversationId={dock.activeConversationId ?? null}
@@ -945,6 +893,9 @@ export function App() {
             connectedDeviceLabel={hosted.activeDevice?.label ?? null}
             onSwitchDevice={hosted.isHosted ? hosted.switchDevice : undefined}
             onSignOutCloud={hosted.isHosted ? hosted.signOutCloud : undefined}
+            feedbackOpen={feedbackOpen}
+            onFeedbackOpenChange={setFeedbackOpen}
+            currentRouteLabel={currentRouteLabel}
             onToast={showToast}
           />
         </div>

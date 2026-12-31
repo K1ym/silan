@@ -23,17 +23,82 @@ export interface ToolTraceProps {
 }
 
 const TOOL_LABEL_MAP: Readonly<Record<string, { label: string; icon: IconName }>> = {
+  // Notes & Co-authoring
   read_note: { label: "读取动态笔记", icon: "fileText" },
   list_notes: { label: "查看空间笔记", icon: "fileText" },
+  note_create: { label: "新建动态笔记", icon: "filePlus" },
+  create_note: { label: "新建动态笔记", icon: "filePlus" },
   note_patch_blocks: { label: "起草笔记修改", icon: "fileText" },
+  note_append: { label: "追加笔记内容", icon: "fileText" },
+  note_update: { label: "更新动态笔记", icon: "fileText" },
+  note_delete: { label: "删除动态笔记", icon: "trash" },
   batch_coedit: { label: "准备协作修改", icon: "fileText" },
+
+  // Canvases
+  canvas_create: { label: "新建无边画布", icon: "layoutGrid" },
+  create_canvas: { label: "新建无边画布", icon: "layoutGrid" },
+  canvas_patch: { label: "调整无边画布", icon: "layers" },
+  patch_canvas: { label: "调整无边画布", icon: "layers" },
+  canvas_read: { label: "读取无边画布", icon: "layers" },
+  list_canvases: { label: "查看空间画布", icon: "layers" },
+
+  // Collaborators / Bots & Sub-Agents
+  bot_create: { label: "创建协作者", icon: "bot" },
+  create_bot: { label: "创建协作者", icon: "bot" },
+  bot_update: { label: "更新协作者配置", icon: "bot" },
+  bot_list: { label: "查看协作者列表", icon: "bot" },
+  list_bots: { label: "查看协作者列表", icon: "bot" },
+  bot_delegate: { label: "委派协作者处理", icon: "users" },
+  subtask_start: { label: "启动子智能体协作", icon: "users" },
+  subtask_status: { label: "跟进协作子任务", icon: "users" },
+  subtask_wait: { label: "汇总协作子任务结果", icon: "users" },
+  subtask_collect: { label: "整理协作子任务结论", icon: "users" },
+  subtask_cancel: { label: "停止协作子任务", icon: "stop" },
+  subagent_spawn: { label: "启动子智能体协作", icon: "users" },
+  collaboration_start: { label: "发起多方协作", icon: "users" },
+
+  // Document Intelligence & Local Sandbox
+  doc_catalog: { label: "梳理文档目录结构", icon: "bookOpen" },
+  doc_search: { label: "检索文档关键段落", icon: "search" },
+  doc_read_window: { label: "精读文档上下文", icon: "bookOpen" },
+  sandbox_compute: { label: "运行本地计算核验", icon: "cpu" },
+  spreadsheet_write: { label: "更新结构化表格", icon: "table" },
+
+  // Mounted Local Files
+  files_patch_batch: { label: "批量修改挂载文件", icon: "fileText" },
+  read_file: { label: "查看挂载原件", icon: "file" },
+  read_mounted_file: { label: "查看挂载原件", icon: "file" },
+  write_mounted_file: { label: "写入挂载文件", icon: "fileText" },
+  undo_file_effect: { label: "撤回文件改动", icon: "undo" },
+  list_files: { label: "浏览挂载目录", icon: "folderOpen" },
+
+  // Memory, Situation & Knowledge
   search_memory: { label: "检索记忆与判断", icon: "brain" },
   memory_search: { label: "检索记忆与判断", icon: "brain" },
-  read_file: { label: "查看挂载原件", icon: "file" },
-  list_files: { label: "浏览挂载目录", icon: "folderOpen" },
+  open_memory: { label: "查看记忆详情", icon: "brain" },
+  memory_upsert: { label: "记录长期偏好", icon: "brain" },
+  get_situation: { label: "同步当前工作进展", icon: "scan" },
+  revise_living_synthesis: { label: "更新空间摘要", icon: "bookMarked" },
+  retrieve_structural_tensions: { label: "检索过往权衡经验", icon: "gitCompare" },
+
+  // External Web & Commitments
   web_search: { label: "检索外部资料", icon: "globe" },
-  spreadsheet_write: { label: "更新结构化表格", icon: "table" },
+  web_clip: { label: "剪藏网页资料", icon: "link" },
+  clip_url: { label: "剪藏网页资料", icon: "link" },
+  commitment_create: { label: "记录待办与跟进", icon: "calendar" },
+  create_commitment: { label: "记录待办与跟进", icon: "calendar" },
 };
+
+function formatHumanToolLabel(toolName: string): string {
+  const mapped = TOOL_LABEL_MAP[toolName];
+  if (mapped) return mapped.label;
+  if (toolName.startsWith("mcp__") || toolName.startsWith("mcp_")) {
+    const parts = toolName.replace(/^mcp_+/, "").split(/__+/);
+    const action = parts[parts.length - 1]?.replace(/_/g, " ") ?? toolName;
+    return `调用连接工具 · ${action}`;
+  }
+  return toolName.replace(/_/g, " ");
+}
 
 function formatDuration(ms?: number): string | null {
   if (ms === undefined || ms < 0) return null;
@@ -59,8 +124,7 @@ function ToolStepRow({
   readonly isLast: boolean;
 }) {
   const [open, setOpen] = useState(step.status === "error");
-  const mapped = TOOL_LABEL_MAP[step.toolName];
-  const displayLabel = step.label ?? mapped?.label ?? step.toolName;
+  const displayLabel = step.label ?? formatHumanToolLabel(step.toolName);
   const duration = formatDuration(step.durationMs);
   const hasDetails = Boolean(
     (step.arguments && Object.keys(step.arguments).length > 0) ||
@@ -79,7 +143,6 @@ function ToolStepRow({
       <Icon name="alert" size="sm" className="text-danger shrink-0" />
     );
 
-  // Ruthless subtraction (Steve Krug): only surface risk tag when human judgment is actually required.
   const showRiskTag = step.effectClass === "irreversible";
 
   return (
@@ -90,7 +153,7 @@ function ToolStepRow({
           if (hasDetails) setOpen(next);
         }}
         triggerClassName={cn(
-          "w-full flex items-center justify-between gap-2 py-1 text-left text-caption transition-colors select-none",
+          "w-full min-h-7 flex items-center justify-between gap-2 py-1 text-left text-caption transition-colors select-none",
           hasDetails ? "cursor-pointer text-ink-secondary hover:text-ink" : "cursor-default text-ink-secondary",
         )}
         trigger={
@@ -183,10 +246,6 @@ function ToolStepRow({
   );
 }
 
-/**
- * Adapted from prompt-kit's MIT `ChainOfThought` + `Tool` onto native Base UI Collapsible:
- * Quiet vertical 1px timeline of real agent tool calls with hover-to-chevron swap & expandable traces.
- */
 export function ToolTrace({ steps, className }: ToolTraceProps) {
   if (steps.length === 0) return null;
 

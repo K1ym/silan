@@ -13,6 +13,8 @@ export interface SidebarSpacesSectionProps {
   readonly allCanvases: readonly CanvasDocument[];
   readonly activeNoteId: string | null;
   readonly activeCanvasId: string | null;
+  readonly pinnedCanvasIds?: ReadonlySet<string>;
+  readonly onTogglePinCanvas?: (canvasId: string) => void;
   readonly onSelectSpace: (spaceId: string) => void;
   readonly onCreateSpace: (name: string) => Promise<void>;
   readonly onWakeSpace?: (spaceId: string) => Promise<void>;
@@ -51,6 +53,8 @@ export function SidebarSpacesSection({
   allCanvases,
   activeNoteId,
   activeCanvasId,
+  pinnedCanvasIds,
+  onTogglePinCanvas,
   onSelectSpace,
   onCreateSpace,
   onWakeSpace,
@@ -154,6 +158,7 @@ export function SidebarSpacesSection({
     sCanvases: readonly CanvasDocument[],
     artifactCount: number,
   ) => {
+    if (artifactCount === 0) return null;
     const truncated = sNotes.length > noteLimit || sCanvases.length > canvasLimit;
     return (
       <div
@@ -187,26 +192,51 @@ export function SidebarSpacesSection({
             <span className="truncate">{note.title || "未命名笔记"}</span>
           </button>
         ))}
-        {sCanvases.slice(0, canvasLimit).map((canvas) => (
-          <button
-            key={canvas.id}
-            type="button"
-            onClick={() => {
-              onOpenCanvas(canvas.id);
-              onCloseSheet?.();
-            }}
-            className={`w-full px-2 rounded-sm flex items-center gap-2 text-left text-caption transition-colors cursor-pointer ${
-              isSheet ? "min-h-10 px-3" : "h-8"
-            } ${
-              activeCanvasId === canvas.id
-                ? "bg-recessed text-ink font-medium"
-                : "text-ink-muted hover:bg-surface-hover hover:text-ink"
-            }`}
-          >
-            <Icon name="layers" size="sm" className="shrink-0 opacity-75" />
-            <span className="truncate">{canvas.title || "未命名画布"}</span>
-          </button>
-        ))}
+        {sCanvases.slice(0, canvasLimit).map((canvas) => {
+          const isPinned = Boolean(pinnedCanvasIds?.has(canvas.id));
+          return (
+            <div
+              key={canvas.id}
+              className={`group/cv w-full rounded-sm flex items-center justify-between gap-1 transition-colors ${
+                isSheet ? "min-h-10 px-3" : "h-8 px-2"
+              } ${
+                activeCanvasId === canvas.id
+                  ? "bg-recessed text-ink font-medium"
+                  : "text-ink-muted hover:bg-surface-hover hover:text-ink"
+              }`}
+            >
+              <button
+                type="button"
+                onClick={() => {
+                  onOpenCanvas(canvas.id);
+                  onCloseSheet?.();
+                }}
+                className="flex-1 min-w-0 flex items-center gap-2 text-left text-caption cursor-pointer"
+              >
+                <Icon name="layers" size="sm" className="shrink-0 opacity-75" />
+                <span className="truncate">{canvas.title || "未命名画布"}</span>
+              </button>
+              {onTogglePinCanvas && !isSheet ? (
+                <button
+                  type="button"
+                  aria-label={isPinned ? `取消置顶画布 ${canvas.title}` : `置顶画布 ${canvas.title}`}
+                  title={isPinned ? "取消置顶" : "置顶到侧栏"}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onTogglePinCanvas(canvas.id);
+                  }}
+                  className={`size-5 rounded-sm items-center justify-center cursor-pointer shrink-0 ${
+                    isPinned
+                      ? "inline-flex text-accent"
+                      : "hidden group-hover/cv:inline-flex text-ink-muted hover:text-ink"
+                  }`}
+                >
+                  <Icon name="pin" size="sm" />
+                </button>
+              ) : null}
+            </div>
+          );
+        })}
         {truncated ? (
           <button
             type="button"
@@ -224,9 +254,6 @@ export function SidebarSpacesSection({
           >
             <span>查看全部 {artifactCount} 项 →</span>
           </button>
-        ) : null}
-        {artifactCount === 0 && !isSheet ? (
-          <div className="px-2 py-1 text-micro text-ink-muted">空空间</div>
         ) : null}
       </div>
     );
@@ -258,7 +285,13 @@ export function SidebarSpacesSection({
                 autoFocus
               />
             </div>
-            <Button type="submit" variant="primary" size="md" disabled={submittingSpace}>
+            <Button
+              type="submit"
+              variant="primary"
+              size="md"
+              disabled={submittingSpace}
+              className="shrink-0 whitespace-nowrap"
+            >
               创建
             </Button>
           </form>
@@ -267,7 +300,10 @@ export function SidebarSpacesSection({
         <div className="space-y-1">
           {spaces.map((space) => {
             const isActiveSpace =
-              destination === "space" && activeSpace?.id === space.id && !activeNoteId && !activeCanvasId;
+              destination === "space" &&
+              activeSpace?.id === space.id &&
+              !activeNoteId &&
+              !activeCanvasId;
             const isExpanded = Boolean(expandedSpaceIds[space.id]);
             const sNotes = allNotes.filter((n) => n.spaceId === space.id);
             const sCanvases = allCanvases.filter((c) => c.spaceId === space.id);
@@ -364,26 +400,44 @@ export function SidebarSpacesSection({
         panelClassName="pt-1 space-y-1"
       >
         {creatingSpace ? (
-          <form onSubmit={(e) => void handleCreateSpace(e)} className="px-1 pb-2 flex items-center gap-2">
+          <form
+            onSubmit={(e) => void handleCreateSpace(e)}
+            className="px-1 pb-2 flex items-center gap-1.5"
+          >
             <div className="flex-1 min-w-0">
               <Input
                 size="sm"
                 aria-label="新空间名称"
                 value={newSpaceName}
                 onValueChange={setNewSpaceName}
-                placeholder="新空间名称…"
+                onKeyDown={(e) => {
+                  if (e.key === "Escape") {
+                    setCreatingSpace(false);
+                    setNewSpaceName("");
+                  }
+                }}
+                placeholder="输入名称回车…"
                 autoFocus
               />
             </div>
-            <Button type="submit" variant="primary" size="xs" disabled={submittingSpace}>
-              建
+            <Button
+              type="submit"
+              variant="primary"
+              size="xs"
+              disabled={submittingSpace}
+              className="shrink-0 whitespace-nowrap"
+            >
+              创建
             </Button>
           </form>
         ) : null}
 
         {spaces.map((space) => {
           const isActiveSpace =
-            destination === "space" && activeSpace?.id === space.id && !activeNoteId && !activeCanvasId;
+            destination === "space" &&
+            activeSpace?.id === space.id &&
+            !activeNoteId &&
+            !activeCanvasId;
           const isExpanded = Boolean(expandedSpaceIds[space.id]);
           const sNotes = allNotes.filter((n) => n.spaceId === space.id);
           const sCanvases = allCanvases.filter((c) => c.spaceId === space.id);
@@ -398,23 +452,29 @@ export function SidebarSpacesSection({
                     : "text-ink-secondary hover:bg-surface-hover hover:text-ink"
                 }`}
               >
-                <button
-                  type="button"
-                  aria-label={`展开或收起 ${space.name}`}
-                  onClick={() => toggleSpaceTree(space.id)}
-                  className="size-6 inline-flex items-center justify-center text-ink-muted hover:text-ink shrink-0 cursor-pointer"
-                >
-                  <Icon name={isExpanded ? "chevronDown" : "chevronRight"} size="sm" />
-                </button>
+                {artifactCount > 0 ? (
+                  <button
+                    type="button"
+                    aria-label={`展开或收起 ${space.name}`}
+                    onClick={() => toggleSpaceTree(space.id)}
+                    className="size-6 inline-flex items-center justify-center text-ink-muted hover:text-ink shrink-0 cursor-pointer"
+                  >
+                    <Icon name={isExpanded ? "chevronDown" : "chevronRight"} size="sm" />
+                  </button>
+                ) : (
+                  <span className="w-2 shrink-0" aria-hidden="true" />
+                )}
                 <button
                   type="button"
                   onClick={() => {
                     onSelectSpace(space.id);
-                    setExpandedSpaceIds((prev) => ({ ...prev, [space.id]: true }));
+                    if (artifactCount > 0) {
+                      setExpandedSpaceIds((prev) => ({ ...prev, [space.id]: true }));
+                    }
                   }}
                   className="flex-1 min-w-0 h-8 pr-1 flex items-center gap-2 text-left text-caption cursor-pointer"
                 >
-                  <SpaceAvatarTile active={isActiveSpace || isExpanded} />
+                  <SpaceAvatarTile active={isActiveSpace || (isExpanded && artifactCount > 0)} />
                   <span className="truncate flex-1">{space.name}</span>
                 </button>
                 <div className="pr-2 shrink-0 flex items-center">
@@ -433,17 +493,21 @@ export function SidebarSpacesSection({
                       </button>
                     </Tooltip>
                   ) : null}
-                  <span
-                    className={`text-micro text-ink-muted tabular-nums ${
-                      onCreateNote ? "group-hover:hidden" : ""
-                    }`}
-                  >
-                    {artifactCount}
-                  </span>
+                  {artifactCount > 0 ? (
+                    <span
+                      className={`text-micro text-ink-muted tabular-nums ${
+                        onCreateNote ? "group-hover:hidden" : ""
+                      }`}
+                    >
+                      {artifactCount}
+                    </span>
+                  ) : null}
                 </div>
               </div>
 
-              {isExpanded ? renderSpaceChildren(space, sNotes, sCanvases, artifactCount) : null}
+              {isExpanded && artifactCount > 0
+                ? renderSpaceChildren(space, sNotes, sCanvases, artifactCount)
+                : null}
             </div>
           );
         })}

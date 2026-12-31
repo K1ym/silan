@@ -696,55 +696,6 @@ export function CanvasWorkspaceView({
   return (
     <div className="h-full w-full flex bg-surface md:bg-studio text-ink overflow-hidden">
       <div className="flex-1 min-w-0 h-full flex flex-col relative overflow-hidden">
-        <header className="hidden md:flex h-12 px-4 items-center justify-between gap-2 shrink-0 select-none">
-          <div className="flex items-center gap-2 min-w-0">
-            <button type="button" onClick={onBack} className="h-8 px-2 rounded-sm text-ink-secondary hover:text-ink inline-flex items-center gap-2 text-caption font-medium transition-colors cursor-pointer shrink-0">
-              <Icon name="arrowLeft" size="md" className="shrink-0" />
-              <span className="truncate max-w-[144px]">{spaceName ?? "空间"}</span>
-            </button>
-            <div className="w-[224px] min-w-0">
-              <Input
-                variant="ghost" size="sm" aria-label="画布标题"
-                value={title} onValueChange={setTitle} onBlur={handleTitleCommit}
-                onKeyDown={(e) => { if (e.key === "Enter") e.currentTarget.blur(); }}
-                inputClassName="font-medium text-ink"
-              />
-            </div>
-          </div>
-
-          <div className="flex items-center gap-2 shrink-0">
-            <Badge tone="neutral" size="xs" className="tabular-nums">
-              {saving ? "保存中…" : `第 ${canvas.revision} 版 · ${canvas.nodes.length} 节点`}
-            </Badge>
-            {onTogglePin ? (
-              <button
-                type="button"
-                aria-label={pinned ? "取消置顶" : "置顶画布"}
-                title={pinned ? "取消置顶" : "置顶画布"}
-                onClick={onTogglePin}
-                className={`size-8 rounded-sm inline-flex items-center justify-center transition-colors cursor-pointer ${
-                  pinned
-                    ? "bg-accent-soft text-accent-text"
-                    : "text-ink-secondary hover:text-ink hover:bg-surface-hover"
-                }`}
-              >
-                <Icon name="pin" size="md" />
-              </button>
-            ) : null}
-            {!hideRightRail ? (
-              <button
-                type="button" aria-label="添加卡片与画布设置"
-                onClick={() => setRightOpen((v) => !v)}
-                className={`size-8 rounded-sm inline-flex items-center justify-center transition-colors cursor-pointer ${
-                  rightOpen ? "bg-surface-active text-ink" : "text-ink-secondary hover:text-ink hover:bg-surface-hover"
-                }`}
-              >
-                <Icon name="panelRight" size="md" />
-              </button>
-            ) : null}
-          </div>
-        </header>
-
         <div className="md:hidden pointer-events-none absolute inset-x-0 top-3 z-20 px-4 flex items-center justify-between">
           <div className="pointer-events-auto">
             <MobileGlassButton ariaLabel="返回空间" onClick={onBack}><Icon name="arrowLeft" size="md" /></MobileGlassButton>
@@ -759,13 +710,78 @@ export function CanvasWorkspaceView({
         </div>
 
         {canvasError ? (
-          <div className="px-4 pb-2 shrink-0">
+          <div className="px-4 pt-3 pb-1 shrink-0">
             <ErrorBanner title="画布同步提示" message={canvasError} onRetry={() => void reloadCanvas()} onDismiss={() => setCanvasError(null)} />
           </div>
         ) : null}
 
-        <div className="flex-1 min-h-0 px-0 md:px-3 pb-0 md:pb-3 flex">
+        <div className="flex-1 min-h-0 px-0 md:p-3 flex">
           <div className="flex-1 min-h-0 rounded-none md:rounded-card bg-surface overflow-hidden relative md:shadow-[var(--shadow-paper)]">
+            {/* Frameless Floating Corner Controls (No Full-Width h-12 Top Horizontal Bar!) */}
+            <div className="hidden md:flex pointer-events-none absolute inset-x-3 top-3 z-20 items-center justify-between gap-2 select-none">
+              <div
+                className="pointer-events-auto inline-flex items-center gap-1.5 rounded-pill bg-surface/95 pl-2 pr-3 py-1"
+                style={{ boxShadow: "var(--shadow-card)" }}
+              >
+                <button
+                  type="button"
+                  onClick={onBack}
+                  className="h-7 px-2 rounded-pill text-ink-secondary hover:text-ink hover:bg-surface-hover inline-flex items-center gap-1.5 text-caption font-medium transition-colors cursor-pointer shrink-0"
+                >
+                  <Icon name="arrowLeft" size="sm" className="shrink-0" />
+                  <span className="truncate max-w-[128px]">{spaceName ?? "空间"}</span>
+                </button>
+                <div className="w-[184px] min-w-0">
+                  <Input
+                    variant="ghost"
+                    size="sm"
+                    aria-label="画布标题"
+                    value={title}
+                    onValueChange={setTitle}
+                    onBlur={handleTitleCommit}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter") e.currentTarget.blur();
+                    }}
+                    inputClassName="font-medium text-ink"
+                  />
+                </div>
+                <Badge tone="neutral" size="xs" className="tabular-nums shrink-0">
+                  {saving ? "保存中…" : `v${canvas.revision} · ${canvas.nodes.length}`}
+                </Badge>
+                {onTogglePin ? (
+                  <button
+                    type="button"
+                    aria-label={pinned ? "取消置顶" : "置顶画布"}
+                    title={pinned ? "取消置顶" : "置顶画布"}
+                    onClick={onTogglePin}
+                    className={`size-7 rounded-pill inline-flex items-center justify-center transition-colors cursor-pointer ${
+                      pinned
+                        ? "bg-accent-soft text-accent-text"
+                        : "text-ink-secondary hover:text-ink hover:bg-surface-hover"
+                    }`}
+                  >
+                    <Icon name="pin" size="sm" />
+                  </button>
+                ) : null}
+              </div>
+
+              {!hideRightRail ? (
+                <button
+                  type="button"
+                  aria-label="添加卡片与画布设置"
+                  onClick={() => setRightOpen((v) => !v)}
+                  className={`pointer-events-auto size-9 rounded-pill inline-flex items-center justify-center transition-colors cursor-pointer ${
+                    rightOpen
+                      ? "bg-accent-soft text-accent-text"
+                      : "bg-surface/95 text-ink-secondary hover:text-ink hover:bg-surface-hover"
+                  }`}
+                  style={{ boxShadow: "var(--shadow-card)" }}
+                >
+                  <Icon name="panelRight" size="sm" />
+                </button>
+              ) : null}
+            </div>
+
             <InfiniteCanvas
               nodes={infiniteNodes} edges={infiniteEdges} renderNode={renderCanvasNode}
               onMoveNodes={handleMoveNodes} onResizeNode={handleResizeNode}
