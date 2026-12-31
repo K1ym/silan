@@ -111,7 +111,13 @@ function formatShortModel(label?: string): string {
   return label
     .replace(/^claude-/i, "Claude ")
     .replace(/^gpt-/i, "GPT-")
+    .replace(/^qwen/i, "Qwen")
     .replace(/-(\d+)-(\d+)$/, " $1.$2");
+}
+
+function isMacPlatform(): boolean {
+  if (typeof navigator === "undefined") return false;
+  return /Mac|iPhone|iPad|iPod/i.test(navigator.platform || navigator.userAgent || "");
 }
 
 function isWikiNote(note: NoteDocument): boolean {
@@ -263,10 +269,13 @@ export function AppSidebar({
 
   const hasPinnedSection =
     pinnedBots.length > 0 || pinnedNotes.length > 0 || pinnedCanvases.length > 0;
+  const isMac = isMacPlatform();
+  const toggleShortcut = isMac ? "⌘\\" : "Ctrl+\\";
+  const searchShortcut = isMac ? "⌘K" : "Ctrl+K";
 
   const desktopExpandedRail = (
     <div className="h-full w-full flex flex-col bg-surface select-none">
-      {/* Header: Brand Mark + Lightweight Quick Capture, New Note & Collapse Toggle */}
+      {/* Header: Brand Mark + Collapse Toggle (Zero duplicate compose clutter) */}
       <div className="px-4 pt-4 pb-2 flex items-center justify-between gap-2 shrink-0">
         <button
           type="button"
@@ -277,44 +286,18 @@ export function AppSidebar({
           <span className="text-heading font-semibold text-ink tracking-tight">Silan</span>
         </button>
 
-        <div className="flex items-center gap-0.5 shrink-0">
-          {onOpenQuickCapture ? (
-            <Tooltip content="快速录入" side="bottom">
-              <button
-                type="button"
-                aria-label="快速录入"
-                onClick={onOpenQuickCapture}
-                className="size-8 rounded-sm text-ink-muted hover:text-ink hover:bg-surface-hover inline-flex items-center justify-center transition-colors cursor-pointer"
-              >
-                <Icon name="sparkles" size="sm" />
-              </button>
-            </Tooltip>
-          ) : null}
-          {onCreateNote ? (
-            <Tooltip content="新建动态笔记" side="bottom">
-              <button
-                type="button"
-                aria-label="新建动态笔记"
-                onClick={() => onCreateNote()}
-                className="size-8 rounded-sm text-ink-muted hover:text-ink hover:bg-surface-hover inline-flex items-center justify-center transition-colors cursor-pointer"
-              >
-                <Icon name="squarePen" size="sm" />
-              </button>
-            </Tooltip>
-          ) : null}
-          {onToggleDesktopCollapse ? (
-            <Tooltip content="收起侧栏" shortcut="⌘\" side="bottom">
-              <button
-                type="button"
-                aria-label="收起侧栏"
-                onClick={onToggleDesktopCollapse}
-                className="size-8 rounded-sm text-ink-muted hover:text-ink hover:bg-surface-hover inline-flex items-center justify-center transition-colors cursor-pointer"
-              >
-                <Icon name="panelLeft" size="sm" />
-              </button>
-            </Tooltip>
-          ) : null}
-        </div>
+        {onToggleDesktopCollapse ? (
+          <Tooltip content="收起侧栏" shortcut={toggleShortcut} side="bottom">
+            <button
+              type="button"
+              aria-label="收起侧栏"
+              onClick={onToggleDesktopCollapse}
+              className="w-7 h-7 min-w-[28px] min-h-[28px] rounded-sm text-ink-muted hover:text-ink hover:bg-surface-hover inline-flex items-center justify-center transition-colors cursor-pointer"
+            >
+              <Icon name="panelLeft" size="sm" />
+            </button>
+          </Tooltip>
+        ) : null}
       </div>
 
       {/* Full-Width Search & Command Trigger */}
@@ -329,7 +312,7 @@ export function AppSidebar({
             <Icon name="search" size="sm" className="shrink-0" />
             <span className="truncate">搜索…</span>
           </span>
-          <span className="text-micro text-ink-muted shrink-0">⌘K</span>
+          <span className="text-micro text-ink-muted shrink-0">{searchShortcut}</span>
         </button>
       </div>
 
@@ -349,13 +332,18 @@ export function AppSidebar({
               onClick={() => onSelectDestination("chat")}
               className="flex-1 min-w-0 h-full flex items-center gap-2 text-left cursor-pointer"
             >
-              <span className="size-6 inline-flex items-center justify-center shrink-0">
-                <SilanLogo variant="cobalt" size={18} decorative />
+              <span className="w-6 h-6 min-w-[24px] min-h-[24px] inline-flex items-center justify-center shrink-0">
+                <BotAvatar
+                  role="core"
+                  size={18}
+                  status={silanStatus === "running" ? "running" : "idle"}
+                  decorative
+                />
               </span>
               <span className="truncate">思岚对话</span>
             </button>
 
-            <div className="flex items-center gap-0.5 shrink-0">
+            <div className="flex items-center gap-1 shrink-0">
               {renderChatTrailing()}
               {onStartNewConversation ? (
                 <Tooltip content="新建对话" side="bottom">
@@ -367,7 +355,7 @@ export function AppSidebar({
                       onStartNewConversation();
                       onSelectDestination("chat");
                     }}
-                    className="size-6 rounded-sm text-ink-muted hover:text-ink hover:bg-surface-active inline-flex items-center justify-center transition-colors cursor-pointer"
+                    className="w-6 h-6 min-w-[24px] min-h-[24px] rounded-sm text-ink-muted hover:text-ink hover:bg-surface-active inline-flex items-center justify-center transition-colors cursor-pointer"
                   >
                     <Icon name="plus" size="sm" />
                   </button>
@@ -381,7 +369,7 @@ export function AppSidebar({
                     e.stopPropagation();
                     setChatHistoryOpen((v) => !v);
                   }}
-                  className="size-6 rounded-sm text-ink-muted hover:text-ink hover:bg-surface-active inline-flex items-center justify-center transition-colors cursor-pointer"
+                  className="w-6 h-6 min-w-[24px] min-h-[24px] rounded-sm text-ink-muted hover:text-ink hover:bg-surface-active inline-flex items-center justify-center transition-colors cursor-pointer"
                 >
                   <Icon name={chatHistoryOpen ? "chevronUp" : "chevronDown"} size="sm" />
                 </button>
@@ -392,7 +380,7 @@ export function AppSidebar({
           {chatHistoryOpen ? (
             <div
               aria-label="近期对话列表"
-              className="ml-3 pl-3 border-l border-hairline space-y-0.5 max-h-48 overflow-y-auto"
+              className="ml-4 pl-3 border-l border-hairline space-y-1 max-h-48 overflow-y-auto"
             >
               {conversations.length === 0 ? (
                 <div className="px-2 py-1.5 text-micro text-ink-muted">暂无历史对话</div>
@@ -786,7 +774,7 @@ export function AppSidebar({
       ) : (
         <aside
           aria-label="主侧栏"
-          className="hidden lg:flex shrink-0 self-stretch my-3 ml-3 w-[256px] rounded-card bg-surface overflow-hidden"
+          className="hidden md:flex shrink-0 self-stretch my-3 ml-3 w-[224px] xl:w-[256px] rounded-card bg-surface overflow-hidden"
           style={{ boxShadow: "var(--shadow-paper)" }}
         >
           {desktopExpandedRail}

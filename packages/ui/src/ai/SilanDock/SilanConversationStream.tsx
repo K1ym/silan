@@ -7,7 +7,10 @@ import { cn } from "../../lib/cn.ts";
 import { BaseCollapsible } from "../../primitives/BaseCollapsible.tsx";
 import { ApprovalSlip, type ApprovalGrantDecision } from "../ApprovalSlip/ApprovalSlip.tsx";
 import { BotAvatar, normalizeSilanBotStatus, type SilanBotRole } from "../BotAvatar/BotAvatar.tsx";
-import { HonestReceipt } from "../HonestReceipt/HonestReceipt.tsx";
+import {
+  HonestReceipt,
+  type HonestReceiptArtifactChip,
+} from "../HonestReceipt/HonestReceipt.tsx";
 import { ReasoningTrace } from "../ReasoningTrace/ReasoningTrace.tsx";
 import { SourceCitations } from "../SourceCitations/SourceCitations.tsx";
 import { ToolTrace } from "../ToolTrace/ToolTrace.tsx";
@@ -62,17 +65,27 @@ function resolveBotRole(rawRole?: string): SilanBotRole {
   return "researcher";
 }
 
+function sanitizeCollaboratorText(raw: string, fallback: string): string {
+  const cleaned = raw
+    .replace(/\[(?:sub_[a-zA-Z0-9_-]+|col_[a-zA-Z0-9_-]+|S2|internal|subagent)\]/gi, "")
+    .replace(/子智能体协作者|异步子代理|子智能体/g, "协作者")
+    .trim();
+  return cleaned || fallback;
+}
+
 function SubAgentCollaborationCard({ item }: { readonly item: SilanSubAgentItem }) {
   const [expanded, setExpanded] = useState(false);
   const role = resolveBotRole(item.role);
   const hasSummary = Boolean(item.summary && item.summary.trim().length > 0);
+  const displayTitle = sanitizeCollaboratorText(item.agentName, "协作者");
+  const displayObjective = sanitizeCollaboratorText(item.objective, "执行协作任务");
   const statusLabel =
     item.status === "running" ? "协作执行中" : item.status === "done" ? "已完成" : "异常";
 
   return (
     <div
       className="rounded-card bg-recessed p-3.5 space-y-2"
-      aria-label={`子智能体协作：${item.agentName}`}
+      aria-label={`协作者：${displayTitle}`}
     >
       <div className="flex items-start justify-between gap-3">
         <div className="flex items-center gap-2.5 min-w-0">
@@ -85,13 +98,13 @@ function SubAgentCollaborationCard({ item }: { readonly item: SilanSubAgentItem 
           <div className="min-w-0">
             <div className="flex items-center gap-1.5 min-w-0">
               <span className="text-caption font-semibold text-ink truncate">
-                {item.agentName}
+                {displayTitle}
               </span>
               {item.roleLabel ? (
                 <span className="text-micro text-ink-muted truncate">· {item.roleLabel}</span>
               ) : null}
             </div>
-            <p className="text-caption text-ink-secondary line-clamp-2">{item.objective}</p>
+            <p className="text-caption text-ink-secondary line-clamp-2">{displayObjective}</p>
           </div>
         </div>
 
@@ -185,8 +198,16 @@ export interface SilanConversationStreamProps {
     reason?: string,
     grantDecision?: ApprovalGrantDecision,
   ) => void;
-  readonly onApproveAndContinue?: (id: string, note?: string) => void;
-  readonly onOpenArtifact?: (artifactId: string) => void;
+  readonly onApproveAndContinue?: (
+    id: string,
+    note?: string,
+    grantDecision?: ApprovalGrantDecision,
+  ) => void;
+  readonly onOpenArtifact?: (
+    artifactId: string,
+    kind?: "note" | "canvas" | "bot",
+    spaceId?: string,
+  ) => void;
   readonly onUndoReceipt?: (receiptId: string) => void;
   readonly hasCopyHandler: boolean;
 }
@@ -431,23 +452,36 @@ export function SilanConversationStream({
                             }
                             onApproveAndContinue={
                               onApproveAndContinue
-                                ? (note) => onApproveAndContinue(turn.approval!.id, note)
+                                ? (note, grantDecision) =>
+                                    onApproveAndContinue(turn.approval!.id, note, grantDecision)
                                 : undefined
                             }
                             onReject={(note) => onDecideApproval?.(turn.approval!.id, false, note)}
                           />
                         ) : null}
 
-                        {/* 6. HonestReceipt */}
+                        {/* 6. HonestReceipt (Artifact chips or actionable interrupted/fallback notice) */}
                         {turn.receipt ? (
                           <HonestReceipt
                             status={turn.receipt.status}
                             headline={turn.receipt.headline}
                             detail={turn.receipt.detail}
                             artifactLabel={turn.receipt.artifactLabel}
+                            artifacts={turn.receipt.artifacts}
                             onOpenArtifact={
                               turn.receipt.artifactId && onOpenArtifact
-                                ? () => onOpenArtifact(turn.receipt!.artifactId!)
+                                ? () =>
+                                    onOpenArtifact(
+                                      turn.receipt!.artifactId!,
+                                      turn.receipt!.artifactKind,
+                                      turn.receipt!.artifactSpaceId,
+                                    )
+                                : undefined
+                            }
+                            onSelectArtifact={
+                              onOpenArtifact
+                                ? (art: HonestReceiptArtifactChip) =>
+                                    onOpenArtifact(art.id, art.kind, art.spaceId)
                                 : undefined
                             }
                             onUndo={

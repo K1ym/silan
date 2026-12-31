@@ -33,6 +33,7 @@ export interface DocumentCoverOption {
   readonly kind: "none" | "remote" | "tonal";
   readonly src: string | null;
   readonly tonalCssVar?: string;
+  readonly previewGradient?: string;
 }
 
 export const REMOTE_COVER_BASE_URL = "https://silan.io/covers";
@@ -45,6 +46,7 @@ export const TONAL_COVER_OPTIONS: readonly DocumentCoverOption[] = [
     kind: "tonal",
     src: null,
     tonalCssVar: "--color-backdrop-sky",
+    previewGradient: "var(--color-backdrop-sky)",
   },
   {
     id: "tone-warm",
@@ -53,6 +55,7 @@ export const TONAL_COVER_OPTIONS: readonly DocumentCoverOption[] = [
     kind: "tonal",
     src: null,
     tonalCssVar: "--color-backdrop-warm",
+    previewGradient: "var(--color-backdrop-warm)",
   },
   {
     id: "tone-mist",
@@ -61,6 +64,7 @@ export const TONAL_COVER_OPTIONS: readonly DocumentCoverOption[] = [
     kind: "tonal",
     src: null,
     tonalCssVar: "--color-backdrop-pure",
+    previewGradient: "var(--color-backdrop-pure)",
   },
   {
     id: "tone-sage",
@@ -69,6 +73,7 @@ export const TONAL_COVER_OPTIONS: readonly DocumentCoverOption[] = [
     kind: "tonal",
     src: null,
     tonalCssVar: "--color-backdrop-sage",
+    previewGradient: "var(--color-backdrop-sage)",
   },
 ];
 
@@ -79,6 +84,7 @@ export const REMOTE_COVER_FALLBACK_OPTIONS: readonly DocumentCoverOption[] = [
     credit: "伦勃朗 · 1633",
     kind: "remote",
     src: `${REMOTE_COVER_BASE_URL}/storm-cobalt.webp`,
+    previewGradient: "var(--color-cover-storm-cobalt)",
   },
   {
     id: "collab-cobalt",
@@ -86,6 +92,7 @@ export const REMOTE_COVER_FALLBACK_OPTIONS: readonly DocumentCoverOption[] = [
     credit: "Silan · 丝绒钴蓝",
     kind: "remote",
     src: `${REMOTE_COVER_BASE_URL}/collab-cobalt.webp`,
+    previewGradient: "var(--color-cover-collab-cobalt)",
   },
   {
     id: "memory-cobalt",
@@ -93,6 +100,7 @@ export const REMOTE_COVER_FALLBACK_OPTIONS: readonly DocumentCoverOption[] = [
     credit: "Silan · 丝绒钴蓝",
     kind: "remote",
     src: `${REMOTE_COVER_BASE_URL}/memory-cobalt.webp`,
+    previewGradient: "var(--color-cover-memory-cobalt)",
   },
   {
     id: "hero-cobalt",
@@ -100,6 +108,7 @@ export const REMOTE_COVER_FALLBACK_OPTIONS: readonly DocumentCoverOption[] = [
     credit: "维拉斯开兹 · 1645",
     kind: "remote",
     src: `${REMOTE_COVER_BASE_URL}/hero-cobalt.webp`,
+    previewGradient: "var(--color-cover-hero-cobalt)",
   },
   {
     id: "sainte-adresse",
@@ -107,6 +116,7 @@ export const REMOTE_COVER_FALLBACK_OPTIONS: readonly DocumentCoverOption[] = [
     credit: "莫奈 · 1867",
     kind: "remote",
     src: `${REMOTE_COVER_BASE_URL}/sainte-adresse.webp`,
+    previewGradient: "var(--color-cover-sainte-adresse)",
   },
   {
     id: "vantage",
@@ -114,6 +124,7 @@ export const REMOTE_COVER_FALLBACK_OPTIONS: readonly DocumentCoverOption[] = [
     credit: "阿尔玛-塔德玛",
     kind: "remote",
     src: `${REMOTE_COVER_BASE_URL}/vantage.webp`,
+    previewGradient: "var(--color-cover-vantage)",
   },
   {
     id: "ionian",
@@ -121,6 +132,7 @@ export const REMOTE_COVER_FALLBACK_OPTIONS: readonly DocumentCoverOption[] = [
     credit: "阿尔玛-塔德玛",
     kind: "remote",
     src: `${REMOTE_COVER_BASE_URL}/ionian.webp`,
+    previewGradient: "var(--color-cover-ionian)",
   },
   {
     id: "chalk-cliffs",
@@ -128,6 +140,7 @@ export const REMOTE_COVER_FALLBACK_OPTIONS: readonly DocumentCoverOption[] = [
     credit: "弗里德里希 · 1818",
     kind: "remote",
     src: `${REMOTE_COVER_BASE_URL}/chalk-cliffs.webp`,
+    previewGradient: "var(--color-cover-chalk-cliffs)",
   },
   {
     id: "monk-cobalt",
@@ -135,6 +148,7 @@ export const REMOTE_COVER_FALLBACK_OPTIONS: readonly DocumentCoverOption[] = [
     credit: "弗里德里希",
     kind: "remote",
     src: `${REMOTE_COVER_BASE_URL}/monk-cobalt.webp`,
+    previewGradient: "var(--color-cover-monk-cobalt)",
   },
 ];
 
@@ -174,6 +188,7 @@ export interface ResolvedDocumentCover {
   readonly kind: "none" | "remote" | "tonal" | "custom";
   readonly src: string | null;
   readonly tonalCssVar: string | null;
+  readonly previewGradient: string | null;
   readonly label: string;
   readonly credit: string;
 }
@@ -187,21 +202,26 @@ export function resolveDocumentCover(
       kind: "none",
       src: null,
       tonalCssVar: null,
+      previewGradient: null,
       label: NONE_COVER_OPTION.label,
       credit: NONE_COVER_OPTION.credit,
     };
   }
 
   const normalizedId = id === "parasol" || id === "parasol-sky" ? "collab-cobalt" : id;
+  const fallbackMatch = DOCUMENT_COVER_OPTIONS.find((opt) => opt.id === normalizedId);
   const found =
-    gallery.find((opt) => opt.id === normalizedId) ??
-    DOCUMENT_COVER_OPTIONS.find((opt) => opt.id === normalizedId);
+    gallery.find((opt) => opt.id === normalizedId) ?? fallbackMatch;
 
   if (found) {
     return {
       kind: found.kind,
       src: found.src,
       tonalCssVar: found.tonalCssVar ?? null,
+      previewGradient:
+        found.previewGradient ??
+        fallbackMatch?.previewGradient ??
+        (found.tonalCssVar ? `var(${found.tonalCssVar})` : "var(--color-cover-collab-cobalt)"),
       label: found.label,
       credit: found.credit,
     };
@@ -212,6 +232,7 @@ export function resolveDocumentCover(
       kind: "custom",
       src: normalizedId.trim(),
       tonalCssVar: null,
+      previewGradient: "var(--color-backdrop-pure)",
       label: "自定义封面",
       credit: "外部图片链接",
     };
@@ -221,6 +242,7 @@ export function resolveDocumentCover(
     kind: "none",
     src: null,
     tonalCssVar: null,
+    previewGradient: null,
     label: NONE_COVER_OPTION.label,
     credit: NONE_COVER_OPTION.credit,
   };
@@ -282,12 +304,19 @@ function parseRemoteGalleryResponse(raw: unknown): DocumentCoverOption[] {
           : typeof rec.artist === "string" && rec.artist.trim()
             ? rec.artist.trim()
             : "Silan 画廊";
+    const fallbackPreset = REMOTE_COVER_FALLBACK_OPTIONS.find((opt) => opt.id === id);
+    const fallbackPalette =
+      fallbackPreset?.previewGradient ??
+      REMOTE_COVER_FALLBACK_OPTIONS[parsed.length % REMOTE_COVER_FALLBACK_OPTIONS.length]
+        ?.previewGradient ??
+      "var(--color-cover-collab-cobalt)";
     parsed.push({
       id,
       label,
       credit,
       kind: "remote",
       src: rawUrl,
+      previewGradient: fallbackPalette,
     });
   }
   return parsed;

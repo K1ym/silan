@@ -42,16 +42,90 @@ function arrayBufferToBase64(buf: ArrayBuffer): string {
   return btoa(binary);
 }
 
-async function readScreenshotFile(file: File): Promise<FeedbackScreenshot | null> {
+function normalizePngFilename(rawName: string): string {
+  const base = (rawName || "screenshot").trim().replace(/\.[a-zA-Z0-9]+$/, "");
+  return `${base || "screenshot"}.png`;
+}
+
+async function transcodeDataUrlToPng(rawDataUrl: string): Promise<string | null> {
+  if (typeof document === "undefined" || typeof Image !== "function") return null;
+  const probeCanvas = document.createElement("canvas");
+  let probeCtx: CanvasRenderingContext2D | null = null;
+  try {
+    probeCtx = probeCanvas.getContext("2d");
+  } catch {
+    probeCtx = null;
+  }
+  if (!probeCtx) return null;
+
+  return new Promise<string | null>((resolve) => {
+    let settled = false;
+    const finish = (val: string | null) => {
+      if (settled) return;
+      settled = true;
+      resolve(val);
+    };
+    const timer = setTimeout(() => finish(null), 150);
+    const img = new Image();
+    img.onload = () => {
+      clearTimeout(timer);
+      try {
+        const w = Math.max(1, img.naturalWidth || img.width || 1);
+        const h = Math.max(1, img.naturalHeight || img.height || 1);
+        probeCanvas.width = w;
+        probeCanvas.height = h;
+        probeCtx!.drawImage(img, 0, 0, w, h);
+        const pngUrl = probeCanvas.toDataURL("image/png");
+        if (pngUrl.startsWith("data:image/png;base64,") && pngUrl.length > 32) {
+          finish(pngUrl);
+          return;
+        }
+      } catch {
+        // Fall through to raw dataUrl fallback
+      }
+      finish(null);
+    };
+    img.onerror = () => {
+      clearTimeout(timer);
+      finish(null);
+    };
+    img.src = rawDataUrl;
+  });
+}
+
+export async function readScreenshotFile(file: File): Promise<FeedbackScreenshot | null> {
   if (!file.type.startsWith("image/") || file.size > 6 * 1024 * 1024) return null;
   const buf = await file.arrayBuffer();
-  const dataBase64 = arrayBufferToBase64(buf);
-  const previewUrl = `data:${file.type};base64,${dataBase64}`;
+  const rawBase64 = arrayBufferToBase64(buf);
+  const rawDataUrl = `data:${file.type};base64,${rawBase64}`;
+  const pngFilename = normalizePngFilename(file.name);
+
+  if (file.type === "image/png") {
+    return {
+      filename: pngFilename,
+      mimeType: "image/png",
+      dataBase64: rawBase64,
+      previewUrl: rawDataUrl,
+    };
+  }
+
+  const transcodedPngUrl = await transcodeDataUrlToPng(rawDataUrl);
+  if (transcodedPngUrl) {
+    const pngBase64 = transcodedPngUrl.slice("data:image/png;base64,".length);
+    return {
+      filename: pngFilename,
+      mimeType: "image/png",
+      dataBase64: pngBase64,
+      previewUrl: transcodedPngUrl,
+    };
+  }
+
+  // Fallback for jsdom / happy-dom environments without canvas rasterizer
   return {
-    filename: file.name || "screenshot.png",
-    mimeType: file.type,
-    dataBase64,
-    previewUrl,
+    filename: pngFilename,
+    mimeType: "image/png",
+    dataBase64: rawBase64,
+    previewUrl: rawDataUrl,
   };
 }
 
@@ -240,9 +314,9 @@ export function BetaFeedbackDialog({
       });
       setSavedBundlePath(res.savedPath || `~/.silan-data/feedback/${res.bundleId}`);
       setUsedLocalFallback(false);
-      onToast("内测反馈与诊断包已保存至本机");
+      onToast("反馈与诊断信息已保存到本地");
     } catch {
-      // Offline / unreachable daemon fallback: download `.md` + `.json` locally
+      // Offline / unreachable local service fallback: download `.md` + `.json` locally
       const fallbackPath = triggerLocalBundleDownload({
         kind,
         title: cleanTitle,
@@ -253,7 +327,7 @@ export function BetaFeedbackDialog({
       });
       setSavedBundlePath(fallbackPath);
       setUsedLocalFallback(true);
-      onToast("本地服务暂不可达，已为你直接导出脱敏诊断包文件");
+      onToast("本地服务暂不可达，已为你直接导出脱敏反馈文件");
     } finally {
       setSubmitting(false);
     }
@@ -273,12 +347,14 @@ export function BetaFeedbackDialog({
               <div className="flex items-center gap-2 text-ui font-semibold text-ink">
                 <Icon name="checkCircle" size="md" className="text-success shrink-0" />
                 <span>
-                  {usedLocalFallback ? "已导出本地脱敏反馈包（.md + .json）" : "反馈诊断包已落盘保存"}
+                  {usedLocalFallback
+                    ? "已导出本地脱敏反馈文件（.md + .json）"
+                    : "反馈与诊断信息已保存到本地"}
                 </span>
               </div>
               <p className="text-caption text-ink-secondary">
                 {usedLocalFallback
-                  ? "当前未连接到本机守护进程，已将脱敏后的反馈与运行日志下载到本地。"
+                  ? "当前未连接到本机服务，已将脱敏后的反馈与运行日志下载到本地。"
                   : "所有 API 密钥与访问令牌均已完成自动脱敏，你可以复制下方路径发送给团队。"}
               </p>
               <div
@@ -295,11 +371,11 @@ export function BetaFeedbackDialog({
                 size="sm"
                 onClick={() => {
                   void navigator.clipboard?.writeText(savedBundlePath);
-                  onToast("已复制诊断包路径");
+                  onToast("已复制保存路径");
                 }}
               >
                 <Icon name="copy" size="sm" />
-                复制诊断包路径
+                复制路径
               </Button>
               <Button variant="primary" size="sm" onClick={handleResetAndClose}>
                 完成

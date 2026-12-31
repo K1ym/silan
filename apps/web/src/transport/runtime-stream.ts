@@ -7,7 +7,26 @@ import type {
   TurnExecutionResult,
   TurnStreamEvent,
   TurnToolCallView,
-} from "./api.ts";
+} from "./types.ts";
+import {
+  deriveSubAgentFromToolStep,
+  findMatchingStreamCallId,
+  isSubAgentToolName,
+  normalizeCitations,
+  normalizeTurnPayload,
+  readStringField,
+  sanitizeSubAgentLabel,
+  stripRawToolJsonFromProse,
+  type RuntimeSubAgentStreamUpdate,
+} from "./turn-normalizer.ts";
+
+export {
+  deriveSubAgentFromToolStep,
+  isSubAgentToolName,
+  normalizeTurnPayload,
+  stripRawToolJsonFromProse,
+  type RuntimeSubAgentStreamUpdate,
+};
 
 export type RuntimeAllowedImageMime = "image/png" | "image/jpeg" | "image/webp" | "image/gif";
 
@@ -39,17 +58,6 @@ export type RuntimeTurnAttachmentPayload =
       readonly maxChars?: number;
     };
 
-export interface RuntimeSubAgentStreamUpdate {
-  readonly type: "subagent_update";
-  readonly id: string;
-  readonly agentName: string;
-  readonly role?: string;
-  readonly objective: string;
-  readonly status: "running" | "done" | "error";
-  readonly summary?: string;
-  readonly durationMs?: number;
-}
-
 export type ExtendedTurnStreamEvent = TurnStreamEvent | RuntimeSubAgentStreamUpdate;
 
 export interface RuntimeTurnRequest {
@@ -69,395 +77,6 @@ export interface RuntimeTurnRequest {
   readonly headers: HeadersInit;
   readonly onStreamEvent?: (ev: ExtendedTurnStreamEvent) => void;
   readonly createError: (message: string, status: number, code?: string, body?: unknown) => Error;
-}
-
-function normalizeCitations(rawList: unknown): TurnCitationView[] {
-  if (!Array.isArray(rawList)) return [];
-  const out: TurnCitationView[] = [];
-  rawList.forEach((entry, idx) => {
-    if (typeof entry === "string" && entry.trim()) {
-      out.push({ id: `cit_${idx}`, title: entry.trim() });
-    } else if (entry && typeof entry === "object") {
-      const rec = entry as Record<string, unknown>;
-      const title =
-        (typeof rec.title === "string" && rec.title) ||
-        (typeof rec.label === "string" && rec.label) ||
-        "";
-      if (title) {
-        out.push({
-          id: typeof rec.id === "string" ? rec.id : `cit_${idx}`,
-          title,
-          scope: typeof rec.scope === "string" ? rec.scope : undefined,
-          evidenceQuote: typeof rec.evidenceQuote === "string" ? rec.evidenceQuote : undefined,
-        });
-      }
-    }
-  });
-  return out;
-}
-
-function findMatchingStreamCallId(
-  map: Map<string, TurnToolCallView>,
-  rawCallId: unknown,
-  toolName: string,
-  preferRunningOnly: boolean,
-): string {
-  if (typeof rawCallId === "string" && rawCallId.trim()) {
-    return rawCallId.trim();
-  }
-  const entries = [...map.values()];
-  for (let i = entries.length - 1; i >= 0; i -= 1) {
-    const item = entries[i]!;
-    if (item.toolName === toolName && (!preferRunningOnly || item.status === "running")) {
-      return item.callId;
-    }
-  }
-  return `tc_${map.size}`;
-}
-
-function mergeToolCallArray(
-  map: Map<string, TurnToolCallView>,
-  rawList: unknown,
-): void {
-  if (!Array.isArray(rawList)) return;
-  rawList.forEach((item, idx) => {
-    if (!item || typeof item !== "object") return;
-    const rec = item as Record<string, unknown>;
-    const toolName =
-      (typeof rec.toolName === "string" && rec.toolName.trim()) ||
-      (typeof rec.name === "string" && rec.name.trim()) ||
-      "tool";
-    const explicitId =
-      typeof rec.callId === "string" && rec.callId.trim()
-        ? rec.callId.trim()
-        : typeof rec.id === "string" && rec.id.trim()
-          ? rec.id.trim()
-          : null;
-    const callId = explicitId ?? findMatchingStreamCallId(map, null, toolName, false) ?? `tc_${idx}`;
-    const prev = map.get(callId);
-    const statusRaw = typeof rec.status === "string" ? rec.status : prev?.status ?? "ok";
-    const status: TurnToolCallView["status"] =
-      statusRaw === "running" ||
-      statusRaw === "ok" ||
-      statusRaw === "error" ||
-      statusRaw === "blocked" ||
-      statusRaw === "suspended"
-        ? statusRaw
-        : "ok";
-    const effectRaw = typeof rec.effectClass === "string" ? rec.effectClass : prev?.effectClass;
-    const effectClass: TurnToolCallView["effectClass"] =
-      effectRaw === "pure_read" || effectRaw === "reversible" || effectRaw === "irreversible"
-        ? effectRaw
-        : undefined;
-    map.set(callId, {
-      callId,
-      toolName: toolName !== "tool" ? toolName : (prev?.toolName ?? "tool"),
-      status,
-      effectClass,
-      durationMs: typeof rec.durationMs === "number" ? rec.durationMs : prev?.durationMs,
-      arguments:
-        rec.arguments && typeof rec.arguments === "object"
-          ? (rec.arguments as Record<string, unknown>)
-          : prev?.arguments,
-      outputPreview:
-        typeof rec.outputPreview === "string" ? rec.outputPreview : prev?.outputPreview,
-      errorText: typeof rec.errorText === "string" ? rec.errorText : prev?.errorText,
-    });
-  });
-}
-
-function normalizeToolCalls(
-  raw: Record<string, unknown>,
-  modelResult: Record<string, unknown> | null,
-  s2Trace: Record<string, unknown> | null,
-  streamed?: readonly TurnToolCallView[],
-): TurnToolCallView[] {
-  const map = new Map<string, TurnToolCallView>();
-  for (const tc of streamed ?? []) map.set(tc.callId, tc);
-
-  mergeToolCallArray(map, modelResult?.toolCalls);
-  mergeToolCallArray(map, raw.toolCalls);
-  mergeToolCallArray(map, s2Trace?.toolCalls);
-
-  return [...map.values()];
-}
-
-function extractModifiedNoteIds(
-  raw: Record<string, unknown>,
-  s2Trace: Record<string, unknown> | null,
-): string[] {
-  const ids = new Set<string>();
-  if (Array.isArray(raw.modifiedNoteIds)) {
-    for (const id of raw.modifiedNoteIds) {
-      if (typeof id === "string" && id.trim()) ids.add(id.trim());
-    }
-  }
-  if (Array.isArray(raw.touchedNotes)) {
-    for (const item of raw.touchedNotes) {
-      if (item && typeof item === "object") {
-        const noteId = (item as Record<string, unknown>).noteId;
-        if (typeof noteId === "string" && noteId.trim()) ids.add(noteId.trim());
-      }
-    }
-  }
-  if (Array.isArray(s2Trace?.toolCalls)) {
-    for (const call of s2Trace.toolCalls) {
-      if (!call || typeof call !== "object") continue;
-      const rec = call as Record<string, unknown>;
-      if (
-        (rec.toolName === "note_patch_blocks" || rec.toolName === "note_create") &&
-        rec.status === "ok" &&
-        typeof rec.noteId === "string" &&
-        rec.noteId.trim()
-      ) {
-        ids.add(rec.noteId.trim());
-      }
-    }
-  }
-  return [...ids];
-}
-
-function extractBatchIds(
-  raw: Record<string, unknown>,
-  s2Trace: Record<string, unknown> | null,
-): string[] {
-  const ids: string[] = [];
-  const seen = new Set<string>();
-  const push = (val: unknown) => {
-    if (typeof val === "string" && val.trim() && !seen.has(val.trim())) {
-      seen.add(val.trim());
-      ids.push(val.trim());
-    }
-  };
-  if (Array.isArray(raw.batchIds)) {
-    for (const id of raw.batchIds) push(id);
-  }
-  if (Array.isArray(s2Trace?.batchIds)) {
-    for (const id of s2Trace.batchIds) push(id);
-  }
-  push(raw.batchId);
-  return ids;
-}
-
-export function isSubAgentToolName(toolName: string): boolean {
-  return (
-    toolName.startsWith("subtask_") ||
-    toolName.startsWith("subagent_") ||
-    toolName.startsWith("collaboration_") ||
-    toolName === "bot_delegate" ||
-    toolName === "delegate_subtask"
-  );
-}
-
-export function deriveSubAgentFromToolStep(
-  callId: string,
-  toolName: string,
-  status: TurnToolCallView["status"],
-  args?: Record<string, unknown>,
-  outputPreview?: string,
-  durationMs?: number,
-): RuntimeSubAgentStreamUpdate | null {
-  if (!isSubAgentToolName(toolName)) return null;
-  const agentName =
-    (typeof args?.botName === "string" && args.botName.trim()) ||
-    (typeof args?.agentName === "string" && args.agentName.trim()) ||
-    (typeof args?.role === "string" && args.role.trim()) ||
-    (typeof args?.handle === "string" && `@${args.handle.trim()}`) ||
-    "子智能体协作者";
-  const role =
-    typeof args?.role === "string" && args.role.trim()
-      ? args.role.trim()
-      : typeof args?.discipline === "string" && args.discipline.trim()
-        ? args.discipline.trim()
-        : undefined;
-  const objective =
-    (typeof args?.objective === "string" && args.objective.trim()) ||
-    (typeof args?.task === "string" && args.task.trim()) ||
-    (typeof args?.prompt === "string" && args.prompt.trim()) ||
-    (typeof args?.goal === "string" && args.goal.trim()) ||
-    (typeof args?.title === "string" && args.title.trim()) ||
-    "执行子任务协作分析";
-  const mappedStatus: RuntimeSubAgentStreamUpdate["status"] =
-    status === "running" ? "running" : status === "ok" ? "done" : "error";
-
-  return {
-    type: "subagent_update",
-    id: callId,
-    agentName,
-    role,
-    objective,
-    status: mappedStatus,
-    summary: outputPreview,
-    durationMs,
-  };
-}
-
-export function normalizeTurnPayload(
-  raw: Record<string, unknown>,
-  fallbackConversationId: string | undefined,
-  streamed?: {
-    readonly reply?: string;
-    readonly thinking?: string;
-    readonly thinkingDurationMs?: number;
-    readonly toolCalls?: readonly TurnToolCallView[];
-    readonly citations?: readonly TurnCitationView[];
-  },
-): TurnExecutionResult {
-  const modelResult =
-    raw.modelResult && typeof raw.modelResult === "object"
-      ? (raw.modelResult as Record<string, unknown>)
-      : null;
-
-  const s2Trace =
-    raw.s2Trace && typeof raw.s2Trace === "object"
-      ? (raw.s2Trace as Record<string, unknown>)
-      : null;
-
-  const speaker =
-    raw.speaker && typeof raw.speaker === "object"
-      ? (raw.speaker as Record<string, unknown>)
-      : null;
-
-  const reply =
-    (typeof raw.replyText === "string" && raw.replyText) ||
-    (typeof modelResult?.text === "string" && modelResult.text) ||
-    (typeof raw.reply === "string" && raw.reply) ||
-    (typeof raw.assistantText === "string" && raw.assistantText) ||
-    (typeof raw.text === "string" && raw.text) ||
-    (streamed?.reply && streamed.reply.length > 0 ? streamed.reply : "") ||
-    "";
-
-  const thinking =
-    (typeof modelResult?.thinking === "string" && modelResult.thinking) ||
-    (typeof raw.thinkingText === "string" && raw.thinkingText) ||
-    (typeof raw.thinking === "string" && raw.thinking) ||
-    (streamed?.thinking && streamed.thinking.trim() ? streamed.thinking : undefined);
-
-  const thinkingDurationMs =
-    typeof raw.thinkingDurationMs === "number"
-      ? raw.thinkingDurationMs
-      : streamed?.thinkingDurationMs;
-
-  const conversationId =
-    typeof raw.conversationId === "string"
-      ? raw.conversationId
-      : (fallbackConversationId ?? `conv_${Date.now()}`);
-
-  const isLocalFallback =
-    raw.mode === "local_context_only" ||
-    raw.fallback === true ||
-    raw.mode === "local_fallback";
-
-  const spendRecord =
-    modelResult?.spendRecord && typeof modelResult.spendRecord === "object"
-      ? (modelResult.spendRecord as Record<string, unknown>)
-      : null;
-  const usageObj =
-    modelResult?.usage && typeof modelResult.usage === "object"
-      ? (modelResult.usage as Record<string, unknown>)
-      : null;
-
-  const pricingUnknown =
-    spendRecord?.pricingStatus === "unknown" || spendRecord?.usageOrigin === "unavailable";
-
-  let costUsd: number | null = null;
-  let costKnown = false;
-  let costLabel: string;
-
-  if (isLocalFallback && !modelResult) {
-    costUsd = 0;
-    costKnown = true;
-    costLabel = "未计费";
-  } else if (
-    !pricingUnknown &&
-    typeof spendRecord?.costUsd === "number" &&
-    Number.isFinite(spendRecord.costUsd)
-  ) {
-    costUsd = spendRecord.costUsd;
-    costKnown = true;
-    costLabel = `$${costUsd.toFixed(4)}`;
-  } else if (
-    !pricingUnknown &&
-    typeof usageObj?.costUsd === "number" &&
-    Number.isFinite(usageObj.costUsd)
-  ) {
-    costUsd = usageObj.costUsd;
-    costKnown = true;
-    costLabel = `$${costUsd.toFixed(4)}`;
-  } else {
-    costUsd = null;
-    costKnown = false;
-    costLabel = "费用未知";
-  }
-
-  const rawSuspendedFiberId =
-    typeof raw.suspendedFiberId === "string" && raw.suspendedFiberId.trim().length > 0
-      ? raw.suspendedFiberId.trim()
-      : typeof s2Trace?.suspendedFiberId === "string" && s2Trace.suspendedFiberId.trim().length > 0
-        ? s2Trace.suspendedFiberId.trim()
-        : null;
-
-  const batchIds = extractBatchIds(raw, s2Trace);
-  const modifiedNoteIds = extractModifiedNoteIds(raw, s2Trace);
-
-  const parsedCitations = [
-    ...normalizeCitations(raw.citations),
-    ...normalizeCitations(raw.memoryCitations),
-  ];
-  const citations = parsedCitations.length > 0 ? parsedCitations : [...(streamed?.citations ?? [])];
-  const toolCalls = normalizeToolCalls(raw, modelResult, s2Trace, streamed?.toolCalls);
-
-  const modelLabel =
-    (typeof modelResult?.modelId === "string" && modelResult.modelId) ||
-    (typeof raw.modelId === "string" && raw.modelId) ||
-    (typeof speaker?.model === "string" && speaker.model) ||
-    undefined;
-
-  const provider =
-    (typeof modelResult?.provider === "string" && modelResult.provider) ||
-    (typeof speaker?.provider === "string" && speaker.provider) ||
-    undefined;
-
-  const status: TurnExecutionResult["status"] = rawSuspendedFiberId
-    ? "waiting"
-    : raw.status === "interrupted" ||
-        raw.status === "failed" ||
-        raw.status === "aborted" ||
-        raw.status === "failed_clean" ||
-        raw.status === "failed_dirty"
-      ? "interrupted"
-      : raw.status === "unknown"
-        ? "unknown"
-        : "done";
-
-  return {
-    turnId: typeof raw.turnId === "string" ? raw.turnId : undefined,
-    runId: typeof raw.runId === "string" ? raw.runId : undefined,
-    conversationId,
-    reply,
-    thinking,
-    thinkingDurationMs,
-    toolCalls,
-    provider,
-    modelLabel,
-    isLocalFallback,
-    costUsd,
-    costKnown,
-    costLabel,
-    citations,
-    suspendedFiberId: rawSuspendedFiberId,
-    suspendedFiber: rawSuspendedFiberId
-      ? {
-          fiberId: rawSuspendedFiberId,
-          summary: "",
-          scopeText: "",
-        }
-      : null,
-    modifiedNoteIds,
-    batchIds,
-    batchId: batchIds[0],
-    status,
-  };
 }
 
 /**
@@ -650,11 +269,8 @@ export async function executeRuntimeTurnStream(input: RuntimeTurnRequest): Promi
       eventName === "subtask_end" ||
       eventName.startsWith("collaboration.")
     ) {
-      const id =
-        (typeof data.subtaskId === "string" && data.subtaskId) ||
-        (typeof data.collaborationId === "string" && data.collaborationId) ||
-        (typeof data.id === "string" && data.id) ||
-        `sub_${Date.now().toString(36)}`;
+      const runId = readStringField(data, "runId", "subtaskId", "collaborationId", "id");
+      const id = runId || `sub_${Date.now().toString(36)}`;
       const status: RuntimeSubAgentStreamUpdate["status"] =
         eventName === "subtask_end" || eventName === "collaboration.completed"
           ? data.status === "error" || data.status === "failed"
@@ -669,16 +285,21 @@ export async function executeRuntimeTurnStream(input: RuntimeTurnRequest): Promi
       input.onStreamEvent?.({
         type: "subagent_update",
         id,
-        agentName:
+        ...(runId ? { runId } : {}),
+        agentName: sanitizeSubAgentLabel(
           (typeof data.agentName === "string" && data.agentName) ||
-          (typeof data.botName === "string" && data.botName) ||
+            (typeof data.botName === "string" && data.botName) ||
+            "协作者",
           "协作者",
+        ),
         role: typeof data.role === "string" ? data.role : undefined,
-        objective:
+        objective: sanitizeSubAgentLabel(
           (typeof data.objective === "string" && data.objective) ||
-          (typeof data.goal === "string" && data.goal) ||
-          (typeof data.summary === "string" && data.summary) ||
-          "协作执行子任务",
+            (typeof data.goal === "string" && data.goal) ||
+            (typeof data.summary === "string" && data.summary) ||
+            "执行协作任务",
+          "执行协作任务",
+        ),
         status,
         summary:
           (typeof data.resultSummary === "string" && data.resultSummary) ||

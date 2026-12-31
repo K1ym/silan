@@ -103,10 +103,10 @@ function formatLockedSummary(locked: {
   readonly authorizationMode: boolean;
 }): string | null {
   if (locked.enableDetachedRuns && locked.authorizationMode) {
-    return "「离页后台续跑」与「持续托付模式」当前由本机启动配置固定；如需在界面调整，请移除启动覆盖项并重启服务。";
+    return "「切换页面后在后台继续运行」与「持续托付模式」当前由本机启动配置固定；如需在界面调整，请移除启动覆盖项并重启服务。";
   }
   if (locked.enableDetachedRuns) {
-    return "「离页后台续跑」当前由本机启动配置固定；如需在界面调整，请移除启动覆盖项并重启服务。";
+    return "「切换页面后在后台继续运行」当前由本机启动配置固定；如需在界面调整，请移除启动覆盖项并重启服务。";
   }
   if (locked.authorizationMode) {
     return "「持续托付模式」当前由本机启动配置固定；如需在界面调整，请移除启动覆盖项并重启服务。";
@@ -249,7 +249,7 @@ export function ExecutionPolicySettingsCard({
     void applyPolicyUpdate(
       "detached",
       { enableDetachedRuns: next },
-      next ? "已开启离页后台续跑" : "已关闭离页后台续跑",
+      next ? "已开启切换页面后在后台继续运行" : "已关闭切换页面后在后台继续运行",
     );
   };
 
@@ -333,7 +333,7 @@ export function ExecutionPolicySettingsCard({
         <div className="rounded-control border border-hairline bg-surface divide-y divide-hairline overflow-hidden">
           <div className="p-4 flex items-center justify-between gap-4">
             <div className="min-w-0 flex flex-wrap items-center gap-2">
-              <span className="text-caption font-semibold text-ink">离页后台续跑</span>
+              <span className="text-caption font-semibold text-ink">切换页面后在后台继续运行</span>
               {policyState.policy.enableDetachedRuns && policyState.runtime.detachedStorageEnabled ? (
                 <span className="text-micro text-success">
                   {policyState.runtime.outboxSchedulerRunning ? "后台运行中" : "已就绪"}
@@ -341,7 +341,7 @@ export function ExecutionPolicySettingsCard({
               ) : null}
             </div>
             <Switch
-              ariaLabel="离页后台续跑"
+              ariaLabel="切换页面后在后台继续运行"
               checked={policyState.policy.enableDetachedRuns}
               disabled={savingField !== null || policyState.lockedFields.enableDetachedRuns}
               onCheckedChange={handleDetachedToggle}

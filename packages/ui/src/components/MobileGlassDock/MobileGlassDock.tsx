@@ -64,14 +64,17 @@ export function MobileGlassDock({
                   aria-label={tab.label}
                   aria-current={active ? "page" : undefined}
                   onClick={() => onSelectTab(tab.id)}
-                  className="cursor-pointer h-full"
+                  className={cn(
+                    "cursor-pointer h-full rounded-pill transition-colors",
+                    active && "bg-accent-soft text-accent-text",
+                  )}
                   icon={
                     <span className="relative inline-flex items-center justify-center">
                       <Icon
                         name={tab.icon}
                         size="lg"
                         strokeWidth={active ? 2 : 1.75}
-                        className={active ? "text-accent" : "text-ink"}
+                        className={active ? "text-accent-text" : "text-ink"}
                       />
                       {tab.badgeDot ? (
                         <span
@@ -85,7 +88,7 @@ export function MobileGlassDock({
                     <span
                       className={cn(
                         "text-micro font-medium leading-none whitespace-nowrap",
-                        active ? "text-accent" : "text-ink-secondary",
+                        active ? "text-accent-text font-semibold" : "text-ink-secondary",
                       )}
                     >
                       {tab.label}

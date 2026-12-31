@@ -128,9 +128,9 @@ describe("WelcomeView + CloudConnectCard (v0.6 Silan Connect login upgrade)", ()
     await screen.findByText("仅本机模式");
 
     fireEvent.click(screen.getByRole("button", { name: /检测连通性/ }));
-    await screen.findByText("Relay 在线");
-    expect(screen.getByText("Clerk 在线")).toBeTruthy();
-    expect(screen.getByText("cloudflared 已就绪")).toBeTruthy();
+    await screen.findByText("中继服务 在线");
+    expect(screen.getByText("账号服务 在线")).toBeTruthy();
+    expect(screen.getByText("远程通道组件 已就绪")).toBeTruthy();
     expect(onToast).toHaveBeenCalledWith("云端连通性正常（120ms）");
   });
 });

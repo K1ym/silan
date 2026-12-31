@@ -217,12 +217,12 @@ export function BotsView({
                       type="button"
                       aria-label="新建协作者"
                       onClick={() => setCreateOpen(true)}
-                      className="sm:hidden size-10 rounded-pill bg-recessed text-ink hover:bg-surface-hover inline-flex items-center justify-center shrink-0 transition-colors cursor-pointer"
+                      className="sm:hidden size-10 rounded-control bg-accent text-accent-fg hover:bg-accent-hover inline-flex items-center justify-center shrink-0 transition-colors cursor-pointer"
                     >
                       <Icon name="plus" size="md" strokeWidth={2} />
                     </button>
                     <Button
-                      variant="solid"
+                      variant="primary"
                       size="sm"
                       className="hidden sm:inline-flex shrink-0"
                       onClick={() => setCreateOpen(true)}

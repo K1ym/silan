@@ -277,6 +277,13 @@ export type TurnStreamEvent =
   | { readonly type: "tool_end"; readonly callId: string; readonly toolName: string; readonly status: TurnToolCallView["status"]; readonly durationMs?: number }
   | { readonly type: "s2_status"; readonly detail: string };
 
+export interface TurnTouchedArtifactView {
+  readonly id: string;
+  readonly kind: "note" | "canvas" | "bot";
+  readonly title: string;
+  readonly spaceId?: string;
+}
+
 export interface TurnExecutionResult {
   readonly turnId?: string;
   readonly runId?: string;
@@ -299,6 +306,7 @@ export interface TurnExecutionResult {
     readonly scopeText: string;
   } | null;
   readonly modifiedNoteIds: readonly string[];
+  readonly touchedArtifacts?: readonly TurnTouchedArtifactView[];
   readonly batchIds: readonly string[];
   readonly batchId?: string;
   readonly status: "done" | "waiting" | "interrupted" | "unknown";

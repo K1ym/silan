@@ -117,7 +117,7 @@ describe("App shell", () => {
     expect(mobileNav.getByRole("button", { name: "今天" })).toBeTruthy();
     expect(mobileNav.getByRole("button", { name: "知识库" })).toBeTruthy();
     expect(mobileNav.getByRole("button", { name: "协作者" })).toBeTruthy();
-    expect(mobileNav.getByRole("button", { name: "Silan 对话" })).toBeTruthy();
+    expect(mobileNav.getByRole("button", { name: "思岚对话" })).toBeTruthy();
     expect(screen.queryByText("解锁工作区")).toBeNull();
   });
 

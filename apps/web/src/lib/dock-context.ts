@@ -20,6 +20,7 @@ import type {
 } from "@silan/ui/ai";
 import {
   deriveSubAgentFromToolStep,
+  stripRawToolJsonFromProse,
   type ReadFileView,
   type RuntimeAllowedImageMime,
   type RuntimeTurnAttachmentPayload,
@@ -244,6 +245,29 @@ export function fiberDetailToApproval(detail: S2FiberDetail): SilanDockApprovalD
   };
 }
 
+/**
+ * Strips internal system context wrappers (`[SituationFrame ...]`, `<SituationFrame>...</SituationFrame>`,
+ * `[CurrentViewContext: ...]`, and view-attachment prefixes) when hydrating persisted turns so internal
+ * metadata blocks never leak into visible chat bubbles.
+ */
+export function stripInternalPromptFraming(raw: string): string {
+  if (!raw) return "";
+  let out = raw;
+  out = out.replace(/^\s*<SituationFrame\b[^>]*>[\s\S]*?<\/SituationFrame>\s*/gi, "");
+  out = out.replace(/^\s*\[SituationFrame\][\s\S]*?\[\/SituationFrame\]\s*/gi, "");
+  out = out.replace(
+    /^\s*\[(?:SituationFrame|CurrentViewContext|ViewContext|SystemContext)\b[^\n]*\n(?:[^\n]+\n)*?\n+(?=\S)/i,
+    "",
+  );
+  out = out.replace(
+    /^(?:\s*\[(?:SituationFrame|CurrentViewContext|ViewContext|SystemContext)\b[^\]]*\]\s*)+/gi,
+    "",
+  );
+  out = out.replace(/^\s*\[当前正在(?:查看|只读浏览)[^\]]+\]\s*/g, "");
+  const trimmed = out.trim();
+  return trimmed.length > 0 ? trimmed : raw.trim();
+}
+
 export function persistedTurnsToDockTurns(
   items: readonly ConversationTurnItem[],
   resolveModelLabel?: (raw?: string) => string | undefined,
@@ -262,56 +286,79 @@ export function persistedTurnsToDockTurns(
       id: userId,
       renderKey: userId,
       role: "user",
-      content: turn.userPrompt,
+      content: stripInternalPromptFraming(turn.userPrompt),
     });
     const isRecoveredTurn =
       recoveredApproval &&
       (recoveredApproval.turnId
         ? recoveredApproval.turnId === turn.id
         : idx === items.length - 1);
-    const touchedIds = (turn.touchedNotes ?? []).map((n) => n.noteId);
+    const touchedNotes = turn.touchedNotes ?? [];
+    const artifacts = touchedNotes.map((n) => {
+      const noteRec = n as unknown as {
+        readonly noteId: string;
+        readonly title?: string;
+        readonly spaceId?: string;
+      };
+      return {
+        id: noteRec.noteId,
+        kind: "note" as const,
+        title: (typeof noteRec.title === "string" && noteRec.title.trim()) || "笔记",
+        ...(typeof noteRec.spaceId === "string" && noteRec.spaceId.trim()
+          ? { spaceId: noteRec.spaceId.trim() }
+          : {}),
+      };
+    });
     const receipt: SilanDockReceipt | undefined =
-      !isRecoveredTurn && touchedIds.length > 0
+      !isRecoveredTurn && artifacts.length > 0
         ? {
             id: `rcpt_${turn.id}`,
             status: "done",
-            headline: `已更新 ${touchedIds.length} 份成果`,
+            headline: `已更新 ${artifacts.length} 份内容`,
             detail: "已保存至本机。",
-            artifactId: touchedIds[0],
-            artifactLabel: "打开原稿",
+            artifactId: artifacts[0]!.id,
+            artifactKind: "note",
+            artifactSpaceId: artifacts[0]!.spaceId,
+            artifactLabel: "打开",
+            artifacts,
           }
         : undefined;
 
-    const derivedSubAgents =
-      ext.subAgents && ext.subAgents.length > 0
-        ? ext.subAgents
-        : (ext.toolCalls ?? [])
-            .map((tc) =>
-              deriveSubAgentFromToolStep(
-                tc.callId,
-                tc.toolName,
-                tc.status,
-                tc.arguments,
-                tc.outputPreview,
-                tc.durationMs,
-              ),
-            )
-            .filter((item): item is NonNullable<typeof item> => item !== null)
-            .map((item) => ({
-              id: item.id,
-              agentName: item.agentName,
-              role: item.role,
-              objective: item.objective,
-              status: item.status,
-              summary: item.summary,
-              durationMs: item.durationMs,
-            }));
+    let derivedSubAgents: DockSubAgentItem[] = [];
+    if (ext.subAgents && ext.subAgents.length > 0) {
+      for (const item of ext.subAgents) {
+        derivedSubAgents = upsertDockSubAgent(derivedSubAgents, item);
+      }
+    } else {
+      for (const tc of ext.toolCalls ?? []) {
+        const sub = deriveSubAgentFromToolStep(
+          tc.callId,
+          tc.toolName,
+          tc.status,
+          tc.arguments,
+          tc.outputPreview,
+          tc.durationMs,
+        );
+        if (sub) {
+          derivedSubAgents = upsertDockSubAgent(derivedSubAgents, {
+            id: sub.id,
+            runId: sub.runId,
+            agentName: sub.agentName,
+            role: sub.role,
+            objective: sub.objective,
+            status: sub.status,
+            summary: sub.summary,
+            durationMs: sub.durationMs,
+          });
+        }
+      }
+    }
 
     out.push({
       id: turn.id,
       renderKey: turn.id,
       role: "assistant",
-      content: turn.assistantReply,
+      content: stripRawToolJsonFromProse(stripInternalPromptFraming(turn.assistantReply)),
       ...(ext.thinking ? { thinking: ext.thinking } : {}),
       ...(typeof ext.thinkingDurationMs === "number"
         ? { thinkingDurationMs: ext.thinkingDurationMs }
@@ -405,13 +452,13 @@ export function buildDockContext({
     const displayTitle = activeNoteTitle || activeNote.title;
     return {
       label: `当前笔记 · ${displayTitle}`,
-      prefix: `[当前正在查看动态笔记「${displayTitle}」(id: ${activeNote.id})]`,
+      prefix: `[当前正在查看笔记「${displayTitle}」(id: ${activeNote.id})]`,
     };
   }
   if (activeCanvasId && activeCanvas) {
     return {
       label: `当前画布 · ${activeCanvas.title}`,
-      prefix: `[当前正在查看无边画布「${activeCanvas.title}」(id: ${activeCanvas.id})，包含 ${(activeCanvas.nodes ?? []).length} 个节点]`,
+      prefix: `[当前正在查看画布「${activeCanvas.title}」(id: ${activeCanvas.id})，包含 ${(activeCanvas.nodes ?? []).length} 个节点]`,
     };
   }
   if (activeFilePath && fileView) {
@@ -551,14 +598,83 @@ export function upsertDockToolStep(
   return next;
 }
 
+function isRealtimeCollabId(id: string): boolean {
+  return id.startsWith("sub_") || id.startsWith("col_") || id.startsWith("collab_");
+}
+
+function cleanCollaboratorName(raw: string | undefined): string {
+  const cleaned = (raw ?? "")
+    .replace(/\[(?:sub_[A-Za-z0-9_-]+|col_[A-Za-z0-9_-]+|S2|internal|subagent)\]/gi, "")
+    .replace(/子智能体协作者|异步子代理|子智能体/g, "协作者")
+    .trim();
+  return cleaned || "协作者";
+}
+
 export function upsertDockSubAgent(
   list: readonly DockSubAgentItem[] | undefined,
   item: DockSubAgentItem,
 ): DockSubAgentItem[] {
   const next = [...(list ?? [])];
-  const idx = next.findIndex((x) => x.id === item.id);
-  if (idx === -1) next.push(item);
-  else next[idx] = { ...next[idx]!, ...item };
+  const normalizedItem: DockSubAgentItem = {
+    ...item,
+    agentName: cleanCollaboratorName(item.agentName),
+  };
+
+  let idx = next.findIndex(
+    (x) =>
+      x.id === normalizedItem.id ||
+      Boolean(
+        normalizedItem.runId &&
+          (x.id === normalizedItem.runId || x.runId === normalizedItem.runId),
+      ) ||
+      Boolean(x.runId && x.runId === normalizedItem.id),
+  );
+
+  // Correlate tool-call step (e.g. `call_sub_1`) with WS `collaboration.*` event (`sub_...` / `col_...`)
+  // before `tool_end` reveals `runId`, preventing 2 duplicate cards for 1 collaborator run.
+  if (idx === -1 && next.length > 0) {
+    const incomingIsCollab = isRealtimeCollabId(normalizedItem.id);
+    idx = next.findIndex((x) => {
+      const existingIsCollab = isRealtimeCollabId(x.id);
+      if (incomingIsCollab === existingIsCollab) return false;
+      if (x.runId && normalizedItem.runId && x.runId !== normalizedItem.runId) return false;
+      if (x.agentName === normalizedItem.agentName) return true;
+      return next.length === 1 && (x.agentName === "协作者" || normalizedItem.agentName === "协作者");
+    });
+  }
+
+  if (idx === -1) {
+    next.push(normalizedItem);
+    return next;
+  }
+
+  const prev = next[idx]!;
+  const mergedStatus: DockSubAgentItem["status"] =
+    prev.status === "done" && normalizedItem.status === "error" && Boolean(prev.summary)
+      ? "done"
+      : normalizedItem.status === "done"
+        ? "done"
+        : prev.status === "done" && normalizedItem.status === "running"
+          ? "done"
+          : normalizedItem.status;
+
+  next[idx] = {
+    ...prev,
+    ...normalizedItem,
+    id: prev.id,
+    runId: normalizedItem.runId ?? prev.runId,
+    agentName:
+      normalizedItem.agentName !== "协作者" ? normalizedItem.agentName : prev.agentName,
+    objective:
+      normalizedItem.objective &&
+      normalizedItem.objective !== "执行协作任务" &&
+      normalizedItem.objective !== "执行多方协作任务"
+        ? normalizedItem.objective
+        : prev.objective,
+    status: mergedStatus,
+    summary: normalizedItem.summary ?? prev.summary,
+    durationMs: normalizedItem.durationMs ?? prev.durationMs,
+  };
   return next;
 }
 
@@ -566,19 +682,23 @@ export function parseRealtimeCollaborationSubAgent(ev: DaemonEvent): DockSubAgen
   if (!ev.type.startsWith("collaboration.")) return null;
   const payload =
     ev.payload && typeof ev.payload === "object" ? (ev.payload as Record<string, unknown>) : {};
-  const id =
-    (typeof ev.entityId === "string" && ev.entityId) ||
-    (typeof payload.collaborationId === "string" && payload.collaborationId) ||
-    `collab_${ev.cursor}`;
-  const agentName =
+  const runId =
+    (typeof payload.runId === "string" && payload.runId.trim()) ||
+    (typeof payload.subtaskId === "string" && payload.subtaskId.trim()) ||
+    (typeof payload.collaborationId === "string" && payload.collaborationId.trim()) ||
+    (typeof ev.entityId === "string" && ev.entityId.trim()) ||
+    undefined;
+  const id = runId || `collab_${ev.cursor}`;
+  const agentName = cleanCollaboratorName(
     (typeof payload.botName === "string" && payload.botName) ||
-    (typeof payload.agentName === "string" && payload.agentName) ||
-    "协作者";
+      (typeof payload.agentName === "string" && payload.agentName) ||
+      "协作者",
+  );
   const objective =
     (typeof payload.objective === "string" && payload.objective) ||
     (typeof payload.goal === "string" && payload.goal) ||
     (typeof payload.topic === "string" && payload.topic) ||
-    "执行多方协作任务";
+    "执行协作任务";
   const status: DockSubAgentItem["status"] =
     ev.type === "collaboration.completed"
       ? "done"
@@ -594,6 +714,7 @@ export function parseRealtimeCollaborationSubAgent(ev: DaemonEvent): DockSubAgen
     undefined;
   return {
     id,
+    ...(runId ? { runId } : {}),
     agentName,
     role: typeof payload.role === "string" ? payload.role : undefined,
     objective,
@@ -602,15 +723,37 @@ export function parseRealtimeCollaborationSubAgent(ev: DaemonEvent): DockSubAgen
   };
 }
 
-export function buildTurnExecutionReceipt(res: TurnExecutionResult): SilanDockReceipt {
-  if (res.modifiedNoteIds.length > 0) {
+export function buildTurnExecutionReceipt(
+  res: TurnExecutionResult,
+  fallbackSpaceId?: string,
+): SilanDockReceipt | null {
+  const artifacts =
+    res.touchedArtifacts && res.touchedArtifacts.length > 0
+      ? res.touchedArtifacts.map((art) => ({
+          id: art.id,
+          kind: art.kind,
+          title: art.title,
+          ...(art.spaceId ?? fallbackSpaceId ? { spaceId: art.spaceId ?? fallbackSpaceId } : {}),
+        }))
+      : res.modifiedNoteIds.map((noteId) => ({
+          id: noteId,
+          kind: "note" as const,
+          title: "笔记",
+          ...(fallbackSpaceId ? { spaceId: fallbackSpaceId } : {}),
+        }));
+
+  if (artifacts.length > 0) {
+    const first = artifacts[0]!;
     return {
       id: res.batchId ?? `rcpt_${Date.now().toString(36)}`,
       status: "done",
-      headline: `已更新 ${res.modifiedNoteIds.length} 份成果`,
-      detail: "已保存至本机并保留你的手改，未触发外部发送。",
-      artifactId: res.modifiedNoteIds[0],
-      artifactLabel: "打开原稿",
+      headline: `已更新 ${artifacts.length} 份内容`,
+      detail: "已保存至本机。",
+      artifactId: first.id,
+      artifactKind: first.kind,
+      artifactSpaceId: first.spaceId,
+      artifactLabel: "打开",
+      artifacts,
       undoable: Boolean(res.batchId),
     };
   }
@@ -622,15 +765,31 @@ export function buildTurnExecutionReceipt(res: TurnExecutionResult): SilanDockRe
       detail: "未配置云端模型密钥，原稿未被修改。",
     };
   }
-  return {
-    id: `rcpt_${Date.now().toString(36)}`,
-    status: res.status === "interrupted" ? "interrupted" : res.status === "unknown" ? "unknown" : "done",
-    headline: res.status === "waiting" ? "等待你确认后继续" : "回复已完成（原稿未改动）",
-    detail: res.status === "waiting" ? "批准前不会写入磁盘或外发。" : "仅在对话中回复，未修改任何文件或笔记。",
-  };
+  if (res.status === "waiting") {
+    return {
+      id: `rcpt_${Date.now().toString(36)}`,
+      status: "done",
+      headline: "等待你确认后继续",
+      detail: "确认前不会写入磁盘或外发。",
+    };
+  }
+  if (res.status === "interrupted" || res.status === "unknown") {
+    return {
+      id: `rcpt_${Date.now().toString(36)}`,
+      status: res.status === "interrupted" ? "interrupted" : "unknown",
+      headline: res.status === "interrupted" ? "处理已中断" : "结果待核实",
+      detail: "本次处理未完成，原稿保持不变。",
+    };
+  }
+  // Pure chat reply with 0 created/modified artifacts -> render ZERO gray disclaimer receipt box!
+  return null;
 }
 
-export function buildFiberResumeOutcome(approve: boolean, res: S2ResumeResult): {
+export function buildFiberResumeOutcome(
+  approve: boolean,
+  res: S2ResumeResult,
+  fallbackSpaceId?: string,
+): {
   readonly receipt: SilanDockReceipt;
   readonly approvalStatus: SilanDockApproval["status"];
 } {
@@ -640,6 +799,20 @@ export function buildFiberResumeOutcome(approve: boolean, res: S2ResumeResult): 
     res.status === "wake_rejected" ||
     res.actionStatus === "failed" ||
     res.actionStatus === "revoked";
+
+  const resumeArtifacts = (res.touchedNotes ?? []).map((n) => {
+    const rec = n as unknown as {
+      readonly noteId: string;
+      readonly title?: string;
+      readonly spaceId?: string;
+    };
+    return {
+      id: rec.noteId,
+      kind: "note" as const,
+      title: (typeof rec.title === "string" && rec.title.trim()) || "笔记",
+      ...(rec.spaceId ?? fallbackSpaceId ? { spaceId: rec.spaceId ?? fallbackSpaceId } : {}),
+    };
+  });
 
   const receipt: SilanDockReceipt = !approve
     ? {
@@ -654,8 +827,11 @@ export function buildFiberResumeOutcome(approve: boolean, res: S2ResumeResult): 
           status: "done",
           headline: res.twoLineReceipt?.actionLine ?? "已按确认执行",
           detail: res.twoLineReceipt?.remainingLine ?? "动作已提交并刷新原稿。",
-          artifactId: res.touchedNotes?.[0]?.noteId,
-          artifactLabel: res.touchedNotes?.[0] ? "打开原稿" : undefined,
+          artifactId: resumeArtifacts[0]?.id,
+          artifactKind: resumeArtifacts[0]?.kind,
+          artifactSpaceId: resumeArtifacts[0]?.spaceId,
+          artifactLabel: resumeArtifacts[0] ? "打开" : undefined,
+          ...(resumeArtifacts.length > 0 ? { artifacts: resumeArtifacts } : {}),
           undoable: Boolean(res.batchId),
         }
       : failedStatus

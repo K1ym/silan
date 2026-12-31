@@ -135,84 +135,51 @@ export function ArtifactCard({
         </div>
       ) : null}
 
-      {isTextPaperCard ? (
-        <div className="flex-1 min-w-0 flex flex-col p-4 gap-3">
-          <div className="flex items-center justify-between gap-2">
-            <span className="inline-flex items-center gap-1 text-micro font-medium text-ink-muted min-w-0 truncate">
-              <Icon name={icon} size="md" className="shrink-0 text-ink-secondary" />
-              <span className="truncate">{kindLabel}</span>
-            </span>
-            {updatedLabel || headerAction ? (
-              <div className="flex items-center gap-1.5 shrink-0">
-                {updatedLabel ? (
-                  <span className="text-micro text-ink-muted tabular-nums shrink-0">
-                    {updatedLabel}
-                  </span>
-                ) : null}
-                {headerAction ? (
-                  <div className="relative z-10 inline-flex items-center shrink-0">
-                    {headerAction}
-                  </div>
-                ) : null}
-              </div>
-            ) : null}
-          </div>
-
-          <div className="space-y-2 min-w-0">
-            {renderTitle("text-heading font-semibold text-ink tracking-tight")}
-            {snippet ? (
-              <p className="text-caption text-ink-secondary line-clamp-4 sm:line-clamp-5 text-pretty">
-                {snippet}
-              </p>
-            ) : (
-              <p className="text-caption text-ink-muted">空白笔记 · 点击继续书写</p>
-            )}
-          </div>
-
-          {showFooter ? (
-            <div className="mt-auto pt-2 border-t border-hairline flex items-center justify-between gap-2 text-micro text-ink-muted">
-              {renderSpaceFooterLabel()}
-              <div className="flex items-center gap-2 shrink-0">{renderStatusBadges()}</div>
-            </div>
-          ) : null}
-        </div>
-      ) : (
-        <div className="flex-1 min-w-0 flex flex-col p-3 sm:p-4 gap-2">
-          <div className="space-y-1">
-            {renderTitle("text-ui sm:text-heading font-semibold text-ink tracking-tight")}
-            <div className="flex items-center gap-1 text-micro text-ink-muted truncate">
-              <Icon name={icon} size="sm" className="shrink-0 opacity-75" />
-              <span className="truncate">{kindLabel}</span>
+      <div className="flex-1 min-w-0 flex flex-col p-4 gap-3">
+        <div className="flex items-center justify-between gap-2">
+          <span className="inline-flex items-center gap-1 text-micro font-medium text-ink-muted min-w-0 truncate">
+            <Icon name={icon} size="sm" className="shrink-0 text-ink-secondary" />
+            <span className="truncate">{kindLabel}</span>
+          </span>
+          {updatedLabel || headerAction ? (
+            <div className="flex items-center gap-2 shrink-0">
               {updatedLabel ? (
-                <>
-                  <span>·</span>
-                  <span className="shrink-0 tabular-nums">{updatedLabel}</span>
-                </>
+                <span className="text-micro text-ink-muted tabular-nums shrink-0">
+                  {updatedLabel}
+                </span>
+              ) : null}
+              {headerAction ? (
+                <div className="relative z-10 inline-flex items-center shrink-0">
+                  {headerAction}
+                </div>
               ) : null}
             </div>
-          </div>
-
-          {snippet ? (
-            <p className="hidden sm:block text-caption text-ink-secondary line-clamp-3">
-              {snippet}
-            </p>
-          ) : null}
-
-          {showFooter ? (
-            <div className="mt-auto pt-2 border-t border-hairline flex items-center justify-between gap-2 text-micro text-ink-muted">
-              {renderSpaceFooterLabel()}
-              <div className="flex items-center gap-2 shrink-0">
-                {renderStatusBadges()}
-                {headerAction ? (
-                  <div className="relative z-10 inline-flex items-center shrink-0">
-                    {headerAction}
-                  </div>
-                ) : null}
-              </div>
-            </div>
           ) : null}
         </div>
-      )}
+
+        <div className="space-y-2 min-w-0">
+          {renderTitle("text-heading font-semibold text-ink tracking-tight")}
+          {snippet ? (
+            <p
+              className={cn(
+                "text-caption text-ink-secondary text-pretty",
+                isTextPaperCard ? "line-clamp-4 sm:line-clamp-5" : "line-clamp-3",
+              )}
+            >
+              {snippet}
+            </p>
+          ) : isTextPaperCard ? (
+            <p className="text-caption text-ink-muted">空白笔记 · 点击继续书写</p>
+          ) : null}
+        </div>
+
+        {showFooter ? (
+          <div className="mt-auto pt-2 border-t border-hairline flex items-center justify-between gap-2 text-micro text-ink-muted">
+            {renderSpaceFooterLabel()}
+            <div className="flex items-center gap-2 shrink-0">{renderStatusBadges()}</div>
+          </div>
+        ) : null}
+      </div>
     </>
   );
 

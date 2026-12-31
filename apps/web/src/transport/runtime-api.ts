@@ -467,19 +467,29 @@ export function createRuntimeApi(http: SilanHttpClient) {
       const inviteObj =
         raw.invite && typeof raw.invite === "object" ? (raw.invite as Record<string, unknown>) : null;
       const inviteCode =
-        (typeof raw.inviteCode === "string" && raw.inviteCode) ||
-        (typeof raw.inviteToken === "string" && raw.inviteToken) ||
-        (typeof inviteObj?.code === "string" && inviteObj.code) ||
-        (typeof inviteObj?.token === "string" && inviteObj.token) ||
+        (typeof inviteObj?.inviteToken === "string" && inviteObj.inviteToken.trim()) ||
+        (typeof inviteObj?.token === "string" && inviteObj.token.trim()) ||
+        (typeof inviteObj?.code === "string" && inviteObj.code.trim()) ||
+        (typeof raw.inviteToken === "string" && raw.inviteToken.trim()) ||
+        (typeof raw.inviteCode === "string" && raw.inviteCode.trim()) ||
         "";
       const inviteLink =
-        (typeof raw.inviteLink === "string" && raw.inviteLink) ||
-        (typeof raw.inviteUrl === "string" && raw.inviteUrl) ||
-        (typeof inviteObj?.url === "string" && inviteObj.url) ||
+        (typeof raw.inviteLink === "string" && raw.inviteLink.trim()) ||
+        (typeof raw.inviteUrl === "string" && raw.inviteUrl.trim()) ||
+        (typeof inviteObj?.inviteLink === "string" && inviteObj.inviteLink.trim()) ||
+        (typeof inviteObj?.url === "string" && inviteObj.url.trim()) ||
+        (inviteCode ? `silan://join/${inviteCode}` : undefined);
+      const sharedObj =
+        raw.sharedSpace && typeof raw.sharedSpace === "object"
+          ? (raw.sharedSpace as Record<string, unknown>)
+          : null;
+      const resolvedSharedSpaceId =
+        (typeof raw.sharedSpaceId === "string" && raw.sharedSpaceId.trim()) ||
+        (typeof sharedObj?.id === "string" && sharedObj.id.trim()) ||
         undefined;
       return {
         spaceId: typeof raw.spaceId === "string" ? raw.spaceId : spaceId,
-        sharedSpaceId: typeof raw.sharedSpaceId === "string" ? raw.sharedSpaceId : undefined,
+        sharedSpaceId: resolvedSharedSpaceId,
         inviteCode,
         inviteLink,
         upgraded: raw.upgraded !== false,

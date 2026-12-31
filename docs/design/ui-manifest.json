@@ -136,6 +136,15 @@
     "--color-confirm-border",
     "--color-confirm-dot",
     "--color-confirm-text",
+    "--color-cover-chalk-cliffs",
+    "--color-cover-collab-cobalt",
+    "--color-cover-hero-cobalt",
+    "--color-cover-ionian",
+    "--color-cover-memory-cobalt",
+    "--color-cover-monk-cobalt",
+    "--color-cover-sainte-adresse",
+    "--color-cover-storm-cobalt",
+    "--color-cover-vantage",
     "--color-danger-bg",
     "--color-danger-border",
     "--color-danger-text",
@@ -325,7 +334,7 @@
         },
         {
           "name": "onApproveAndContinue",
-          "type": "(note?: string) => void",
+          "type": "(note?: string, grantDecision?: ApprovalGrantDecision) => void",
           "required": false
         },
         {
@@ -460,6 +469,11 @@
           "required": false
         },
         {
+          "name": "artifacts",
+          "type": "readonly HonestReceiptArtifactChip[]",
+          "required": false
+        },
+        {
           "name": "detail",
           "type": "string",
           "required": true
@@ -472,6 +486,11 @@
         {
           "name": "onOpenArtifact",
           "type": "() => void",
+          "required": false
+        },
+        {
+          "name": "onSelectArtifact",
+          "type": "(artifact: HonestReceiptArtifactChip) => void",
           "required": false
         },
         {
@@ -571,6 +590,11 @@
           "required": false
         },
         {
+          "name": "conversationTitle",
+          "type": "string",
+          "required": false
+        },
+        {
           "name": "draft",
           "type": "string",
           "required": true
@@ -602,7 +626,7 @@
         },
         {
           "name": "onApproveAndContinue",
-          "type": "(id: string, note?: string) => void",
+          "type": "( id: string, note?: string, grantDecision?: ApprovalGrantDecision, ) => void",
           "required": false
         },
         {
@@ -647,7 +671,7 @@
         },
         {
           "name": "onOpenArtifact",
-          "type": "(artifactId: string) => void",
+          "type": "( artifactId: string, kind?: \"note\" | \"canvas\" | \"bot\", spaceId?: string, ) => void",
           "required": false
         },
         {

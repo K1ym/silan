@@ -158,10 +158,8 @@ export function SlashCommandMenu({
               data-slash-index={idx}
               data-slash-id={item.id}
               onMouseEnter={() => onHoverIndex(idx)}
-              onMouseDown={(e) => {
-                e.preventDefault();
-                onSelect(item);
-              }}
+              onMouseDown={(e) => e.preventDefault()}
+              onClick={() => onSelect(item)}
               className={cn(
                 "w-full px-2 py-2 rounded-sm flex items-center gap-3 text-left transition-colors cursor-pointer",
                 isActive ? "bg-accent-soft text-accent-text" : "text-ink hover:bg-surface-hover",

@@ -38,7 +38,7 @@ export interface SpaceHomeViewProps {
   readonly onRefresh: () => void;
   readonly onInspectApproval: () => void;
   readonly onOpenSpaceDetails?: () => void;
-  readonly onSpaceUpgraded?: () => void;
+  readonly onSpaceUpgraded?: (newSharedSpaceId?: string) => void;
   readonly onToast?: (msg: string) => void;
   readonly labMode?: boolean;
   readonly activeDrawer?: SpaceDrawerKind | null;
@@ -132,7 +132,7 @@ export function SpaceHomeView({
       const res = await silanApi.upgradeSpaceToShared(space.id);
       setInviteResult(res);
       onToast?.("已升级为共享空间并生成邀请码");
-      onSpaceUpgraded?.();
+      onSpaceUpgraded?.(res.sharedSpaceId);
       onRefresh();
     } catch (err) {
       setInviteError(err instanceof Error ? err.message : "升级共享空间失败，请稍后重试");
@@ -199,9 +199,9 @@ export function SpaceHomeView({
               <div className="flex md:hidden items-center gap-2 shrink-0">
                 <button
                   type="button"
-                  aria-label="新建动态笔记"
+                  aria-label="新建笔记"
                   onClick={onCreateNote}
-                  className="size-10 rounded-pill bg-recessed text-ink hover:bg-surface-hover inline-flex items-center justify-center transition-colors cursor-pointer"
+                  className="size-10 rounded-control bg-accent text-accent-fg hover:bg-accent-hover inline-flex items-center justify-center transition-colors cursor-pointer"
                 >
                   <Icon name="plus" size="md" strokeWidth={2} />
                 </button>
@@ -211,7 +211,7 @@ export function SpaceHomeView({
                     <button
                       type="button"
                       aria-label="更多空间操作"
-                      className="size-10 rounded-pill text-ink-secondary hover:bg-surface-hover inline-flex items-center justify-center transition-colors cursor-pointer"
+                      className="size-10 rounded-control bg-surface border border-hairline text-ink-secondary hover:bg-surface-hover inline-flex items-center justify-center transition-colors cursor-pointer"
                     >
                       <Icon name="more" size="md" />
                     </button>
@@ -221,7 +221,7 @@ export function SpaceHomeView({
                     { id: "new-canvas", label: "新建画布", icon: "layers", onSelect: onCreateCanvas },
                     {
                       id: "mount",
-                      label: "挂载目录",
+                      label: "关联文件夹",
                       icon: "folderOpen",
                       onSelect: () => setMounting((v) => !v),
                     },
@@ -231,6 +231,7 @@ export function SpaceHomeView({
                       icon: "users",
                       onSelect: () => {
                         setInviteError(null);
+                        setInviteResult(null);
                         setInviteOpen(true);
                       },
                     },
@@ -245,31 +246,44 @@ export function SpaceHomeView({
               </div>
 
               {/* Desktop & Tablet (>= 768px): Pure Folder Actions */}
-              <div className="hidden md:flex flex-wrap items-center justify-end gap-1.5 shrink-0">
-                <Button
-                  variant="ghost"
-                  size="sm"
+              <div className="hidden md:flex flex-wrap items-center justify-end gap-2 shrink-0">
+                <button
+                  type="button"
                   onClick={() => {
                     setInviteError(null);
+                    setInviteResult(null);
                     setInviteOpen(true);
                   }}
+                  className="h-8 px-3 rounded-control bg-surface border border-hairline text-ink hover:bg-surface-hover text-caption font-medium inline-flex items-center gap-2 transition-colors cursor-pointer"
                 >
                   <Icon name="users" size="sm" />
-                  邀请成员
-                </Button>
-                <Button variant="ghost" size="sm" onClick={handleOpenSpaceDetails}>
+                  <span>邀请成员</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={handleOpenSpaceDetails}
+                  className="h-8 px-3 rounded-control bg-surface border border-hairline text-ink hover:bg-surface-hover text-caption font-medium inline-flex items-center gap-2 transition-colors cursor-pointer"
+                >
                   <Icon name="sliders" size="sm" />
-                  空间详情
-                </Button>
-                <Button variant="ghost" size="sm" onClick={() => setMounting((v) => !v)}>
+                  <span>空间详情</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setMounting((v) => !v)}
+                  className="h-8 px-3 rounded-control bg-surface border border-hairline text-ink hover:bg-surface-hover text-caption font-medium inline-flex items-center gap-2 transition-colors cursor-pointer"
+                >
                   <Icon name="folderOpen" size="sm" />
-                  挂载目录
-                </Button>
-                <Button variant="ghost" size="sm" onClick={onCreateCanvas}>
+                  <span>关联文件夹</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={onCreateCanvas}
+                  className="h-8 px-3 rounded-control bg-surface border border-hairline text-ink hover:bg-surface-hover text-caption font-medium inline-flex items-center gap-2 transition-colors cursor-pointer"
+                >
                   <Icon name="layers" size="sm" />
-                  新建画布
-                </Button>
-                <Button variant="solid" size="sm" onClick={onCreateNote}>
+                  <span>新建画布</span>
+                </button>
+                <Button variant="primary" size="sm" onClick={onCreateNote}>
                   <Icon name="plus" size="sm" />
                   新建笔记
                 </Button>
@@ -300,7 +314,7 @@ export function SpaceHomeView({
                     取消
                   </Button>
                   <Button type="submit" variant="primary" size="sm" disabled={mountBusy}>
-                    {mountBusy ? "挂载中…" : "确认挂载"}
+                    {mountBusy ? "关联中…" : "确认关联"}
                   </Button>
                 </div>
               </form>
@@ -474,16 +488,7 @@ export function SpaceHomeView({
                   <EmptyState
                     icon="folderOpen"
                     title="这个文件夹还是空的"
-                    action={
-                      <Button variant="solid" size="sm" onClick={onCreateNote}>
-                        新建动态笔记
-                      </Button>
-                    }
-                    secondaryAction={
-                      <Button variant="secondary" size="sm" onClick={onCreateCanvas}>
-                        新建无边画布
-                      </Button>
-                    }
+                    description="从右上角新建笔记、画布或关联本地文件夹开始。"
                   />
                 </div>
               ) : notes.length > 0 || canvases.length > 0 ? (
@@ -498,7 +503,7 @@ export function SpaceHomeView({
                           ? "Wiki 词条"
                           : note.pageKind === "daily" || note.tags?.includes("daily")
                             ? "每日页"
-                            : "动态笔记"
+                            : "笔记"
                       }
                       icon={isWikiNote(note) ? "bookOpen" : "fileText"}
                       updatedLabel={formatRelativeTime(note.updatedAtMs)}
@@ -518,7 +523,7 @@ export function SpaceHomeView({
                         key={cv.id}
                         title={cv.title}
                         snippet={`包含 ${nodeCount} 个画布节点与 ${edgeCount} 条连线`}
-                        kindLabel="无边画布"
+                        kindLabel="画布"
                         icon="layoutGrid"
                         rimTone="neutral"
                         updatedLabel={formatRelativeTime(cv.updatedAtMs)}
@@ -569,7 +574,10 @@ export function SpaceHomeView({
                   className="rounded-control bg-code px-3.5 py-2.5 text-caption text-ink break-all"
                   style={{ fontFamily: "var(--font-mono)" }}
                 >
-                  {inviteResult.inviteLink || inviteResult.inviteCode || `silan://join/${space.id}`}
+                  {inviteResult.inviteLink ||
+                    (inviteResult.inviteCode
+                      ? `silan://join/${inviteResult.inviteCode}`
+                      : `silan://join/${inviteResult.sharedSpaceId ?? space.id}`)}
                 </div>
               </div>
 
@@ -579,7 +587,10 @@ export function SpaceHomeView({
                   size="sm"
                   onClick={() => {
                     const copyValue =
-                      inviteResult.inviteLink || inviteResult.inviteCode || `silan://join/${space.id}`;
+                      inviteResult.inviteLink ||
+                      (inviteResult.inviteCode
+                        ? `silan://join/${inviteResult.inviteCode}`
+                        : `silan://join/${inviteResult.sharedSpaceId ?? space.id}`);
                     void navigator.clipboard?.writeText(copyValue);
                     onToast?.("已复制邀请码");
                   }}

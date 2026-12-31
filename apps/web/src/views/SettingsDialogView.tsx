@@ -264,6 +264,96 @@ export function SettingsDialogView({
   const customGatewayCount = settings?.customGateways?.length ?? 0;
   const activeNavItem = SETTINGS_NAV_ITEMS.find((item) => item.value === category) ?? SETTINGS_NAV_ITEMS[0]!;
 
+  const globalDefaultOptions = useMemo(() => {
+    const out: Array<{ value: string; label: string }> = [];
+    const seen = new Set<string>();
+    const addOption = (provId: string, provLabel: string, modId: string, modLabel?: string) => {
+      const key = `${provId}::${modId}`;
+      if (seen.has(key)) return;
+      seen.add(key);
+      out.push({
+        value: key,
+        label: `${provLabel} · ${modLabel && modLabel !== modId ? modLabel : modId}`,
+      });
+    };
+
+    for (const builtin of BUILTIN_PROVIDERS) {
+      const secretKey = PROVIDER_SECRET_NAMES[builtin.id];
+      const hasVault = Boolean(
+        secretKey && secrets.some((s) => !s.revoked && s.name.toUpperCase() === secretKey),
+      );
+      const probed = probe?.providers.find(
+        (p) => p.provider.toLowerCase() === builtin.id.toLowerCase() && p.configured,
+      );
+      if (!hasVault && !probed && settings?.defaultProvider !== builtin.id) continue;
+      const catModels = catalog.filter(
+        (c) => c.modelType === "chat" && c.providerFamily.toLowerCase() === builtin.id,
+      );
+      for (const m of catModels) {
+        addOption(builtin.id, builtin.label, m.id, m.displayName);
+      }
+      if (settings?.defaultProvider === builtin.id && settings.defaultModelId) {
+        addOption(builtin.id, builtin.label, settings.defaultModelId);
+      }
+    }
+
+    for (const gw of settings?.customGateways ?? []) {
+      if (!gw.enabled) continue;
+      for (const gm of gw.models) {
+        addOption(gw.providerId, gw.label || gw.providerId, gm.id, gm.name);
+      }
+    }
+
+    if (settings?.defaultProvider && settings?.defaultModelId) {
+      const provLabel =
+        providerOptions.find((p) => p.value === settings.defaultProvider)?.label ??
+        settings.defaultProvider;
+      addOption(settings.defaultProvider, provLabel, settings.defaultModelId);
+    }
+
+    return out;
+  }, [catalog, probe?.providers, providerOptions, secrets, settings]);
+
+  const activeGlobalDefaultKey =
+    settings?.defaultProvider && settings?.defaultModelId
+      ? `${settings.defaultProvider}::${settings.defaultModelId}`
+      : "";
+
+  const handleQuickSwitchGlobalDefault = async (compositeKey: string) => {
+    const sepIdx = compositeKey.indexOf("::");
+    if (sepIdx <= 0) return;
+    const nextProv = compositeKey.slice(0, sepIdx);
+    const nextMod = compositeKey.slice(sepIdx + 2);
+    if (!nextProv || !nextMod) return;
+    setSavingModel(true);
+    setModelError(null);
+    try {
+      const base: RuntimeModelSettings = settings ?? {
+        defaultProvider: null,
+        defaultModelId: null,
+        defaultThinkingEffort: "medium",
+        customGateways: [],
+      };
+      const saved = await systemApi.saveModelSettings({
+        ...base,
+        defaultProvider: nextProv,
+        defaultModelId: nextMod,
+      });
+      setSettings(saved.settings);
+      setProvider(nextProv);
+      setModelId(nextMod);
+      await loadModelState();
+      onSettingsSaved?.();
+      onToast("已切换全局默认模型");
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : "切换默认模型失败";
+      setModelError(msg);
+      onToast(`切换失败：${msg}`);
+    } finally {
+      setSavingModel(false);
+    }
+  };
+
   const handleFetchUpstreamModels = async () => {
     const defaults = PROVIDER_GATEWAY_DEFAULTS[provider];
     const baseUrl = activeCustomGw?.baseUrl ?? defaults?.baseUrl;
@@ -390,10 +480,43 @@ export function SettingsDialogView({
         {/* Right Independent Scrollable Content Pane (Stable Scrollbar Gutter, Zero Height Jumping) */}
         <div
           data-testid="settings-content-pane"
-          className="flex-1 min-w-0 min-h-0 overflow-y-auto [scrollbar-gutter:stable] p-4 sm:p-6 space-y-6"
+          className="flex-1 min-w-0 min-h-0 overflow-y-auto [scrollbar-gutter:stable] py-5 px-4 sm:px-6 space-y-6"
         >
           {category === "models" ? (
             <div className="space-y-6">
+              <section
+                aria-label="全局默认模型"
+                className="rounded-control bg-recessed p-4 space-y-3"
+              >
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="space-y-0.5">
+                    <div className="text-ui font-semibold text-ink">全局默认模型</div>
+                    <p className="text-micro text-ink-muted">
+                      汇总已配置密钥的服务商与自定义接口，新对话默认使用该模型。
+                    </p>
+                  </div>
+                  <Badge
+                    tone={activeGlobalDefaultKey ? "success" : "neutral"}
+                    size="xs"
+                    dot={Boolean(activeGlobalDefaultKey)}
+                  >
+                    {settings?.defaultModelId ? settings.defaultModelId : "未设置默认模型"}
+                  </Badge>
+                </div>
+                {globalDefaultOptions.length > 0 ? (
+                  <SelectField
+                    ariaLabel="切换全局默认模型"
+                    value={activeGlobalDefaultKey || globalDefaultOptions[0]!.value}
+                    onValueChange={(val) => void handleQuickSwitchGlobalDefault(val)}
+                    options={globalDefaultOptions}
+                  />
+                ) : (
+                  <p className="text-micro text-ink-secondary">
+                    在下方配置任一服务商密钥或添加自定义接口后，即可在此一键切换全局默认模型。
+                  </p>
+                )}
+              </section>
+
               <form onSubmit={(e) => void handleSaveModelAndKey(e)} className="space-y-4">
                 {modelError ? <ErrorBanner title="模型配置提示" message={modelError} onDismiss={() => setModelError(null)} /> : null}
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -484,8 +607,17 @@ export function SettingsDialogView({
                   embedded
                   settings={settings}
                   secrets={secrets}
-                  onSettingsUpdated={(next) => { setSettings(next); onSettingsSaved?.(); }}
-                  onSecretsChanged={() => void loadModelState()}
+                  onSettingsUpdated={(next) => {
+                    setSettings(next);
+                    if (next.defaultProvider) setProvider(next.defaultProvider);
+                    if (next.defaultModelId) setModelId(next.defaultModelId);
+                    void loadModelState();
+                    onSettingsSaved?.();
+                  }}
+                  onSecretsChanged={() => {
+                    void loadModelState();
+                    onSettingsSaved?.();
+                  }}
                   onToast={onToast}
                 />
               </CollapsibleSection>
@@ -507,7 +639,11 @@ export function SettingsDialogView({
           {category === "vault" ? (
             <VaultBudgetSettingsPanel
               open={open && category === "vault"} activeSpace={activeSpace} labMode={labMode}
-              onSecretsChanged={() => void loadModelState()} onToast={onToast}
+              onSecretsChanged={() => {
+                void loadModelState();
+                onSettingsSaved?.();
+              }}
+              onToast={onToast}
             />
           ) : null}
 
@@ -600,16 +736,16 @@ export function SettingsDialogView({
 
               {activeSpace ? (
                 <div className="pt-6 border-t border-hairline space-y-2">
-                  <div className="text-ui font-medium text-ink">挂载本机目录到「{activeSpace.name}」</div>
+                  <div className="text-ui font-medium text-ink">关联本地文件夹到「{activeSpace.name}」</div>
                   <div className="flex items-center gap-2">
                     <div className="flex-1 min-w-0">
-                      <Input aria-label="本机目录绝对路径" prefixIcon="folder" value={mountPath} onValueChange={setMountPath} placeholder="例如 /Users/you/Documents/Project" />
+                      <Input aria-label="本地文件夹绝对路径" prefixIcon="folder" value={mountPath} onValueChange={setMountPath} placeholder="例如 /Users/you/Documents/Project" />
                     </div>
                     <Button
                       variant="secondary" size="md" disabled={!mountPath.trim()}
                       onClick={() => { const t = mountPath.trim(); if (t) void onMountFolder(activeSpace.id, t).then(() => setMountPath("")); }}
                     >
-                      挂载目录
+                      关联文件夹
                     </Button>
                   </div>
                 </div>

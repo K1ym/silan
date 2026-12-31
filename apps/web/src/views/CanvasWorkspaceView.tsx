@@ -24,6 +24,7 @@ import {
 } from "../transport/canvas-api.ts";
 import { isHumanBlockProtectedError } from "../transport/note-revisions-api.ts";
 import { CanvasInspectorPanel } from "./CanvasInspectorPanel.tsx";
+import { useIsRightRailPortaled } from "./RightRailPortal.tsx";
 import { SurfaceSpecRunner } from "./SurfaceSpecRunner.tsx";
 
 interface TransclusionNodeCardProps {
@@ -318,7 +319,7 @@ export function CanvasWorkspaceView({
   const [canvasError, setCanvasError] = useState<string | null>(null);
   const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null);
   const [rightOpen, setRightOpen] = useState(() =>
-    typeof window !== "undefined" ? window.innerWidth >= 1280 : true,
+    typeof window !== "undefined" ? window.innerWidth >= 768 : true,
   );
   const [showGrid, setShowGrid] = useState(true);
 
@@ -328,11 +329,11 @@ export function CanvasWorkspaceView({
 
   useEffect(() => {
     if (typeof window === "undefined" || typeof window.matchMedia !== "function") return;
-    const mq = window.matchMedia("(min-width: 1024px)");
+    const mq = window.matchMedia("(min-width: 768px)");
     const onChange = () => {
       if (!mq.matches) setRightOpen(false);
     };
-    if (!mq.matches && window.innerWidth < 1024) setRightOpen(false);
+    if (!mq.matches && window.innerWidth < 768) setRightOpen(false);
     mq.addEventListener("change", onChange);
     return () => mq.removeEventListener("change", onChange);
   }, []);
@@ -572,7 +573,7 @@ export function CanvasWorkspaceView({
     setCanvasError(null);
     try {
       await silanApi.deleteCanvas(spaceId, canvas.id);
-      onToast("无边画布已删除");
+      onToast("画布已删除");
       if (onCanvasDeleted) onCanvasDeleted(canvas.id);
       else onBack();
     } catch (err) {
@@ -691,7 +692,8 @@ export function CanvasWorkspaceView({
     [canvas.id, canvas.revision, handleAdoptServerBlock, handleSaveTextNode, handleTransclusionPatched, onOpenNote, onToast, reloadCanvas, saving, spaceId],
   );
 
-  const showRight = rightOpen && !hideRightRail;
+  const isPortaled = useIsRightRailPortaled();
+  const showRight = (isPortaled || rightOpen) && !hideRightRail;
 
   return (
     <div className="h-full w-full flex bg-surface md:bg-studio text-ink overflow-hidden">

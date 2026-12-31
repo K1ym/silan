@@ -159,6 +159,18 @@ function formatConsoleArgs(args: readonly unknown[]): string {
     .join(" ");
 }
 
+export function isBenignBrowserNoise(raw: unknown): boolean {
+  const text =
+    typeof raw === "string"
+      ? raw
+      : raw instanceof Error
+        ? raw.message
+        : "";
+  return /ResizeObserver loop (?:completed with undelivered notifications|limit exceeded)/i.test(
+    text,
+  );
+}
+
 export function installDiagnosticsCollector(): () => void {
   if (typeof window === "undefined") return () => {};
   if (activeUninstall) return activeUninstall;
@@ -168,10 +180,13 @@ export function installDiagnosticsCollector(): () => void {
 
   console.error = (...args: unknown[]) => {
     try {
-      recordDiagnosticEntry({
-        kind: "console_error",
-        message: formatConsoleArgs(args),
-      });
+      const formatted = formatConsoleArgs(args);
+      if (!isBenignBrowserNoise(formatted)) {
+        recordDiagnosticEntry({
+          kind: "console_error",
+          message: formatted,
+        });
+      }
     } catch {
       // Never disrupt host console
     }
@@ -180,10 +195,13 @@ export function installDiagnosticsCollector(): () => void {
 
   console.warn = (...args: unknown[]) => {
     try {
-      recordDiagnosticEntry({
-        kind: "console_warn",
-        message: formatConsoleArgs(args),
-      });
+      const formatted = formatConsoleArgs(args);
+      if (!isBenignBrowserNoise(formatted)) {
+        recordDiagnosticEntry({
+          kind: "console_warn",
+          message: formatted,
+        });
+      }
     } catch {
       // Never disrupt host console
     }
@@ -191,6 +209,9 @@ export function installDiagnosticsCollector(): () => void {
   };
 
   const onWindowError = (ev: ErrorEvent) => {
+    if (isBenignBrowserNoise(ev.message) || isBenignBrowserNoise(ev.error)) {
+      return;
+    }
     recordDiagnosticEntry({
       kind: "window_error",
       message: ev.message || "Uncaught window error",

@@ -163,6 +163,17 @@
     --color-backdrop-warm: linear-gradient(160deg, #D5CEC2 0%, #E7E2D8 55%, #F2EFE9 100%);
     --color-backdrop-sage: linear-gradient(160deg, #B9CDBE 0%, #D5E2D8 55%, #EAF1EC 100%);
 
+    /* ── Bespoke Curated Painting Preview Gradients (9 Masterpieces, Zero Collapse) ── */
+    --color-cover-storm-cobalt: linear-gradient(135deg, #0E234E 0%, #1F4587 52%, #C29B61 100%);
+    --color-cover-collab-cobalt: linear-gradient(135deg, #10359F 0%, #2B62EA 54%, #9FC0FF 100%);
+    --color-cover-memory-cobalt: linear-gradient(135deg, #162B6F 0%, #3F68D8 56%, #CFDDFB 100%);
+    --color-cover-hero-cobalt: linear-gradient(135deg, #0B1F5C 0%, #2349A8 50%, #B78A52 100%);
+    --color-cover-sainte-adresse: linear-gradient(135deg, #3D7EAB 0%, #7CB3CC 48%, #D8C78A 100%);
+    --color-cover-vantage: linear-gradient(135deg, #DCE2EA 0%, #8CB5D6 52%, #3B76A8 100%);
+    --color-cover-ionian: linear-gradient(135deg, #EAE1D3 0%, #7AB8C8 54%, #2B7A9B 100%);
+    --color-cover-chalk-cliffs: linear-gradient(135deg, #E8ECEF 0%, #96B3C8 48%, #2E5778 100%);
+    --color-cover-monk-cobalt: linear-gradient(180deg, #8A9BA8 0%, #3C536E 56%, #142238 100%);
+
     --color-callout-bg: #F5F5F6;
     --color-quote-bar: #2B2B30;
     --color-code-bg: #F5F5F7;
@@ -202,8 +213,8 @@
     --shadow-paper: 0 1px 3px rgba(0, 0, 0, 0.045), 0 8px 24px -8px rgba(0, 0, 0, 0.075);
     --shadow-pill: 0 1px 3px rgba(0, 0, 0, 0.06), 0 8px 22px -4px rgba(0, 0, 0, 0.11);
     --shadow-popover: 0 4px 14px rgba(0, 0, 0, 0.07), 0 18px 44px -8px rgba(0, 0, 0, 0.16);
-    --shadow-island-dock: inset 0 1.5px 0 rgba(255, 255, 255, 0.98), inset 0 -1px 2px rgba(27, 90, 224, 0.055), 0 0 0 1px rgba(15, 23, 42, 0.085), 0 10px 28px -6px rgba(15, 23, 42, 0.13), 0 3px 8px -2px rgba(15, 23, 42, 0.06);
-    --shadow-island-sheet: inset 0 1.5px 0 rgba(255, 255, 255, 0.98), inset 0 -1px 2px rgba(15, 23, 42, 0.04), 0 0 0 1px rgba(15, 23, 42, 0.09), 0 16px 42px -10px rgba(15, 23, 42, 0.15), 0 4px 12px -2px rgba(15, 23, 42, 0.065);
+    --shadow-island-dock: 0 0 0 1px rgba(15, 23, 42, 0.075), 0 8px 24px -6px rgba(15, 23, 42, 0.12), 0 2px 6px -1px rgba(15, 23, 42, 0.05);
+    --shadow-island-sheet: 0 0 0 1px rgba(15, 23, 42, 0.08), 0 14px 36px -10px rgba(15, 23, 42, 0.14), 0 4px 10px -2px rgba(15, 23, 42, 0.05);
 
     /* ── Canonical 4-Tier Radii (8 / 12 / 16 / 9999) ── */
     --radius-xs: 8px;
@@ -381,6 +392,16 @@
     --color-backdrop-warm: linear-gradient(160deg, #3E3A33 0%, #312E28 55%, #282622 100%);
     --color-backdrop-sage: linear-gradient(160deg, #2A3D31 0%, #24332A 55%, #1E2A23 100%);
 
+    --color-cover-storm-cobalt: linear-gradient(135deg, #091736 0%, #19376D 54%, #8E6E3E 100%);
+    --color-cover-collab-cobalt: linear-gradient(135deg, #0B2574 0%, #1E49B8 55%, #5E86D8 100%);
+    --color-cover-memory-cobalt: linear-gradient(135deg, #101F52 0%, #2B4B9E 56%, #7492D6 100%);
+    --color-cover-hero-cobalt: linear-gradient(135deg, #081642 0%, #1A3882 52%, #8A6538 100%);
+    --color-cover-sainte-adresse: linear-gradient(135deg, #244F70 0%, #487791 50%, #9E8E58 100%);
+    --color-cover-vantage: linear-gradient(135deg, #6E7D91 0%, #4B7194 52%, #234D73 100%);
+    --color-cover-ionian: linear-gradient(135deg, #7D7466 0%, #3F7687 54%, #1C5169 100%);
+    --color-cover-chalk-cliffs: linear-gradient(135deg, #7D8894 0%, #4D6A80 50%, #1D3B54 100%);
+    --color-cover-monk-cobalt: linear-gradient(180deg, #526170 0%, #28394F 56%, #0D1726 100%);
+
     --color-callout-bg: #222736;
     --color-quote-bar: #939BB0;
     --color-border-dotted: rgba(210, 224, 255, 0.16);
@@ -418,8 +439,8 @@
     --shadow-paper: 0 2px 6px rgba(0, 0, 0, 0.26), 0 12px 28px -8px rgba(0, 0, 0, 0.44);
     --shadow-pill: 0 2px 8px rgba(0, 0, 0, 0.36), 0 10px 26px -4px rgba(0, 0, 0, 0.52);
     --shadow-popover: 0 10px 38px -4px rgba(0, 0, 0, 0.64), 0 2px 10px rgba(0, 0, 0, 0.36);
-    --shadow-island-dock: inset 0 1px 0 rgba(255, 255, 255, 0.22), 0 0 0 1px rgba(255, 255, 255, 0.11), 0 12px 34px -8px rgba(0, 0, 0, 0.55);
-    --shadow-island-sheet: inset 0 1px 0 rgba(255, 255, 255, 0.24), 0 0 0 1px rgba(255, 255, 255, 0.13), 0 18px 48px -10px rgba(0, 0, 0, 0.64);
+    --shadow-island-dock: 0 0 0 1px rgba(210, 224, 255, 0.12), 0 10px 28px -8px rgba(0, 0, 0, 0.50);
+    --shadow-island-sheet: 0 0 0 1px rgba(210, 224, 255, 0.13), 0 16px 42px -10px rgba(0, 0, 0, 0.58);
   }
 
   @media (prefers-reduced-transparency: reduce) {
@@ -845,38 +866,18 @@
     pointer-events: none;
   }
 
-  /* Harmonized Paper Tone Surfaces (Tints Reading/Writing Sheet + Studio Surround Seamlessly) */
+  /* Neutral Studio Desk Surround + Paper Sheet Tone Isolation (Never Dyes Outer Studio Stage!) */
   .silan-paper-stage {
-    background-color: var(--color-paper-pure-surface);
-  }
-
-  .silan-paper-stage[data-paper-tone="warm"] {
-    background-color: var(--color-paper-warm-surface);
-  }
-
-  .silan-paper-stage[data-paper-tone="mist"] {
-    background-color: var(--color-paper-mist-surface);
-  }
-
-  .silan-paper-stage[data-paper-tone="cobalt"] {
-    background-color: var(--color-paper-cobalt-surface);
+    background-color: var(--color-bg-surface);
   }
 
   @media (min-width: 768px) {
-    .silan-paper-stage {
-      background-color: var(--color-paper-pure-surround);
-    }
-
-    .silan-paper-stage[data-paper-tone="warm"] {
-      background-color: var(--color-paper-warm-surround);
-    }
-
-    .silan-paper-stage[data-paper-tone="mist"] {
-      background-color: var(--color-paper-mist-surround);
-    }
-
+    .silan-paper-stage,
+    .silan-paper-stage[data-paper-tone="pure"],
+    .silan-paper-stage[data-paper-tone="warm"],
+    .silan-paper-stage[data-paper-tone="mist"],
     .silan-paper-stage[data-paper-tone="cobalt"] {
-      background-color: var(--color-paper-cobalt-surround);
+      background-color: var(--color-bg-studio);
     }
   }
 
