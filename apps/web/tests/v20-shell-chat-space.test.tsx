@@ -689,7 +689,7 @@ describe("v2.0.0-alpha.3 Track 4 — Shell, 3-Part Sidebar, Decoupled Chat, Unif
       expect(screen.queryByText("对话历史")).toBeNull();
 
       // Expand UnifiedRightSidebar on 思岚对话 view -> inspect single-tier "动态" ("思岚正在做什么")
-      fireEvent.click(screen.getByRole("button", { name: "展开右侧协作栏" }));
+      fireEvent.click(screen.getByRole("button", { name: /展开右侧(协作|边)栏/ }));
       fireEvent.click(screen.getByRole("button", { name: /^动态/ }));
       await waitFor(() => {
         expect(screen.getByText("思岚正在做什么")).toBeTruthy();
