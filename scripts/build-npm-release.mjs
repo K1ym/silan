@@ -64,7 +64,22 @@ export function validateReleaseVersion(raw) {
   return clean;
 }
 
-function copyFiltered(src, dst) {
+export const RUNTIME_DIRS = [
+  "packages/kernel",
+  "packages/vm",
+  "packages/sandbox",
+  "packages/contracts",
+  "packages/secrets",
+  "packages/memory",
+  "packages/notes",
+  "packages/cognition",
+  "packages/ports",
+  "apps/daemon",
+  "apps/cli",
+  "config",
+];
+
+export function copyFiltered(src, dst) {
   const SKIP = new Set(["node_modules", ".git", ".silan", "coverage", ".DS_Store", "tests"]);
   const st = fs.lstatSync(src);
   if (st.isSymbolicLink()) return;
@@ -81,7 +96,35 @@ function copyFiltered(src, dst) {
   }
 }
 
-function sha256(filePath) {
+export function stageRuntimeTree({ version, webDistDir, destDir, repoRoot: rootDir = repoRoot }) {
+  const cleanVersion = validateReleaseVersion(version);
+  const webDistIndex = path.join(webDistDir, "index.html");
+  if (!fs.existsSync(webDistIndex)) {
+    throw new Error(`MissingWebDist: ${webDistIndex} not found (run apps/web build first)`);
+  }
+
+  fs.mkdirSync(destDir, { recursive: true });
+
+  const rootPkg = JSON.parse(fs.readFileSync(path.join(rootDir, "package.json"), "utf8"));
+  rootPkg.version = cleanVersion;
+  fs.writeFileSync(path.join(destDir, "package.json"), `${JSON.stringify(rootPkg, null, 2)}\n`, "utf8");
+
+  const rootLock = JSON.parse(fs.readFileSync(path.join(rootDir, "package-lock.json"), "utf8"));
+  rootLock.version = cleanVersion;
+  if (rootLock.packages?.[""]) rootLock.packages[""].version = cleanVersion;
+  fs.writeFileSync(path.join(destDir, "package-lock.json"), `${JSON.stringify(rootLock, null, 2)}\n`, "utf8");
+
+  for (const rel of RUNTIME_DIRS) {
+    const absSrc = path.join(rootDir, rel);
+    if (fs.existsSync(absSrc)) {
+      copyFiltered(absSrc, path.join(destDir, rel));
+    }
+  }
+  copyFiltered(webDistDir, path.join(destDir, "apps", "web", "dist"));
+  return { version: cleanVersion, destDir };
+}
+
+export function sha256(filePath) {
   return crypto.createHash("sha256").update(fs.readFileSync(filePath)).digest("hex");
 }
 
@@ -108,38 +151,12 @@ function main() {
   try {
     // 1. Stage runtime archive tree
     const runtimeStage = path.join(stageRoot, "runtime");
-    fs.mkdirSync(runtimeStage, { recursive: true });
-
-    const rootPkg = JSON.parse(fs.readFileSync(path.join(repoRoot, "package.json"), "utf8"));
-    rootPkg.version = version;
-    fs.writeFileSync(path.join(runtimeStage, "package.json"), `${JSON.stringify(rootPkg, null, 2)}\n`, "utf8");
-
-    const rootLock = JSON.parse(fs.readFileSync(path.join(repoRoot, "package-lock.json"), "utf8"));
-    rootLock.version = version;
-    if (rootLock.packages?.[""]) rootLock.packages[""].version = version;
-    fs.writeFileSync(path.join(runtimeStage, "package-lock.json"), `${JSON.stringify(rootLock, null, 2)}\n`, "utf8");
-
-    const runtimeDirs = [
-      "packages/kernel",
-      "packages/vm",
-      "packages/sandbox",
-      "packages/contracts",
-      "packages/secrets",
-      "packages/memory",
-      "packages/notes",
-      "packages/cognition",
-      "packages/ports",
-      "apps/daemon",
-      "apps/cli",
-      "config",
-    ];
-    for (const rel of runtimeDirs) {
-      const absSrc = path.join(repoRoot, rel);
-      if (fs.existsSync(absSrc)) {
-        copyFiltered(absSrc, path.join(runtimeStage, rel));
-      }
-    }
-    copyFiltered(opts.webDistDir, path.join(runtimeStage, "apps", "web", "dist"));
+    stageRuntimeTree({
+      version,
+      webDistDir: opts.webDistDir,
+      destDir: runtimeStage,
+      repoRoot,
+    });
 
     const runtimeTarballName = `silan-runtime-v${version}.tar.gz`;
     const runtimeTarballPath = path.join(opts.outDir, runtimeTarballName);

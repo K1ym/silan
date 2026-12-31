@@ -1,0 +1,215 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Silan</title>
+    <style>
+      :root {
+        color-scheme: light dark;
+        --bg: #f7f8fa;
+        --surface: #ffffff;
+        --border: rgba(15, 23, 42, 0.1);
+        --text: #111827;
+        --muted: #5b6472;
+        --accent: #2f5fa8;
+        --danger: #b42318;
+      }
+      @media (prefers-color-scheme: dark) {
+        :root {
+          --bg: #111318;
+          --surface: #171a21;
+          --border: rgba(255, 255, 255, 0.1);
+          --text: #f3f4f6;
+          --muted: #9ca3af;
+          --accent: #5d95e8;
+          --danger: #f97066;
+        }
+      }
+      * { box-sizing: border-box; }
+      html, body {
+        margin: 0;
+        height: 100%;
+        background: var(--bg);
+        color: var(--text);
+        font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Inter", system-ui, sans-serif;
+        -webkit-font-smoothing: antialiased;
+      }
+      main {
+        min-height: 100%;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        padding: 24px;
+      }
+      .card {
+        width: 100%;
+        max-width: 400px;
+        background: var(--surface);
+        border: 1px solid var(--border);
+        border-radius: 16px;
+        padding: 28px 24px;
+        text-align: center;
+      }
+      .logo {
+        width: 56px;
+        height: 56px;
+        margin: 0 auto 16px;
+        display: block;
+      }
+      h1 {
+        margin: 0 0 6px;
+        font-size: 18px;
+        font-weight: 600;
+        letter-spacing: -0.01em;
+      }
+      p {
+        margin: 0;
+        font-size: 13px;
+        line-height: 1.5;
+        color: var(--muted);
+      }
+      .error {
+        margin-top: 14px;
+        padding: 10px 12px;
+        border-radius: 10px;
+        border: 1px solid rgba(180, 35, 24, 0.25);
+        color: var(--danger);
+        font-size: 12px;
+        text-align: left;
+        word-break: break-word;
+        display: none;
+      }
+      .actions {
+        margin-top: 16px;
+        display: none;
+        justify-content: center;
+        gap: 8px;
+      }
+      button {
+        border: 1px solid var(--border);
+        background: var(--accent);
+        color: #fff;
+        font-size: 13px;
+        font-weight: 500;
+        padding: 8px 16px;
+        border-radius: 8px;
+        cursor: pointer;
+      }
+      button:disabled { opacity: 0.6; cursor: default; }
+      .pulse {
+        display: inline-block;
+        width: 6px;
+        height: 6px;
+        border-radius: 999px;
+        background: var(--accent);
+        margin-right: 6px;
+        vertical-align: middle;
+        animation: pulse 1.4s ease-in-out infinite;
+      }
+      @keyframes pulse {
+        0%, 100% { opacity: 0.35; }
+        50% { opacity: 1; }
+      }
+    </style>
+  </head>
+  <body>
+    <main>
+      <section class="card" aria-live="polite">
+        <svg class="logo" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" role="img" aria-label="Silan">
+          <defs>
+            <clipPath id="sl-sq"><rect width="1024" height="1024" rx="225.28"/></clipPath>
+            <linearGradient id="sl-bg" x1="0.10" y1="0" x2="0.88" y2="1">
+              <stop offset="0%" stop-color="#366DC2"/>
+              <stop offset="52%" stop-color="#2F5FA8"/>
+              <stop offset="100%" stop-color="#1B3E7A"/>
+            </linearGradient>
+          </defs>
+          <g clip-path="url(#sl-sq)">
+            <rect width="1024" height="1024" fill="url(#sl-bg)"/>
+            <path d="M303.9 896A169.92 169.92 0 0 1 347.96 768.09A115.2 115.2 0 0 0 377.44 677.35A169.92 169.92 0 0 1 690.23 567.93L823.75 780.81A135.98 135.98 0 0 0 760.02 896Z" fill="#D6EBFF" fill-opacity="0.60"/>
+            <path d="M896 345.6A115.2 115.2 0 0 1 848.29 335.26A169.92 169.92 0 0 0 647.57 598.92L808.77 791.69A135.98 135.98 0 0 1 896 760.02Z" fill="#FFFFFF" fill-opacity="0.94"/>
+          </g>
+        </svg>
+        <h1>Silan</h1>
+        <p id="status"><span class="pulse" aria-hidden="true"></span>Starting local service…</p>
+        <div id="error" class="error" role="alert"></div>
+        <div id="actions" class="actions">
+          <button id="retry" type="button">Retry</button>
+        </div>
+      </section>
+    </main>
+    <script>
+      (function () {
+        const statusEl = document.getElementById("status");
+        const errorEl = document.getElementById("error");
+        const actionsEl = document.getElementById("actions");
+        const retryBtn = document.getElementById("retry");
+        const tauri = window.__TAURI__;
+
+        function isSafeLoopbackUrl(url) {
+          try {
+            const parsed = new URL(url);
+            return parsed.protocol === "http:" && (parsed.hostname === "127.0.0.1" || parsed.hostname === "localhost");
+          } catch {
+            return false;
+          }
+        }
+
+        function applyBootStatus(info) {
+          if (!info) return;
+          if (info.state === "ready" && info.url && isSafeLoopbackUrl(info.url)) {
+            statusEl.textContent = "Opening workspace…";
+            window.location.replace(info.url);
+            return;
+          }
+          if (info.state === "error") {
+            statusEl.textContent = "Local service did not start";
+            errorEl.textContent = info.error || "Unknown startup error";
+            errorEl.style.display = "block";
+            actionsEl.style.display = "flex";
+            retryBtn.disabled = false;
+            return;
+          }
+          errorEl.style.display = "none";
+          actionsEl.style.display = "none";
+          statusEl.innerHTML = '<span class="pulse" aria-hidden="true"></span>' + (info.detail || "Starting local service…");
+        }
+
+        if (!tauri || !tauri.core) {
+          statusEl.textContent = "Desktop bridge unavailable";
+          return;
+        }
+
+        if (tauri.event && typeof tauri.event.listen === "function") {
+          tauri.event.listen("desktop-boot-status", (ev) => applyBootStatus(ev.payload));
+        }
+
+        async function pollOnce() {
+          try {
+            const info = await tauri.core.invoke("get_boot_status");
+            applyBootStatus(info);
+            if (info && info.state === "starting") {
+              setTimeout(pollOnce, 300);
+            }
+          } catch (err) {
+            applyBootStatus({ state: "error", error: String(err) });
+          }
+        }
+
+        retryBtn.addEventListener("click", async () => {
+          retryBtn.disabled = true;
+          applyBootStatus({ state: "starting", detail: "Retrying local service…" });
+          try {
+            await tauri.core.invoke("retry_boot");
+            setTimeout(pollOnce, 250);
+          } catch (err) {
+            applyBootStatus({ state: "error", error: String(err) });
+          }
+        });
+
+        pollOnce();
+      })();
+    </script>
+  </body>
+</html>

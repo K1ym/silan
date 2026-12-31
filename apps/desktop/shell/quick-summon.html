@@ -1,0 +1,324 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Quick Summon — Silan</title>
+    <style>
+      :root {
+        color-scheme: light dark;
+        --bg: #ffffff;
+        --bg-subtle: #f5f7fa;
+        --border: rgba(15, 23, 42, 0.12);
+        --text: #111827;
+        --muted: #64748b;
+        --accent: #2f5fa8;
+        --danger: #b42318;
+      }
+      @media (prefers-color-scheme: dark) {
+        :root {
+          --bg: #171a21;
+          --bg-subtle: #111318;
+          --border: rgba(255, 255, 255, 0.12);
+          --text: #f3f4f6;
+          --muted: #9ca3af;
+          --accent: #5d95e8;
+          --danger: #f97066;
+        }
+      }
+      * { box-sizing: border-box; }
+      html, body {
+        margin: 0;
+        height: 100%;
+        background: var(--bg);
+        color: var(--text);
+        font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Inter", system-ui, sans-serif;
+        -webkit-font-smoothing: antialiased;
+      }
+      .shell {
+        display: flex;
+        flex-direction: column;
+        height: 100%;
+        padding: 14px 16px;
+        gap: 10px;
+      }
+      .header {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 10px;
+      }
+      .modes {
+        display: flex;
+        gap: 6px;
+      }
+      .mode-btn {
+        border: 1px solid var(--border);
+        background: transparent;
+        color: var(--muted);
+        border-radius: 7px;
+        padding: 5px 10px;
+        font-size: 12px;
+        font-weight: 500;
+        cursor: pointer;
+      }
+      .mode-btn.active {
+        background: var(--accent);
+        border-color: var(--accent);
+        color: #fff;
+      }
+      .ghost-btn {
+        border: 1px solid var(--border);
+        background: transparent;
+        color: var(--muted);
+        border-radius: 7px;
+        padding: 5px 9px;
+        font-size: 12px;
+        cursor: pointer;
+      }
+      .ghost-btn:hover { color: var(--text); }
+      .row {
+        display: none;
+        gap: 8px;
+      }
+      .row.visible { display: flex; }
+      input, textarea {
+        width: 100%;
+        border: 1px solid var(--border);
+        border-radius: 9px;
+        background: var(--bg-subtle);
+        color: var(--text);
+        font: inherit;
+        font-size: 13px;
+        padding: 9px 11px;
+        outline: none;
+      }
+      input:focus, textarea:focus { border-color: var(--accent); }
+      textarea {
+        resize: none;
+        min-height: 84px;
+      }
+      .output {
+        flex: 1;
+        min-height: 100px;
+        overflow-y: auto;
+        border: 1px solid var(--border);
+        border-radius: 9px;
+        background: var(--bg-subtle);
+        padding: 10px 12px;
+        font-size: 13px;
+        line-height: 1.55;
+        white-space: pre-wrap;
+        word-break: break-word;
+      }
+      .output.empty { color: var(--muted); }
+      .output.error { color: var(--danger); }
+      .footer {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px;
+      }
+      .hint {
+        font-size: 11px;
+        color: var(--muted);
+      }
+      .primary-btn {
+        border: 0;
+        background: var(--accent);
+        color: #fff;
+        border-radius: 8px;
+        padding: 7px 14px;
+        font-size: 12px;
+        font-weight: 500;
+        cursor: pointer;
+      }
+      .primary-btn:disabled { opacity: 0.55; cursor: default; }
+    </style>
+  </head>
+  <body>
+    <div class="shell">
+      <div class="header">
+        <div class="modes" role="tablist" aria-label="Quick Summon mode">
+          <button class="mode-btn active" data-mode="ask" type="button">Ask</button>
+          <button class="mode-btn" data-mode="rewrite" type="button">Rewrite</button>
+          <button class="mode-btn" data-mode="clip_to_space" type="button">Capture</button>
+        </div>
+        <div style="display:flex;gap:6px;">
+          <button id="open-main" class="ghost-btn" type="button">Open Silan</button>
+          <button id="close-btn" class="ghost-btn" type="button" title="Close (Esc)">Esc</button>
+        </div>
+      </div>
+
+      <div id="rewrite-row" class="row">
+        <input id="instruction" type="text" placeholder="Optional instruction (e.g., concise, calm tone)" />
+      </div>
+      <div id="capture-row" class="row">
+        <input id="space-id" type="text" placeholder="Space ID (required for Capture)" />
+        <input id="title" type="text" placeholder="Optional note title" />
+      </div>
+
+      <textarea id="input" placeholder="Ask Silan, paste text to rewrite, or capture a note…"></textarea>
+
+      <div id="output" class="output empty" aria-live="polite">Response will appear here.</div>
+
+      <div class="footer">
+        <span id="status" class="hint">Cmd/Ctrl + Enter to send · Esc to dismiss</span>
+        <div style="display:flex;gap:6px;">
+          <button id="copy-btn" class="ghost-btn" type="button" hidden>Copy</button>
+          <button id="send-btn" class="primary-btn" type="button">Send</button>
+        </div>
+      </div>
+    </div>
+    <script>
+      (function () {
+        const tauri = window.__TAURI__;
+        const modeBtns = Array.from(document.querySelectorAll(".mode-btn"));
+        const rewriteRow = document.getElementById("rewrite-row");
+        const captureRow = document.getElementById("capture-row");
+        const instructionEl = document.getElementById("instruction");
+        const spaceIdEl = document.getElementById("space-id");
+        const titleEl = document.getElementById("title");
+        const inputEl = document.getElementById("input");
+        const outputEl = document.getElementById("output");
+        const statusEl = document.getElementById("status");
+        const sendBtn = document.getElementById("send-btn");
+        const copyBtn = document.getElementById("copy-btn");
+        const openMainBtn = document.getElementById("open-main");
+        const closeBtn = document.getElementById("close-btn");
+
+        let mode = "ask";
+        let busy = false;
+        let streamedText = "";
+
+        function setMode(next) {
+          mode = next;
+          for (const btn of modeBtns) {
+            btn.classList.toggle("active", btn.dataset.mode === next);
+          }
+          rewriteRow.classList.toggle("visible", next === "rewrite");
+          captureRow.classList.toggle("visible", next === "clip_to_space");
+          inputEl.focus();
+        }
+
+        for (const btn of modeBtns) {
+          btn.addEventListener("click", () => setMode(btn.dataset.mode));
+        }
+
+        function hideOverlay() {
+          if (tauri && tauri.core) {
+            tauri.core.invoke("hide_quick_summon").catch(() => {});
+          }
+        }
+
+        closeBtn.addEventListener("click", hideOverlay);
+        openMainBtn.addEventListener("click", () => {
+          if (tauri && tauri.core) {
+            tauri.core.invoke("focus_main_window").catch(() => {});
+          }
+        });
+
+        copyBtn.addEventListener("click", async () => {
+          if (!streamedText) return;
+          try {
+            await navigator.clipboard.writeText(streamedText);
+            statusEl.textContent = "Copied to clipboard";
+          } catch {
+            statusEl.textContent = "Copy unavailable";
+          }
+        });
+
+        if (tauri && tauri.event && typeof tauri.event.listen === "function") {
+          tauri.event.listen("quick-summon-focus", () => {
+            inputEl.focus();
+            inputEl.select();
+          });
+
+          tauri.event.listen("quick-summon-event", (ev) => {
+            const payload = ev.payload || {};
+            const kind = payload.event || "";
+            let parsed = null;
+            try { parsed = payload.data ? JSON.parse(payload.data) : null; } catch { parsed = null; }
+
+            if (kind === "text_delta" && parsed && typeof parsed.delta === "string") {
+              streamedText += parsed.delta;
+              outputEl.className = "output";
+              outputEl.textContent = streamedText;
+              copyBtn.hidden = streamedText.length === 0;
+            } else if (kind === "thinking_delta") {
+              statusEl.textContent = "Thinking…";
+            } else if (kind === "done") {
+              busy = false;
+              sendBtn.disabled = false;
+              if (!streamedText && parsed) {
+                if (typeof parsed.replyText === "string") {
+                  streamedText = parsed.replyText;
+                } else if (parsed.status === "saved_locally") {
+                  streamedText = "Saved locally to space.";
+                }
+              }
+              if (streamedText) {
+                outputEl.className = "output";
+                outputEl.textContent = streamedText;
+                copyBtn.hidden = false;
+              }
+              statusEl.textContent = "Done";
+            } else if (kind === "error") {
+              busy = false;
+              sendBtn.disabled = false;
+              outputEl.className = "output error";
+              outputEl.textContent = (parsed && parsed.error) || payload.data || "Request interrupted";
+              statusEl.textContent = "Interrupted";
+            }
+          });
+        }
+
+        async function submit() {
+          if (busy || !tauri || !tauri.core) return;
+          const text = inputEl.value.trim();
+          if (!text) return;
+          busy = true;
+          sendBtn.disabled = true;
+          streamedText = "";
+          copyBtn.hidden = true;
+          outputEl.className = "output empty";
+          outputEl.textContent = "Running…";
+          statusEl.textContent = "Running…";
+
+          const req = {
+            mode,
+            text,
+            instruction: mode === "rewrite" && instructionEl.value.trim() ? instructionEl.value.trim() : null,
+            spaceId: mode === "clip_to_space" && spaceIdEl.value.trim() ? spaceIdEl.value.trim() : null,
+            title: mode === "clip_to_space" && titleEl.value.trim() ? titleEl.value.trim() : null,
+            locale: null,
+            stream: true,
+          };
+
+          try {
+            await tauri.core.invoke("quick_summon_submit", { request: req });
+          } catch (err) {
+            busy = false;
+            sendBtn.disabled = false;
+            outputEl.className = "output error";
+            outputEl.textContent = String(err);
+            statusEl.textContent = "Interrupted";
+          }
+        }
+
+        sendBtn.addEventListener("click", submit);
+        window.addEventListener("keydown", (e) => {
+          if (e.key === "Escape") {
+            e.preventDefault();
+            hideOverlay();
+          } else if ((e.metaKey || e.ctrlKey) && e.key === "Enter") {
+            e.preventDefault();
+            submit();
+          }
+        });
+
+        inputEl.focus();
+      })();
+    </script>
+  </body>
+</html>

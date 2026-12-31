@@ -1,0 +1,43 @@
+services:
+  silan:
+    build:
+      context: ../..
+      dockerfile: Dockerfile
+    image: silan-os:local
+    container_name: silan-daemon
+    restart: unless-stopped
+    # Bind strictly to loopback on the host by default; place behind TLS reverse proxy (Caddy/Nginx/Cloudflare Tunnel).
+    ports:
+      - "${SILAN_BIND_HOST:-127.0.0.1}:${SILAN_PORT:-4731}:4731"
+    environment:
+      SILAN_DATA_DIR: /data
+      SILAN_WEB_DIST: /app/apps/web/dist
+      SILAN_PORT: "4731"
+      # Uncomment and configure when serving behind a TLS reverse proxy:
+      # SILAN_PUBLIC_ORIGIN: https://silan.example.com
+      # SILAN_DEFAULT_PROVIDER: openai
+      # SILAN_DEFAULT_MODEL: gpt-5-mini
+    volumes:
+      - silan_data:/data
+    read_only: true
+    tmpfs:
+      - /tmp:size=128m,mode=1777
+    security_opt:
+      - no-new-privileges:true
+    stop_grace_period: 20s
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "node",
+          "-e",
+          "fetch('http://127.0.0.1:4731/health').then(r => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))",
+        ]
+      interval: 30s
+      timeout: 5s
+      start_period: 15s
+      retries: 3
+
+volumes:
+  silan_data:
+    driver: local

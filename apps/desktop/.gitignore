@@ -1,0 +1,13 @@
+# Staged Node 24 + silan-runtime payload (populated by scripts/build-desktop-runtime.mjs)
+src-tauri/resources/runtime/*
+!src-tauri/resources/runtime/.gitkeep
+
+# Rust & Tauri build artifacts
+src-tauri/target/
+src-tauri/crates/silan-desktop-core/target/
+src-tauri/gen/
+
+# Optional local desktop JS tooling
+node_modules/
+dist/
+.DS_Store

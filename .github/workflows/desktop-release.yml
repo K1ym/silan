@@ -1,0 +1,302 @@
+name: Desktop Release (Tauri v2)
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "SemVer >= 2.0.0 (e.g. 2.0.0-alpha.1 or 2.0.0)"
+        required: true
+        type: string
+      node_version:
+        description: "Embedded official Node 24 LTS version (e.g. 24.24.0)"
+        required: true
+        default: "24.24.0"
+        type: string
+      dry_run:
+        description: "Build cross-platform installers and checksums without touching GitHub Releases"
+        required: true
+        default: true
+        type: boolean
+      attach_release:
+        description: "Upload installers + DESKTOP-SHA256SUMS.txt to GitHub Release v<version> (ignored when dry_run=true)"
+        required: true
+        default: false
+        type: boolean
+
+permissions:
+  contents: read
+
+concurrency:
+  group: desktop-release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  validate:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    outputs:
+      version: ${{ steps.resolve.outputs.version }}
+      is_prerelease: ${{ steps.resolve.outputs.is_prerelease }}
+      node_version: ${{ steps.resolve.outputs.node_version }}
+      dry_run: ${{ steps.resolve.outputs.dry_run }}
+      attach_release: ${{ steps.resolve.outputs.attach_release }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+          cache: "npm"
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Validate release version and Node 24 version
+        id: resolve
+        run: |
+          set -euo pipefail
+          VERSION="$(node --input-type=module -e '
+            import { validateReleaseVersion } from "./scripts/build-npm-release.mjs";
+            process.stdout.write(validateReleaseVersion(process.argv[1]));
+          ' "${{ inputs.version }}")"
+          NODE_VER="$(node --input-type=module -e '
+            import { validateNode24Version } from "./scripts/build-desktop-runtime.mjs";
+            process.stdout.write(validateNode24Version(process.argv[1]));
+          ' "${{ inputs.node_version }}")"
+          if [[ "$VERSION" == *-* ]]; then
+            IS_PRE="true"
+          else
+            IS_PRE="false"
+          fi
+          echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
+          echo "is_prerelease=${IS_PRE}" >> "$GITHUB_OUTPUT"
+          echo "node_version=${NODE_VER}" >> "$GITHUB_OUTPUT"
+          echo "dry_run=${{ inputs.dry_run }}" >> "$GITHUB_OUTPUT"
+          echo "attach_release=${{ inputs.attach_release }}" >> "$GITHUB_OUTPUT"
+      - name: Verify desktop core Rust unit tests and packaging gates
+        run: |
+          npm ci
+          cargo test --manifest-path apps/desktop/src-tauri/Cargo.toml -p silan-desktop-core
+          node --test tests/brand-boundary.test.ts tests/desktop-packaging.test.ts
+
+  build-desktop:
+    needs: validate
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - id: windows-x64
+            os: windows-latest
+            desktop_target: win32-x64
+            rust_target: x86_64-pc-windows-msvc
+            bundles: nsis,msi
+          - id: macos-arm64
+            os: macos-latest
+            desktop_target: darwin-arm64
+            rust_target: aarch64-apple-darwin
+            bundles: dmg
+          - id: macos-x64
+            os: macos-latest
+            desktop_target: darwin-x64
+            rust_target: x86_64-apple-darwin
+            bundles: dmg
+          - id: linux-x64
+            os: ubuntu-24.04
+            desktop_target: linux-x64
+            rust_target: x86_64-unknown-linux-gnu
+            bundles: appimage,deb
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+          cache: "npm"
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.rust_target }}
+
+      - uses: swatinem/rust-cache@v2
+        with:
+          workspaces: "apps/desktop/src-tauri -> target"
+          shared-key: "silan-desktop-${{ matrix.id }}"
+
+      - name: Install Linux WebKitGTK / AppIndicator build dependencies
+        if: matrix.os == 'ubuntu-24.04'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            libwebkit2gtk-4.1-dev \
+            libgtk-3-dev \
+            libayatana-appindicator3-dev \
+            librsvg2-dev \
+            libxdo-dev \
+            libssl-dev \
+            patchelf
+
+      - name: Build @silan/web production UI (single UI, zero fork)
+        shell: bash
+        run: |
+          set -euo pipefail
+          npm ci
+          npm --prefix packages/ui ci
+          npm --prefix apps/web ci
+          npm --prefix apps/web run build
+
+      - name: Cache official Node 24 runtime archive
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/silan-node24
+          key: silan-node24-${{ needs.validate.outputs.node_version }}-${{ matrix.desktop_target }}
+
+      - name: Stage verified embedded Node 24 + silan-runtime bundle
+        shell: bash
+        run: |
+          set -euo pipefail
+          node scripts/build-desktop-runtime.mjs \
+            --version "${{ needs.validate.outputs.version }}" \
+            --target "${{ matrix.desktop_target }}" \
+            --node-version "${{ needs.validate.outputs.node_version }}" \
+            --node-cache-dir "${HOME}/.cache/silan-node24" \
+            --skip-web-build
+          node scripts/build-desktop-runtime.mjs \
+            --verify-layout \
+            --target "${{ matrix.desktop_target }}"
+
+      - name: Stamp release version into Tauri manifests
+        shell: bash
+        env:
+          RELEASE_VERSION: ${{ needs.validate.outputs.version }}
+        run: |
+          set -euo pipefail
+          node --input-type=module -e '
+            import fs from "node:fs";
+            const ver = process.env.RELEASE_VERSION;
+            const confPath = "apps/desktop/src-tauri/tauri.conf.json";
+            const conf = JSON.parse(fs.readFileSync(confPath, "utf8"));
+            conf.version = ver;
+            fs.writeFileSync(confPath, `${JSON.stringify(conf, null, 2)}\n`, "utf8");
+            for (const cargoPath of [
+              "apps/desktop/src-tauri/Cargo.toml",
+              "apps/desktop/src-tauri/crates/silan-desktop-core/Cargo.toml",
+            ]) {
+              const raw = fs.readFileSync(cargoPath, "utf8");
+              const updated = raw.replace(/^version\s*=\s*"[^"]+"/m, `version = "${ver}"`);
+              fs.writeFileSync(cargoPath, updated, "utf8");
+            }
+          '
+
+      # Alpha (v2.0.0-alpha.*) ships unsigned cleanly when signing secrets are unset.
+      # For v2.0.0 GA, configure APPLE_* / WINDOWS_CERT_* repository secrets to enable native signing.
+      - name: Configure optional macOS signing & notarization (GA hook; skipped when unset)
+        if: runner.os == 'macOS' && env.APPLE_CERTIFICATE != '' && env.APPLE_SIGNING_IDENTITY != ''
+        shell: bash
+        env:
+          APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
+        run: |
+          set -euo pipefail
+          echo "Optional Apple Developer signing certificate detected; Tauri bundler will sign automatically."
+
+      - name: Build Tauri v2 desktop installers (${{ matrix.id }})
+        shell: bash
+        working-directory: apps/desktop
+        env:
+          # Optional Apple Developer signing / notarization env vars (empty => unsigned alpha)
+          APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          # Optional Windows Authenticode hook (empty => unsigned alpha)
+          WINDOWS_CERT_PFX_BASE64: ${{ secrets.WINDOWS_CERT_PFX_BASE64 }}
+          WINDOWS_CERT_PASSWORD: ${{ secrets.WINDOWS_CERT_PASSWORD }}
+        run: |
+          set -euo pipefail
+          npx --yes @tauri-apps/cli@^2 build \
+            --target "${{ matrix.rust_target }}" \
+            --bundles "${{ matrix.bundles }}"
+
+      - name: Collect installers for ${{ matrix.id }}
+        shell: bash
+        env:
+          TARGET_ID: ${{ matrix.id }}
+          RUST_TARGET: ${{ matrix.rust_target }}
+          RELEASE_VERSION: ${{ needs.validate.outputs.version }}
+        run: |
+          set -euo pipefail
+          OUT_DIR="desktop-dist/${TARGET_ID}"
+          mkdir -p "$OUT_DIR"
+          BUNDLE_ROOT="apps/desktop/src-tauri/target/${RUST_TARGET}/release/bundle"
+          shopt -s nullglob
+          for f in \
+            "${BUNDLE_ROOT}"/nsis/*.exe \
+            "${BUNDLE_ROOT}"/msi/*.msi \
+            "${BUNDLE_ROOT}"/dmg/*.dmg \
+            "${BUNDLE_ROOT}"/appimage/*.AppImage \
+            "${BUNDLE_ROOT}"/deb/*.deb; do
+            base="$(basename "$f")"
+            cp "$f" "${OUT_DIR}/silan-${RELEASE_VERSION}-${TARGET_ID}-${base}"
+          done
+          ls -la "$OUT_DIR"
+          test -n "$(ls -A "$OUT_DIR")"
+
+      - name: Upload installer artifact (${{ matrix.id }})
+        uses: actions/upload-artifact@v4
+        with:
+          name: desktop-installers-${{ matrix.id }}
+          path: desktop-dist/${{ matrix.id }}/*
+          if-no-files-found: error
+
+  checksums-and-publish:
+    needs: [validate, build-desktop]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
+      - name: Download all platform installer artifacts
+        uses: actions/download-artifact@v4
+        with:
+          pattern: desktop-installers-*
+          path: release-desktop
+          merge-multiple: true
+
+      - name: Generate DESKTOP-SHA256SUMS.txt
+        run: |
+          set -euo pipefail
+          cd release-desktop
+          LC_ALL=C find . -maxdepth 1 -type f ! -name 'DESKTOP-SHA256SUMS.txt' -printf '%f\n' \
+            | sort \
+            | xargs sha256sum > DESKTOP-SHA256SUMS.txt
+          cat DESKTOP-SHA256SUMS.txt
+
+      - name: Upload aggregated desktop installers and checksums
+        uses: actions/upload-artifact@v4
+        with:
+          name: silan-desktop-release-v${{ needs.validate.outputs.version }}
+          path: release-desktop/*
+          if-no-files-found: error
+
+      - name: Attach desktop installers to GitHub Release v${{ needs.validate.outputs.version }}
+        if: needs.validate.outputs.dry_run != 'true' && needs.validate.outputs.attach_release == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          VERSION: ${{ needs.validate.outputs.version }}
+          IS_PRE: ${{ needs.validate.outputs.is_prerelease }}
+        run: |
+          set -euo pipefail
+          TAG="v${VERSION}"
+          EXTRA_ARGS=()
+          if [ "$IS_PRE" = "true" ]; then
+            EXTRA_ARGS+=(--prerelease)
+          fi
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" release-desktop/* --clobber
+          else
+            gh release create "$TAG" release-desktop/* \
+              --title "Silan ${TAG}" \
+              --generate-notes \
+              "${EXTRA_ARGS[@]}"
+          fi

@@ -1,0 +1,14 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "default",
+  "description": "Least-privilege Tauri v2 capability for Silan boot splash and Quick Summon thin-shell surfaces. Zero wildcard IPC, zero shell/fs plugin exposure, zero remote origin IPC.",
+  "windows": ["main", "quick-summon"],
+  "permissions": [
+    "core:event:default",
+    "core:window:allow-show",
+    "core:window:allow-hide",
+    "core:window:allow-set-focus",
+    "core:window:allow-center",
+    "core:window:allow-unminimize"
+  ]
+}

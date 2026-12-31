@@ -1,0 +1,58 @@
+[workspace]
+members = [".", "crates/silan-desktop-core"]
+resolver = "2"
+
+[package]
+name = "silan-desktop"
+version = "2.0.0-alpha.1"
+description = "Silan Agentic OS — Tauri v2 Native Desktop Thin Shell"
+authors = ["Silan Contributors"]
+license = "Apache-2.0"
+edition = "2021"
+
+[lib]
+name = "silan_desktop_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+silan-desktop-core = { path = "crates/silan-desktop-core" }
+tauri = { version = "2", features = ["tray-icon", "image-png"] }
+tauri-plugin-global-shortcut = "2"
+tauri-plugin-single-instance = "2"
+
+[target.'cfg(target_os = "linux")'.dependencies]
+libc = "0.2"
+
+[target.'cfg(target_os = "macos")'.dependencies]
+block2 = "0.6"
+objc2 = "0.6"
+objc2-app-kit = { version = "0.3", features = ["NSWorkspace", "block2"] }
+objc2-foundation = { version = "0.3", features = [
+  "NSDistributedNotificationCenter",
+  "NSNotification",
+  "NSObject",
+  "NSOperation",
+  "NSString",
+  "block2",
+] }
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.59", features = [
+  "Win32_Foundation",
+  "Win32_System_LibraryLoader",
+  "Win32_System_Power",
+  "Win32_System_RemoteDesktop",
+  "Win32_UI_WindowsAndMessaging",
+] }
+
+[profile.release]
+panic = "abort"
+codegen-units = 1
+lto = true
+opt-level = "s"
+strip = true
