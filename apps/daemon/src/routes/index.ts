@@ -9,8 +9,10 @@ import {
   createDaemonWikiStoragePort,
 } from "../services/memory-wiki.ts";
 import type { DaemonDeps, DaemonRouterDeps, DaemonVariables } from "../types.ts";
+import { isOriginAllowed, parseStrictOrigin } from "../http-bridge.ts";
 import {
   authenticateAdminApiRequest,
+  effectiveAllowedOrigins,
   isPublicSessionAuthPath,
   registerPublicAuthRoutes,
   registerWsTicketRoute,
@@ -98,6 +100,57 @@ export function createDaemonRouter(deps: DaemonDeps): Hono<{ Variables: DaemonVa
       return c.json({ error: "BadRequest: non-canonical path rejected" }, 400);
     }
     await next();
+  });
+
+  // Strict allowlisted CORS for explicitly trusted cross-origins (e.g. `https://app.silan.io` when Silan Connect is linked).
+  app.use("*", async (c, next) => {
+    const originHeader = c.req.header("origin");
+    if (!originHeader) {
+      await next();
+      return;
+    }
+    const reqUrl = new URL(c.req.url);
+    const parsedOrigin = parseStrictOrigin(originHeader);
+    if (parsedOrigin === reqUrl.origin) {
+      await next();
+      return;
+    }
+    const allowed =
+      parsedOrigin !== null &&
+      isOriginAllowed(originHeader, reqUrl.origin, effectiveAllowedOrigins(deps));
+    if (c.req.method === "OPTIONS") {
+      if (!allowed) {
+        return c.json({ error: "CrossOriginDenied" }, 403);
+      }
+      return new Response(null, {
+        status: 204,
+        headers: {
+          "Access-Control-Allow-Origin": parsedOrigin,
+          "Access-Control-Allow-Credentials": "true",
+          "Access-Control-Allow-Methods": "GET, POST, PUT, PATCH, DELETE, OPTIONS",
+          "Access-Control-Allow-Headers": "Content-Type, Authorization, X-Silan-Token, Last-Event-ID",
+          "Access-Control-Max-Age": "600",
+          Vary: "Origin, Access-Control-Request-Method, Access-Control-Request-Headers",
+        },
+      });
+    }
+    await next();
+    if (allowed && c.res) {
+      const headers = new Headers(c.res.headers);
+      headers.set("Access-Control-Allow-Origin", parsedOrigin);
+      headers.set("Access-Control-Allow-Credentials", "true");
+      const existingVary = headers.get("Vary");
+      if (!existingVary) {
+        headers.set("Vary", "Origin");
+      } else if (!existingVary.toLowerCase().split(",").map((s) => s.trim()).includes("origin")) {
+        headers.set("Vary", `${existingVary}, Origin`);
+      }
+      c.res = new Response(c.res.body, {
+        status: c.res.status,
+        statusText: c.res.statusText,
+        headers,
+      });
+    }
   });
 
   app.get("/health", (c) => {

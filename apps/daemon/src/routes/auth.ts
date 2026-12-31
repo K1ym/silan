@@ -20,7 +20,7 @@ type AuthRouteDeps = Pick<
   "allowedOrigins" | "getDynamicAllowedOrigins" | "cloudConnectService" | "authenticator" | "baseAuthenticator" | "sessionManager"
 >;
 
-function effectiveAllowedOrigins(deps: Pick<AuthSecurityDeps, "allowedOrigins" | "getDynamicAllowedOrigins">): readonly string[] | undefined {
+export function effectiveAllowedOrigins(deps: Pick<AuthSecurityDeps, "allowedOrigins" | "getDynamicAllowedOrigins">): readonly string[] | undefined {
   const dynamic = deps.getDynamicAllowedOrigins?.() ?? [];
   if (dynamic.length === 0) return deps.allowedOrigins;
   return Array.from(new Set([...(deps.allowedOrigins ?? []), ...dynamic]));

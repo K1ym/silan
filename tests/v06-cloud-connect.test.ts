@@ -387,12 +387,40 @@ test("CLOUD-CONNECT-1: Optional Silan Connect (Clerk Device Flow + Relay Link + 
     });
     assert.equal(verifiedMintResp.credential, cbMint.credential);
 
-    // Exchange single-use slnc_* credential over the dynamically allowed Cloudflare tunnel HTTPS origin!
+    // Hosted app.silan.io cross-origin preflight & credentialed session exchange MUST succeed strictly when linked
+    const hostedOrigin = "https://app.silan.io";
+    const allowedPreflight = await fetch(`${daemon.url}/api/auth/session`, {
+      method: "OPTIONS",
+      headers: {
+        "X-Forwarded-Proto": "https",
+        "X-Forwarded-Host": "prod-abc123.silan.io",
+        Origin: hostedOrigin,
+        "Access-Control-Request-Method": "POST",
+        "Access-Control-Request-Headers": "content-type",
+      },
+    });
+    assert.equal(allowedPreflight.status, 204);
+    assert.equal(allowedPreflight.headers.get("access-control-allow-origin"), hostedOrigin);
+    assert.equal(allowedPreflight.headers.get("access-control-allow-credentials"), "true");
+
+    const evilPreflight = await fetch(`${daemon.url}/api/auth/session`, {
+      method: "OPTIONS",
+      headers: {
+        "X-Forwarded-Proto": "https",
+        "X-Forwarded-Host": "prod-abc123.silan.io",
+        Origin: "https://evil.example",
+        "Access-Control-Request-Method": "POST",
+      },
+    });
+    assert.equal(evilPreflight.status, 403);
+    assert.equal(evilPreflight.headers.get("access-control-allow-origin"), null);
+
+    // Exchange single-use slnc_* credential over the dynamically allowed hosted app.silan.io origin!
     const tunnelHeaders = {
       "Content-Type": "application/json",
       "X-Forwarded-Proto": "https",
       "X-Forwarded-Host": "prod-abc123.silan.io",
-      Origin: "https://prod-abc123.silan.io",
+      Origin: hostedOrigin,
     };
     const sessionLogin = await fetch(`${daemon.url}/api/auth/session`, {
       method: "POST",
@@ -400,6 +428,8 @@ test("CLOUD-CONNECT-1: Optional Silan Connect (Clerk Device Flow + Relay Link + 
       body: JSON.stringify({ token: cbMint.credential }),
     });
     assert.equal(sessionLogin.status, 200);
+    assert.equal(sessionLogin.headers.get("access-control-allow-origin"), hostedOrigin);
+    assert.equal(sessionLogin.headers.get("access-control-allow-credentials"), "true");
     const setCookie = sessionLogin.headers.get("set-cookie") ?? "";
     assert.match(setCookie, /silan_session=[0-9a-f]{64}/);
     assert.match(setCookie, /Secure/i);
@@ -414,7 +444,7 @@ test("CLOUD-CONNECT-1: Optional Silan Connect (Clerk Device Flow + Relay Link + 
     });
     assert.equal(reuseLogin.status, 401);
 
-    // 8. Unlink stops tunnel, removes secret files, and calls Relay DELETE
+    // 8. Unlink stops tunnel, removes secret files, revokes dynamic hosted origin CORS, and calls Relay DELETE
     const unlinkRes = await fetch(`${daemon.url}/api/cloud-connect/link`, {
       method: "DELETE",
       headers: authHeaders,
@@ -427,6 +457,18 @@ test("CLOUD-CONNECT-1: Optional Silan Connect (Clerk Device Flow + Relay Link + 
     assert.equal(unlinkedOnRelay, true);
     assert.equal(fs.existsSync(path.join(dataDir, "secrets", "cloud-connect", "tunnel.token")), false);
     assert.equal(fs.existsSync(path.join(dataDir, "secrets", "cloud-connect", "env.credential")), false);
+
+    const revokedPreflight = await fetch(`${daemon.url}/api/auth/session`, {
+      method: "OPTIONS",
+      headers: {
+        "X-Forwarded-Proto": "https",
+        "X-Forwarded-Host": "prod-abc123.silan.io",
+        Origin: hostedOrigin,
+        "Access-Control-Request-Method": "POST",
+      },
+    });
+    assert.equal(revokedPreflight.status, 403);
+    assert.equal(revokedPreflight.headers.get("access-control-allow-origin"), null);
   } finally {
     await daemon.close();
     await new Promise<void>((resolve) => mockServer.close(() => resolve()));
