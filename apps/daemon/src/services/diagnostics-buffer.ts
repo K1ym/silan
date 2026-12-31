@@ -25,8 +25,11 @@ export const MAX_STDERR_TAIL_LINES = 200;
 
 const PNG_MAGIC_BYTES = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
 const PNG_IHDR_TAG = Buffer.from("IHDR", "ascii");
+const JPEG_MAGIC_BYTES = Buffer.from([0xff, 0xd8, 0xff]);
+const RIFF_MAGIC_BYTES = Buffer.from("RIFF", "ascii");
+const WEBP_MAGIC_BYTES = Buffer.from("WEBP", "ascii");
 const DESKTOP_BOOTSTRAP_TOKEN_RX = /^slnd_[A-Za-z0-9_-]{16,160}$/;
-const PNG_DATA_URL_PREFIX_RX = /^data:image\/png(?:;[a-z0-9=+-]+)*;base64,/i;
+const IMAGE_DATA_URL_PREFIX_RX = /^data:image\/([a-z0-9.+-]+)(?:;[a-z0-9=+-]+)*;base64,/i;
 const STRICT_BASE64_BODY_RX = /^[A-Za-z0-9+/]+={0,2}$/;
 
 export const FeedbackClientLogEntrySchema = z
@@ -95,10 +98,12 @@ export const CreateFeedbackBundleBodySchema = z.preprocess((val) => {
     const combinedSummary = u.description?.trim()
       ? `${u.title.trim()}\n\n${u.description.trim()}`
       : u.title.trim();
-    const screenshotDataUrl =
-      u.screenshot && u.screenshot.mimeType.toLowerCase() === "image/png" && u.screenshot.dataBase64
-        ? `data:image/png;base64,${u.screenshot.dataBase64}`
-        : null;
+    const screenshotDataUrl = (() => {
+      if (!u.screenshot || !u.screenshot.dataBase64.trim()) return null;
+      const rawMime = u.screenshot.mimeType.trim().toLowerCase();
+      const normalizedMime = rawMime === "image/jpg" ? "image/jpeg" : rawMime;
+      return `data:${normalizedMime};base64,${u.screenshot.dataBase64.trim()}`;
+    })();
     return {
       kind: u.kind === "suggestion" ? ("feature_or_ux" as const) : u.kind,
       summary: combinedSummary,
@@ -385,34 +390,89 @@ export class DaemonDiagnosticsBuffer {
   }
 }
 
-function decodeValidatedPngDataUrl(dataUrl: string): Buffer {
-  const prefixMatch = PNG_DATA_URL_PREFIX_RX.exec(dataUrl);
+export interface DecodedFeedbackScreenshot {
+  readonly format: "png" | "jpeg" | "webp";
+  readonly mimeType: "image/png" | "image/jpeg" | "image/webp";
+  readonly filename: "screenshot.png" | "screenshot.jpg" | "screenshot.webp";
+  readonly buffer: Buffer;
+}
+
+/**
+ * Validates and decodes a feedback screenshot data URL (`image/png`, `image/jpeg`, or `image/webp`),
+ * enforcing strict base64 syntax, max decoded byte budget, and exact magic-byte signatures.
+ */
+export function decodeFeedbackScreenshot(dataUrl: string): DecodedFeedbackScreenshot {
+  const prefixMatch = IMAGE_DATA_URL_PREFIX_RX.exec(dataUrl);
   if (!prefixMatch) {
-    throw new FeedbackBundleError(400, "InvalidScreenshotDataUrl: expected data:image/png;base64,...");
+    throw new FeedbackBundleError(
+      400,
+      "InvalidScreenshotDataUrl: expected data:image/(png|jpeg|webp);base64,...",
+    );
   }
+  const subtype = (prefixMatch[1] ?? "").toLowerCase();
+  const declaredFormat: "png" | "jpeg" | "webp" | null =
+    subtype === "png"
+      ? "png"
+      : subtype === "jpeg" || subtype === "jpg"
+        ? "jpeg"
+        : subtype === "webp"
+          ? "webp"
+          : null;
+  if (!declaredFormat) {
+    throw new FeedbackBundleError(
+      400,
+      `UnsupportedScreenshotMimeType: unsupported image/${subtype} (expected PNG, JPEG, or WebP)`,
+    );
+  }
+
   const rawBase64 = dataUrl.slice(prefixMatch[0].length).replace(/[\r\n\s]+/g, "");
   if (!rawBase64) {
-    throw new FeedbackBundleError(400, "InvalidScreenshotDataUrl: empty PNG payload");
+    throw new FeedbackBundleError(400, "InvalidScreenshotDataUrl: empty image payload");
   }
   const maxEncodedChars = Math.ceil((MAX_FEEDBACK_SCREENSHOT_BYTES * 4) / 3) + 8;
   if (rawBase64.length > maxEncodedChars) {
-    throw new FeedbackBundleError(413, `ScreenshotTooLarge: PNG exceeds ${MAX_FEEDBACK_SCREENSHOT_BYTES} bytes`);
+    throw new FeedbackBundleError(
+      413,
+      `ScreenshotTooLarge: screenshot exceeds ${MAX_FEEDBACK_SCREENSHOT_BYTES} bytes`,
+    );
   }
   if (rawBase64.length % 4 !== 0 || !STRICT_BASE64_BODY_RX.test(rawBase64)) {
     throw new FeedbackBundleError(400, "InvalidScreenshotDataUrl: malformed base64 encoding");
   }
   const buf = Buffer.from(rawBase64, "base64");
   if (buf.byteLength > MAX_FEEDBACK_SCREENSHOT_BYTES) {
-    throw new FeedbackBundleError(413, `ScreenshotTooLarge: PNG exceeds ${MAX_FEEDBACK_SCREENSHOT_BYTES} bytes`);
+    throw new FeedbackBundleError(
+      413,
+      `ScreenshotTooLarge: screenshot exceeds ${MAX_FEEDBACK_SCREENSHOT_BYTES} bytes`,
+    );
   }
+
+  if (declaredFormat === "png") {
+    if (
+      buf.byteLength < 24 ||
+      !buf.subarray(0, 8).equals(PNG_MAGIC_BYTES) ||
+      !buf.subarray(12, 16).equals(PNG_IHDR_TAG)
+    ) {
+      throw new FeedbackBundleError(400, "InvalidScreenshotPng: payload does not have a valid PNG header");
+    }
+    return { format: "png", mimeType: "image/png", filename: "screenshot.png", buffer: buf };
+  }
+
+  if (declaredFormat === "jpeg") {
+    if (buf.byteLength < 4 || !buf.subarray(0, 3).equals(JPEG_MAGIC_BYTES)) {
+      throw new FeedbackBundleError(400, "InvalidScreenshotJpeg: payload does not have a valid JPEG header");
+    }
+    return { format: "jpeg", mimeType: "image/jpeg", filename: "screenshot.jpg", buffer: buf };
+  }
+
   if (
-    buf.byteLength < 24 ||
-    !buf.subarray(0, 8).equals(PNG_MAGIC_BYTES) ||
-    !buf.subarray(12, 16).equals(PNG_IHDR_TAG)
+    buf.byteLength < 12 ||
+    !buf.subarray(0, 4).equals(RIFF_MAGIC_BYTES) ||
+    !buf.subarray(8, 12).equals(WEBP_MAGIC_BYTES)
   ) {
-    throw new FeedbackBundleError(400, "InvalidScreenshotPng: payload does not have a valid PNG header");
+    throw new FeedbackBundleError(400, "InvalidScreenshotWebp: payload does not have a valid RIFF WEBP header");
   }
-  return buf;
+  return { format: "webp", mimeType: "image/webp", filename: "screenshot.webp", buffer: buf };
 }
 
 function readSanitizedStderrTail(dataDir: string, sanitizeOpts: SanitizeDiagnosticOptions): string[] {
@@ -510,7 +570,7 @@ function ensureSafeFeedbackRoot(dataDir: string): string {
 
 /**
  * Sanitizes all diagnostic inputs and writes an agent-ready feedback bundle folder:
- * `<dataDir>/feedback/fb_<YYYYMMDD-HHmmss>_<shortId>/{report.md, diagnostics.json, [screenshot.png]}`.
+ * `<dataDir>/feedback/fb_<YYYYMMDD-HHmmss>_<shortId>/{report.md, diagnostics.json, [screenshot.{png,jpg,webp}]}`.
  */
 export function writeFeedbackBundle(params: WriteFeedbackBundleParams): WriteFeedbackBundleResult {
   const sanitizeOpts: SanitizeDiagnosticOptions = {
@@ -519,9 +579,9 @@ export function writeFeedbackBundle(params: WriteFeedbackBundleParams): WriteFee
   };
   const scrub = (s: string) => sanitizeDiagnosticText(s, sanitizeOpts);
 
-  const pngBuffer =
+  const screenshot =
     typeof params.input.screenshotDataUrl === "string" && params.input.screenshotDataUrl.trim().length > 0
-      ? decodeValidatedPngDataUrl(params.input.screenshotDataUrl.trim())
+      ? decodeFeedbackScreenshot(params.input.screenshotDataUrl.trim())
       : null;
 
   const includeLogs = params.input.includeLogs !== false;
@@ -604,7 +664,7 @@ export function writeFeedbackBundle(params: WriteFeedbackBundleParams): WriteFee
     `- **Runtime State**: status=\`${safeHealth.status}\`, locked=\`${safeHealth.locked}\`, chainValid=\`${safeHealth.chainValid}\`, authMode=\`${safeHealth.authorizationMode}\``,
     ...(safeUserAgent ? [`- **User-Agent**: \`${safeUserAgent}\``] : []),
     `- **Logs Included**: \`${includeLogs}\``,
-    `- **Screenshot**: \`${pngBuffer ? "screenshot.png" : "none"}\``,
+    `- **Screenshot**: \`${screenshot ? screenshot.filename : "none"}\``,
     "",
     "## User Feedback Summary",
     "",
@@ -622,7 +682,7 @@ export function writeFeedbackBundle(params: WriteFeedbackBundleParams): WriteFee
     "",
     "- `report.md` — Structured Markdown brief ready for engineering / coding agent triage",
     "- `diagnostics.json` — Sanitized structured trace (client logs, 5xx ring buffer, recent daemon events, health, stderr tail)",
-    ...(pngBuffer ? ["- `screenshot.png` — Attached UI screenshot"] : []),
+    ...(screenshot ? [`- \`${screenshot.filename}\` — Attached UI screenshot`] : []),
     "",
   ].join("\n");
 
@@ -636,7 +696,8 @@ export function writeFeedbackBundle(params: WriteFeedbackBundleParams): WriteFee
     summary: safeSummary,
     userAgent: safeUserAgent,
     logsIncluded: includeLogs,
-    hasScreenshot: pngBuffer !== null,
+    hasScreenshot: screenshot !== null,
+    screenshotFilename: screenshot?.filename ?? null,
     health: safeHealth,
     clientLogs: safeClientLogs,
     daemonErrors: safeDaemonErrors,
@@ -649,8 +710,8 @@ export function writeFeedbackBundle(params: WriteFeedbackBundleParams): WriteFee
     encoding: "utf8",
     mode: 0o600,
   });
-  if (pngBuffer) {
-    fs.writeFileSync(path.join(bundleDir, "screenshot.png"), pngBuffer, { mode: 0o600 });
+  if (screenshot) {
+    fs.writeFileSync(path.join(bundleDir, screenshot.filename), screenshot.buffer, { mode: 0o600 });
   }
 
   return {

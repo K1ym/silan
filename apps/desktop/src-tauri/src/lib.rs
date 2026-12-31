@@ -10,10 +10,34 @@ use silan_desktop_core::{
     TrayVisualState,
 };
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tauri::{AppHandle, Emitter, Manager, RunEvent, State, WindowEvent};
 use tauri_plugin_global_shortcut::{GlobalShortcutExt, ShortcutState};
+
+pub static EXIT_REQUESTED_BY_USER: AtomicBool = AtomicBool::new(false);
+
+pub fn has_quit_cli_flag<I, S>(args: I) -> bool
+where
+    I: IntoIterator<Item = S>,
+    S: AsRef<str>,
+{
+    args.into_iter()
+        .any(|arg| matches!(arg.as_ref(), "--quit" | "--shutdown"))
+}
+
+pub fn shutdown_managed_daemon(app: &AppHandle) {
+    if let Some(state) = app.try_state::<Arc<DesktopAppState>>() {
+        state.shutdown_daemon();
+    }
+}
+
+pub fn request_graceful_app_exit(app: &AppHandle) {
+    EXIT_REQUESTED_BY_USER.store(true, Ordering::SeqCst);
+    shutdown_managed_daemon(app);
+    app.exit(0);
+}
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -275,7 +299,11 @@ pub fn run() {
 
     let app = tauri::Builder::default()
         .manage(shared_state.clone())
-        .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
+        .plugin(tauri_plugin_single_instance::init(|app, argv, _cwd| {
+            if has_quit_cli_flag(&argv) {
+                request_graceful_app_exit(app);
+                return;
+            }
             focus_main_window_internal(app);
         }))
         .plugin(
@@ -296,6 +324,10 @@ pub fn run() {
             quick_summon_submit,
         ])
         .setup(move |app| {
+            if has_quit_cli_flag(std::env::args()) {
+                request_graceful_app_exit(app.handle());
+                return Ok(());
+            }
             let handle = app.handle().clone();
             if let Err(err) = tray_ui::setup_tray(&handle) {
                 eprintln!("[silan-desktop] tray setup warning: {err}");
@@ -315,32 +347,52 @@ pub fn run() {
         })
         .on_window_event(|window, event| {
             if let WindowEvent::CloseRequested { api, .. } = event {
-                let label = window.label();
-                if label == "main" || label == "quick-summon" {
-                    // Minimize to tray instead of killing the local daemon; explicit Quit exits cleanly.
-                    api.prevent_close();
-                    let _ = window.hide();
+                if !EXIT_REQUESTED_BY_USER.load(Ordering::SeqCst) {
+                    let label = window.label();
+                    if label == "main" || label == "quick-summon" {
+                        // Minimize to tray instead of killing the local daemon; explicit Quit exits cleanly.
+                        api.prevent_close();
+                        let _ = window.hide();
+                    }
                 }
             }
         })
         .build(tauri::generate_context!())
         .expect("failed to build Silan desktop shell");
 
+    // If `--quit` / `--shutdown` was invoked when no primary instance was running, exit 0 cleanly
+    // before entering `app.run` (zero window creation, zero daemon spawn).
+    if has_quit_cli_flag(std::env::args()) {
+        EXIT_REQUESTED_BY_USER.store(true, Ordering::SeqCst);
+        tauri_plugin_single_instance::destroy(app.handle());
+        app.cleanup_before_exit();
+        std::process::exit(0);
+    }
+
     app.run(|app_handle, event| match event {
         RunEvent::ExitRequested { api, code, .. } => {
-            if code.is_none() {
+            if code.is_none() && !EXIT_REQUESTED_BY_USER.load(Ordering::SeqCst) {
                 api.prevent_exit();
             } else {
-                app_handle
-                    .state::<Arc<DesktopAppState>>()
-                    .shutdown_daemon();
+                shutdown_managed_daemon(app_handle);
             }
         }
         RunEvent::Exit => {
-            app_handle
-                .state::<Arc<DesktopAppState>>()
-                .shutdown_daemon();
+            shutdown_managed_daemon(app_handle);
         }
         _ => {}
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::has_quit_cli_flag;
+
+    #[test]
+    fn detects_quit_and_shutdown_cli_flags() {
+        assert!(has_quit_cli_flag(["Silan.exe", "--quit"]));
+        assert!(has_quit_cli_flag(["Silan.exe", "--shutdown"]));
+        assert!(!has_quit_cli_flag(["Silan.exe", "--open"]));
+        assert!(!has_quit_cli_flag(["Silan.exe"]));
+    }
 }

@@ -136,12 +136,47 @@ test("DESKTOP-CONFIG-1: Tauri v2 config, least-privilege capabilities, icons, an
   const hooksNsh = fs.readFileSync(path.join(ROOT, "apps", "desktop", "src-tauri", nsis.installerHooks!), "utf8");
   assert.ok(hooksNsh.includes("!macro NSIS_HOOK_PREINSTALL"));
   assert.ok(hooksNsh.includes("!macro NSIS_HOOK_POSTINSTALL"));
+  assert.ok(hooksNsh.includes("!macro NSIS_HOOK_PREUNINSTALL"));
+  assert.ok(hooksNsh.includes('IfFileExists "$INSTDIR\\Silan.exe"'), "hooks.nsh must probe $INSTDIR\\Silan.exe");
+  assert.ok(
+    hooksNsh.includes('nsExec::ExecToLog \'"$INSTDIR\\Silan.exe" --quit\''),
+    "hooks.nsh must request graceful --quit before force kill",
+  );
+  assert.ok(
+    hooksNsh.includes('nsExec::ExecToLog \'taskkill /F /IM "Silan.exe" /T\''),
+    "hooks.nsh must run fail-safe taskkill fallback on Silan.exe",
+  );
+  assert.ok(
+    hooksNsh.includes('IfFileExists "$INSTDIR\\resources\\runtime\\node\\node.exe"'),
+    "hooks.nsh must probe embedded runtime node.exe",
+  );
+  assert.ok(
+    hooksNsh.includes("Get-CimInstance Win32_Process") &&
+      hooksNsh.includes("Name='node.exe'") &&
+      hooksNsh.includes("StartsWith") &&
+      hooksNsh.includes("$INSTDIR") &&
+      hooksNsh.includes("Stop-Process"),
+    "hooks.nsh must terminate any embedded node.exe process under $INSTDIR before NTFS extraction",
+  );
 
-  // Strict CSP on thin shell surfaces (no wildcard remote connect-src, blocks objects/frames)
+  // Desktop Tauri shell must support --quit / --shutdown for NSIS & single-instance graceful exit
+  const tauriLibRs = fs.readFileSync(path.join(ROOT, "apps", "desktop", "src-tauri", "src", "lib.rs"), "utf8");
+  assert.ok(tauriLibRs.includes('"--quit"') && tauriLibRs.includes('"--shutdown"'));
+  assert.ok(tauriLibRs.includes("EXIT_REQUESTED_BY_USER"));
+  assert.ok(tauriLibRs.includes("request_graceful_app_exit"));
+
+  // Strict CSP on thin shell surfaces (no wildcard remote connect-src, blocks objects/frames, allows curated HTTPS cover art)
   const csp = conf.app.security.csp;
   assert.ok(csp.includes("default-src 'self'"));
+  assert.ok(csp.includes("script-src 'self' 'unsafe-inline'"));
+  assert.ok(csp.includes("connect-src 'self' http://127.0.0.1:* http://localhost:*"));
+  assert.ok(
+    csp.includes("img-src 'self' data: blob: https://silan.io https:"),
+    "CSP img-src must allow curated https://silan.io/covers/*.webp and custom HTTPS cover artworks",
+  );
   assert.ok(csp.includes("object-src 'none'"));
   assert.ok(csp.includes("frame-ancestors 'none'"));
+  assert.doesNotMatch(csp, /connect-src[^;]*https:/i);
   assert.doesNotMatch(csp, /connect-src[^;]*https?:\s*\*/i);
 
   // Shell surfaces exist and preserve #desktopBootstrap=slnd_... hash handoff
@@ -179,6 +214,7 @@ test("DESKTOP-CONFIG-1: Tauri v2 config, least-privilege capabilities, icons, an
     "core:window:allow-maximize",
     "core:window:allow-unmaximize",
     "core:window:allow-toggle-maximize",
+    "core:window:allow-internal-toggle-maximize",
     "core:window:allow-close",
     "core:window:allow-is-maximized",
     "core:window:allow-start-dragging",

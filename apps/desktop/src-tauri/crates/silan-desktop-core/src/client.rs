@@ -46,6 +46,14 @@ pub struct DesktopBootstrapResponse {
     pub expires_at_ms: Option<u64>,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SystemShutdownResponse {
+    pub ok: bool,
+    #[serde(default)]
+    pub shutting_down: bool,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct QuickSummonRequest {
@@ -188,6 +196,40 @@ impl LoopbackDaemonClient {
             ));
         }
         serde_json::from_slice(&body).map_err(|e| ClientError::InvalidResponse(e.to_string()))
+    }
+
+    /// Requests controlled daemon shutdown via loopback `POST /api/system/shutdown`.
+    /// Returns `Ok(true)` on `200 OK`, or `Ok(false)` on `404`/`405` from older `alpha.2`/`alpha.3` daemons.
+    pub fn request_shutdown(&self, bearer_token: &str) -> Result<bool, String> {
+        let (status, _, body) = self
+            .request_raw(
+                "POST",
+                "/api/system/shutdown",
+                Some(bearer_token),
+                Some(b"{}"),
+            )
+            .map_err(|e| e.to_string())?;
+        if status == 404 || status == 405 {
+            return Ok(false);
+        }
+        if status == 401 || status == 403 {
+            return Err(ClientError::Unauthorized(status).to_string());
+        }
+        if !(200..300).contains(&status) {
+            return Err(ClientError::HttpStatus(
+                status,
+                String::from_utf8_lossy(&body).into_owned(),
+            )
+            .to_string());
+        }
+        if !body.is_empty() {
+            let parsed: SystemShutdownResponse = serde_json::from_slice(&body)
+                .map_err(|e| ClientError::InvalidResponse(e.to_string()).to_string())?;
+            if !parsed.ok {
+                return Err("daemon rejected shutdown request".into());
+            }
+        }
+        Ok(true)
     }
 
     /// Calls authenticated loopback `POST /api/system/desktop-bootstrap` to mint a short-lived
@@ -637,5 +679,32 @@ mod tests {
             LoopbackDaemonClient::new(port2).mint_desktop_bootstrap("admin_daemon_token_0123456789"),
             Err(ClientError::InvalidResponse(_))
         ));
+    }
+
+    #[test]
+    fn request_shutdown_returns_true_on_200_and_false_on_legacy_404() {
+        let body = r#"{"ok":true,"shuttingDown":true}"#;
+        let ok_resp = format!(
+            "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{}",
+            body.len(),
+            body
+        );
+        let (port, handle) = spawn_mock_server(ok_resp);
+        let accepted = LoopbackDaemonClient::new(port)
+            .request_shutdown("daemon_admin_token_0123456789")
+            .unwrap();
+        assert!(accepted);
+        let raw_req = handle.join().unwrap();
+        assert!(raw_req.contains("POST /api/system/shutdown HTTP/1.1"));
+        assert!(raw_req.contains("Authorization: Bearer daemon_admin_token_0123456789"));
+
+        let legacy_resp =
+            "HTTP/1.1 404 Not Found\r\nContent-Type: application/json\r\nContent-Length: 20\r\n\r\n{\"error\":\"NotFound\"}"
+                .to_string();
+        let (port404, _h404) = spawn_mock_server(legacy_resp);
+        let legacy = LoopbackDaemonClient::new(port404)
+            .request_shutdown("daemon_admin_token_0123456789")
+            .unwrap();
+        assert!(!legacy);
     }
 }

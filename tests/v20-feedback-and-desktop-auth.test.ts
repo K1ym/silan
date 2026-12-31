@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import test from "node:test";
 import zlib from "node:zlib";
 import { Hono } from "hono";
@@ -9,6 +10,7 @@ import { createDaemon, type DaemonAuthContext, type DaemonVariables } from "../a
 import { registerPublicAuthRoutes } from "../apps/daemon/src/routes/auth.ts";
 import {
   DaemonDiagnosticsBuffer,
+  decodeFeedbackScreenshot,
   DesktopBootstrapTokenStore,
 } from "../apps/daemon/src/services/diagnostics-buffer.ts";
 import { BrowserSessionManager } from "../apps/daemon/src/security/session-auth.ts";
@@ -55,6 +57,27 @@ function buildValid1x1PngBuffer(): Buffer {
     pngChunk("IDAT", idat),
     pngChunk("IEND", Buffer.alloc(0)),
   ]);
+}
+
+function buildValidMinimalJpegBuffer(): Buffer {
+  // Valid JFIF JPEG SOI (FF D8) + APP0 JFIF header (FF E0) + minimal DQT/SOF0/SOS/EOI (FF D9)
+  return Buffer.from([
+    0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46, 0x49, 0x46, 0x00, 0x01, 0x01, 0x00, 0x00, 0x01,
+    0x00, 0x01, 0x00, 0x00, 0xff, 0xd9,
+  ]);
+}
+
+function buildValidMinimalWebpBuffer(): Buffer {
+  // Valid RIFF....WEBP VP8L 1x1 lossless container
+  const vp8lChunkPayload = Buffer.from([0x2f, 0x00, 0x00, 0x00, 0x00, 0x88, 0x88, 0x08]);
+  const vp8lHeader = Buffer.alloc(8);
+  vp8lHeader.write("VP8L", 0, "ascii");
+  vp8lHeader.writeUInt32LE(vp8lChunkPayload.byteLength, 4);
+  const riffBody = Buffer.concat([Buffer.from("WEBP", "ascii"), vp8lHeader, vp8lChunkPayload]);
+  const riffHeader = Buffer.alloc(8);
+  riffHeader.write("RIFF", 0, "ascii");
+  riffHeader.writeUInt32LE(riffBody.byteLength, 4);
+  return Buffer.concat([riffHeader, riffBody]);
 }
 
 function extractSessionCookiePair(setCookieHeader: string | null): string {
@@ -472,8 +495,309 @@ test("V20-FEEDBACK-DIAG-1: 5xx/onError ring buffer, comprehensive secret scrubbi
         `Leaked unredacted secret '${forbiddenSecret}' into feedback bundle`,
       );
     }
+
+    // Verify JPEG (screenshot.jpg) and WebP (screenshot.webp) screenshots work via both canonical dataUrl and UI dialog payloads
+    const validJpegBuf = buildValidMinimalJpegBuffer();
+    const validWebpBuf = buildValidMinimalWebpBuffer();
+
+    const decodedJpeg = decodeFeedbackScreenshot(`data:image/jpeg;base64,${validJpegBuf.toString("base64")}`);
+    assert.equal(decodedJpeg.filename, "screenshot.jpg");
+    const decodedWebp = decodeFeedbackScreenshot(`data:image/webp;base64,${validWebpBuf.toString("base64")}`);
+    assert.equal(decodedWebp.filename, "screenshot.webp");
+
+    // Spoofed MIME / non-image payloads MUST fail closed with 400
+    for (const badPayload of [
+      {
+        kind: "bug",
+        summary: "Mismatched JPEG header with PNG bytes",
+        screenshotDataUrl: `data:image/jpeg;base64,${validPngBuf.toString("base64")}`,
+      },
+      {
+        kind: "bug",
+        summary: "Unsupported GIF data URL",
+        screenshotDataUrl: `data:image/gif;base64,${Buffer.from("GIF89a1234567890").toString("base64")}`,
+      },
+      {
+        kind: "bug",
+        title: "UI dialog spoofed non-image attachment",
+        screenshot: {
+          filename: "exploit.html",
+          mimeType: "text/html",
+          dataBase64: Buffer.from("<script>alert(1)</script>").toString("base64"),
+        },
+      },
+    ]) {
+      const badRes = await fetch(`${daemon.url}/api/system/feedback-bundle`, {
+        method: "POST",
+        headers: {
+          authorization: `Bearer ${RAW_BEARER}`,
+          "content-type": "application/json",
+        },
+        body: JSON.stringify(badPayload),
+      });
+      assert.equal(badRes.status, 400);
+    }
+
+    // UI dialog JPEG submission -> saves screenshot.jpg
+    const jpegUiRes = await fetch(`${daemon.url}/api/system/feedback-bundle`, {
+      method: "POST",
+      headers: {
+        authorization: `Bearer ${RAW_BEARER}`,
+        "content-type": "application/json",
+      },
+      body: JSON.stringify({
+        kind: "bug",
+        title: "JPEG screenshot via BetaFeedbackDialog",
+        description: "Uploaded camera photo",
+        routeTag: "settings/connection",
+        includeDiagnostics: false,
+        screenshot: {
+          filename: "capture.jpeg",
+          mimeType: "image/jpeg",
+          dataBase64: validJpegBuf.toString("base64"),
+        },
+      }),
+    });
+    assert.equal(jpegUiRes.status, 200);
+    const jpegUiBundle = (await jpegUiRes.json()) as { bundleDir: string; reportPath: string };
+    const savedJpegPath = path.join(jpegUiBundle.bundleDir, "screenshot.jpg");
+    assert.equal(fs.existsSync(savedJpegPath), true);
+    assert.ok(fs.readFileSync(savedJpegPath).equals(validJpegBuf));
+    assert.ok(fs.readFileSync(jpegUiBundle.reportPath, "utf8").includes("`screenshot.jpg`"));
+
+    // UI dialog + canonical WebP submission -> saves screenshot.webp
+    const webpUiRes = await fetch(`${daemon.url}/api/system/feedback-bundle`, {
+      method: "POST",
+      headers: {
+        authorization: `Bearer ${RAW_BEARER}`,
+        "content-type": "application/json",
+      },
+      body: JSON.stringify({
+        kind: "suggestion",
+        title: "WebP screenshot via BetaFeedbackDialog",
+        includeDiagnostics: false,
+        screenshot: {
+          filename: "cover.webp",
+          mimeType: "image/webp",
+          dataBase64: validWebpBuf.toString("base64"),
+        },
+      }),
+    });
+    assert.equal(webpUiRes.status, 200);
+    const webpUiBundle = (await webpUiRes.json()) as { bundleDir: string; reportPath: string };
+    const savedWebpPath = path.join(webpUiBundle.bundleDir, "screenshot.webp");
+    assert.equal(fs.existsSync(savedWebpPath), true);
+    assert.ok(fs.readFileSync(savedWebpPath).equals(validWebpBuf));
+    assert.ok(fs.readFileSync(webpUiBundle.reportPath, "utf8").includes("`screenshot.webp`"));
   } finally {
     await daemon.close();
+    fs.rmSync(dataDir, { recursive: true, force: true });
+  }
+});
+
+test("V20-LOCAL-TOKEN-SHUTDOWN-1: GET/POST /api/system/local-token(/rotate) loopback/remote safety and POST /api/system/shutdown SQLite lock release", async () => {
+  const dataDir = makeTempDir("silan-v20-local-tok-");
+  let nowMs = 1_767_170_000_000;
+  const clock = {
+    wallNowMs: () => nowMs,
+    bootNowMs: () => nowMs,
+    monoNowMs: () => nowMs,
+  };
+
+  const daemon = await createDaemon({
+    dataDir,
+    port: 0,
+    clock,
+    allowedOrigins: ["https://app.silan.io"],
+    watchS2Assets: false,
+    disableExternalHarnesses: true,
+  });
+
+  let closedByShutdownEndpoint = false;
+  try {
+    const tokenFile = path.join(dataDir, "secrets", "daemon.token");
+    const initialToken = fs.readFileSync(tokenFile, "utf8").trim();
+    assert.equal(initialToken, daemon.authToken);
+    assert.ok(initialToken.length >= 32);
+
+    // 1. Unauthenticated GET /api/system/local-token -> 401
+    const unauthGet = await fetch(`${daemon.url}/api/system/local-token`);
+    assert.equal(unauthGet.status, 401);
+
+    // 2. Establish a browser session cookie (simulating WebView / local browser UI)
+    const loginRes = await fetch(`${daemon.url}/api/auth/session`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ token: initialToken }),
+    });
+    assert.equal(loginRes.status, 200);
+    const cookiePair = extractSessionCookiePair(loginRes.headers.get("set-cookie"));
+
+    // 3. Direct loopback GET /api/system/local-token returns raw token + maskedToken + rotatable: true
+    const localGetRes = await fetch(`${daemon.url}/api/system/local-token`, {
+      headers: { cookie: cookiePair },
+    });
+    assert.equal(localGetRes.status, 200);
+    const localInfo = (await localGetRes.json()) as {
+      ok: boolean;
+      configured: boolean;
+      token: string | null;
+      maskedToken: string | null;
+      updatedAtMs: number | null;
+      rotatable: boolean;
+    };
+    assert.equal(localInfo.ok, true);
+    assert.equal(localInfo.configured, true);
+    assert.equal(localInfo.token, initialToken);
+    assert.equal(localInfo.maskedToken, `${initialToken.slice(0, 4)}••••••••${initialToken.slice(-4)}`);
+    assert.equal(typeof localInfo.updatedAtMs, "number");
+    assert.equal(localInfo.rotatable, true);
+
+    // 4. Non-loopback / tunnelled GET /api/system/local-token returns 200 with redacted token: null & rotatable: false
+    const remoteGetHeaderCases: ReadonlyArray<Record<string, string>> = [
+      { authorization: `Bearer ${initialToken}`, "x-forwarded-for": "203.0.113.77" },
+      { authorization: `Bearer ${initialToken}`, "cf-connecting-ip": "198.51.100.12" },
+      { authorization: `Bearer ${initialToken}`, origin: "https://app.silan.io" },
+    ];
+    for (const remoteHeaders of remoteGetHeaderCases) {
+      const remoteGet = await fetch(`${daemon.url}/api/system/local-token`, {
+        headers: remoteHeaders,
+      });
+      assert.equal(remoteGet.status, 200);
+      const remoteBody = (await remoteGet.json()) as {
+        ok: boolean;
+        configured: boolean;
+        token: string | null;
+        maskedToken: string | null;
+        rotatable: boolean;
+      };
+      assert.equal(remoteBody.ok, true);
+      assert.equal(remoteBody.configured, true);
+      assert.equal(remoteBody.token, null, "Remote/tunnel callers must never receive raw daemon.token");
+      assert.equal(remoteBody.maskedToken, "••••••••••••", "Remote/tunnel callers must not leak token prefix/suffix");
+      assert.equal(remoteBody.rotatable, false);
+    }
+
+    // 5. Non-loopback / tunnelled POST /api/system/local-token/rotate fails closed with 403
+    const remoteRotateHeaderCases: ReadonlyArray<Record<string, string>> = [
+      { authorization: `Bearer ${initialToken}`, "x-forwarded-for": "203.0.113.77" },
+      { cookie: cookiePair, origin: "https://app.silan.io" },
+    ];
+    for (const remoteRotateHeaders of remoteRotateHeaderCases) {
+      const remoteRotate = await fetch(`${daemon.url}/api/system/local-token/rotate`, {
+        method: "POST",
+        headers: remoteRotateHeaders,
+      });
+      assert.equal(remoteRotate.status, 403);
+    }
+    assert.equal(fs.readFileSync(tokenFile, "utf8").trim(), initialToken);
+
+    // 6. Direct loopback POST /api/system/local-token/rotate rotates token atomically on disk & in memory,
+    //    invalidates old Bearer token, and keeps current silan_session cookie alive!
+    nowMs += 5_000;
+    const rotateRes = await fetch(`${daemon.url}/api/system/local-token/rotate`, {
+      method: "POST",
+      headers: {
+        cookie: cookiePair,
+        origin: daemon.url,
+      },
+    });
+    assert.equal(rotateRes.status, 200);
+    const rotated = (await rotateRes.json()) as {
+      ok: boolean;
+      token: string;
+      maskedToken: string;
+      updatedAtMs: number;
+    };
+    assert.equal(rotated.ok, true);
+    assert.notEqual(rotated.token, initialToken);
+    assert.match(rotated.token, /^[0-9a-f]{64}$/);
+    assert.equal(rotated.updatedAtMs, nowMs);
+    assert.equal(fs.readFileSync(tokenFile, "utf8").trim(), rotated.token);
+    if (process.platform !== "win32") {
+      assert.equal(fs.statSync(tokenFile).mode & 0o777, 0o600);
+    }
+    assert.equal(daemon.authToken, rotated.token);
+
+    // Old Bearer token immediately fails with 401; new Bearer token and existing cookie succeed!
+    const oldBearerProbe = await fetch(`${daemon.url}/api/system/tray-summary`, {
+      headers: { authorization: `Bearer ${initialToken}` },
+    });
+    assert.equal(oldBearerProbe.status, 401);
+
+    const newBearerProbe = await fetch(`${daemon.url}/api/system/tray-summary`, {
+      headers: { authorization: `Bearer ${rotated.token}` },
+    });
+    assert.equal(newBearerProbe.status, 200);
+
+    const existingCookieProbe = await fetch(`${daemon.url}/api/system/tray-summary`, {
+      headers: { cookie: cookiePair },
+    });
+    assert.equal(existingCookieProbe.status, 200);
+
+    // 7. POST /api/system/shutdown rejects unauthenticated (401), cookie-only (403), and forwarded non-loopback (403)
+    const unauthShutdown = await fetch(`${daemon.url}/api/system/shutdown`, { method: "POST" });
+    assert.equal(unauthShutdown.status, 401);
+
+    const cookieShutdown = await fetch(`${daemon.url}/api/system/shutdown`, {
+      method: "POST",
+      headers: {
+        cookie: cookiePair,
+        origin: daemon.url,
+      },
+    });
+    assert.equal(cookieShutdown.status, 403);
+
+    const proxiedShutdown = await fetch(`${daemon.url}/api/system/shutdown`, {
+      method: "POST",
+      headers: {
+        authorization: `Bearer ${rotated.token}`,
+        "x-forwarded-for": "203.0.113.88",
+      },
+    });
+    assert.equal(proxiedShutdown.status, 403);
+
+    // 8. Direct loopback POST /api/system/shutdown with Authorization: Bearer <rotated.token> cleanly shuts down
+    //    the daemon and releases <dataDir>/daemon.lock.sqlite!
+    const shutdownRes = await fetch(`${daemon.url}/api/system/shutdown`, {
+      method: "POST",
+      headers: { authorization: `Bearer ${rotated.token}` },
+    });
+    assert.equal(shutdownRes.status, 200);
+    const shutdownBody = (await shutdownRes.json()) as { ok: boolean; shuttingDown: boolean };
+    assert.equal(shutdownBody.ok, true);
+    assert.equal(shutdownBody.shuttingDown, true);
+
+    const lockPath = path.join(dataDir, "daemon.lock.sqlite");
+    const deadline = Date.now() + 4_000;
+    let lockReleased = false;
+    while (Date.now() < deadline) {
+      let portDown = false;
+      try {
+        await fetch(`${daemon.url}/health`);
+      } catch {
+        portDown = true;
+      }
+      if (portDown) {
+        const probeDb = new DatabaseSync(lockPath);
+        try {
+          probeDb.exec("PRAGMA busy_timeout = 0; BEGIN EXCLUSIVE; ROLLBACK;");
+          lockReleased = true;
+        } catch {
+          // still releasing
+        } finally {
+          probeDb.close();
+        }
+        if (lockReleased) break;
+      }
+      await new Promise((r) => setTimeout(r, 40));
+    }
+    assert.equal(lockReleased, true, "POST /api/system/shutdown must release HTTP listener and daemon.lock.sqlite");
+    closedByShutdownEndpoint = true;
+  } finally {
+    if (!closedByShutdownEndpoint) {
+      await daemon.close();
+    }
     fs.rmSync(dataDir, { recursive: true, force: true });
   }
 });

@@ -102,8 +102,7 @@ pub fn setup_tray(app: &AppHandle) -> Result<(), String> {
                 });
             }
             MENU_QUIT_ID => {
-                app.state::<Arc<DesktopAppState>>().shutdown_daemon();
-                app.exit(0);
+                crate::request_graceful_app_exit(app);
             }
             _ => {}
         })

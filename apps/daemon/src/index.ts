@@ -12,7 +12,7 @@ import { ImeEventInbox, ImePairingService } from "../../../packages/ports/src/im
 import { ConnectorOAuthManager } from "../../../packages/ports/src/index.ts";
 import { createModelPort, type ModelPort } from "../../../packages/ports/src/model/index.ts";
 import { CredentialVault, KekManager, PreSendSecretScanner } from "../../../packages/secrets/src/index.ts";
-import { createAuthVerifier, createSessionAwareAuthenticator, isLoopbackHost, loadOrCreateLocalToken } from "./security/auth.ts";
+import { createAuthVerifier, createLocalTokenController, createSessionAwareAuthenticator, isLoopbackHost } from "./security/auth.ts";
 import {
   attachDaemonWsUpgrade,
   attachFederationServiceForShred,
@@ -404,11 +404,14 @@ export async function createDaemon(config: DaemonConfig): Promise<DaemonHandle> 
       });
     store.setPricingStatusResolver((provider, modelId) => modelPort.resolveModelProfile(provider, modelId).pricing.status);
 
-    const localToken = config.authenticator
-      ? null
-      : loadOrCreateLocalToken(kekManager.secretsDir, config.authToken);
+    const localTokenController = createLocalTokenController({
+      secretsDir: kekManager.secretsDir,
+      explicitToken: config.authToken,
+      hasCustomAuthenticator: Boolean(config.authenticator),
+      nowMs,
+    });
     const baseAuthenticator = createAuthVerifier({
-      expectedToken: localToken,
+      tokenProvider: () => localTokenController.getCurrentToken(),
       customAuthenticator: config.authenticator,
     });
     const authenticator = createSessionAwareAuthenticator(baseAuthenticator, sessionManager);
@@ -795,6 +798,7 @@ export async function createDaemon(config: DaemonConfig): Promise<DaemonHandle> 
       activeS2RunAborts,
       authenticator,
       baseAuthenticator,
+      localTokenController,
       sessionManager,
       allowedOrigins: originConfig.allowedOrigins,
       getDynamicAllowedOrigins: () => activeCloudConnect.getDynamicAllowedOrigins(),
@@ -919,7 +923,7 @@ export async function createDaemon(config: DaemonConfig): Promise<DaemonHandle> 
       port: boundPort,
       url,
       wsUrl,
-      authToken: localToken,
+      get authToken() { return localTokenController.getCurrentToken(); },
       startupReport,
       kernel,
       kekManager,

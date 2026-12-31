@@ -38,9 +38,9 @@ export interface SystemDesktopWsBroadcaster {
 }
 
 export type SystemDesktopRouteDeps = Pick<RouteStorageCoreDeps, "dataDir" | "kernel" | "store" | "nowMs"> &
-  Partial<Pick<RouteStorageCoreDeps, "envelopeStore" | "startupReport">> &
+  Partial<Pick<RouteStorageCoreDeps, "envelopeStore" | "startupReport" | "requestControlledShutdown">> &
   Pick<AuthSecurityDeps, "kekManager"> &
-  Partial<Pick<AuthSecurityDeps, "redactor" | "scanner">> &
+  Partial<Pick<AuthSecurityDeps, "redactor" | "scanner" | "localTokenController">> &
   Pick<RouteMemoryWikiDeps, "memoryStore" | "commitmentStore"> &
   Partial<Pick<RouteMemoryWikiDeps, "backgroundCognitionBudgetStore">> &
   Partial<Pick<CognitionRuntimeDeps, "activeIsolatedRunAborts" | "activeCollaborationAborts">> &
@@ -66,6 +66,26 @@ export interface DesktopBootstrapMintResponse {
   readonly ok: true;
   readonly token: string;
   readonly expiresAtMs: number;
+}
+export interface SystemShutdownResponse {
+  readonly ok: true;
+  readonly shuttingDown: true;
+}
+export interface LocalTokenStatusResponse {
+  readonly ok: true;
+  readonly configured: boolean;
+  readonly token: string | null;
+  readonly maskedToken: string | null;
+  readonly updatedAtMs: number | null;
+  readonly rotatable: boolean;
+}
+export interface LocalTokenRotateResponse {
+  readonly ok: true;
+  readonly configured: true;
+  readonly token: string;
+  readonly maskedToken: string;
+  readonly updatedAtMs: number;
+  readonly rotatable: true;
 }
 export interface CoverGalleryItem {
   readonly id: string;
@@ -211,12 +231,43 @@ function countActiveBackgroundRuns(
   return activeBackgroundRunsCount;
 }
 
+function isDirectLoopbackSystemRequest(c: {
+  req: { raw: Request; url: string; header: (name: string) => string | undefined };
+}): boolean {
+  const reqUrl = new URL(c.req.url);
+  if (
+    !isStrictDesktopLoopbackRequest({
+      remoteAddress: getRequestRemoteAddress(c.req.raw),
+      requestUrl: reqUrl,
+      getHeader: (name) => c.req.header(name),
+    })
+  ) {
+    return false;
+  }
+  const rawOrigin = c.req.header("origin");
+  if (rawOrigin !== undefined) {
+    try {
+      const parsedOrigin = new URL(rawOrigin);
+      const bareHost = parsedOrigin.hostname.replace(/^\[|\]$/g, "").toLowerCase();
+      if (bareHost !== "127.0.0.1" && bareHost !== "::1" && bareHost !== "localhost") {
+        return false;
+      }
+    } catch {
+      return false;
+    }
+  }
+  return true;
+}
+
 /**
  * Registers Tauri v2 desktop thin-shell native bridge, loopback bootstrap, feedback diagnostics,
- * and online cover gallery routes (0 raw SQL):
+ * local token management, controlled shutdown, and online cover gallery routes (0 raw SQL):
  * - `POST /api/system/lock`
+ * - `POST /api/system/shutdown`
  * - `GET /api/system/tray-summary`
  * - `POST /api/system/desktop-bootstrap`
+ * - `GET /api/system/local-token`
+ * - `POST /api/system/local-token/rotate`
  * - `POST /api/system/feedback-bundle`
  * - `GET /api/system/cover-gallery`
  */
@@ -329,6 +380,103 @@ export function registerSystemDesktopRoutes(
       ok: true,
       token: minted.token,
       expiresAtMs: minted.expiresAtMs,
+    };
+    return c.json(res, 200);
+  });
+
+  app.post("/api/system/shutdown", (c) => {
+    c.header("Cache-Control", "no-store");
+    const auth = c.get("auth");
+    if (!auth || !auth.ok) return c.json({ error: "Unauthorized" }, 401);
+    if (!isUnrestrictedHuman(auth)) {
+      return c.json({ error: "SovereignGateDenied: daemon shutdown requires unrestricted human authority" }, 403);
+    }
+    const rawAuthorization = (c.req.header("authorization") ?? "").trim();
+    if (auth.authMethod === "cookie" || !/^Bearer\s+\S+/i.test(rawAuthorization)) {
+      return c.json({ error: "BearerTokenRequired: daemon shutdown requires Authorization: Bearer <daemon.token>" }, 403);
+    }
+    const reqUrl = new URL(c.req.url);
+    if (
+      !isStrictDesktopLoopbackRequest({
+        remoteAddress: getRequestRemoteAddress(c.req.raw),
+        requestUrl: reqUrl,
+        getHeader: (name) => c.req.header(name),
+      })
+    ) {
+      return c.json({ error: "LoopbackOnly: daemon shutdown is restricted to direct loopback clients" }, 403);
+    }
+
+    const timer = setTimeout(() => {
+      deps.requestControlledShutdown?.();
+    }, 25);
+    timer.unref?.();
+
+    const res: SystemShutdownResponse = { ok: true, shuttingDown: true };
+    return c.json(res, 200);
+  });
+
+  app.get("/api/system/local-token", (c) => {
+    c.header("Cache-Control", "no-store");
+    const auth = c.get("auth");
+    if (!auth || !auth.ok) return c.json({ error: "Unauthorized" }, 401);
+    if (!isUnrestrictedHuman(auth)) {
+      return c.json({ error: "SovereignGateDenied: reading local access key requires unrestricted human authority" }, 403);
+    }
+
+    const info = deps.localTokenController?.getInfo() ?? {
+      configured: false,
+      token: null,
+      maskedToken: null,
+      updatedAtMs: null,
+      rotatable: false,
+    };
+
+    if (!isDirectLoopbackSystemRequest(c)) {
+      const redacted: LocalTokenStatusResponse = {
+        ok: true,
+        configured: info.configured,
+        token: null,
+        maskedToken: info.configured ? "••••••••••••" : null,
+        updatedAtMs: info.updatedAtMs,
+        rotatable: false,
+      };
+      return c.json(redacted, 200);
+    }
+
+    const res: LocalTokenStatusResponse = {
+      ok: true,
+      configured: info.configured,
+      token: info.token,
+      maskedToken: info.maskedToken,
+      updatedAtMs: info.updatedAtMs,
+      rotatable: info.rotatable,
+    };
+    return c.json(res, 200);
+  });
+
+  app.post("/api/system/local-token/rotate", (c) => {
+    c.header("Cache-Control", "no-store");
+    const auth = c.get("auth");
+    if (!auth || !auth.ok) return c.json({ error: "Unauthorized" }, 401);
+    if (!isUnrestrictedHuman(auth)) {
+      return c.json({ error: "SovereignGateDenied: rotating local access key requires unrestricted human authority" }, 403);
+    }
+    if (!isDirectLoopbackSystemRequest(c)) {
+      return c.json({ error: "LoopbackOnly: local token rotation is restricted to direct loopback clients" }, 403);
+    }
+    const controller = deps.localTokenController;
+    if (!controller || !controller.getInfo().rotatable) {
+      return c.json({ error: "LocalTokenNotRotatable: daemon uses a custom authenticator" }, 409);
+    }
+
+    const rotated = controller.rotate();
+    const res: LocalTokenRotateResponse = {
+      ok: true,
+      configured: true,
+      token: rotated.token,
+      maskedToken: rotated.maskedToken,
+      updatedAtMs: rotated.updatedAtMs,
+      rotatable: true,
     };
     return c.json(res, 200);
   });

@@ -12,6 +12,7 @@ use crate::config::{
     DEFAULT_DAEMON_HOST, DEFAULT_DAEMON_PORT, PORT_FALLBACK_SCAN_SPAN,
 };
 use crate::security::read_local_daemon_token;
+use crate::upgrade::{is_loopback_port_free, stop_stale_daemon_and_await_release};
 
 pub const DAEMON_STDERR_LOG_REL_PATH: &str = "logs/daemon-stderr.log";
 pub const MAX_DAEMON_STDERR_LOG_BYTES: u64 = 512 * 1024;
@@ -56,6 +57,31 @@ impl DaemonLaunchOptions {
 /// Checks whether a Silan daemon owning `data_dir` is already live on `preferred_port`,
 /// otherwise picks `preferred_port` if free or safely falls back to the next free loopback port.
 pub fn select_daemon_target(data_dir: &Path, preferred_port: u16) -> Result<DaemonPortPlan, String> {
+    select_daemon_target_for_version(data_dir, preferred_port, None)
+}
+
+/// Version-aware daemon target selector:
+/// - Attaches to an existing daemon on `preferred_port` ONLY when it cryptographically proves
+///   ownership of `data_dir` (`tray_summary` with `daemon.token`) AND matches `expected_version`
+///   (when `Some`).
+/// - If the existing daemon owns `data_dir` with a mismatched version (e.g. upgrading from
+///   `alpha.2`/`alpha.3` to `alpha.4`), cleanly shuts it down (falling back to local PID termination
+///   for legacy daemons), waits until `preferred_port` and `<data_dir>/daemon.lock.sqlite` are free,
+///   and returns `DaemonPortPlan::SpawnManaged { port: preferred_port }`.
+pub fn select_daemon_target_for_version(
+    data_dir: &Path,
+    preferred_port: u16,
+    expected_version: Option<&str>,
+) -> Result<DaemonPortPlan, String> {
+    select_daemon_target_with_runtime(data_dir, preferred_port, expected_version, None)
+}
+
+fn select_daemon_target_with_runtime(
+    data_dir: &Path,
+    preferred_port: u16,
+    expected_version: Option<&str>,
+    node_binary: Option<&Path>,
+) -> Result<DaemonPortPlan, String> {
     let client = LoopbackDaemonClient::new(preferred_port)
         .with_timeouts(Duration::from_millis(400), Duration::from_millis(800));
 
@@ -64,10 +90,29 @@ pub fn select_daemon_target(data_dir: &Path, preferred_port: u16) -> Result<Daem
         if health.ok && health.status == "ready" && health.chain_valid.is_some() {
             if let Ok(Some(token)) = read_local_daemon_token(data_dir) {
                 if client.tray_summary(&token).is_ok() {
-                    return Ok(DaemonPortPlan::AttachExisting {
-                        port: preferred_port,
-                        version: health.version,
-                    });
+                    if expected_version.is_none()
+                        || expected_version == Some(health.version.as_str())
+                    {
+                        return Ok(DaemonPortPlan::AttachExisting {
+                            port: preferred_port,
+                            version: health.version,
+                        });
+                    }
+
+                    // Version mismatch on the same data_dir: never fall back to 4732 while the
+                    // stale daemon holds BEGIN EXCLUSIVE on <data_dir>/daemon.lock.sqlite.
+                    stop_stale_daemon_and_await_release(
+                        data_dir,
+                        preferred_port,
+                        &health.version,
+                        &token,
+                        node_binary,
+                    )?;
+                    if is_loopback_port_free(preferred_port) {
+                        return Ok(DaemonPortPlan::SpawnManaged {
+                            port: preferred_port,
+                        });
+                    }
                 }
             }
         }
@@ -98,10 +143,6 @@ pub fn select_daemon_target(data_dir: &Path, preferred_port: u16) -> Result<Daem
         .port();
     drop(ephemeral);
     Ok(DaemonPortPlan::SpawnManaged { port })
-}
-
-fn is_loopback_port_free(port: u16) -> bool {
-    TcpListener::bind((DEFAULT_DAEMON_HOST, port)).is_ok()
 }
 
 fn data_dir_has_existing_state(data_dir: &Path) -> bool {
@@ -580,7 +621,12 @@ impl ManagedDaemonHandle {
         fs::create_dir_all(&opts.data_dir)
             .map_err(|e| format!("DataDirCreateFailed ({}): {e}", opts.data_dir.display()))?;
 
-        match select_daemon_target(&opts.data_dir, opts.preferred_port)? {
+        match select_daemon_target_with_runtime(
+            &opts.data_dir,
+            opts.preferred_port,
+            Some(&opts.runtime.runtime_version),
+            Some(&opts.runtime.node_binary),
+        )? {
             DaemonPortPlan::AttachExisting { port, version } => {
                 let url = format!("http://{DEFAULT_DAEMON_HOST}:{port}");
                 return Ok(Self {
@@ -720,6 +766,19 @@ impl ManagedDaemonHandle {
     /// Gracefully terminates the managed daemon child (does NOT stop an externally attached daemon).
     pub fn shutdown(&mut self) {
         if let Some(mut child) = self.child.take() {
+            if let Ok(Some(token)) = read_local_daemon_token(&self.data_dir) {
+                let _ = self
+                    .client()
+                    .with_timeouts(Duration::from_millis(250), Duration::from_millis(500))
+                    .request_shutdown(&token);
+                let deadline = Instant::now() + Duration::from_millis(600);
+                while Instant::now() < deadline {
+                    if let Ok(Some(_)) = child.try_wait() {
+                        break;
+                    }
+                    thread::sleep(Duration::from_millis(30));
+                }
+            }
             terminate_child_gracefully(&mut child);
         }
         #[cfg(windows)]

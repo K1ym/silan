@@ -57,6 +57,98 @@ export function loadOrCreateLocalToken(secretsDir: string, explicitToken?: strin
   return generated;
 }
 
+export function maskLocalToken(token: string): string {
+  const trimmed = token.trim();
+  if (trimmed.length < 12) return "••••••••••••";
+  return `${trimmed.slice(0, 4)}••••••••${trimmed.slice(-4)}`;
+}
+
+export interface LocalTokenInfo {
+  readonly configured: boolean;
+  readonly token: string | null;
+  readonly maskedToken: string | null;
+  readonly updatedAtMs: number | null;
+  readonly rotatable: boolean;
+}
+
+export interface LocalTokenRotateResult {
+  readonly token: string;
+  readonly maskedToken: string;
+  readonly updatedAtMs: number;
+}
+
+export interface LocalTokenController {
+  getCurrentToken(): string | null;
+  getInfo(): LocalTokenInfo;
+  rotate(): LocalTokenRotateResult;
+}
+
+export function createLocalTokenController(params: {
+  readonly secretsDir: string;
+  readonly explicitToken?: string;
+  readonly hasCustomAuthenticator?: boolean;
+  readonly nowMs?: () => number;
+}): LocalTokenController {
+  const now = params.nowMs ?? (() => Date.now());
+  if (params.hasCustomAuthenticator) {
+    return {
+      getCurrentToken: () => null,
+      getInfo: () => ({
+        configured: false,
+        token: null,
+        maskedToken: null,
+        updatedAtMs: null,
+        rotatable: false,
+      }),
+      rotate: () => {
+        throw new Error("LocalTokenNotRotatable: daemon uses a custom authenticator");
+      },
+    };
+  }
+
+  const tokenPath = path.join(params.secretsDir, "daemon.token");
+  const hadExistingFile = fs.existsSync(tokenPath);
+  let currentToken = loadOrCreateLocalToken(params.secretsDir, params.explicitToken);
+  let updatedAtMs: number = (() => {
+    if (params.explicitToken === undefined && hadExistingFile) {
+      try {
+        return Math.trunc(fs.statSync(tokenPath).mtimeMs);
+      } catch {
+        return now();
+      }
+    }
+    return now();
+  })();
+
+  return {
+    getCurrentToken: () => currentToken,
+    getInfo: () => ({
+      configured: true,
+      token: currentToken,
+      maskedToken: maskLocalToken(currentToken),
+      updatedAtMs,
+      rotatable: true,
+    }),
+    rotate: () => {
+      fs.mkdirSync(params.secretsDir, { recursive: true, mode: 0o700 });
+      const generated = crypto.randomBytes(32).toString("hex");
+      const buf = Buffer.from(generated, "utf8");
+      try {
+        atomicWriteSecretFile(tokenPath, buf);
+      } finally {
+        zeroBuffer(buf);
+      }
+      currentToken = generated;
+      updatedAtMs = now();
+      return {
+        token: generated,
+        maskedToken: maskLocalToken(generated),
+        updatedAtMs,
+      };
+    },
+  };
+}
+
 export function extractBearerToken(authorization?: string, tokenHeader?: string): string | null {
   if (authorization) {
     const m = /^Bearer\s+(\S+)$/i.exec(authorization.trim());
@@ -69,17 +161,20 @@ export function extractBearerToken(authorization?: string, tokenHeader?: string)
 }
 
 export function createAuthVerifier(params: {
-  expectedToken: string | null;
+  expectedToken?: string | null;
+  tokenProvider?: () => string | null;
   customAuthenticator?: DaemonAuthenticator;
 }): DaemonAuthenticator {
   if (params.customAuthenticator) {
     return params.customAuthenticator;
   }
-  if (!params.expectedToken) {
+  const resolveExpected = params.tokenProvider ?? (() => params.expectedToken ?? null);
+  if (!resolveExpected()) {
     throw new Error("DaemonAuthMisconfigured: expectedToken or customAuthenticator is required");
   }
-  const expected = params.expectedToken;
   return (req): DaemonAuthContext => {
+    const expected = resolveExpected();
+    if (!expected) return { ok: false };
     const provided = extractBearerToken(req.authorization, req.tokenHeader);
     if (!provided) return { ok: false };
     if (!timingSafeTokenEquals(provided, expected)) return { ok: false };

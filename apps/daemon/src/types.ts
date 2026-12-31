@@ -61,6 +61,7 @@ import type {
 } from "../../../packages/secrets/src/index.ts";
 import type { CognitionPurgeCounters } from "./routes/helpers.ts";
 import type { SystemDesktopWsBroadcaster } from "./routes/system-desktop.ts";
+import type { LocalTokenController } from "./security/auth.ts";
 import type { BrowserSessionManager } from "./security/session-auth.ts";
 import type { ActiveWorkStore } from "./s2/active-work-store.ts";
 import type { S2AssetRegistry } from "./s2/asset-loader.ts";
@@ -448,6 +449,7 @@ export interface AuthSecurityDeps {
   leakFirewall: OutboundLeakFirewall;
   authenticator: DaemonAuthenticator;
   baseAuthenticator: DaemonAuthenticator;
+  localTokenController?: LocalTokenController;
   sessionManager: BrowserSessionManager;
   allowedOrigins?: readonly string[];
   getDynamicAllowedOrigins?: () => readonly string[];
