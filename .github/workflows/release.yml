@@ -23,6 +23,11 @@ on:
         required: true
         default: true
         type: boolean
+      publish_npm:
+        description: "Publish @eremion/silan tarball to npm (ignored when dry_run=true; requires NPM_TOKEN secret)"
+        required: true
+        default: true
+        type: boolean
 
 permissions:
   contents: read
@@ -40,6 +45,7 @@ jobs:
       is_prerelease: ${{ steps.resolve.outputs.is_prerelease }}
       dist_tag: ${{ steps.resolve.outputs.dist_tag }}
       dry_run: ${{ steps.resolve.outputs.dry_run }}
+      publish_npm: ${{ steps.resolve.outputs.publish_npm }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -54,10 +60,12 @@ jobs:
             RAW_VER="${{ inputs.version }}"
             DRY_RUN="${{ inputs.dry_run }}"
             REQ_TAG="${{ inputs.dist_tag }}"
+            PUBLISH_NPM="${{ inputs.publish_npm }}"
           else
             RAW_VER="${GITHUB_REF_NAME#v}"
             DRY_RUN="false"
             REQ_TAG=""
+            PUBLISH_NPM="true"
           fi
           CLEAN_VER="${RAW_VER#v}"
           node --input-type=module -e '
@@ -81,6 +89,7 @@ jobs:
           echo "is_prerelease=${IS_PRE}" >> "$GITHUB_OUTPUT"
           echo "dist_tag=${DIST_TAG}" >> "$GITHUB_OUTPUT"
           echo "dry_run=${DRY_RUN}" >> "$GITHUB_OUTPUT"
+          echo "publish_npm=${PUBLISH_NPM}" >> "$GITHUB_OUTPUT"
       - name: Install dependencies (root + UI + Web + Website)
         run: |
           npm ci
@@ -89,7 +98,34 @@ jobs:
           npm --prefix apps/website ci
       - name: Install system sandbox dependencies
         run: sudo apt-get update && sudo apt-get install -y bubblewrap ripgrep
-      - name: Install Playwright Chromium for full verification
+      - name: Compute Playwright Chromium cache key
+        id: playwright-key
+        run: |
+          PW_HASH="$(node --input-type=module -e '
+            import fs from "node:fs";
+            import crypto from "node:crypto";
+            const lock = JSON.parse(fs.readFileSync("package-lock.json", "utf8"));
+            const entry = lock.packages?.["node_modules/playwright-core"];
+            if (!entry || !entry.version) {
+              console.error("Missing node_modules/playwright-core entry in package-lock.json");
+              process.exit(1);
+            }
+            const fingerprint = JSON.stringify({
+              version: entry.version,
+              integrity: entry.integrity ?? "",
+              resolved: entry.resolved ?? "",
+            });
+            process.stdout.write(crypto.createHash("sha256").update(fingerprint).digest("hex").slice(0, 16));
+          ')"
+          echo "hash=${PW_HASH}" >> "$GITHUB_OUTPUT"
+      - name: Cache Playwright Chromium
+        id: playwright-cache
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-chromium-${{ runner.os }}-${{ runner.arch }}-${{ steps.playwright-key.outputs.hash }}
+      - name: Install Playwright Chromium (cache miss)
+        if: steps.playwright-cache.outputs.cache-hit != 'true'
         run: npx playwright-core install chromium
       - name: Run full release verification gates
         run: |
@@ -156,7 +192,7 @@ jobs:
 
   publish-npm:
     needs: [verify-and-package, github-release]
-    if: needs.verify-and-package.outputs.dry_run != 'true'
+    if: needs.verify-and-package.outputs.dry_run != 'true' && needs.verify-and-package.outputs.publish_npm == 'true'
     runs-on: ubuntu-latest
     permissions:
       contents: read

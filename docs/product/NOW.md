@@ -4,7 +4,7 @@
 
 核验台账：[功能地图](../architecture/FEATURE_MAP.md) · [内核边界](../architecture/KERNEL_LIMITS.md) · [设计系统](../design/DESIGN_SYSTEM.md) · [视觉规范](../../DESIGN.md) · [产品宪章](../../PRODUCT.md) · [发布与 CI](../RELEASE.md)
 
-**2026-12-31 · 主干基线 `v0.5.9`（全栈合拢与切流对齐）。** 后端已完成 **P0–P4 记忆与 SEAMS 自我演化**（[MEMORY_RSI_PLAN.md](../architecture/MEMORY_RSI_PLAN.md)，`cc27f39a`，本机 New API 3 模型族与 4 类目标实测通过 + P0 v2 `2/2` 通过）以及 **`v0.5.9` 笔记历史版本时间轴、跨画布实时段落引用写穿与主权持久化执行策略热开关 + O(1) `/api/health`**（`5746afad`）；路线 A 新前端 **`@silan/ui`（`31/31` PASS）+ `@silan/web`（Wave 0–5 全量直通 105 个真实后端路由，`88/88` PASS，构建输出已对齐 `apps/web/dist/`，实机 Chromium 5 视口复验 0 错）**与双语官网 **`apps/website`** 均已合入 `main` 并纳入 CI。根仓全量 **`npm test` 760/760 PASS**（143 份测试文件），仓内核心包版本已统一至 `0.5.9`；冷启动默认策略保持 `legacy_trust_cell` + `enableDetachedRuns=false`。
+**2026-12-31 · 主干基线 `v0.5.9`（全栈合拢、`:4731` Staging 切流与 `v0.6` 预备基线）。** 后端已完成 **P0–P4 记忆与 SEAMS 自我演化**（[MEMORY_RSI_PLAN.md](../architecture/MEMORY_RSI_PLAN.md)，`cc27f39a`，本机 New API 3 模型族与 4 类目标实测通过 + P0 v2 `2/2` 通过）、**`v0.5.9` 笔记历史版本时间轴、跨画布实时段落引用写穿与主权持久化执行策略热开关 + O(1) `/api/health`**（`5746afad`），以及 **Ring-2 可选 `Silan Connect`（Cloudflare Relay + Clerk + `cloudflared` + 登录页云凭据自动交换）**与 **`@eremion/silan` v2 零依赖 npm 接管发行流水线**（`c13b9115`）；路线 A 新前端 **`@silan/ui`（`31/31` PASS）+ `@silan/web`（Wave 0–5 全量直通 105+ 真实后端路由，`91/91` PASS，零画质降级首屏拆包构建至 `apps/web/dist/`，实机 Chromium 5 视口复验 0 错）**与双语官网 **`apps/website`** 均已合入 `main`、纳入 CI 并通过 `deploy-staging.sh` 完成 `:4731` Staging 正式切流。根仓全量 **`npm test` 762/762 PASS**（145 份测试文件），仓内核心包版本已统一至 `0.5.9`；冷启动默认策略保持 `legacy_trust_cell` + `enableDetachedRuns=false`。
 
 ---
 
@@ -23,7 +23,7 @@
 **2026-12-30 · 记忆与 SEAMS P0–P4 闭环**　聊天回合已彻底移除 `planB2PostTurnDistillation` 正则猜记忆兜底，默认走纯语义后台提炼（用户暂停或切 `deterministic_only` 时 0 调用、0 写入）；完成三层渐进式披露索引、结构化溯源撤回级联、SEAMS 三任务零副作用草稿重放与自主起草、多组件冲突/老化治理、跨模型族退化自动隔离与外部 CLI 只读轨迹清洗适配器，详见 [MEMORY_RSI_PLAN.md](../architecture/MEMORY_RSI_PLAN.md)。
 
 - [功能地图](../architecture/FEATURE_MAP.md)按入口记录交付范围。新前端 `@silan/web`（Wave 0–5）已合入 `main` 并在隔离预览（`:4232`）跑通真实 daemon 联调与 Chromium 五视口复验；`fd0f6d0` 历史记录仅作对照。
-- 后端本地笔记、挂载文件、检索、画布和存储接口可独立使用。冷启动默认策略仍为 `legacy_trust_cell` + `enableDetachedRuns=false`；`v0.5.9` 已提供主权人类可持久热切的 `GET/PUT /api/settings/execution-policy`（优先级 `CLI/env > persisted > default`）。线上 `:4731` 未切流。
+- 后端本地笔记、挂载文件、检索、画布和存储接口可独立使用。冷启动默认策略仍为 `legacy_trust_cell` + `enableDetachedRuns=false`；`v0.5.9` 已提供主权人类可持久热切的 `GET/PUT /api/settings/execution-policy`（优先级 `CLI/env > persisted > default`）。线上 `:4731` Staging 已切流至 `v0.5.9` 主干；公网 `app.silan.io` 仍服务旧版，待 `v0.6` 统一切换。
 - [Default B 与钱包边界](../PRODUCT_DIRECTION.md#方向与边界)中，正常聊天交代、对话内按需确认（非设置页流程）、持续托付未指定期限为显式 `until_revoked`（持续有效，直到你撤销，有限期优先）已落地后端与新前端 `ApprovalSlip` + `ExecutionPolicySettingsCard`，但生产默认冷启动策略仍维持 `legacy_trust_cell` 且真实云模型多日日用未完成，[F-01.07](../architecture/FEATURE_MAP.md#L42) 保持 `[~]`。钱包与预授权额度尚属提议。
 
 ---
@@ -34,7 +34,7 @@
 
 | 能力面 | 今日可用范围 | 交付层级 | 对应功能与源码依据 |
 | --- | --- | --- | --- |
-| **冷启动、空间、成果库与工作区** | 本机模型探测与引导、空间建/管/归档、全局「成果」一级页（`ArtifactsLibraryView`）、`Today` 主窗口（日历/钉选小组件/随手记）、左栏设置弹窗（7 Tab）、全域 `Cmd+K` 与 390px 手机壳（`MobileHomeView`） | 后端/CLI + `@silan/web` 已合入 `main`（`:4731` 未切流） | `F-01.01`、`F-01.03`、`F-01.04`、`F-03.03`；[ArtifactsLibraryView.tsx](../../apps/web/src/views/ArtifactsLibraryView.tsx)、[TodayView.tsx](../../apps/web/src/views/TodayView.tsx) |
+| **冷启动、空间、成果库与工作区** | 本机模型探测与引导、空间建/管/归档、全局「成果」一级页（`ArtifactsLibraryView`）、`Today` 主窗口（日历/钉选小组件/随手记）、左栏设置弹窗（7 Tab，含可选 Silan Connect 卡片）、升级版 `WelcomeView`（支持本地配对 + 云端凭据免手贴登录）、全域 `Cmd+K` 与 390px 手机壳（`MobileHomeView`） | 后端/CLI + `@silan/web` 已合入 `main` 并切流 `:4731` Staging（公网 `app.silan.io` 待切） | `F-01.01`、`F-01.03`、`F-01.04`、`F-03.03`；[ArtifactsLibraryView.tsx](../../apps/web/src/views/ArtifactsLibraryView.tsx)、[TodayView.tsx](../../apps/web/src/views/TodayView.tsx) |
 | **动态笔记、历史时间轴与跨画布写穿** | `baseRevision` 乐观锁、人工段落保护、双向 Markdown 导入导出、`note.updated` 广播、**`v0.5.9` 任意历史版本时间轴/块级 Diff/恢复**（`NoteRevisionsPanel`）、**跨画布实时段落引用 `refBlockId` 与原位写穿 + SSE 多画布联动**（`CanvasWorkspaceView`） | 后端/CLI + `@silan/web` 已合入 `main`（真实 `:4232` daemon 联调通过；14 天主力日用待验） | `F-01.06` `[~]`、`F-02.08` `[~]`；[revisions.ts](../../packages/notes/src/revisions.ts)、[transclusion.ts](../../packages/notes/src/transclusion.ts)、[NoteRevisionsPanel.tsx](../../apps/web/src/views/NoteRevisionsPanel.tsx) |
 | **白盒记忆、Wiki 与 SEAMS P0–P4 自我演化** | 五作用域白盒记忆、三层渐进式披露索引、零正则纯语义后台提炼、结构化溯源撤回级联、个人 Wiki 编译、`SEAMS` 自主起草/三任务重放/冲突老化治理/跨模型族运行态退化隔离与外部 CLI 只读轨迹适配 | 后端/CLI（P0–P4 全完）+ `@silan/web`（`MemoryGovernancePanel`、`WikiWorkbenchPanel`、`SeamsEvolutionPanel` 已接至 P3；P4 跨模型矩阵控件待补） | `F-02.03`、`F-02.05`、`F-02.06`；[MEMORY_RSI_PLAN.md](../architecture/MEMORY_RSI_PLAN.md)、[MemoryGovernancePanel.tsx](../../apps/web/src/views/MemoryGovernancePanel.tsx) |
 | **模型路由、协作者与隔离执行** | 多供应商中立路由（`@earendil-works/pi-ai`）、按预算挂载工具、一等协作者（`BotsView` + `BotWorkbenchPanel` + `@` 召唤）、内核级洁净室盲审、代码空间按需辅助与 4 类外部执行器混编（Codex/Claude/Pi/ACP + Linux `bwrap`）、受控 Memory MCP | 后端/CLI + `@silan/web` 已合入 `main`（真实多模型长程日用另验） | `F-05.01`–`F-05.02`、`F-05.04`–`F-05.08`、`F-06.03`、`F-06.05`、`F-06.07`；[model-port.ts](../../packages/ports/src/model/model-port.ts)、[BotWorkbenchPanel.tsx](../../apps/web/src/views/BotWorkbenchPanel.tsx) |
@@ -100,12 +100,12 @@
 
 ---
 
-## 4. 现行验证证据与未测范围（2026-12-31 · `main @ cb5bbb60`）
+## 4. 现行验证证据与未测范围（2026-12-31 · `main @ v0.5.9`）
 
 | 证据级别 | 已核验事实 | 严格边界（禁止外推） |
 | --- | --- | --- |
-| 视觉与设计门禁 | 根目录 [`DESIGN.md`](../../DESIGN.md) 与 [`docs/design/ui-manifest.json`](../design/ui-manifest.json)（Gate v2：`schemaVersion=2, assets=6, tokens=177, components=37`）全通；`impeccable detect` 0 警告；无头 Chromium 五视口亮暗双态实拍 0 PageError / 0 Console Error / 0 水平溢出 | 隔离预览（`:4232`）与单测通过不代替 14 天真人连续日用与线上 `:4731` 正式切流 |
-| 确定性测试 | **根目录全量 `npm test` `760/760` PASS（143 份测试文件，0 fail / 0 skipped）+ `npm run eval:v02` + `@silan/ui` `31/31` PASS + `@silan/web` `88/88` PASS（11 个测试文件，构建至 `apps/web/dist/`）+ `@silan/website` 构建与类型检查 `0` 错误** + `tsc --noEmit` + `typecheck:contracts-browser`（`128` 事件）+ `generate-ui-manifest.ts --check` + `test:boundary` + `tests/documentation.test.ts`（24 篇文档）+ 全部 `v0.5.8`（P0–P4）与 `v0.5.9` 回归套件全绿 | 确定性单测以脚本模型或受限子进程为主；不代替真实云模型 14 天日用、真实邮件/付款/ASR 渠道、Android M5 真机联调或桌面薄壳打包验收 |
-| 真实运行与真模型 | ① 本机 New API 真模型（`gemini-helium` / `gemini-pro-latest` / `gemma-4-26b-a4b-it` / `gemini-3.5-flash-lite`）实测通过 P0 v2 `2/2`、P1 三层渐进式披露、P2/P2.5/P3/P4 自主起草与跨模型族退化隔离；② EasyTier 双物理机（`levps` ↔ `Kyonas`）存算分离实测 `9/9` 通过；③ 隔离预览 `:4232` 真实 daemon 端到端 6/6 联调通过 | 线上 `:4731`（`apps/web/dist/`、`/home/ubuntu/.silan-data`）保持未切流；真机跨公网多日驻留、24h KEK 实跑、桌面安装包与 14 天主力日用留待 `v0.6` |
+| 视觉与设计门禁 | 根目录 [`DESIGN.md`](../../DESIGN.md) 与 [`docs/design/ui-manifest.json`](../design/ui-manifest.json)（Gate v2：`schemaVersion=2, assets=6, tokens=177, components=37`）全通；`impeccable detect` 0 警告；无头 Chromium 五视口亮暗双态实拍 0 PageError / 0 Console Error / 0 水平溢出；零画质降级拆包将主入口从 `1,577 KB gzip` 降至 `378 KB gzip` | Staging（`:4731`）与单测通过不代替 14 天真人连续日用与公网 `app.silan.io` 正式切流 |
+| 确定性测试 | **根目录全量 `npm test` `762/762` PASS（145 份测试文件，0 fail）+ `npm run eval:v02` + `@silan/ui` `31/31` PASS + `@silan/web` `91/91` PASS（12 个测试文件，构建至 `apps/web/dist/`）+ `@silan/website` 构建与类型检查 `0` 错误** + `tsc --noEmit` + `typecheck:contracts-browser`（`128` 事件）+ `generate-ui-manifest.ts --check` + `test:boundary` + `tests/documentation.test.ts`（24 篇文档）+ 全部 `v0.5.8`（P0–P4）、`v0.5.9`、`CLOUD-CONNECT-1` 与 `NPM-RELEASE-1` 回归套件全绿 | 确定性单测以脚本模型或受限子进程为主；不代替真实云模型 14 天日用、真实邮件/付款/ASR 渠道、Android M5 真机联调或桌面薄壳打包验收 |
+| 真实运行与真模型 | ① 本机 New API 真模型（`gemini-helium` / `gemini-pro-latest` / `gemma-4-26b-a4b-it` / `gemini-3.5-flash-lite`）实测通过 P0 v2 `2/2`、P1 三层渐进式披露、P2/P2.5/P3/P4 自主起草与跨模型族退化隔离；② EasyTier 双物理机（`levps` ↔ `Kyonas`）存算分离实测 `9/9` 通过；③ `:4731` Staging 通过 `scripts/deploy-staging.sh` 7 库 `VACUUM INTO` 备份并正式切流运行（`GET /health` + `GET /api/auth/methods` 实测 200 OK）；④ 公网 `silan.io` / `clerk.silan.io` / `relay.silan.io` 实探连通 | 公网 `app.silan.io` 仍运行旧版，npm `@eremion/silan@next` 待配置 `NPM_TOKEN` 后发版；真机跨公网多日驻留、24h KEK 实跑、桌面安装包与 14 天主力日用留待 `v0.6` |
 
 **本轮验收**　见[默认入口断点与复现条件](../architecture/BACKEND_REVIEW_2026-12-28.md#s2-continuity)。历史测试通过的数量不可直接套用到当前工作树。
