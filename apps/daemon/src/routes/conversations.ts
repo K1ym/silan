@@ -380,6 +380,56 @@ export function registerConversationRoutes(
     return c.json({ deleted: true, spaceId: space.id, conversationId: convId, deletedTurns });
   });
 
+  app.delete("/api/spaces/:id/conversations/:convId/turns", (c) => {
+    const auth = c.get("auth");
+    if (!auth.isHuman) {
+      return c.json({ error: "SovereignGateDenied: truncating conversation turns requires human authority" }, 403);
+    }
+    const resolved = resolveTargetSpace(c, c.req.param("id"));
+    if (!resolved.ok) return resolved.res;
+    const { space } = resolved;
+    const convId = c.req.param("convId");
+    if (!IdSchema.safeParse(convId).success) return c.json({ error: "InvalidConversationId" }, 400);
+
+    const rawFromTurnId = (c.req.query("fromTurnId") ?? "").replace(/:user$/, "").trim();
+    if (!rawFromTurnId || !IdSchema.safeParse(rawFromTurnId).success) {
+      return c.json({ error: "InvalidFromTurnId" }, 400);
+    }
+
+    const { deletedTurns, deletedTurnIds, remainingTurns } =
+      deps.store.truncateSpaceConversationFromTurn(space.id, convId, rawFromTurnId);
+
+    if (deletedTurnIds.length > 0) {
+      purgeConversationS2Artifacts({
+        dataDir: deps.dataDir,
+        kernel: deps.kernel,
+        compartmentId: space.compartmentId,
+        conversationId: convId,
+        deletedTurnIds,
+        preserveSurvivingTraces: remainingTurns > 0,
+      });
+      if (remainingTurns === 0) {
+        deps.store.attempts.purgeByConversation(space.id, convId);
+        deps.outboxDeliveryStore?.purgeByConversation(space.id, convId);
+        deps.brainExecutorSessions?.purgeByConversation(
+          space.id,
+          convId,
+          path.join(deps.dataDir, "artifacts"),
+        );
+        deps.activeWorkStore?.purgeByConversation(space.id, convId);
+      }
+    }
+
+    return c.json({
+      truncated: true,
+      spaceId: space.id,
+      conversationId: convId,
+      fromTurnId: rawFromTurnId,
+      deletedTurns,
+      remainingTurns,
+    });
+  });
+
   // --- Bot 1v1 Direct Conversations & Turns ---
   app.get("/api/bots/:id/conversations", (c) => {
     if (!isUnrestrictedHuman(c.get("auth"))) {

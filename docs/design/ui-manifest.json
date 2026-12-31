@@ -482,6 +482,11 @@
       "exportName": "HonestReceipt",
       "props": [
         {
+          "name": "actionLabel",
+          "type": "string",
+          "required": false
+        },
+        {
           "name": "artifactLabel",
           "type": "string",
           "required": false
@@ -500,6 +505,11 @@
           "name": "headline",
           "type": "string",
           "required": true
+        },
+        {
+          "name": "onAction",
+          "type": "() => void",
+          "required": false
         },
         {
           "name": "onOpenArtifact",

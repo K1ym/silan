@@ -15,6 +15,8 @@ export interface HonestReceiptProps {
   readonly detail: string;
   readonly artifactLabel?: string;
   readonly artifacts?: readonly HonestReceiptArtifactChip[];
+  readonly actionLabel?: string;
+  readonly onAction?: () => void;
   readonly onOpenArtifact?: () => void;
   readonly onSelectArtifact?: (artifact: HonestReceiptArtifactChip) => void;
   readonly onUndo?: () => void;
@@ -68,11 +70,13 @@ export function HonestReceipt({
   detail,
   artifactLabel,
   artifacts,
+  actionLabel,
+  onAction,
   onOpenArtifact,
   onSelectArtifact,
   onUndo,
 }: HonestReceiptProps) {
-  if (status === "done" && artifacts && artifacts.length > 0 && !onUndo) {
+  if (status === "done" && artifacts && artifacts.length > 0 && !onUndo && !onAction) {
     return (
       <div className="flex flex-wrap items-center gap-1.5" aria-label="已生成或更新的内容">
         {artifacts.map((art) => (
@@ -102,6 +106,12 @@ export function HonestReceipt({
           <span className="text-caption font-medium text-ink truncate">{headline}</span>
         </div>
         <div className="flex items-center gap-1.5 shrink-0">
+          {onAction && actionLabel ? (
+            <Button variant="secondary" size="xs" onClick={onAction}>
+              <Icon name="key" size="sm" />
+              {actionLabel}
+            </Button>
+          ) : null}
           {(!artifacts || artifacts.length === 0) && onOpenArtifact && artifactLabel ? (
             <Button variant="ghost" size="xs" onClick={onOpenArtifact}>
               {artifactLabel}

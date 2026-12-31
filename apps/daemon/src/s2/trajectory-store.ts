@@ -753,14 +753,10 @@ export function loadAndVerifyS2ResumePrivateMeta(params: {
   };
 }
 
-export function loadS2ResumeSnapshot(params: {
-  dataDir: string; kernel: Microkernel; compartmentId: string; fiberId: string;
-}): S2ResumeSnapshot | null {
+export function loadS2ResumeSnapshot(params: { dataDir: string; kernel: Microkernel; compartmentId: string; fiberId: string }): S2ResumeSnapshot | null {
   if (!isDirIntact(params.dataDir, params.compartmentId)) return null;
-  const envStore = openStore(params.dataDir, params.kernel);
-  const parsed = S2ResumeSnapshotSchema.safeParse(safeLoadSession(envStore, params.compartmentId, buildResumeArtifactId(params.fiberId)));
-  if (!parsed.success || parsed.data.fiberId !== params.fiberId || parsed.data.compartmentId !== params.compartmentId) return null;
-  return parsed.data;
+  const parsed = S2ResumeSnapshotSchema.safeParse(safeLoadSession(openStore(params.dataDir, params.kernel), params.compartmentId, buildResumeArtifactId(params.fiberId)));
+  return parsed.success && parsed.data.fiberId === params.fiberId && parsed.data.compartmentId === params.compartmentId ? parsed.data : null;
 }
 
 export function deleteS2ResumeSnapshot(params: { dataDir: string; compartmentId: string; fiberId: string }): boolean {
@@ -769,9 +765,7 @@ export function deleteS2ResumeSnapshot(params: { dataDir: string; compartmentId:
   return deletedMain;
 }
 
-export function consumeS2ResumeSnapshot(params: {
-  dataDir: string; kernel: Microkernel; compartmentId: string; fiberId: string;
-}): S2ResumeSnapshot | null {
+export function consumeS2ResumeSnapshot(params: { dataDir: string; kernel: Microkernel; compartmentId: string; fiberId: string }): S2ResumeSnapshot | null {
   const snapshot = loadS2ResumeSnapshot(params);
   try { deleteS2ResumeSnapshot({ dataDir: params.dataDir, compartmentId: params.compartmentId, fiberId: params.fiberId }); } catch {
     if (snapshot) throw new Error(`ResumeSnapshotConsumeDeleteFailed: could not delete '${params.fiberId}'`);
@@ -780,33 +774,28 @@ export function consumeS2ResumeSnapshot(params: {
 }
 
 export function purgeConversationS2Artifacts(params: {
-  dataDir: string; kernel: Microkernel; compartmentId: string; conversationId: string; deletedTurnIds: readonly string[];
+  dataDir: string; kernel: Microkernel; compartmentId: string; conversationId: string;
+  deletedTurnIds: readonly string[]; preserveSurvivingTraces?: boolean;
 }): { purgedCount: number } {
   if (!isDirIntact(params.dataDir, params.compartmentId)) return { purgedCount: 0 };
   let purgedCount = 0;
-  const deleteOne = (id: string): void => {
-    try { if (secureDeleteSessionArtifact(params.dataDir, params.compartmentId, id)) purgedCount += 1; } catch { /* skip */ }
-  };
-  for (const turnId of new Set(params.deletedTurnIds)) deleteOne(buildTraceArtifactId(turnId));
-  deleteOne(buildVaultArtifactId(params.conversationId));
+  const deletedSet = new Set(params.deletedTurnIds);
+  const deleteOne = (id: string): void => { try { if (secureDeleteSessionArtifact(params.dataDir, params.compartmentId, id)) purgedCount += 1; } catch { /* skip */ } };
+  for (const turnId of deletedSet) deleteOne(buildTraceArtifactId(turnId));
+  if (!params.preserveSurvivingTraces) deleteOne(buildVaultArtifactId(params.conversationId));
   const envStore = openStore(params.dataDir, params.kernel);
-  for (const prefix of ["s2_resume_", "s2_trace_", S2_COMPACTION_CHECKPOINT_PREFIX] as const) {
+  const prefixes = params.preserveSurvivingTraces ? (["s2_resume_", S2_COMPACTION_CHECKPOINT_PREFIX] as const) : (["s2_resume_", "s2_trace_", S2_COMPACTION_CHECKPOINT_PREFIX] as const);
+  for (const prefix of prefixes) {
     for (const id of listSessionIds(envStore, params.compartmentId, prefix)) {
       const obj = safeLoadSession<Record<string, unknown>>(envStore, params.compartmentId, id);
-      if (obj?.conversationId === params.conversationId) {
+      if (obj?.conversationId === params.conversationId && (!params.preserveSurvivingTraces || prefix !== "s2_resume_" || (typeof obj.turnId === "string" && deletedSet.has(obj.turnId)))) {
         deleteOne(id);
         if (prefix === "s2_resume_" && typeof obj.fiberId === "string" && obj.fiberId.length > 0) {
           const fiberArtId = `s2_fiber_${obj.fiberId}`;
           const parsedFiber = S2SuspendedFiberStateSchema.safeParse(safeLoadSession(envStore, params.compartmentId, fiberArtId));
           if (parsedFiber.success && parsedFiber.data.hasResumeSnapshot === true) {
-            try {
-              const nowMs = Date.now();
-              envStore.saveCompartmentArtifact(
-                params.compartmentId, "sessions", fiberArtId,
-                { ...parsedFiber.data, hasResumeSnapshot: false, updatedAtMs: nowMs },
-                nowMs,
-              );
-            } catch { /* best-effort */ }
+            const nowMs = Date.now();
+            try { envStore.saveCompartmentArtifact(params.compartmentId, "sessions", fiberArtId, { ...parsedFiber.data, hasResumeSnapshot: false, updatedAtMs: nowMs }, nowMs); } catch { /* best-effort */ }
           }
         }
       }

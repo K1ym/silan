@@ -196,6 +196,7 @@ export function App() {
     activeSpaceId: workspace.activeSpaceId,
     usePersonalGlobalChat,
     authReady: workspace.authReady,
+    defaultThinkingEffort: workspace.defaultThinkingEffort,
     contextLabel: dockContext.label ?? null,
     contextPromptPrefix: dockContext.prefix,
     resolveModelLabel: workspace.resolveModelLabel,

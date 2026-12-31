@@ -221,6 +221,53 @@ export function stripInternalPromptFraming(raw: string): string {
   return out.length > 0 ? out : raw.trim();
 }
 
+const CONV_TITLES_STORAGE_KEY = "silan.conv.titles.v1";
+
+export function loadConversationTitleOverrides(): Record<string, string> {
+  try {
+    const parsed = JSON.parse(localStorage.getItem(CONV_TITLES_STORAGE_KEY) ?? "null") as unknown;
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return {};
+    const out: Record<string, string> = {};
+    for (const [k, v] of Object.entries(parsed as Record<string, unknown>)) {
+      if (typeof v === "string" && v.trim()) out[k] = v.trim();
+    }
+    return out;
+  } catch {
+    return {};
+  }
+}
+
+export function saveConversationTitleOverrides(overrides: Readonly<Record<string, string>>): void {
+  try {
+    localStorage.setItem(CONV_TITLES_STORAGE_KEY, JSON.stringify(overrides));
+  } catch {
+    /* ignore */
+  }
+}
+
+export function resolvePersistedAnchorTurnId(slice: readonly SilanDockTurn[]): string | null {
+  for (const turn of slice) {
+    const rawId = turn.id.replace(/:user$/, "").trim();
+    if (!rawId || rawId.startsWith("u_") || rawId.startsWith("a_") || rawId.startsWith("steer_")) {
+      continue;
+    }
+    return rawId;
+  }
+  return null;
+}
+
+export function cleanConversationPreviewTitle(raw: string): string {
+  const withoutInternal = stripInternalPromptFraming(raw);
+  if (!withoutInternal) return "";
+  const withoutMentions = withoutInternal
+    .replace(/^(?:\s*\[引用(?:笔记|画布|文件|协作者)「[^」]+」(?:\s*\(id:\s*[^)]+\))?\]\s*)+/g, "")
+    .replace(/\s+/g, " ")
+    .trim();
+  if (withoutMentions.length > 0) return withoutMentions;
+  const fallbackMention = /\[引用(?:笔记|画布|文件|协作者)「([^」]+)」/.exec(withoutInternal);
+  return fallbackMention?.[1]?.trim() || withoutInternal.replace(/\s+/g, " ").trim();
+}
+
 const GENERIC_TITLES = new Set(["", "笔记", "画布", "协作者", "打开", "打开已更新笔记", "打开笔记", "已更新笔记"]);
 
 function isGenericArtifactTitle(title: string | undefined): boolean {

@@ -302,6 +302,25 @@ export function createRuntimeApi(http: SilanHttpClient) {
       );
     },
 
+    truncateConversationTurns(
+      spaceId: string,
+      conversationId: string,
+      fromTurnId: string,
+    ): Promise<{
+      truncated: true;
+      spaceId: string;
+      conversationId: string;
+      fromTurnId: string;
+      deletedTurns: number;
+      remainingTurns: number;
+    }> {
+      const qs = buildQueryString({ fromTurnId: fromTurnId.replace(/:user$/, "").trim() });
+      return http.fetchJson(
+        `/api/spaces/${encodeURIComponent(spaceId)}/conversations/${encodeURIComponent(conversationId)}/turns${qs}`,
+        { method: "DELETE" },
+      );
+    },
+
     // --- Runtime Turn & S2 Control ---
     runTurn(input: {
       spaceId: string;

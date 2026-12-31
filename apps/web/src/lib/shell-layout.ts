@@ -215,7 +215,7 @@ export function useShellResizableLayout(onSnapCloseRightSidebar: () => void) {
 }
 
 export interface ParsedMarkdownNoteBlock {
-  readonly kind: "heading" | "paragraph" | "list" | "quote" | "code";
+  readonly kind: "heading" | "paragraph" | "list" | "quote" | "code" | "table" | "divider";
   readonly content: string;
   readonly headingLevel?: number | null;
 }
@@ -283,12 +283,32 @@ export function markdownToNotePayload(
     if (headingMatch) {
       const level = Math.min(3, Math.max(1, headingMatch[1]!.length));
       const headingText = headingMatch[2]!.trim();
-      if (blocks.length === 0 && level === 1 && cleanInlineMarkdownForTitle(headingText) === title) {
+      if (blocks.length === 0 && cleanInlineMarkdownForTitle(headingText) === title) {
         idx += 1;
         continue;
       }
       blocks.push({ kind: "heading", headingLevel: level, content: headingText });
       idx += 1;
+      continue;
+    }
+
+    if (/^(?:---+|\*\*\*+|___+)$/.test(trimmed)) {
+      blocks.push({ kind: "divider", content: "", headingLevel: null });
+      idx += 1;
+      continue;
+    }
+
+    if (
+      trimmed.startsWith("|") &&
+      idx + 1 < rawLines.length &&
+      /^\|?[\s:-]+\|[\s|:-]*$/.test((rawLines[idx + 1] ?? "").trim())
+    ) {
+      const tableLines: string[] = [];
+      while (idx < rawLines.length && (rawLines[idx] ?? "").trim().startsWith("|")) {
+        tableLines.push((rawLines[idx] ?? "").trim());
+        idx += 1;
+      }
+      blocks.push({ kind: "table", content: tableLines.join("\n"), headingLevel: null });
       continue;
     }
 
@@ -316,6 +336,10 @@ export function markdownToNotePayload(
         !next ||
         next.startsWith("```") ||
         /^(#{1,3})\s+/.test(next) ||
+        /^(?:---+|\*\*\*+|___+)$/.test(next) ||
+        (next.startsWith("|") &&
+          idx + 1 < rawLines.length &&
+          /^\|?[\s:-]+\|[\s|:-]*$/.test((rawLines[idx + 1] ?? "").trim())) ||
         /^(?:[-*+]|\d+\.)\s+/.test(next) ||
         next.startsWith(">")
       ) {

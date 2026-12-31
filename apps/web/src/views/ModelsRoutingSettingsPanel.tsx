@@ -267,7 +267,7 @@ export function ModelsRoutingSettingsPanel({
   const effectiveThinkingEffort: "low" | "medium" | "high" =
     settings?.defaultThinkingEffort === "high"
       ? "high"
-      : settings?.defaultThinkingEffort === "low" || settings?.defaultThinkingEffort === "off"
+      : settings?.defaultThinkingEffort === "low"
         ? "low"
         : "medium";
 
@@ -425,6 +425,10 @@ export function ModelsRoutingSettingsPanel({
             ...currentSettings,
             defaultProvider: prov.id,
             defaultModelId: firstModelId,
+            defaultThinkingEffort:
+              currentSettings.defaultThinkingEffort === "off"
+                ? "medium"
+                : currentSettings.defaultThinkingEffort,
           });
           setSettings(saved.settings);
         }

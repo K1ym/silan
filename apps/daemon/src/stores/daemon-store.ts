@@ -88,6 +88,7 @@ import {
   listSpaceTurnsPaginatedInDb,
   readPersistedExecutionPolicySettings,
   readRuntimeModelSettings,
+  truncateSpaceConversationFromTurnInDb,
   writePersistedExecutionPolicySettings,
   writeRuntimeModelSettings,
 } from "./settings.ts";
@@ -941,6 +942,9 @@ export class DaemonStore {
   }
   deleteSpaceConversationWithTurnIds(spaceId: string, conversationId: string) {
     return deleteSpaceConversationWithTurnIdsInDb(this.db, spaceId, conversationId);
+  }
+  truncateSpaceConversationFromTurn(spaceId: string, conversationId: string, fromTurnId: string) {
+    return truncateSpaceConversationFromTurnInDb(this.db, spaceId, conversationId, fromTurnId);
   }
   listBotConversations(botId: string) { return listBotConversationsInDb(this.db, botId); }
   listBotTurnsPaginated(botId: string, opts: Parameters<typeof listBotTurnsPaginatedInDb>[2]) {

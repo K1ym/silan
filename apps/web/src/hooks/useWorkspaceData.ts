@@ -85,6 +85,9 @@ export function useWorkspaceData({
   const [modelDisplayMap, setModelDisplayMap] = useState<Record<string, string>>({});
   const [defaultProviderId, setDefaultProviderId] = useState<string | null>(null);
   const [defaultModelId, setDefaultModelId] = useState<string | null>(null);
+  const [defaultThinkingEffort, setDefaultThinkingEffort] = useState<
+    "off" | "low" | "medium" | "high"
+  >("medium");
   const [promptProviders, setPromptProviders] = useState<PromptCascadeProviderItem[]>([]);
   const [loadingSpace, setLoadingSpace] = useState(false);
 
@@ -221,6 +224,14 @@ export function useWorkspaceData({
       null;
     setDefaultProviderId(rawProvider);
     setDefaultModelId(rawId);
+    const rawEffort = res?.settings?.defaultThinkingEffort;
+    if (rawEffort === "low" || rawEffort === "medium" || rawEffort === "high") {
+      setDefaultThinkingEffort(rawEffort);
+    } else if (rawEffort === "off") {
+      // Uninitialized backend settings default to "off" in legacy Zod schema;
+      // keep conversational default at balanced "medium" unless user picks "off" in composer.
+      setDefaultThinkingEffort("medium");
+    }
 
     const configured =
       probe !== null
@@ -786,6 +797,7 @@ export function useWorkspaceData({
     modelConfigured,
     defaultProviderId,
     defaultModelId,
+    defaultThinkingEffort,
     promptProviders,
     resolveModelLabel,
     loadingSpace,

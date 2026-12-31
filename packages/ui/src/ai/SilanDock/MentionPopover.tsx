@@ -73,11 +73,83 @@ export function filterMentionItems(
   return scored.slice(0, 10).map((entry) => entry.item);
 }
 
+export interface SilanTurnMentionChip {
+  readonly kind: SilanMentionItem["kind"];
+  readonly label: string;
+  readonly targetId?: string;
+}
+
+const MENTION_LABEL_TO_KIND: Readonly<Record<string, SilanMentionItem["kind"]>> = {
+  笔记: "note",
+  画布: "canvas",
+  文件: "file",
+  协作者: "bot",
+};
+
+const LEADING_MENTION_LINE_RX =
+  /^\s*\[引用(笔记|画布|文件|协作者)「([^」]+)」(?:\s*\(id:\s*([^)]+)\))?\]\s*/;
+
+function extractRawMentionTargetId(rawId: string): string | undefined {
+  const trimmed = rawId.trim();
+  if (!trimmed) return undefined;
+  return trimmed.replace(/^(?:note|canvas|bot|mount|file):/, "").trim() || undefined;
+}
+
 export function formatMentionContextPrefix(mentions: readonly SilanMentionItem[]): string {
   if (mentions.length === 0) return "";
   return mentions
-    .map((m) => `[引用${MENTION_KIND_META[m.kind].typeLabel}「${m.label}」]`)
+    .map((m) => {
+      const targetId = extractRawMentionTargetId(m.id);
+      const idSuffix = targetId ? ` (id: ${targetId})` : "";
+      return `[引用${MENTION_KIND_META[m.kind].typeLabel}「${m.label}」${idSuffix}]`;
+    })
     .join("\n");
+}
+
+export function parseUserTurnMentions(raw: string): {
+  readonly mentions: SilanTurnMentionChip[];
+  readonly cleanContent: string;
+} {
+  if (!raw) return { mentions: [], cleanContent: "" };
+  let rest = raw;
+  const mentions: SilanTurnMentionChip[] = [];
+
+  while (rest.length > 0) {
+    const match = LEADING_MENTION_LINE_RX.exec(rest);
+    if (!match) break;
+    const kind = MENTION_LABEL_TO_KIND[match[1]!] ?? "note";
+    const label = match[2]!.trim();
+    const targetId = match[3]?.trim() || undefined;
+    if (label) {
+      mentions.push({
+        kind,
+        label,
+        ...(targetId ? { targetId } : {}),
+      });
+    }
+    rest = rest.slice(match[0].length);
+  }
+
+  const cleanContent = rest.trim();
+  return {
+    mentions,
+    cleanContent: cleanContent.length > 0 ? cleanContent : mentions.length > 0 ? "请阅读所引用的上下文" : raw.trim(),
+  };
+}
+
+export function rebuildUserTurnWithMentions(
+  mentions: readonly SilanTurnMentionChip[],
+  cleanContent: string,
+): string {
+  const body = cleanContent.trim();
+  if (mentions.length === 0) return body;
+  const header = mentions
+    .map((m) => {
+      const idSuffix = m.targetId ? ` (id: ${m.targetId})` : "";
+      return `[引用${MENTION_KIND_META[m.kind].typeLabel}「${m.label}」${idSuffix}]`;
+    })
+    .join("\n");
+  return body ? `${header}\n${body}` : header;
 }
 
 export interface MentionPopoverProps {

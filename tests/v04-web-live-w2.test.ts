@@ -690,6 +690,53 @@ test("V04W2-2: Persisted chat history & conversations across restart (Space + @B
     assert.equal(botTurns.json.turns[1].userPrompt, "Second 1v1 check");
     assert.ok(botTurns.json.turns[0].citations.some((c) => c.title === "Editor Checklist"));
 
+    // Truncate conversation turns from anchor turn onward (human-gated, cleans internal framing from preview!)
+    clock.advance(5_000);
+    const tBeta2 = await apiJson<{ turnId: string }>(daemon.url, "/api/runtime/turn", {
+      method: "POST",
+      token: ADMIN,
+      body: {
+        spaceId: SPACE_ID,
+        conversationId: "conv_beta",
+        prompt: "[引用笔记「雨港大纲」 (id: note_99)]\nSuperseded beta follow-up",
+      },
+    });
+    assert.equal(tBeta2.status, 200);
+    const betaConvsBeforeTrunc = await apiJson<{
+      conversations: Array<{ conversationId: string; turnCount: number; preview: string }>;
+    }>(daemon.url, `/api/spaces/${SPACE_ID}/conversations`, { token: ADMIN });
+    const betaSummary = betaConvsBeforeTrunc.json.conversations.find((c) => c.conversationId === "conv_beta")!;
+    assert.equal(betaSummary.turnCount, 2);
+    assert.equal(betaSummary.preview, "Superseded beta follow-up");
+
+    assert.equal(
+      (
+        await apiJson(
+          daemon.url,
+          `/api/spaces/${SPACE_ID}/conversations/conv_beta/turns?fromTurnId=${encodeURIComponent(tBeta2.json.turnId)}`,
+          { method: "DELETE", token: AGENT },
+        )
+      ).status,
+      403,
+    );
+    const truncBeta = await apiJson<{ truncated: boolean; deletedTurns: number; remainingTurns: number }>(
+      daemon.url,
+      `/api/spaces/${SPACE_ID}/conversations/conv_beta/turns?fromTurnId=${encodeURIComponent(`${tBeta2.json.turnId}:user`)}`,
+      { method: "DELETE", token: ADMIN },
+    );
+    assert.equal(truncBeta.status, 200);
+    assert.equal(truncBeta.json.truncated, true);
+    assert.equal(truncBeta.json.deletedTurns, 1);
+    assert.equal(truncBeta.json.remainingTurns, 1);
+
+    const betaTurnsAfterTrunc = await apiJson<{ turns: Array<{ userPrompt: string }> }>(
+      daemon.url,
+      `/api/spaces/${SPACE_ID}/turns?conversationId=conv_beta`,
+      { token: ADMIN },
+    );
+    assert.equal(betaTurnsAfterTrunc.json.turns.length, 1);
+    assert.equal(betaTurnsAfterTrunc.json.turns[0]!.userPrompt, "New chapter two notes");
+
     // Delete conversations (human-gated!)
     assert.equal(
       (

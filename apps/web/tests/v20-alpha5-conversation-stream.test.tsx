@@ -470,7 +470,7 @@ describe("Silan v2.0.0-alpha.5 Track 1 — Flagship Conversation Stream, Claude-
 
     fireEvent.change(textarea, { target: { value: "请提炼风险点" } });
     fireEvent.keyDown(textarea, { key: "Enter" });
-    expect(onSubmit).toHaveBeenCalledWith("[引用笔记「冬季刊打样排期」]\n请提炼风险点");
+    expect(onSubmit).toHaveBeenCalledWith("[引用笔记「冬季刊打样排期」 (id: note_1)]\n请提炼风险点");
 
     // 4. Smart Long-Text Paste Collapse (>= 18 lines converts to synthetic File attachment)
     const twentyLines = Array.from({ length: 20 }, (_, i) => `第 ${i + 1} 行长文本粘贴内容`).join("\n");
@@ -605,11 +605,26 @@ describe("Silan v2.0.0-alpha.5 Track 1 — Flagship Conversation Stream, Claude-
 
     // 2. Global conversations persistence across usePersonalGlobalChat transitions + rename + editAndResend + regenerate
     const turnBodies: Array<Record<string, unknown>> = [];
+    const truncatedCalls: string[] = [];
     let turnCounter = 0;
 
     vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
       const url = String(input);
       const method = (init?.method ?? "GET").toUpperCase();
+
+      if (
+        url.startsWith("/api/spaces/personal/conversations/conv_global_1/turns") &&
+        method === "DELETE"
+      ) {
+        truncatedCalls.push(url);
+        return jsonResponse({
+          truncated: true,
+          spaceId: "personal",
+          conversationId: "conv_global_1",
+          deletedTurns: 1,
+          remainingTurns: 1,
+        });
+      }
 
       if (url === "/api/spaces/personal/conversations" && method === "GET") {
         return jsonResponse({
@@ -754,6 +769,10 @@ describe("Silan v2.0.0-alpha.5 Track 1 — Flagship Conversation Stream, Claude-
       modelId: "deepseek-reasoner",
       prompt: "第二问全新修订",
     });
+    expect(truncatedCalls).toEqual([
+      "/api/spaces/personal/conversations/conv_global_1/turns?fromTurnId=t_g2",
+      "/api/spaces/personal/conversations/conv_global_1/turns?fromTurnId=turn_new_1",
+    ]);
 
     // Transition into Space/Note (`usePersonalGlobalChat: false`) where sp_studio has 0 conversations:
     // Left Sidebar `conversations` MUST stay populated with globalConversations (plus renamed title)!
@@ -780,5 +799,64 @@ describe("Silan v2.0.0-alpha.5 Track 1 — Flagship Conversation Stream, Claude-
       expect(reloaded.current.conversations).toHaveLength(2);
     });
     expect(reloaded.current.conversations[0]?.preview).toBe("京都企划终稿讨论");
+  });
+
+  it("renders @ mention context as clean clickable chips above user bubbles (zero raw brackets), syncs defaultThinkingEffort, and exposes 1-click 配置模型服务 on 0-key fallback turns", () => {
+    const onOpenArtifact = vi.fn();
+    const onOpenProviderSettings = vi.fn();
+    const onEditUserTurn = vi.fn();
+
+    render(
+      <SilanDock
+        mode="page"
+        onModeChange={vi.fn()}
+        status="done"
+        contextAttached={false}
+        onToggleContext={vi.fn()}
+        draft=""
+        onDraftChange={vi.fn()}
+        onOpenArtifact={onOpenArtifact}
+        onOpenProviderSettings={onOpenProviderSettings}
+        onEditUserTurn={onEditUserTurn}
+        turns={[
+          {
+            id: "t_m1:user",
+            role: "user",
+            content: "[引用笔记「冬季刊打样排期」 (id: note_1)]\n请检查排期冲突",
+          },
+          {
+            id: "t_m1",
+            role: "assistant",
+            content: "当前尚未配置可用的云端模型密钥，已为你整理好本地工作区上下文。",
+            isLocalFallback: true,
+          },
+        ]}
+        tasks={[]}
+        onSubmit={vi.fn()}
+      />,
+    );
+
+    // Raw bracket framing is stripped from both header title AND bubble text, and rendered as a clickable @ chip
+    expect(screen.queryByText(/\[引用笔记/)).toBeNull();
+    expect(screen.getAllByText("请检查排期冲突")).toHaveLength(2);
+
+    const mentionChip = screen.getByRole("button", { name: "冬季刊打样排期" });
+    fireEvent.click(mentionChip);
+    expect(onOpenArtifact).toHaveBeenCalledWith("note_1", "note");
+
+    // Editing user turn edits clean prose while preserving the @ mention context on commit
+    fireEvent.click(screen.getByRole("button", { name: "编辑消息" }));
+    const editBox = screen.getByLabelText("编辑消息内容") as HTMLTextAreaElement;
+    expect(editBox.value).toBe("请检查排期冲突");
+    fireEvent.change(editBox, { target: { value: "请重点检查印厂截稿日" } });
+    fireEvent.click(screen.getByRole("button", { name: "保存并重发" }));
+    expect(onEditUserTurn).toHaveBeenCalledWith(
+      "t_m1:user",
+      "[引用笔记「冬季刊打样排期」 (id: note_1)]\n请重点检查印厂截稿日",
+    );
+
+    // 0-key fallback turn exposes 1-click 配置模型服务 button even after hydration
+    fireEvent.click(screen.getByRole("button", { name: "配置模型服务" }));
+    expect(onOpenProviderSettings).toHaveBeenCalledTimes(1);
   });
 });

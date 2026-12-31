@@ -11,6 +11,7 @@ import {
   Icon,
   InlineRenameInput,
 } from "@silan/ui/components";
+import { cleanConversationPreviewTitle } from "../lib/dock-context.ts";
 import type { BotItem } from "../transport/api.ts";
 import {
   buildCanvasContextMenuItems,
@@ -44,7 +45,6 @@ export function SidebarRecentConversationsList({
   onOpenChatDestination,
 }: SidebarRecentConversationsListProps) {
   const [renamingId, setRenamingId] = useState<string | null>(null);
-  const [convTitleOverrides, setConvTitleOverrides] = useState<Record<string, string>>({});
 
   const inlineConversations = conversations.slice(0, 5);
   const overflowConversations = conversations.slice(5);
@@ -62,7 +62,7 @@ export function SidebarRecentConversationsList({
             const convKey = `conv:${conv.conversationId}`;
             const isCurrent = conv.conversationId === activeConversationId;
             const titleText =
-              convTitleOverrides[conv.conversationId] ?? (conv.preview.trim() || "新对话");
+              cleanConversationPreviewTitle(conv.preview) || conv.preview.trim() || "新对话";
             const isRenaming = renamingId === convKey;
 
             const convRow = isRenaming ? (
@@ -72,10 +72,6 @@ export function SidebarRecentConversationsList({
                   ariaLabel={`重命名对话 ${titleText}`}
                   onCommit={(nextTitle) => {
                     setRenamingId(null);
-                    setConvTitleOverrides((p) => ({
-                      ...p,
-                      [conv.conversationId]: nextTitle,
-                    }));
                     onRenameConversation?.(conv.conversationId, nextTitle);
                   }}
                   onCancel={() => setRenamingId(null)}
@@ -158,7 +154,7 @@ export function SidebarRecentConversationsList({
               align="start"
               items={overflowConversations.map((conv) => {
                 const titleText =
-                  convTitleOverrides[conv.conversationId] ?? (conv.preview.trim() || "新对话");
+                  cleanConversationPreviewTitle(conv.preview) || conv.preview.trim() || "新对话";
                 return {
                   id: conv.conversationId,
                   label: titleText,

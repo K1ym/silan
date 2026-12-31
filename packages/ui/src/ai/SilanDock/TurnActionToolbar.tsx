@@ -126,12 +126,14 @@ export function SubAgentCollaborationRow({ item }: { readonly item: SilanSubAgen
 
 export interface UserTurnInlineEditorProps {
   readonly initialValue: string;
+  readonly compact?: boolean;
   readonly onCommit: (nextContent: string) => void;
   readonly onCancel: () => void;
 }
 
 export function UserTurnInlineEditor({
   initialValue,
+  compact = false,
   onCommit,
   onCancel,
 }: UserTurnInlineEditorProps) {
@@ -156,7 +158,12 @@ export function UserTurnInlineEditor({
   };
 
   return (
-    <div className="w-full max-w-[78%] rounded-sheet border border-accent bg-surface p-3 space-y-2.5">
+    <div
+      className={cn(
+        "w-full rounded-sheet border border-accent bg-surface p-3 space-y-2.5",
+        compact ? "max-w-[88%]" : "max-w-[78%]",
+      )}
+    >
       <textarea
         ref={textareaRef}
         aria-label="编辑消息内容"
@@ -232,6 +239,7 @@ export interface AssistantTurnActionToolbarProps {
   readonly copied: boolean;
   readonly isLatestCompleted: boolean;
   readonly isRunning: boolean;
+  readonly compact?: boolean;
   readonly modelLabel?: string;
   readonly costLabel?: string;
   readonly providerOptions?: readonly SilanPromptProviderOption[];
@@ -250,6 +258,7 @@ export function AssistantTurnActionToolbar({
   copied,
   isLatestCompleted,
   isRunning,
+  compact = false,
   modelLabel,
   costLabel,
   providerOptions,
@@ -291,33 +300,39 @@ export function AssistantTurnActionToolbar({
   return (
     <div
       className={cn(
-        "transition-opacity duration-150 flex items-center justify-between gap-2 pt-0.5",
+        "transition-opacity duration-150 flex flex-wrap items-center justify-between gap-x-2 gap-y-1 pt-0.5",
         isLatestCompleted
           ? "opacity-100"
           : "opacity-0 group-hover/assistant-turn:opacity-100 focus-within:opacity-100",
       )}
     >
-      <div className="flex items-center gap-0.5 flex-wrap">
+      <div className="flex items-center gap-0.5 flex-nowrap shrink-0">
         {hasContent ? (
           <button
             type="button"
             onClick={onCopy}
-            className="h-6 px-2 -ml-2 rounded-xs text-micro text-ink-muted hover:text-ink hover:bg-surface-hover inline-flex items-center gap-1 transition-colors cursor-pointer select-none"
+            className={cn(
+              "h-6 rounded-xs text-micro text-ink-muted hover:text-ink hover:bg-surface-hover inline-flex items-center gap-1 transition-colors cursor-pointer select-none whitespace-nowrap shrink-0",
+              compact ? "px-1.5 -ml-1.5" : "px-2 -ml-2",
+            )}
           >
-            <Icon name={copied ? "check" : "copy"} size={12} />
+            <Icon name={copied ? "check" : "copy"} size={12} className="shrink-0" />
             <span>{copied ? "已复制" : "复制"}</span>
           </button>
         ) : null}
 
         {showRegenerate && onRegenerateTurn ? (
-          <span className="inline-flex items-center">
+          <span className="inline-flex items-center shrink-0">
             <button
               type="button"
               aria-label="重新生成"
               onClick={() => onRegenerateTurn(turnId)}
-              className="h-6 px-2 rounded-xs text-micro text-ink-muted hover:text-ink hover:bg-surface-hover inline-flex items-center gap-1 transition-colors cursor-pointer select-none"
+              className={cn(
+                "h-6 rounded-xs text-micro text-ink-muted hover:text-ink hover:bg-surface-hover inline-flex items-center gap-1 transition-colors cursor-pointer select-none whitespace-nowrap shrink-0",
+                compact ? "px-1.5" : "px-2",
+              )}
             >
-              <Icon name="refresh" size={12} />
+              <Icon name="refresh" size={12} className="shrink-0" />
               <span>重新生成</span>
             </button>
             {retryModelItems.length > 0 ? (
@@ -330,7 +345,7 @@ export function AssistantTurnActionToolbar({
                     type="button"
                     aria-label="换模型重试"
                     title="换模型重试"
-                    className="h-6 w-5 rounded-xs text-ink-muted hover:text-ink hover:bg-surface-hover inline-flex items-center justify-center transition-colors cursor-pointer select-none"
+                    className="h-6 w-5 rounded-xs text-ink-muted hover:text-ink hover:bg-surface-hover inline-flex items-center justify-center transition-colors cursor-pointer select-none shrink-0"
                   >
                     <Icon name="chevronDown" size={12} />
                   </button>
@@ -345,19 +360,32 @@ export function AssistantTurnActionToolbar({
             type="button"
             aria-label="沉淀为笔记"
             onClick={() => onSaveTurnAsNote(content, turnId)}
-            className="h-6 px-2 rounded-xs text-micro text-ink-muted hover:text-ink hover:bg-surface-hover inline-flex items-center gap-1 transition-colors cursor-pointer select-none"
+            className={cn(
+              "h-6 rounded-xs text-micro text-ink-muted hover:text-ink hover:bg-surface-hover inline-flex items-center gap-1 transition-colors cursor-pointer select-none whitespace-nowrap shrink-0",
+              compact ? "px-1.5" : "px-2",
+            )}
           >
-            <Icon name="filePlus" size={12} />
+            <Icon name="filePlus" size={12} className="shrink-0" />
             <span>存为笔记</span>
           </button>
         ) : null}
       </div>
 
       {modelLabel || honestCostLabel ? (
-        <div className="text-micro text-ink-muted flex items-center gap-1.5 shrink-0 select-none">
-          {modelLabel ? <span>{modelLabel}</span> : null}
+        <div
+          title={
+            modelLabel && honestCostLabel
+              ? `${modelLabel} · ${honestCostLabel}`
+              : (modelLabel ?? honestCostLabel)
+          }
+          className={cn(
+            "text-micro text-ink-muted flex items-center gap-1 min-w-0 select-none",
+            compact ? "max-w-[168px]" : "max-w-[240px]",
+          )}
+        >
+          {modelLabel ? <span className="truncate">{modelLabel}</span> : null}
           {honestCostLabel ? (
-            <span>{modelLabel ? `· ${honestCostLabel}` : honestCostLabel}</span>
+            <span className="shrink-0">{modelLabel ? `· ${honestCostLabel}` : honestCostLabel}</span>
           ) : null}
         </div>
       ) : null}

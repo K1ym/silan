@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import { useEffect, type ReactNode } from "react";
 import { AnimatePresence, motion } from "motion/react";
 import { Button } from "../../components/Button/Button.tsx";
 import { Icon } from "../../components/Icon/Icon.tsx";
@@ -85,6 +85,17 @@ export function SilanFloatingDockBar({
   const hasApproval = Boolean(activeApproval && activeApproval.status === "pending");
   const hasReceipt = Boolean(latestReceipt && !hasApproval);
   const hasStackPanel = !isShrunk && (hasApproval || hasReceipt || status === "running");
+
+  useEffect(() => {
+    if (!isDesktop || isShrunk || typeof window === "undefined") return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key !== "Escape" || e.defaultPrevented) return;
+      if (document.querySelector('[role="listbox"], [role="menu"], [role="dialog"]')) return;
+      onModeChange("pill");
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [isDesktop, isShrunk, onModeChange]);
 
   if (!isDesktop) {
     if (hideMobileBar) return null;
@@ -258,6 +269,14 @@ export function SilanFloatingDockBar({
                   className="h-6 px-3 rounded-pill bg-island-surface hover:bg-island-surface-hover text-micro font-medium text-island-ink transition-colors cursor-pointer shrink-0"
                 >
                   打开
+                </button>
+              ) : status === "done" ? (
+                <button
+                  type="button"
+                  onClick={() => onModeChange("docked")}
+                  className="h-6 px-3 rounded-pill bg-island-surface hover:bg-island-surface-hover text-micro font-medium text-island-ink transition-colors cursor-pointer shrink-0"
+                >
+                  查看
                 </button>
               ) : null}
             </motion.div>

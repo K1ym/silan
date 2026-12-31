@@ -321,8 +321,20 @@ export function ensureChatHistorySchema(db: DatabaseSync): void {
   ensureTurnMetadataColumns(db, "bot_chat_turns");
 }
 
+function stripPreviewFraming(raw: string): string {
+  if (!raw) return "";
+  const cleaned = raw
+    .replace(/^\s*<SituationFrame\b[^>]*>[\s\S]*?<\/SituationFrame>\s*/gi, "")
+    .replace(/^\s*\[SituationFrame\][\s\S]*?\[\/SituationFrame\]\s*/gi, "")
+    .replace(/^(?:\s*\[(?:SituationFrame|CurrentViewContext|ViewContext|SystemContext)\b[^\]]*\]\s*)+/gi, "")
+    .replace(/^(?:\s*\[当前正在(?:查看|只读浏览)[^\]]+\]\s*)+/g, "")
+    .replace(/^(?:\s*\[引用(?:笔记|画布|文件|协作者)「[^」]+」(?:\s*\(id:\s*[^)]+\))?\]\s*)+/g, "")
+    .trim();
+  return cleaned.length > 0 ? cleaned : raw.trim();
+}
+
 function buildPreview(prompt: string): string {
-  const compact = prompt.replace(/\s+/g, " ").trim();
+  const compact = stripPreviewFraming(prompt).replace(/\s+/g, " ").trim();
   if (compact.length <= 140) return compact;
   return `${compact.slice(0, 137)}...`;
 }
@@ -492,6 +504,110 @@ export function deleteSpaceConversationInDb(
   conversationId: string,
 ): number {
   return deleteSpaceConversationWithTurnIdsInDb(db, spaceId, conversationId).deletedTurns;
+}
+
+export function truncateSpaceConversationFromTurnInDb(
+  db: DatabaseSync,
+  spaceId: string,
+  conversationId: string,
+  fromTurnId: string,
+): { deletedTurns: number; deletedTurnIds: string[]; remainingTurns: number } {
+  const cleanFromTurnId = fromTurnId.replace(/:user$/, "").trim();
+  if (!cleanFromTurnId) {
+    return { deletedTurns: 0, deletedTurnIds: [], remainingTurns: 0 };
+  }
+  const inOuterTx = db.isTransaction;
+  if (!inOuterTx) db.exec("PRAGMA secure_delete = ON;");
+  let deletedTurns = 0;
+  let deletedTurnIds: string[] = [];
+  let remainingTurns = 0;
+
+  const runBody = () => {
+    const anchor = db
+      .prepare(
+        `SELECT id, created_at_ms, rowid AS row_id
+         FROM chat_turns
+         WHERE space_id = ? AND conversation_id = ? AND id = ?
+         LIMIT 1`,
+      )
+      .get(spaceId, conversationId, cleanFromTurnId) as
+      | { id: string; created_at_ms: number; row_id: number }
+      | undefined;
+
+    if (anchor) {
+      const targetRows = db
+        .prepare(
+          `SELECT id
+           FROM chat_turns
+           WHERE space_id = ? AND conversation_id = ?
+             AND (created_at_ms > ? OR (created_at_ms = ? AND rowid >= ?))`,
+        )
+        .all(
+          spaceId,
+          conversationId,
+          anchor.created_at_ms,
+          anchor.created_at_ms,
+          anchor.row_id,
+        ) as Array<{ id: string }>;
+      deletedTurnIds = targetRows.map((r) => r.id);
+      if (deletedTurnIds.length > 0) {
+        const res = db
+          .prepare(
+            `DELETE FROM chat_turns
+             WHERE space_id = ? AND conversation_id = ?
+               AND (created_at_ms > ? OR (created_at_ms = ? AND rowid >= ?))`,
+          )
+          .run(
+            spaceId,
+            conversationId,
+            anchor.created_at_ms,
+            anchor.created_at_ms,
+            anchor.row_id,
+          );
+        deletedTurns = Number(res.changes);
+        if (deletedTurns > 0) optimizeTurnsFtsIfExists(db);
+      }
+    }
+
+    const remRow = db
+      .prepare(
+        `SELECT COUNT(*) AS cnt FROM chat_turns WHERE space_id = ? AND conversation_id = ?`,
+      )
+      .get(spaceId, conversationId) as { cnt: number } | undefined;
+    remainingTurns = Number(remRow?.cnt ?? 0);
+  };
+
+  if (inOuterTx) {
+    db.exec("SAVEPOINT silan_truncate_space_conv");
+    try {
+      runBody();
+      db.exec("RELEASE SAVEPOINT silan_truncate_space_conv");
+    } catch (err) {
+      try {
+        db.exec("ROLLBACK TO SAVEPOINT silan_truncate_space_conv");
+        db.exec("RELEASE SAVEPOINT silan_truncate_space_conv");
+      } catch {
+        /* keep original error */
+      }
+      throw err;
+    }
+  } else {
+    db.exec("BEGIN IMMEDIATE");
+    try {
+      runBody();
+      db.exec("COMMIT");
+    } catch (err) {
+      db.exec("ROLLBACK");
+      throw err;
+    }
+    if (deletedTurns > 0) {
+      runStrictWalTruncateAndVacuum(
+        db,
+        `daemon:truncate_space_conv:${spaceId}:${conversationId}`,
+      );
+    }
+  }
+  return { deletedTurns, deletedTurnIds, remainingTurns };
 }
 
 export function listBotConversationsInDb(db: DatabaseSync, botId: string): ConversationSummary[] {

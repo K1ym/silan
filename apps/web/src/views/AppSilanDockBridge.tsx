@@ -9,7 +9,10 @@ import {
 import { toast } from "@silan/ui/components";
 import type { useSilanDock } from "../hooks/useSilanDock.ts";
 import type { useWorkspaceData } from "../hooks/useWorkspaceData.ts";
-import { normalizeApprovalDiffs } from "../lib/dock-context.ts";
+import {
+  cleanConversationPreviewTitle,
+  normalizeApprovalDiffs,
+} from "../lib/dock-context.ts";
 import {
   buildContextualQuickPrompts,
   buildSilanMentionItems,
@@ -81,7 +84,12 @@ export function usePersistentPersonalConversations(
       .listConversations("personal")
       .then((res) => {
         if (res.conversations && res.conversations.length > 0) {
-          setCachedPersonalConvs(res.conversations);
+          setCachedPersonalConvs(
+            res.conversations.map((c) => {
+              const cleaned = cleanConversationPreviewTitle(c.preview);
+              return cleaned && cleaned !== c.preview ? { ...c, preview: cleaned } : c;
+            }),
+          );
         }
       })
       .catch(() => undefined);
@@ -345,7 +353,25 @@ export function useSilanDockSurfaces({
   };
 
   const bottomSilanDock = (
-    <SilanDock {...sharedDockProps} mode={dock.mode} hideMobileBar={!isStudioMode} />
+    <SilanDock
+      {...sharedDockProps}
+      mode={dock.mode}
+      hideMobileBar={!isStudioMode}
+      onSubmit={(promptText) => {
+        const isDesktopViewport =
+          typeof window === "undefined" ||
+          typeof window.matchMedia !== "function" ||
+          window.matchMedia("(min-width: 768px)").matches;
+        if (isDesktopViewport) {
+          onOpenRightSidebar();
+          onSetMiniChatOpen(true);
+          dock.setMode("pill");
+        } else {
+          dock.setMode("full");
+        }
+        void dock.submitPrompt(promptText);
+      }}
+    />
   );
 
   const fullPageChatElement = (

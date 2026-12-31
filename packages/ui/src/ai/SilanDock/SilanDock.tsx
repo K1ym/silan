@@ -14,6 +14,7 @@ import { BotAvatar, normalizeSilanBotStatus } from "../BotAvatar/BotAvatar.tsx";
 import type { HonestReceiptArtifactChip } from "../HonestReceipt/HonestReceipt.tsx";
 import type { SourceCitationItem } from "../SourceCitations/SourceCitations.tsx";
 import type { ToolCallStepItem } from "../ToolTrace/ToolTrace.tsx";
+import { parseUserTurnMentions } from "./MentionPopover.tsx";
 import { SilanConversationStream } from "./SilanConversationStream.tsx";
 import { SilanFloatingDockBar } from "./SilanFloatingDockBar.tsx";
 import { SilanPromptComposer } from "./SilanPromptComposer.tsx";
@@ -342,7 +343,7 @@ export function SilanDock({
     for (let i = turns.length - 1; i >= 0; i -= 1) {
       const candidate = turns[i]!;
       if (candidate.role === "user" && candidate.content.trim()) {
-        onDraftChange(candidate.content);
+        onDraftChange(parseUserTurnMentions(candidate.content).cleanContent);
         return true;
       }
     }
@@ -442,6 +443,9 @@ export function SilanDock({
       onCopyTurn={handleCopyTurn}
       onEditUserTurn={onEditUserTurn}
       onRegenerateTurn={onRegenerateTurn}
+      onOpenProviderSettings={
+        onOpenProviderSettings ? () => onOpenProviderSettings() : undefined
+      }
       onSaveTurnAsNote={onSaveTurnAsNote}
       onDecideApproval={onDecideApproval}
       onApproveWithGrant={onApproveWithGrant}
@@ -559,15 +563,17 @@ export function SilanDock({
             </Button>
           )}
 
-          <Button
-            variant="ghost"
-            size="iconSm"
-            aria-label="收起思岚分屏"
-            title="收起"
-            onClick={() => onModeChange("pill")}
-          >
-            <Icon name="chevronDown" size="md" />
-          </Button>
+          {!embedded ? (
+            <Button
+              variant="ghost"
+              size="iconSm"
+              aria-label="收起思岚分屏"
+              title="收起"
+              onClick={() => onModeChange("pill")}
+            >
+              <Icon name="chevronDown" size="md" />
+            </Button>
+          ) : null}
         </div>
       </header>
 
@@ -582,10 +588,10 @@ export function SilanDock({
   // Dedicated First-Class Silan Chat Surface (Integrated 40px Penetrating Header + Full-Pane Dropzone)
   if (mode === "page") {
     const firstUserTurn = turns.find((t) => t.role === "user");
-    const activeTitle =
-      conversationTitle?.trim() ||
-      (firstUserTurn ? firstUserTurn.content.trim().slice(0, 36) : "") ||
-      "新对话";
+    const cleanFirstUserTitle = firstUserTurn
+      ? parseUserTurnMentions(firstUserTurn.content).cleanContent.trim().slice(0, 36)
+      : "";
+    const activeTitle = conversationTitle?.trim() || cleanFirstUserTitle || "新对话";
 
     return (
       <div

@@ -13,6 +13,11 @@ import {
 import { ReasoningTrace } from "../ReasoningTrace/ReasoningTrace.tsx";
 import { SourceCitations } from "../SourceCitations/SourceCitations.tsx";
 import { ToolTrace } from "../ToolTrace/ToolTrace.tsx";
+import {
+  MENTION_KIND_META,
+  parseUserTurnMentions,
+  rebuildUserTurnWithMentions,
+} from "./MentionPopover.tsx";
 import type {
   SilanDockStatus,
   SilanDockTask,
@@ -169,6 +174,7 @@ export interface SilanConversationStreamProps {
     overrideProviderId?: string,
     overrideModelId?: string,
   ) => void;
+  readonly onOpenProviderSettings?: () => void;
   readonly onSaveTurnAsNote?: (content: string, turnId: string) => void;
   readonly onDecideApproval?: (id: string, approve: boolean, note?: string) => void;
   readonly onApproveWithGrant?: (
@@ -206,6 +212,7 @@ export function SilanConversationStream({
   onCopyTurn,
   onEditUserTurn,
   onRegenerateTurn,
+  onOpenProviderSettings,
   onSaveTurnAsNote,
   onDecideApproval,
   onApproveWithGrant,
@@ -397,47 +404,109 @@ export function SilanConversationStream({
               return (
                 <div key={turn.renderKey ?? turn.id}>
                   {turn.role === "user" ? (
-                    <div className="group/user-turn flex flex-col items-end">
-                      {turn.attachmentNames && turn.attachmentNames.length > 0 ? (
-                        <div className="flex flex-wrap items-center justify-end gap-1.5 mb-1.5 max-w-[78%]">
-                          {turn.attachmentNames.map((name, aIdx) => (
-                            <span
-                              key={`${name}_${aIdx}`}
-                              className="h-6 rounded-sm bg-surface border border-hairline px-2 text-micro text-ink-secondary inline-flex items-center gap-1"
-                            >
-                              <Icon name="paperclip" size={12} className="shrink-0 text-ink-muted" />
-                              <span className="truncate max-w-[180px]">{name}</span>
-                            </span>
-                          ))}
-                        </div>
-                      ) : null}
+                    (() => {
+                      const { mentions: turnMentions, cleanContent: userCleanText } =
+                        parseUserTurnMentions(turn.content);
+                      const hasContextChips =
+                        turnMentions.length > 0 ||
+                        Boolean(turn.attachmentNames && turn.attachmentNames.length > 0);
+                      const userMaxWidthClass = isPage ? "max-w-[78%]" : "max-w-[88%]";
 
-                      {editingTurnId === turn.id && onEditUserTurn ? (
-                        <UserTurnInlineEditor
-                          initialValue={turn.content}
-                          onCancel={() => setEditingTurnId(null)}
-                          onCommit={(nextContent) => {
-                            setEditingTurnId(null);
-                            onEditUserTurn(turn.id, nextContent);
-                          }}
-                        />
-                      ) : (
-                        <>
-                          <div className="max-w-[78%] rounded-sheet rounded-br-xs bg-recessed px-3.5 py-2.5 text-ui text-ink leading-[1.62] whitespace-pre-wrap break-words">
-                            {turn.content}
-                          </div>
-                          <UserTurnActionToolbar
-                            copied={copiedTurnId === turn.id}
-                            onCopy={() => onCopyTurn(turn.id, turn.content)}
-                            onStartEdit={
-                              onEditUserTurn && status !== "running"
-                                ? () => setEditingTurnId(turn.id)
-                                : undefined
-                            }
-                          />
-                        </>
-                      )}
-                    </div>
+                      return (
+                        <div className="group/user-turn flex flex-col items-end">
+                          {hasContextChips ? (
+                            <div
+                              className={cn(
+                                "flex flex-wrap items-center justify-end gap-1.5 mb-1.5",
+                                userMaxWidthClass,
+                              )}
+                            >
+                              {turnMentions.map((m, mIdx) => {
+                                const meta = MENTION_KIND_META[m.kind];
+                                const canOpenMention = Boolean(
+                                  m.targetId &&
+                                    onOpenArtifact &&
+                                    (m.kind === "note" || m.kind === "canvas" || m.kind === "bot"),
+                                );
+                                return canOpenMention ? (
+                                  <button
+                                    key={`m_${m.kind}_${m.targetId ?? m.label}_${mIdx}`}
+                                    type="button"
+                                    onClick={() =>
+                                      onOpenArtifact!(
+                                        m.targetId!,
+                                        m.kind as "note" | "canvas" | "bot",
+                                      )
+                                    }
+                                    className="h-6 rounded-sm bg-accent-soft hover:bg-accent-soft/80 text-accent-text px-2 text-micro font-medium inline-flex items-center gap-1 transition-colors cursor-pointer select-none"
+                                  >
+                                    <Icon name={meta.icon} size={12} className="shrink-0" />
+                                    <span className="truncate max-w-[180px]">{m.label}</span>
+                                  </button>
+                                ) : (
+                                  <span
+                                    key={`m_${m.kind}_${m.label}_${mIdx}`}
+                                    className="h-6 rounded-sm bg-accent-soft text-accent-text px-2 text-micro font-medium inline-flex items-center gap-1 select-none"
+                                  >
+                                    <Icon name={meta.icon} size={12} className="shrink-0" />
+                                    <span className="truncate max-w-[180px]">{m.label}</span>
+                                  </span>
+                                );
+                              })}
+
+                              {turn.attachmentNames?.map((name, aIdx) => (
+                                <span
+                                  key={`${name}_${aIdx}`}
+                                  className="h-6 rounded-sm bg-surface border border-hairline px-2 text-micro text-ink-secondary inline-flex items-center gap-1"
+                                >
+                                  <Icon
+                                    name="paperclip"
+                                    size={12}
+                                    className="shrink-0 text-ink-muted"
+                                  />
+                                  <span className="truncate max-w-[180px]">{name}</span>
+                                </span>
+                              ))}
+                            </div>
+                          ) : null}
+
+                          {editingTurnId === turn.id && onEditUserTurn ? (
+                            <UserTurnInlineEditor
+                              initialValue={userCleanText}
+                              compact={!isPage}
+                              onCancel={() => setEditingTurnId(null)}
+                              onCommit={(nextContent) => {
+                                setEditingTurnId(null);
+                                onEditUserTurn(
+                                  turn.id,
+                                  rebuildUserTurnWithMentions(turnMentions, nextContent),
+                                );
+                              }}
+                            />
+                          ) : (
+                            <>
+                              <div
+                                className={cn(
+                                  "rounded-sheet rounded-br-xs bg-recessed px-3.5 py-2.5 text-ui text-ink leading-[1.62] whitespace-pre-wrap break-words",
+                                  userMaxWidthClass,
+                                )}
+                              >
+                                {userCleanText}
+                              </div>
+                              <UserTurnActionToolbar
+                                copied={copiedTurnId === turn.id}
+                                onCopy={() => onCopyTurn(turn.id, userCleanText)}
+                                onStartEdit={
+                                  onEditUserTurn && status !== "running"
+                                    ? () => setEditingTurnId(turn.id)
+                                    : undefined
+                                }
+                              />
+                            </>
+                          )}
+                        </div>
+                      );
+                    })()
                   ) : (
                     <div className="group/assistant-turn flex items-start gap-3">
                       <div className="mt-[3px] shrink-0">
@@ -496,37 +565,59 @@ export function SilanConversationStream({
                           <SourceCitations items={turn.citations} />
                         ) : null}
 
-                        {/* 6. HonestReceipt */}
-                        {turn.receipt ? (
-                          <HonestReceipt
-                            status={turn.receipt.status}
-                            headline={turn.receipt.headline}
-                            detail={turn.receipt.detail}
-                            artifactLabel={turn.receipt.artifactLabel}
-                            artifacts={turn.receipt.artifacts}
-                            onOpenArtifact={
-                              turn.receipt.artifactId && onOpenArtifact
-                                ? () =>
-                                    onOpenArtifact(
-                                      turn.receipt!.artifactId!,
-                                      turn.receipt!.artifactKind,
-                                      turn.receipt!.artifactSpaceId,
-                                    )
-                                : undefined
-                            }
-                            onSelectArtifact={
-                              onOpenArtifact
-                                ? (art: HonestReceiptArtifactChip) =>
-                                    onOpenArtifact(art.id, art.kind, art.spaceId)
-                                : undefined
-                            }
-                            onUndo={
-                              turn.receipt.undoable && onUndoReceipt
-                                ? () => onUndoReceipt(turn.receipt!.id)
-                                : undefined
-                            }
-                          />
-                        ) : null}
+                        {/* 6. HonestReceipt (including 1-click model configuration CTA for 0-key fallback) */}
+                        {(() => {
+                          const effectiveReceipt =
+                            turn.receipt ??
+                            (turn.isLocalFallback && onOpenProviderSettings
+                              ? {
+                                  id: `${turn.id}:fallback`,
+                                  status: "unknown" as const,
+                                  headline: "仅整理了本机上下文",
+                                  detail: "未配置云端模型密钥，原稿未被修改。",
+                                }
+                              : undefined);
+                          if (!effectiveReceipt) return null;
+                          const showConfigureModelAction = Boolean(
+                            onOpenProviderSettings &&
+                              (turn.isLocalFallback ||
+                                /密钥|API Key|未配置|401|未授权/i.test(
+                                  `${effectiveReceipt.headline} ${effectiveReceipt.detail}`,
+                                )),
+                          );
+                          return (
+                            <HonestReceipt
+                              status={effectiveReceipt.status}
+                              headline={effectiveReceipt.headline}
+                              detail={effectiveReceipt.detail}
+                              artifactLabel={effectiveReceipt.artifactLabel}
+                              artifacts={effectiveReceipt.artifacts}
+                              actionLabel={showConfigureModelAction ? "配置模型服务" : undefined}
+                              onAction={showConfigureModelAction ? onOpenProviderSettings : undefined}
+                              onOpenArtifact={
+                                effectiveReceipt.artifactId && onOpenArtifact
+                                  ? () =>
+                                      onOpenArtifact(
+                                        effectiveReceipt.artifactId!,
+                                        effectiveReceipt.artifactKind,
+                                        effectiveReceipt.artifactSpaceId,
+                                      )
+                                  : undefined
+                              }
+                              onSelectArtifact={
+                                onOpenArtifact
+                                  ? (art: HonestReceiptArtifactChip) =>
+                                      onOpenArtifact(art.id, art.kind, art.spaceId)
+                                  : undefined
+                              }
+                              onUndo={
+                                effectiveReceipt.undoable && onUndoReceipt
+                                  ? () => onUndoReceipt(effectiveReceipt.id)
+                                  : undefined
+                              }
+                            />
+                          );
+                        })()}
 
                         {/* 7. ApprovalSlip */}
                         {turn.approval && (onDecideApproval || onApproveWithGrant) ? (
@@ -565,6 +656,7 @@ export function SilanConversationStream({
                             copied={copiedTurnId === turn.id}
                             isLatestCompleted={idx === latestCompletedAssistantIndex}
                             isRunning={status === "running"}
+                            compact={!isPage}
                             modelLabel={turn.modelLabel}
                             costLabel={turn.costLabel}
                             providerOptions={providerOptions}
