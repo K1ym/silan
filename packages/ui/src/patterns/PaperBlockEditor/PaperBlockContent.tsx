@@ -20,6 +20,12 @@ export interface RichBlockCallbacks {
   readonly onEnterSplit: (blockId: string, beforeMd: string, afterMd: string) => void;
   readonly onBackspaceAtStart: (blockId: string, currentMd: string) => boolean;
   readonly onFocusNeighbor: (blockId: string, direction: -1 | 1, edge: "start" | "end") => boolean;
+  readonly onLiveInputRule: (
+    blockId: string,
+    nextMd: string,
+    textBeforeCaret: string | null,
+    prevMd: string,
+  ) => boolean;
   readonly onSlashSessionChange: (session: ActiveSlashSession | null) => void;
   readonly onSlashKeyDown: (key: string) => boolean;
   readonly onSelectionChange: (blockId: string, editor: Editor | null) => void;
@@ -148,14 +154,19 @@ export function TiptapRichBlock({
           }
         }
 
-        if (event.key === "ArrowUp" && selection.empty && selection.from <= 1) {
+        if (event.key === "ArrowUp" && !event.altKey && selection.empty && selection.from <= 1) {
           if (cbs.onFocusNeighbor(blockIdRef.current, -1, "end")) {
             event.preventDefault();
             return true;
           }
         }
 
-        if (event.key === "ArrowDown" && selection.empty && selection.to >= doc.content.size - 1) {
+        if (
+          event.key === "ArrowDown" &&
+          !event.altKey &&
+          selection.empty &&
+          selection.to >= doc.content.size - 1
+        ) {
           if (cbs.onFocusNeighbor(blockIdRef.current, 1, "start")) {
             event.preventDefault();
             return true;
@@ -168,16 +179,23 @@ export function TiptapRichBlock({
     onUpdate({ editor: ed }) {
       if (!ed || ed.isDestroyed || !ed.view || !ed.schema) return;
       const nextMd = tiptapJsonToMarkdown(ed.getJSON());
-      if (nextMd !== lastEmittedRef.current) {
+      const prevMd = lastEmittedRef.current;
+      const { selection } = ed.state;
+      const textBeforeCaret = selection.empty
+        ? selection.$from.parent.textBetween(0, selection.$from.parentOffset, "\n", "\0")
+        : null;
+
+      if (nextMd !== prevMd) {
+        if (callbacksRef.current.onLiveInputRule(blockIdRef.current, nextMd, textBeforeCaret, prevMd)) {
+          callbacksRef.current.onSlashSessionChange(null);
+          return;
+        }
         lastEmittedRef.current = nextMd;
         onChange(nextMd);
       }
 
-      const { selection } = ed.state;
-      if (selection.empty) {
-        const $from = selection.$from;
-        const textBefore = $from.parent.textBetween(0, $from.parentOffset, "\n", "\0");
-        const hit = detectTrailingSlashQuery(textBefore);
+      if (selection.empty && textBeforeCaret !== null) {
+        const hit = detectTrailingSlashQuery(textBeforeCaret);
         if (hit) {
           const slashDocTo = selection.from;
           const slashDocFrom = slashDocTo - (hit.query.length + 1);
@@ -244,7 +262,11 @@ export function TiptapRichBlock({
   useEffect(() => {
     if (!editor || editor.isDestroyed || !editor.view || !editor.schema) return;
     const current = tiptapJsonToMarkdown(editor.getJSON());
-    if (value !== current && value !== lastEmittedRef.current) {
+    if (value === current) {
+      lastEmittedRef.current = value;
+      return;
+    }
+    if (value !== lastEmittedRef.current) {
       lastEmittedRef.current = value;
       editor.commands.setContent(inlineMarkdownToHtml(value), { emitUpdate: false });
     }

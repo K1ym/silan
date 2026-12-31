@@ -6,6 +6,40 @@ import {
   parseMarkdownTable,
   parseSurfaceSummary,
 } from "./PaperBlockContent.tsx";
+import type { PaperConflictItem } from "./PaperBlockEditor.tsx";
+
+export function PaperConflictBanner({
+  conflict,
+  onResolveConflict,
+}: {
+  readonly conflict: PaperConflictItem;
+  readonly onResolveConflict: (mode: "keep_mine" | "accept_agent" | "merge_both") => void;
+}) {
+  return (
+    <div className="mb-4 rounded-control bg-accent-soft p-4 space-y-3">
+      <div className="flex items-center gap-2 text-caption font-semibold text-accent-text">
+        <Icon name="alert" size="sm" />
+        <span>检测到同步改写分歧 · 已保留你的手改</span>
+      </div>
+      <p className="text-caption text-ink-secondary">{conflict.reason}</p>
+      <div className="grid sm:grid-cols-2 gap-3 text-caption">
+        <div className="rounded-control bg-surface p-3 space-y-1" style={{ boxShadow: "var(--shadow-card)" }}>
+          <div className="font-medium text-accent-text">你的版本</div>
+          <div className="text-ink whitespace-pre-wrap">{conflict.humanContent}</div>
+        </div>
+        <div className="rounded-control bg-surface p-3 space-y-1" style={{ boxShadow: "var(--shadow-card)" }}>
+          <div className="font-medium text-ink-secondary">Silan 建议</div>
+          <div className="text-ink whitespace-pre-wrap">{conflict.agentContent}</div>
+        </div>
+      </div>
+      <div className="flex flex-wrap items-center justify-end gap-2">
+        <Button variant="secondary" size="xs" onClick={() => onResolveConflict("keep_mine")}>保留我的</Button>
+        <Button variant="secondary" size="xs" onClick={() => onResolveConflict("accept_agent")}>采用 Silan</Button>
+        <Button variant="primary" size="xs" onClick={() => onResolveConflict("merge_both")}>合并两版</Button>
+      </div>
+    </div>
+  );
+}
 
 export function PaperSurfaceBlockView({
   content,

@@ -1,27 +1,12 @@
 import { useEffect, useRef, useState } from "react";
 import { Icon, type IconName } from "../../components/Icon/Icon.tsx";
 import { cn } from "../../lib/cn.ts";
-import type { PaperSlashCommandSpec, SlashBlockPresetId } from "./markdown-inline.ts";
-
-export function GripSixDotsGlyph({ className }: { readonly className?: string }) {
-  return (
-    <svg
-      width="14"
-      height="14"
-      viewBox="0 0 14 14"
-      fill="currentColor"
-      aria-hidden="true"
-      className={className}
-    >
-      <circle cx="4.5" cy="3" r="1.2" />
-      <circle cx="9.5" cy="3" r="1.2" />
-      <circle cx="4.5" cy="7" r="1.2" />
-      <circle cx="9.5" cy="7" r="1.2" />
-      <circle cx="4.5" cy="11" r="1.2" />
-      <circle cx="9.5" cy="11" r="1.2" />
-    </svg>
-  );
-}
+import {
+  SLASH_COMMAND_GROUP_LABELS,
+  type PaperSlashCommandSpec,
+  type SlashBlockPresetId,
+  type SlashCommandGroupId,
+} from "./markdown-inline.ts";
 
 export interface BlockActionMenuItem {
   readonly id: string;
@@ -71,7 +56,7 @@ export function BlockActionMenu({
               onClose();
             }}
             className={cn(
-              "w-full px-2 py-2 rounded-sm flex items-center gap-2 text-left text-caption transition-colors cursor-pointer",
+              "w-full h-[30px] px-2 rounded-sm flex items-center gap-2 text-left text-caption transition-colors cursor-pointer",
               item.danger
                 ? "text-danger hover:bg-danger-surface"
                 : "text-ink hover:bg-surface-hover",
@@ -126,66 +111,85 @@ export function SlashCommandMenu({
     activeNode?.scrollIntoView?.({ block: "nearest" });
   }, [activeIndex]);
 
+  let lastGroup: SlashCommandGroupId | null = null;
+
   return (
     <div
       ref={listRef}
       role="listbox"
       aria-label="斜杠块命令菜单"
       data-testid="paper-slash-menu"
-      className="absolute z-40 w-[264px] max-h-[320px] overflow-y-auto rounded-control bg-surface p-1 select-none"
+      className="absolute z-40 w-[232px] max-h-[336px] overflow-y-auto rounded-control bg-surface p-1 select-none"
       style={{
         top: `${anchor.offsetTop}px`,
         left: `${anchor.offsetLeft}px`,
         boxShadow: "var(--shadow-popover)",
       }}
     >
-      <div className="px-2 py-1 flex items-center justify-between text-micro text-ink-muted">
-        <span>基础内容块</span>
-        {query ? <span className="font-mono truncate max-w-[112px]">/{query}</span> : null}
-      </div>
+      {query ? (
+        <div className="px-2 py-1 flex items-center justify-between text-micro text-ink-muted border-b border-hairline mb-0.5">
+          <span>筛选命令</span>
+          <span className="font-mono truncate max-w-[120px]">/{query}</span>
+        </div>
+      ) : null}
 
       {items.length === 0 ? (
-        <div className="px-3 py-3 text-caption text-ink-muted">无匹配内容块</div>
+        <div className="px-2.5 py-2 text-caption text-ink-muted">无匹配内容块</div>
       ) : (
         items.map((item, idx) => {
           const isActive = idx === activeIndex;
+          const showGroupHeader = item.group !== lastGroup;
+          lastGroup = item.group;
+
           return (
-            <button
-              key={item.id}
-              type="button"
-              role="option"
-              aria-selected={isActive}
-              data-slash-index={idx}
-              data-slash-id={item.id}
-              onMouseEnter={() => onHoverIndex(idx)}
-              onMouseDown={(e) => e.preventDefault()}
-              onClick={() => onSelect(item)}
-              className={cn(
-                "w-full px-2 py-2 rounded-sm flex items-center gap-3 text-left transition-colors cursor-pointer",
-                isActive ? "bg-accent-soft text-accent-text" : "text-ink hover:bg-surface-hover",
-              )}
-            >
-              <span
-                aria-hidden="true"
+            <div key={item.id}>
+              {showGroupHeader ? (
+                <div
+                  className={cn(
+                    "px-2 pb-0.5 text-micro text-ink-muted font-medium",
+                    idx === 0 ? "pt-1" : "pt-2",
+                  )}
+                >
+                  {SLASH_COMMAND_GROUP_LABELS[item.group]}
+                </div>
+              ) : null}
+              <button
+                type="button"
+                role="option"
+                aria-selected={isActive}
+                data-slash-index={idx}
+                data-slash-id={item.id}
+                onMouseEnter={() => onHoverIndex(idx)}
+                onMouseDown={(e) => e.preventDefault()}
+                onClick={() => onSelect(item)}
                 className={cn(
-                  "size-7 rounded-sm inline-flex items-center justify-center shrink-0 text-micro font-semibold",
-                  isActive ? "bg-surface text-accent-text" : "bg-recessed text-ink-secondary",
+                  "w-full h-[30px] px-2 rounded-sm flex items-center justify-between gap-2 text-left transition-colors cursor-pointer",
+                  isActive ? "bg-accent-soft text-accent-text" : "text-ink hover:bg-surface-hover",
                 )}
               >
-                {item.icon ? <Icon name={item.icon} size="sm" /> : item.badgeText}
-              </span>
-              <span className="min-w-0 flex-1">
-                <span className="block text-caption font-medium truncate">{item.label}</span>
+                <span className="min-w-0 inline-flex items-center gap-2">
+                  <span
+                    aria-hidden="true"
+                    className={cn(
+                      "w-[18px] h-[18px] inline-flex items-center justify-center shrink-0 text-micro font-semibold",
+                      isActive ? "text-accent-text" : "text-ink-secondary",
+                    )}
+                  >
+                    {item.icon ? <Icon name={item.icon} size={15} /> : item.badgeText}
+                  </span>
+                  <span className="text-caption font-medium truncate">{item.label}</span>
+                </span>
                 <span
+                  aria-hidden="true"
                   className={cn(
-                    "block text-micro truncate",
+                    "font-mono text-micro shrink-0",
                     isActive ? "text-accent-text" : "text-ink-muted",
                   )}
                 >
-                  {item.description}
+                  {item.shortcutHint}
                 </span>
-              </span>
-            </button>
+              </button>
+            </div>
           );
         })
       )}
