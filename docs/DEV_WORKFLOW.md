@@ -6,7 +6,7 @@ Lev 决定愿景与体验，工程团队负责结构、速度、长期维护和�
 
 从人要完成的事反推交互、状态和工程边界。拿同一份产物核对数据、契约、组件与真实操作中的名称、错误和恢复行为。优化系统总改动成本，由团队承担复杂度。保持通用能力和产品规模，避免把行业流程写入核心。
 
-- **界面**　七层[设计系统](design/DESIGN_SYSTEM.md)门禁 v2（`docs/design/ui-manifest.json` `schemaVersion: 2`，`oxc-parser` + `postcss` AST）与根目录视觉契约 [`DESIGN.md`](../DESIGN.md)、产品范围 [`PRODUCT.md`](../PRODUCT.md) 共同约束全站前端实现（`packages/ui`、`apps/ui-docs`、`apps/web`）。采用成熟 MIT/Apache-2.0 组件底座（`Tailwind CSS v4` + `coss ui` + 原生 `@base-ui/react` + `Dice UI` + `Tiptap v3` + `prompt-kit` + `Streamdown/Shiki` + 按需 `motion` + 懒加载 `@xyflow/react`，禁用 `@radix-ui/*` 与 `Vercel AI Elements`）。界面原语不耦合应用状态或 I/O，运动尊重 `60–240 Hz` 与 `prefers-reduced-motion`，四视口（`1440×900`、`820×1180`、`700×1120` 折叠屏、`390×844` 手机）与亮暗双态经真实 Chromium 校验与 Lev 验收；线上 staging `:4731`、`apps/web/dist/`、`/home/ubuntu/.silan-data` 与生产默认开关在切流签字前原样保留。
+- **界面**　七层[设计系统](design/DESIGN_SYSTEM.md)门禁 v2（`docs/design/ui-manifest.json` `schemaVersion: 2`，`oxc-parser` + `postcss` AST）与根目录视觉契约 [`DESIGN.md`](../DESIGN.md)、产品范围 [`PRODUCT.md`](../PRODUCT.md) 共同约束全站前端实现（`packages/ui`、`apps/web`；独立双语营销官网位于 `apps/website`）。采用成熟 MIT/Apache-2.0 组件底座（`Tailwind CSS v4` + 原生 `@base-ui/react` + `Tiptap v3` + `@xyflow/react` + `boopface` + `konsta` + `Streamdown/Shiki` + 按需 `motion`，禁用 `@radix-ui/*` 与 `Vercel AI Elements`）。界面原语不耦合应用状态或 I/O，运动尊重 `60–240 Hz` 与 `prefers-reduced-motion`，四视口（`1440×900`、`820×1180`、`700×1120` 折叠屏、`390×844` 手机）与亮暗双态经真实 Chromium 校验与 Lev 验收；线上 staging `:4731`、`apps/web/dist/`、`/home/ubuntu/.silan-data` 与生产冷启动默认开关在切流签字前原样保留。
 - **后端**　领域包不接 HTTP、文件系统和 UI。SQL 归存储层，`apps/daemon/src/routes` 禁止原始 SQL。简单操作直连 Store，多存储、两阶段提交或流式编排才引入 Service。按领域聚合。
 - **可维护性**　遵守[分层和依赖门禁](../tests/boundary.test.ts)。文件超过 1,000 行按职责复核，确属单一概念时在 `COHESIVE_FILE_ALLOWLIST` 写明理由。保留更严格的局部门禁，禁止为行数机械拆文件。
 
@@ -54,7 +54,7 @@ Ring-0/1 保持零外部依赖。其他层优先用 MIT、Apache-2.0、BSD、ISC
 | 级别 | 最低要求 |
 | --- | --- |
 | Tier-S | 至多两文件，无新依赖、模式、Ring-0 或公开契约变化。可省专门研究与正式计划评审，仍需简报、隔离修改、本地通过和一次独立跨模型评审 |
-| L1 · 认知、端口、界面 | 分层单测、`npm run test:boundary`、品牌检查、设计系统 Gate v2（`tests/design-system.test.ts`）、前端三端包（CI `verify-frontend`）、真实端到端验证与跨模型评审。仅纯视觉文档与原型迭代可用 `verify-prototype.mjs`、边界与 Lev 实看替代专项红队评审（未建的 `FE-W2` 生产页面与旧 `fd0f6d0` Web 不得冒绿） |
+| L1 · 认知、端口、界面 | 分层单测、`npm run test:boundary`、品牌检查、设计系统 Gate v2（`tests/design-system.test.ts`）、前端子包（`packages/ui`、`apps/web`、官网 `apps/website`）、真实端到端验证与跨模型评审。仅纯视觉文档与原型迭代可用 `verify-prototype.mjs`、边界与 Lev 实看替代专项红队评审（历史 `fd0f6d0` 旧 Web 结果与未切流 staging 不得冒绿） |
 | L2 · 内核、VM、安全、遗忘、两阶段提交 | 完整 `npm test`，含故障注入、物理边界、十万次属性验证与 SQLite 模糊测试，独立双签。冻结内核另需上层失败复现 |
 | L3 · 冻结与打标 | 完整测试、三层端到端验收、独立评审与 QA、真实试用、[内核限制](architecture/KERNEL_LIMITS.md)核对 |
 

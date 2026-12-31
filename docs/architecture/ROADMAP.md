@@ -6,11 +6,18 @@
 
 ## Direction review
 
+### 2026-12-31 · `v0.5.9` 全栈合拢收官，迈入 `v0.6` 日用发行版
+
+**接手先读这里。** `main`（`cb5bbb60`）现已完成 **`v0.5.8`（记忆与 SEAMS 自我演化 P0–P4）+ `v0.5.9`（笔记任意历史版本时间轴、跨画布实时改块写穿、主权持久化执行策略热开关与 O(1) `/api/health`）+ 路线 A 新前端（Wave 0–5 接线 105 个真实后端路由及全站 UX/UI 深度整改）+ 双语官网（`apps/website`）**全栈零冲突合拢——根仓 **`760/760` PASS**（143 份测试文件，零改 Ring-0/1）、`@silan/ui` **`31/31` PASS**（Gate v2 `177 tokens / 37 components / 6 logos`）、`@silan/web` **`88/88` PASS**（构建 `.silan/dist-next/`）、`@silan/website` 0 错误：
+
+- **记忆与自我演化主线（P0–P4）已全部收口**：详见 [MEMORY_RSI_PLAN.md](MEMORY_RSI_PLAN.md)。已完成零正则纯语义后台提炼、跨时区日历/对象隔离、`actor:*` 归属与结构化溯源撤回级联、三层渐进式披露索引（实测输入 token 降 `77.7%`）、P0 v2 真模型基线 `2/2` 通过、SEAMS 四类原子软组件三任务零副作用重放与自主起草、多组件冲突/老化治理，以及跨模型族运行态退化隔离（`gemini-pro-latest` ↔ `gemma-4-26b-a4b-it` / `gemini-3.5-flash-lite` 实测闭环）与外部 CLI 只读轨迹清洗适配器。
+- **下一阶段主战场（`v0.6` 日用发行版）**：① 线上 `:4731` Staging 新前端切流签字；② `F-09.01` `Tauri v2` 桌面原生薄壳（托盘、全局热键 `/api/quick-summon`、OS 锁屏联动 `/api/system/lock`）；③ `F-03.05` 浏览器一键剪藏扩展与 `F-04.02–04` `silan-ime` Android M5 真机连脑联调；④ `F-09.03` 多平台安装包/Docker 与升级快照回滚；⑤ `F-09.04` 连续 14 天主力日用门禁；⑥ 备选体验增强：同空间主线程 vs 产物专注子线程上下文隔离与跨产物 `Derive` 溯源流转。
+
 <a id="backend-priorities"></a>
 
-### 2026-12-29 · 后端 P0–P2 与下一轮记忆专项
+### 2026-12-29 · 后端 P0–P2 里程碑记录（已完成）
 
-**接手先读这里。** 本轮已完成后端 P0–P2 实现与洁净室审查已定位问题修复，保留待在线或协议决策的未验边界并完成全仓联合验收，让 S2 在长任务中可靠接续，并在真实双机网络上验证空间内协作与存算分离。Rust 只做实测评估。**下一轮集中推进长期记忆专项**，这是 Silan 的首要长期能力。新后端与前端继续并行推进。[后端全量联合验收](BACKEND_REVIEW_2026-12-28.md#stable-integration-dec29)、[P0 无提示真模型评估（旧口径实测 `2/2` 与评分 v2 方法升级）](BACKEND_REVIEW_2026-12-28.md#p0-live-recheck)（历史 `gpt-6-luna` `2/2` 属旧口径且网关缺单价标未验证；评分 v2 已离线落地，尚未在线复跑）与 [EasyTier 双物理机存算分离实测](BACKEND_REVIEW_2026-12-28.md#easytier-dual-machine-p1)均已记录。下表区分已核实依据与未验证/待决策边界。
+本轮已完成后端 P0–P2 实现与洁净室审查已定位问题修复，并在真实双机网络上验证空间内协作与存算分离。随后已于 `2026-12-30` 完整收口记忆 P0–P4 与 `v0.5.9` 三项能力（见上文与 [MEMORY_RSI_PLAN.md](MEMORY_RSI_PLAN.md)）。[后端全量联合验收](BACKEND_REVIEW_2026-12-28.md#stable-integration-dec29)与 [EasyTier 双物理机存算分离实测](BACKEND_REVIEW_2026-12-28.md#easytier-dual-machine-p1)保留作历史记录。
 
 | 顺序 | 要交付的行为 | 验收依据与未完成项 |
 | --- | --- | --- |
@@ -22,7 +29,7 @@
 | P1 · 存算分离 | 空间定位原件，计算端只获得任务需要的版本和写回范围。换设备、来源更新、撤权和迟到结果有据可查 | [智能体跨节点工具、本机专属围栏与主端零原件留存](BACKEND_REVIEW_2026-12-28.md#staged-space-inputs)及 [EasyTier 双物理机跨网实测](BACKEND_REVIEW_2026-12-28.md#easytier-dual-machine-p1)（`levps` `linux/arm64` ↔ `Kyonas` `linux/x64`，经专网盲中继 `standby_relay`）已通过：支持 `node_catalog`/`node_dispatch`/`node_adopt_proposal` 对话内审批暂存与写回，严格区分派发成功与计算节点失败/在途/超时/撤权及嵌套 `autoAdopt` `OutcomeUnknown`（停续跑禁重放），支持 `localOnlyPaths` 本机专属硬拦（`403 SourcePinnedLocalOnly`）、主端中转后清零完整原件副本、`<= 4 MiB` 二进制原件核验与跨存储节点 `diff_files`。远端存储节点 `writeback-preimages` 跨机 `/undo` 与跨机 `Forget` 协议、跨物理机直连 `/ws/nodes`、在线模型跨物理机自主驱动、`> 4 MiB` 流式写回与前端派发界面仍待后续协议决策与 `v0.6` 验收 |
 | P2 · Rust 评估 | 保留 S2 的现有执行契约，选真实负载比较当前实现与 Rust，测正确性、启动、稳定运行和跨进程成本 | [历史检索、正则引擎与密文轨迹多密钥脱敏全链路对照](RUST_EVALUATION.md)已完成（含 V8 `Irregexp` vs 纯标准库线性 `PikeVM` 及 200 份 `AES-256-GCM` 轨迹 + 12 密钥五段拆解），并已在纯 TS 内落地 `%[0-9A-Fa-f]{2}` 十六进制转义与非 `%` 字面锚点预筛、主键快照 `32` 行分页拉取、轨迹 `128` 行正则批处理与逐项 `4 ms` `setTimeout(0)` I/O 轮询让出（连续 11 轮重负载并发 `GET /api/health` P99 `27.04–58.77 ms < 100 ms`），不支持为检索新增独立进程或整体重写 S2。其他组件按[评估边界](TECH_STACK.md#rust-evaluation)独立判断 |
 
-**下一轮专门做记忆。** 首先复验[现有样本暴露的期限过宽和误建待办](BACKEND_REVIEW_2026-12-28.md#跨领域判断能否推广)。分别检查例外生效前、有效期间、到期后与重启换窗后的实际行为。之后集中检验哪些经历值得记住、如何主动找回、什么时候失效、怎样处理互相矛盾的来源。用相同请求配不同历史、同一句话换说话人、一次例外与长期选择、纠正和遗忘后重启的对照。跟踪误记、漏记、过期沿用、正确行动、用户重述次数和成本。对比 Codex、Claude Code 时记录版本、工具、模型与权限差异。未有同题证据前不宣称领先。
+**历史记忆专项说明（2026-12-29 起草，已于 2026-12-30 在 P0–P4 全量收口，详见 [MEMORY_RSI_PLAN.md](MEMORY_RSI_PLAN.md)）**。后续对比 Codex、Claude Code 时仍须记录版本、工具、模型与权限差异，未有同题证据前不宣称领先。
 
 **交接规则。** 从[当前可用](../product/NOW.md)核对默认入口，再查[本轮反馈](BACKEND_REVIEW_2026-12-28.md#s2-continuity)的实际复现条件。每项以原问题能否复验、实际行为和剩余缺口更新。测试只保留能捕获行为回退的断言，禁止把答案、语言词表或业务示例写进运行逻辑。保持四环与既有扩展边界，生产开关、数据迁移和不可逆契约另议。
 
@@ -48,7 +55,7 @@
 
 ### 历史基线与保留的验收条件
 
-以下合入和测试数字描述当时的版本。当前基线 `1259d90` 已归档旧 Web 实现，旧界面记录不用于判定当前可用性。当前后端验证见[反馈报告](BACKEND_REVIEW_2026-12-28.md)。
+以下合入和测试数字描述当时的历史阶段（现行全栈主干为 `main @ cb5bbb60`，`760/760` 根测试 + `@silan/ui` `31/31` + `@silan/web` `88/88`）。历史旧 Web 记录（`fd0f6d0`）不用于判定当前可用性。
 
 **2026-12-26 的版本记录。** 后端 `G1 + BE-W1..W6 @ bf5901f` 当时通过 557 项根测试。旧 Web 功能基线为 `ef6eecf`，历史源码见 `archive/fe-v2-20261227`。以下条目保留当时的范围和未满足条件。
 
@@ -61,7 +68,7 @@
 | A3 · 已隔离，第一战役产品未走通（生产策略未切，旧 Web 已退役） | **仅临时测试配置启用（模拟模型与 4 篇合成稿、本地受限工具）**：后端 A3-1 显式托付/`until_revoked`/撤权与 A3-2 离页继续、停止、重启对账（`interrupted` 不自动继续）均保留；`fd0f6d0` 旧浏览器实测与末轮补修仅作历史证据（详据见[当前可用](../product/NOW.md#31-交接回执笔记保真与续跑断点)） | **未测与不承诺**：真实云模型 A3、通用外网/宿主终端、崩溃自动续跑、两台真机、新前端交互闭环与真实验用。生产维持 `legacy_trust_cell` + `enableDetachedRuns=false`、零存量迁移，[F-01.07](FEATURE_MAP.md) 保持 `[~]` |
 | A4 · `FE-W2`（`W2a + W2b @ 69e4d73`）确定性隔离真服务 + 真浏览器 Gate G2 已全绿合入，真模型 1 次冒烟与 Lev 切换放行单列 | 目标不变：从正常界面完整走通「交代任务 → 回执直达原笔记 → 手改核心判断 → 再委托重读新稿 → 离页/跨日」，覆盖 **Lev 研究**与**编辑/店主**两类旅程，不得靠部署者预塞资料。**后端 `BE-W1` 已合入并过 L2 双签**：离页续跑 `touchedNotes`、延迟快照清理、批准附言透传、手改增量提示、`C-3` 卡内原位改期、Outbox 连续前缀单调水位线（60s 自动冲刷 + `immediate_approval` 0ms 直通）与单调游标/防自删墓碑（[a3-outbox-delivery.test.ts](../../tests/a3-outbox-delivery.test.ts)、[a4-detached-resume.test.ts](../../tests/a4-detached-resume.test.ts)、[be-w1-integration.test.ts](../../tests/be-w1-integration.test.ts)）；**前端 `FE-W2`（`W2a + W2b @ 69e4d73`，独立反假绿评审 `APPROVE`）**已在 `apps/web` 完成真实 React 19 + Vite 8 主窗口并通过真实 Chromium + 真实隔离 Daemon Gate G2（A1–A4）全链路验收（修 12 项真实联调 Bug 清零 4 项 Minor，`46/46 + 8/8 + 2/2` + `test:e2e:g2` PASS，构建输出 `.silan/dist-next/` `0 chunk warnings`） | 真实云模型实时推理 1 次冒烟（待配置 LLM Key）、macOS 实机视觉复核与 Lev 明确放行切换前，不切换线上 `apps/web/dist/`、`:4731` 或生产默认开关（`legacy_trust_cell` + `enableDetachedRuns=false`），[F-01.07](FEATURE_MAP.md#L42) 保持 `[~]` |
 | B1 · 后端 `BE-W1` + `BE-W5 @ 2d381db` 五执行器全家族确定性闭环已合入（`S2 ↔ Pi ↔ Codex ↔ Claude Code ↔ ACP` + 委派硬边界） | 验证授权内同一成果跨执行器接续，覆盖 `S2 → Pi → Codex → Claude CLI → ACP → S2` 与 `Codex → Codex`；已合入 Brain 原生会话槽位（解耦 `botCompartmentId`、纯 `runId/sessionId` 状态机）、五执行器全家族 `historyWatermark` 跨执行器增量续接、领域中立 `active-work` 持久化、委派深度硬锁 `1` / 原话附尾 / `>4k` 截断与可选 90/10 配模（单任务 `K=1` 直连，默认关闭）（[b1-brain-sessions-active-work.test.ts](../../tests/b1-brain-sessions-active-work.test.ts)、[b1-delegation-guards.test.ts](../../tests/b1-delegation-guards.test.ts)、[be-w5-executors-remote-gate.test.ts](../../tests/be-w5-executors-remote-gate.test.ts)），与 **B2 跨模型长期记忆/判断** 分开验收 | 仍属本地确定性与受限子进程验收；真实多模型语义长程接续与不混同 B2 长期判断仍待真模型实测验收 |
-| 必要治理 · `BE-W1` 安全/治理/遗忘全路径已双签合入，`verify-frontend` 三端自动执行 | `BE-W1` 经 L2 安全双签合入：Ring-1.5 二维正交污点（含外部工具报错信道与 `space_private` 远程只读 MCP 强制 2PC + `egress_log`）、全路径真实 `OutboundLeakFirewall`（`memory`/`notes`/`clipper` 落库前阻断/`executor_output`/`export`/`PUT /api/settings/model` 网关密检）、KEK 24h 可控时钟续租与锁屏/覆盖 RAM 0 字节清零、统一 `ShredParticipant` 跨区派生彻底遗忘、`trust-cells` 单目录精准中止与 [REGRESSION_INDEX.md](REGRESSION_INDEX.md) 门禁（[b3-taint-kek-shred-governance.test.ts](../../tests/b3-taint-kek-shred-governance.test.ts)）；`.github/workflows/ci.yml` `verify-frontend` 与 [deploy-staging.sh](../../scripts/deploy-staging.sh) 保持有效 | 真实 24h 连续驻留、系统原生锁屏信号接入与真模型端到端验收尚未覆盖；`FE-W2` 生产 Web 页面未建前不得把三端基建与后端单测绿灯等同于生产端到端日用通过 |
+| 必要治理 · `BE-W1` 安全/治理/遗忘全路径已双签合入，`verify-frontend` 自动执行 | `BE-W1` 经 L2 安全双签合入：Ring-1.5 二维正交污点（含外部工具报错信道与 `space_private` 远程只读 MCP 强制 2PC + `egress_log`）、全路径真实 `OutboundLeakFirewall`（`memory`/`notes`/`clipper` 落库前阻断/`executor_output`/`export`/`PUT /api/settings/model` 网关密检）、KEK 24h 可控时钟续租与锁屏/覆盖 RAM 0 字节清零、统一 `ShredParticipant` 跨区派生彻底遗忘、`trust-cells` 单目录精准中止与 [REGRESSION_INDEX.md](REGRESSION_INDEX.md) 门禁（[b3-taint-kek-shred-governance.test.ts](../../tests/b3-taint-kek-shred-governance.test.ts)）；`.github/workflows/ci.yml` `verify-frontend` 与 [deploy-staging.sh](../../scripts/deploy-staging.sh) 保持有效 | 真实 24h 连续驻留、系统原生锁屏信号接入与线上 staging `:4731` 切流及 14 天主力日用尚未覆盖 |
 
 **授权与发布前提**　[产品方向](../PRODUCT_DIRECTION.md#方向与边界)已确定明确托付后的高自主模式和可撤销授权。生产切换、存量迁移与正式发布均未包含在本轮。后端隔离验证与用户实际使用分开记录。
 
@@ -100,7 +107,7 @@
 
 历史规划与归档文档已清理，必要时可通过 `git log` 追溯早期版本记录。
 
-- **v0.5.5 · 历史基线**　保留后端笔记、记忆、Wiki、协作与治理的已有能力。新客户端、真实执行器和生产切换分别验收。
+- **v0.5.5 → v0.5.9 · 全栈合拢基线（`main @ cb5bbb60`）**　已完成后端笔记/记忆/Wiki/协作/治理、**记忆与 SEAMS P0–P4 自我演化（`v0.5.8`）**、**笔记历史版本时间轴 + 跨画布实时段落引用写穿 + 主权持久化执行策略开关（`v0.5.9`）**、路线 A **`@silan/ui` + `@silan/web`**（直通 105 个真实后端路由）及双语官网 **`apps/website`** 全栈合拢。线上 `:4731` 切流、桌面壳与真机日用归入 `v0.6`。
 - **v0.6 · 日用**　以连续 14 天真实使用检验交接、长期理解、个人工具、远程执行与移动接续，记录回到外部工具的原因。另验云模型盲测、Android M5 实机配对、网页采集、桌面薄壳（评估 `Tauri v2` Rust 薄壳替代 Electron，GPUI 仅作未来极速全局呼出条候选；可选交互式 `silan tui`）与快捷唤起、跨平台安装、升级快照与回退、双语、无障碍和离线。
 - **v0.7 · 主动协助**　日用成立后再验证跨应用接管、事件与日程触发、语音和可移植配方。只按需看屏，隔离空间、遮蔽敏感窗口、支持物理接管和紧急停止。导入不带密钥与记忆，连接和自动流程默认关闭。开发者自举只作可选配方。验收零未批准的不可逆动作。
 - **v1.0 · 跨用户协作与 S3**　两套独立实例至少三次真实交接，外来主张不触发本地动作，越权全部拦截，私有内容零泄漏。S3 仅在自愿提供本地脱敏判断与纠正记录后启动冻结集回放和 ShadowTap 旁路评估。事实不进入权重，实测优于云基线前不切换线上路由。

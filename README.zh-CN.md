@@ -13,7 +13,7 @@
   <a href="./LICENSE"><img src="https://img.shields.io/badge/License-Apache_2.0-2F5FA8.svg?style=flat-square" alt="License: Apache-2.0" /></a>
   <img src="https://img.shields.io/badge/Node.js-%E2%89%A524-111113.svg?style=flat-square" alt="Node.js >= 24" />
   <img src="https://img.shields.io/badge/Architecture-4--Ring_Microkernel-111113.svg?style=flat-square" alt="4-Ring Microkernel" />
-  <a href="./docs/architecture/ROADMAP.md"><img src="https://img.shields.io/badge/Stage-v0.5.5_Active-376139.svg?style=flat-square" alt="Stage: v0.5.5 Active" /></a>
+  <a href="./docs/architecture/ROADMAP.md"><img src="https://img.shields.io/badge/Stage-v0.5.9_Unified-376139.svg?style=flat-square" alt="Stage: v0.5.9 Unified" /></a>
 </p>
 
 ---
@@ -35,8 +35,8 @@
 | **长期白盒记忆与遗忘** | 5 层披露边界记忆（`global / space / conversation / bot / botInSpace`）、`512d Int8` 混合向量 + 中文 FTS5 召回、无损历史原档检索、回合后无阻塞 `MemCell` 提炼与睡眠期**个人 Wiki** 编译（`≤ 5%` 日预算、安静**边注**）。**彻底遗忘**会销毁分区密钥。内核测试验证了 SQLite、WAL 与 FTS5 中的样本明文清理。[跨空间派生副本](docs/product/NOW.md)仍需验证，备份、导出与系统交换区另受[物理边界](docs/architecture/KERNEL_LIMITS.md)限制。 |
 | **放心放手、守住底线与零明文隐私** | 把人从频繁审批中解放出来：推动已授权范围内的可恢复改动低摩擦执行、诚实回执与冲突安全一键撤回；把真实花钱、扩大访问范围与不可逆外发守在 Ring-0 `2PC` **待确认**边界内，并配套零明文密钥库、Aho-Corasick 出站泄漏防火墙与 `bwrap --unshare-all` 沙箱。 |
 | **受控 `S2` 执行核与可替换执行生态** | 内置受控 `S2` 执行核（热更新 Markdown 提示词与 JSON 软策略 + 内核硬安全顶盖、KEK 加密轨迹与 True Resume、Space MCP 工具注册表），同时通过 `@earendil-works/pi-ai` 与可替换重型执行器端口原生调度 **Codex / Claude Code / Pi / Antigravity ACP**，拒绝整仓分叉绑定。 |
-| **七层设计系统与前端方案 A 重装（`main @ 3639d55` 基线全绿 + 方案 A 在 `feat/fe-v2-coss-studio` 推进中）** | 在 `origin/main @ 3639d55`，**后端五波（`G1 + BE-W1..W4 @ 3639d55`，CI `#51904012312` 全绿，`540/540` PASS，累计 5 波 Ring-0/1 零行改动，`Carbon (High)` 务实评审一次 `APPROVE` 0/0/0）与 Web 功能基线 `FE-W1..W3b @ ef6eecf`（`packages/ui` `65/65`、`apps/web` `80/80` + `test:e2e:g2` PASS、懒加载 `@xyflow/react@13.1.0` MIT 画布、`apps/ui-docs` `0 chunk warnings`）均已全绿合入**。**当前并行新线（均尚未合入 `main`）**：① **后端 `BE-W5`**（`B1` 补齐 `Claude CLI` + `ACP` 五执行器、`F-06.04` 远端算力门禁与防泄密一键合入、`F-01.05` S2 挂载目录原生 PDF/Excel 工具流、`F-03.02` 开箱 `AsrProvider`、`v0.7` 后端先行）；② **前端方案 A 重装（独立分支 `feat/fe-v2-coss-studio`）**——经 Lev 亲测原纯手搓 CSS Modules 未达一线视觉水准，已批准采用 `Tailwind CSS v4` + `coss ui` + `shadcn Base` + `Dice UI` 原生 Base UI + `Tiptap v3` + `prompt-kit` + `Streamdown/Shiki` + `SmoothUI / Motion Primitives`（明确不用 `Vercel AI Elements`、零 `@radix-ui/*`，参考 Craft 3.x），Step 0 + Step 1 过 R2 评审，正做 Step 1 v2.1 精修待 Lev 验收后进 Step 2 主工作台。`v0.6` 桌面薄壳评估 `Tauri v2` 替代 Electron（GPUI 仅作未来极速全局呼出条候选；可选交互式 `silan tui`）；线上 staging `apps/web/dist/`、`:4731`（`fd0f6d0`）、`/home/ubuntu/.silan-data` 与生产默认开关原样保留。 |
-| **机械化 4 环闭合架构与 CI** | 由自动化边界门禁（`BOUNDARY-1..5`、`BOUNDARY-UI`、`BOUNDARY-ROUTE-NO-SQL`、`tsconfig.contracts-browser.json` 与设计系统 Gate v2）守卫全仓单向依赖：Ring-0 零业务名词、Ring-0/1 零外部 npm 依赖、HTTP 路由零裸 SQL；CI `verify-frontend` 已覆盖 `packages/ui`、`apps/web`、`apps/ui-docs` 三端自动检查，并落地零云端密钥 [Staging 发布脚本](scripts/deploy-staging.sh)。 |
+| **前后端全栈合拢与七层设计系统（`v0.5.9`）** | 在 `main`（`cb5bbb60`）上，后端 **记忆与 SEAMS 自我演化 P0–P4**（`v0.5.8`）、**笔记任意历史版本时间轴 / 跨画布实时改块写穿 / 主权持久化执行策略热开关**（`v0.5.9`）、路线 A **`@silan/ui`**（`37` 组件 / `177` Tokens / `6` Logo，`31/31` Vitest；`Tailwind CSS v4` + `@base-ui/react` + `Tiptap v3` + `@xyflow/react` + `boopface` + `Streamdown/Shiki`）、**`@silan/web`**（Wave 0–5 全量直通 **105 个真实后端路由 + WS/SSE**，`88/88` Vitest，构建输出 `.silan/dist-next/`）以及双语官网 **`apps/website`**（`silan.io` / `silan.io/en`）已全部合拢（累计 **0 改 Ring-0/1**，根仓 `npm test` **`760/760` PASS**）。下一站 `v0.6` 聚焦桌面原生薄壳（`Tauri v2`）、浏览器剪藏扩展、Android 输入法 M5 真机联调与 14 天主力日用；线上 staging `:4731`（`apps/web/dist/`、`/home/ubuntu/.silan-data`）与安全冷启动默认策略（`legacy_trust_cell`、`enableDetachedRuns=false`）在切流签字前原样保留。 |
+| **机械化 4 环闭合架构与 CI** | 由自动化边界门禁（`BOUNDARY-1..5`、`BOUNDARY-UI`、`BOUNDARY-ROUTE-NO-SQL`、`tsconfig.contracts-browser.json` 与设计系统 Gate v2）守卫全仓单向依赖：Ring-0 零业务名词、Ring-0/1 零外部 npm 依赖、HTTP 路由零裸 SQL；CI `verify-frontend` 自动检查 `packages/ui` 与 `apps/web`，并落地零云端密钥 [Staging 发布脚本](scripts/deploy-staging.sh)。 |
 
 ---
 
@@ -44,8 +44,8 @@
 
 ```mermaid
 flowchart TD
-    R2["Ring-2 · 轻薄端口与客户端<br/>apps/daemon (7 领域子目录) · apps/cli · packages/ports · packages/ui (232 Tokens / 50 组件，全 6 层) · apps/web (React 19 主工作台 + ThreadStateLedger) · apps/ui-docs (Vite 8 Studio)"]
-    R15["Ring-1.5 · 认知与知识引擎<br/>packages/cognition (S2 Harness / 流程 / 个人 Wiki / 提炼) · packages/memory · packages/notes · packages/secrets · packages/contracts"]
+    R2["Ring-2 · 轻薄端口与客户端<br/>apps/daemon (7 领域子目录) · apps/cli · packages/ports · packages/ui (177 Tokens / 37 组件 / 6 Logo) · apps/web (React 19 主工作空间 · 105 路由) · apps/website (silan.io)"]
+    R15["Ring-1.5 · 认知与知识引擎<br/>packages/cognition (S2 Harness / SEAMS RSI P0–P4 / 流程 / 个人 Wiki / 语义提炼) · packages/memory · packages/notes · packages/secrets · packages/contracts"]
     R1["Ring-1 · 闭合编排演算 (零外部依赖)<br/>packages/vm (7+1 组合子 · 非阻塞影子分流 · LowView)"]
     R0["Ring-0 · 主权微内核 (零依赖 · 零业务名词)<br/>packages/kernel (V 证据 DAG 与彻底遗忘 · A 权限与 IFC · R 预算守恒 · E 2PC 副作用 · P TransducerPort ABI)"]
 
@@ -67,16 +67,18 @@ silan/
 │   ├── kernel/         # Ring-0：V/A/R/E/P 微内核（零外部依赖、零业务名词）
 │   ├── vm/             # Ring-1：闭合 7+1 编排演算（零外部依赖）
 │   ├── sandbox/        # Linux bwrap --unshare-all 隔离运行器与敏感挂载遮蔽
-│   ├── contracts/      # 浏览器安全 @silan/contracts（Zod v4、122 个 WS 事件、tsconfig.contracts-browser.json）
+│   ├── contracts/      # 浏览器安全 @silan/contracts（Zod v4、128 个 WS 事件、v0.5.8 SEAMS 与 v0.5.9 契约）
 │   ├── secrets/        # 零明文密钥库与 Aho-Corasick 出站泄漏防火墙
-│   ├── memory/         # 5 作用域记忆、512d Int8 混合检索与分区遗忘
-│   ├── notes/          # 动态笔记、多空间零拷贝挂载、Today 随手记与 Wiki 块
-│   ├── cognition/      # S2 Harness v2、MemCell 提炼器、睡眠期个人 Wiki 编译器、流程
-│   └── ports/          # 多模型 pi-ai 路由、4-CLI 交接、邮件/日历/MCP、silan-ime M5
+│   ├── memory/         # 5 作用域记忆、512d Int8 混合检索、三层渐进式披露索引与分区遗忘
+│   ├── notes/          # 动态笔记、历史版本时间轴、跨画布实时段落引用写穿、Today 与 Wiki 块
+│   ├── cognition/      # S2 Harness v2、MemCell 语义提炼器、个人 Wiki 编译器、流程、SEAMS RSI P0–P4
+│   ├── ports/          # 多模型 pi-ai 路由、4-CLI 交接、邮件/日历/MCP、ASR、节点/中继、silan-ime M5
+│   └── ui/             # 七层纯展示 @silan/ui（177 Tokens / 37 组件 / 6 Logo，Gate v2 守卫）
 ├── apps/
 │   ├── daemon/         # 单权威本地守护进程（routes/ stores/ services/ s2/ runtime/ security/ connectors/）
-│   └── cli/            # 无头 CLI 客户端
-│                       # （后端五波 BE-W4 @ 3639d55 [540/540] & Web 基线 FE-W1..W3b @ ef6eecf 合入：packages/ui [65/65]、apps/web [80/80 + test:e2e:g2，.silan/dist-next/ 282.51 kB + 懒加载 xyflow，apps/web/dist/ 不动]、apps/ui-docs [0 warnings]；BE-W5 与方案 A feat/fe-v2-coss-studio 进行中）
+│   ├── cli/            # 无头 CLI 客户端与交互式 silan tui
+│   ├── web/            # React 19 + Vite 8 主工作空间，直通 105 个后端路由（构建至 .silan/dist-next/）
+│   └── website/        # 双语官网（silan.io / silan.io/en）
 ├── config/
 │   ├── s2/             # 可热更新 Markdown 提示词与 JSON 软策略资产
 │   └── models/         # 内置 chat / embedding / rerank / ASR 模型能力与价格目录
@@ -89,18 +91,23 @@ silan/
 
 ## 快速验证与启动
 
-需要 **Node.js ≥ 24**（已在 CI 的 Node 24 与本地 Node 26 原生 TypeScript 和内置 `node:sqlite` 环境通过实测）。CI 自动运行 `verify`（后端五波 `BE-W1..W4`、内核、离线样张、Gate v2，根目录 `540/540`，CI `#51904012312` 全绿）与 `verify-frontend`（`packages/ui` `65/65`、`apps/web` `80/80`〔`46+24+2+4+4`〕+ `test:e2e:g2` PASS 隔离构建至 `.silan/dist-next/` 首屏 `282.51 kB` + 懒加载 `246.44 kB` `xyflow-canvas-vendor` + `manifest.webmanifest` `0 warnings`、`apps/ui-docs` 三端；`BE-W5`、方案 A 独立分支 `feat/fe-v2-coss-studio`、单次真云模型冒烟、真机实测、`Tauri v2` 桌面薄壳评估与 Lev 切流决策单列，已部署 `fd0f6d0` `apps/web/dist/` 不动）：
+需要 **Node.js ≥ 24**（已在 CI 的 Node 24 与本地 Node 26 原生 TypeScript 和内置 `node:sqlite` 环境通过实测）。当前 `main`（`cb5bbb60`）根仓测试 **`760/760` PASS**（143 份测试文件，覆盖内核、后端、SEAMS P0–P4、`v0.5.9` 新能力、架构边界与 Gate v2），**`@silan/ui` `31/31` PASS**，**`@silan/web` `88/88` PASS**（11 个测试文件，构建输出至 `.silan/dist-next/`），**`@silan/website`** 类型检查 `0` 错误；线上 `:4731`（`apps/web/dist/`）与冷启动默认策略在切流签字前原样保留：
 
 ```bash
-# 1. 安装依赖
+# 1. 安装依赖（根仓与前端子包）
 npm install
+npm --prefix packages/ui ci && npm --prefix apps/web ci
 
-# 2. 后端类型检查与架构边界门禁
+# 2. 类型检查、浏览器契约安全与架构/设计系统门禁
 npx tsc --noEmit
+npm run typecheck:contracts-browser
+node scripts/generate-ui-manifest.ts --check
 npm run test:boundary
 
-# 3. 后端与内核测试套件
+# 3. 全量后端/内核与前端测试套件
 npm test
+npm --prefix packages/ui test
+npm --prefix apps/web test && npm --prefix apps/web run build
 
 # 4. 离线确定性 S2 Harness 韧性基准评测（23/23）
 node evals/v0.5-s2-benchmark/run.ts
@@ -109,9 +116,9 @@ node evals/v0.5-s2-benchmark/run.ts
 ---
 
 ## 演进路线概览
-先看[当前可用与限制](docs/product/NOW.md)，按[用户旅程](docs/product/JOURNEYS.md)核对真实体验。[路线图](docs/architecture/ROADMAP.md#direction-review)从接回同一份工作开始。明确托付后默认高自主是产品方向，生产授权与撤权尚待验收；工作树旧前端源资产已退役（已部署 `fd0f6d0` 保持不动）。
+先看[当前可用与限制](docs/product/NOW.md)，按[用户旅程](docs/product/JOURNEYS.md)核对真实体验。[路线图](docs/architecture/ROADMAP.md#direction-review)记录当前从全栈合拢的 `v0.5.9`（`main @ cb5bbb60`）迈入 **`v0.6` 日用发行版** 的推进顺序。
 
-历史离线 HTML 原型与归档草案已从工作树彻底清除。后端七波 **`G1 + BE-W1..W6 @ bf5901f`**（根目录 `npm test` `557/557` PASS，累计 7 波 Ring-0/1 零行改动）与前端 **Plan A / 路线 A（`Tailwind CSS v4` + `coss ui` + 原生 `@base-ui/react` + `Dice UI` + `Tiptap v3` + `prompt-kit` + `Streamdown/Shiki` + 懒加载 `@xyflow/react`）** 统一收口于 [DESIGN.md](./DESIGN.md)、[PRODUCT.md](./PRODUCT.md) 与 [设计系统](docs/design/DESIGN_SYSTEM.md)。`v0.6` 桌面薄壳评估 `Tauri v2`（Rust 高性能薄壳复用 `apps/web`，锁屏/托盘桥接与 `silan tui` 已随 `BE-W6` 落地）替代 Electron；生产默认 `legacy_trust_cell` / `enableDetachedRuns=false` 与已部署 staging `fd0f6d0`（`:4731`、`apps/web/dist/`、`/home/ubuntu/.silan-data`）在单次真云模型冒烟与 Lev 切流签字前原样保留。
+后端 **P0–P4 记忆与 SEAMS 自我演化**（[MEMORY_RSI_PLAN.md](docs/architecture/MEMORY_RSI_PLAN.md)，已完成 3 模型族真模型实测）及 **`v0.5.9`**（笔记历史版本时间轴、跨画布实时段落引用写穿、主权持久化执行策略开关与 O(1) `/api/health`）已与路线 A **`@silan/ui` + `@silan/web`**（Wave 0–5 全量接线与 UX/UI 精修，遵循 [DESIGN.md](./DESIGN.md)、[PRODUCT.md](./PRODUCT.md) 与 [设计系统](docs/design/DESIGN_SYSTEM.md)）及 **`apps/website`** 全部合入 `main`。`v0.6` 下一阶段重点推进 `Tauri v2` 桌面薄壳（`F-09.01`）、浏览器剪藏扩展（`F-03.05`）、多平台打包与自更新回滚（`F-09.03`）、`silan-ime` Android M5 真机联调、线上 `:4731` 切流及连续 14 天主力日用（`F-09.04`）。
 
 ---
 
@@ -121,7 +128,7 @@ node evals/v0.5-s2-benchmark/run.ts
 - [**AGENTS.md**](./AGENTS.md) — 永恒单页架构宪章、4 环闭合测试与「全局优雅」原则。
 - [**SECURITY.md**](./SECURITY.md) — 漏洞披露通道与安全边界说明。
 - [**docs/DEV_WORKFLOW.md**](./docs/DEV_WORKFLOW.md) — 全局优雅标准（深模块、VSync `60–240Hz`）与分层验收门禁。
-- [**docs/brand/BRAND_GUIDELINES.md**](./docs/brand/BRAND_GUIDELINES.md) — 冻结的 Ring-0 Logo 几何规范（Canon C-B 四分之一勿忘我）与标准术语表；旧 UI Token 与非 Logo 资产已退役（`fd0f6d0` 历史）。
+- [**docs/brand/BRAND_GUIDELINES.md**](./docs/brand/BRAND_GUIDELINES.md) — 冻结的 Ring-0 Logo 几何规范（Canon C-B 四分之一勿忘我）与标准术语表。
 - [**DESIGN.md**](./DESIGN.md) · [**PRODUCT.md**](./PRODUCT.md) · [**docs/design/DESIGN_SYSTEM.md**](./docs/design/DESIGN_SYSTEM.md) — 路线 A 视觉规范、反后台膨胀产品范围、七层前端逻辑架构与 Gate v2。
 - [**docs/architecture/ROADMAP.md**](./docs/architecture/ROADMAP.md) · [**FEATURE_MAP.md**](./docs/architecture/FEATURE_MAP.md) · [**ARCHITECTURE.md**](./docs/architecture/ARCHITECTURE.md)
 - [**docs/architecture/KERNEL_SPEC.md**](./docs/architecture/KERNEL_SPEC.md) · [**KERNEL_LIMITS.md**](./docs/architecture/KERNEL_LIMITS.md) · [**TECH_STACK.md**](./docs/architecture/TECH_STACK.md) · [**发布与 Staging**](./docs/RELEASE.md)

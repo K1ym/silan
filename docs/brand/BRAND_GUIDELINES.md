@@ -14,7 +14,7 @@ Logo 几何是唯一冻结的视觉约束（Ring-0）；颜色、明暗、尺寸
 
 ### Ring-0 Brand Invariants (NEVER Change)
 
-Icons, favicons, lockups, tray marks and motion follow **Canon C-B (Exact Twin-Circle Cordate)**. Standalone Logo assets are retained; the legacy React wrapper ([`SilanLogo.tsx`, `fd0f6d0` retired](https://github.com/K1ym/silan/blob/fd0f6d0/packages/ui/src/brand/SilanLogo.tsx)) has been retired from the working tree.
+Icons, favicons, lockups, tray marks and motion follow **Canon C-B (Exact Twin-Circle Cordate)**. Standalone Logo assets are retained, and the active Ring-2 React wrapper lives at [`packages/ui/src/brand/SilanLogo.tsx`](../../packages/ui/src/brand/SilanLogo.tsx) (replacing the retired `fd0f6d0` legacy wrapper without altering Ring-0 geometry).
 
 | Parameter | Exact Invariant | Notes |
 | --- | --- | --- |
