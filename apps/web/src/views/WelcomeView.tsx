@@ -13,37 +13,77 @@ export interface WelcomeViewProps {
   readonly hosted?: HostedConnectionController;
 }
 
-function extractCloudCredentialFromLocation(): string | null {
+export interface ExtractedBootstrapCredential {
+  readonly kind: "desktop" | "cloud";
+  readonly credential: string;
+}
+
+export function extractBootstrapCredentialFromLocation(): ExtractedBootstrapCredential | null {
   if (typeof window === "undefined") return null;
+
   const hashRaw = window.location.hash.startsWith("#") ? window.location.hash.slice(1) : "";
   const hashParams = new URLSearchParams(hashRaw);
-  const fromHash = hashParams.get("cloudCredential")?.trim() ?? "";
-  if (fromHash.startsWith("slnc_")) {
+
+  const desktopFromHash = hashParams.get("desktopBootstrap")?.trim() ?? "";
+  if (desktopFromHash.startsWith("slnd_")) {
+    hashParams.delete("desktopBootstrap");
+    const nextHash = hashParams.toString();
+    const cleanUrl = `${window.location.pathname}${window.location.search}${nextHash ? `#${nextHash}` : ""}`;
+    window.history.replaceState(null, "", cleanUrl);
+    return { kind: "desktop", credential: desktopFromHash };
+  }
+
+  const cloudFromHash = hashParams.get("cloudCredential")?.trim() ?? "";
+  if (cloudFromHash.startsWith("slnc_")) {
     hashParams.delete("cloudCredential");
     const nextHash = hashParams.toString();
     const cleanUrl = `${window.location.pathname}${window.location.search}${nextHash ? `#${nextHash}` : ""}`;
     window.history.replaceState(null, "", cleanUrl);
-    return fromHash;
+    return { kind: "cloud", credential: cloudFromHash };
   }
+
   const queryParams = new URLSearchParams(window.location.search);
-  const fromQuery = queryParams.get("cloudCredential")?.trim() ?? "";
-  if (fromQuery.startsWith("slnc_")) {
+  const desktopFromQuery = queryParams.get("desktopBootstrap")?.trim() ?? "";
+  if (desktopFromQuery.startsWith("slnd_")) {
+    queryParams.delete("desktopBootstrap");
+    const nextSearch = queryParams.toString();
+    const cleanUrl = `${window.location.pathname}${nextSearch ? `?${nextSearch}` : ""}${window.location.hash}`;
+    window.history.replaceState(null, "", cleanUrl);
+    return { kind: "desktop", credential: desktopFromQuery };
+  }
+
+  const cloudFromQuery = queryParams.get("cloudCredential")?.trim() ?? "";
+  if (cloudFromQuery.startsWith("slnc_")) {
     queryParams.delete("cloudCredential");
     const nextSearch = queryParams.toString();
     const cleanUrl = `${window.location.pathname}${nextSearch ? `?${nextSearch}` : ""}${window.location.hash}`;
     window.history.replaceState(null, "", cleanUrl);
-    return fromQuery;
+    return { kind: "cloud", credential: cloudFromQuery };
   }
+
   return null;
+}
+
+export function extractCloudCredentialFromLocation(): string | null {
+  const extracted = extractBootstrapCredentialFromLocation();
+  return extracted ? extracted.credential : null;
 }
 
 export function WelcomeView({ onSignedIn, hosted }: WelcomeViewProps) {
   const isHostedMode = hosted?.isHosted === true;
+  const [initialBootstrap] = useState<ExtractedBootstrapCredential | null>(() =>
+    isHostedMode ? null : extractBootstrapCredentialFromLocation(),
+  );
   const [token, setToken] = useState("");
   const [entryMode, setEntryMode] = useState<"local" | "cloud">("local");
   const [authMethods, setAuthMethods] = useState<AuthMethodsResponse | null>(null);
   const [submitting, setSubmitting] = useState(false);
-  const [autoCloudSigningIn, setAutoCloudSigningIn] = useState(false);
+  const [autoCloudSigningIn, setAutoCloudSigningIn] = useState(
+    () => initialBootstrap?.kind === "cloud",
+  );
+  const [desktopBootstrapping, setDesktopBootstrapping] = useState(
+    () => initialBootstrap?.kind === "desktop",
+  );
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
   const hasToken = token.trim().length > 0;
@@ -51,52 +91,67 @@ export function WelcomeView({ onSignedIn, hosted }: WelcomeViewProps) {
   useEffect(() => {
     if (isHostedMode) return;
     let cancelled = false;
-    void silanApi
-      .getAuthMethods()
-      .then((res) => {
-        if (
-          !cancelled &&
-          res &&
-          typeof res === "object" &&
-          res.cloudConnect &&
-          typeof res.cloudConnect.available === "boolean" &&
-          typeof res.cloudConnect.cloudAppUrl === "string"
-        ) {
-          setAuthMethods(res);
-        }
-      })
-      .catch(() => {
-        // Gracefully fall back to standard local token entry.
-      });
 
-    const cloudCred = extractCloudCredentialFromLocation();
-    if (cloudCred) {
-      setAutoCloudSigningIn(true);
-      setErrorMessage(null);
+    if (initialBootstrap?.kind !== "desktop") {
       void silanApi
-        .loginSession(cloudCred)
+        .getAuthMethods()
+        .then((res) => {
+          if (
+            !cancelled &&
+            res &&
+            typeof res === "object" &&
+            res.cloudConnect &&
+            typeof res.cloudConnect.available === "boolean" &&
+            typeof res.cloudConnect.cloudAppUrl === "string"
+          ) {
+            setAuthMethods(res);
+          }
+        })
+        .catch(() => {
+          // Gracefully fall back to standard local token entry.
+        });
+    }
+
+    if (initialBootstrap) {
+      const isDesktop = initialBootstrap.kind === "desktop";
+      if (isDesktop) setDesktopBootstrapping(true);
+      else setAutoCloudSigningIn(true);
+      setErrorMessage(null);
+
+      void silanApi
+        .loginSession(initialBootstrap.credential)
         .then(async (res) => {
           if (cancelled) return;
           if (res.authenticated) {
             await onSignedIn();
           } else {
-            setErrorMessage("云端一次性连接凭据已失效，请重新通过 Silan Connect 账号发起连接。");
+            if (isDesktop) setDesktopBootstrapping(false);
+            setErrorMessage(
+              isDesktop
+                ? "桌面端自动连接凭据已失效，请重启桌面客户端或输入本机访问令牌。"
+                : "云端一次性连接凭据已失效，请重新通过 Silan Connect 账号发起连接。",
+            );
           }
         })
         .catch(() => {
           if (!cancelled) {
-            setErrorMessage("云端一次性连接凭据未通过验证或已过期，请重新发起连接或使用本机令牌。");
+            if (isDesktop) setDesktopBootstrapping(false);
+            setErrorMessage(
+              isDesktop
+                ? "桌面端自动连接未完成，请重启桌面客户端或输入本机访问令牌。"
+                : "云端一次性连接凭据未通过验证或已过期，请重新发起连接或使用本机令牌。",
+            );
           }
         })
         .finally(() => {
-          if (!cancelled) setAutoCloudSigningIn(false);
+          if (!cancelled && !isDesktop) setAutoCloudSigningIn(false);
         });
     }
 
     return () => {
       cancelled = true;
     };
-  }, [isHostedMode, onSignedIn]);
+  }, [initialBootstrap, isHostedMode, onSignedIn]);
 
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
@@ -172,7 +227,17 @@ export function WelcomeView({ onSignedIn, hosted }: WelcomeViewProps) {
             去触碰你本该拥有的一切。
           </h1>
 
-          {isHostedMode && hosted ? (
+          {desktopBootstrapping ? (
+            <div
+              data-testid="desktop-bootstrap-loading"
+              role="status"
+              aria-live="polite"
+              className="mt-8 inline-flex items-center gap-3 text-ui silan-welcome-sub"
+            >
+              <Icon name="loader" size="md" className="animate-spin" />
+              <span>正在进入本机工作区…</span>
+            </div>
+          ) : isHostedMode && hosted ? (
             <HostedConnectPanel hosted={hosted} />
           ) : (
             <form onSubmit={(e) => void handleSubmit(e)} className="mt-8 space-y-6">

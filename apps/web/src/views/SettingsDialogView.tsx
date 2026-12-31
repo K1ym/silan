@@ -10,6 +10,7 @@ import {
 import { useLabMode } from "../lib/lab-mode.ts";
 import { silanApi, type ModelCatalogEntry, type ResolvedModelProfileView } from "../transport/api.ts";
 import { systemApi } from "../transport/system-api.ts";
+import { AuthConnectionSettingsPanel } from "./AuthConnectionSettingsPanel.tsx";
 import { BackupPrivacySettingsPanel } from "./BackupPrivacySettingsPanel.tsx";
 import { ExecutionPolicySettingsCard } from "./ExecutionPolicySettingsCard.tsx";
 import { ImeDevicesSettingsPanel } from "./ImeDevicesSettingsPanel.tsx";
@@ -23,7 +24,14 @@ const LazyConnectorsMcpPanel = lazy(() =>
   import("./ConnectorsMcpPanel.tsx").then((m) => ({ default: m.ConnectorsMcpPanel })),
 );
 
-export type SettingsCategory = "models" | "vault" | "connectors" | "devices" | "privacy" | "general";
+export type SettingsCategory =
+  | "models"
+  | "auth"
+  | "vault"
+  | "connectors"
+  | "devices"
+  | "privacy"
+  | "general";
 export type SettingsTab = SettingsCategory | "model" | "shared" | "appearance";
 export type ThemeChoice = "light" | "dark" | "system";
 
@@ -53,6 +61,7 @@ const SETTINGS_NAV_ITEMS: ReadonlyArray<{
   readonly icon: IconName;
 }> = [
   { value: "models", label: "模型与服务", icon: "sparkles" },
+  { value: "auth", label: "授权与连接", icon: "link" },
   { value: "vault", label: "费用与凭据", icon: "key" },
   { value: "connectors", label: "连接与扩展", icon: "wrench" },
   { value: "devices", label: "设备与配对", icon: "smartphone" },
@@ -62,9 +71,31 @@ const SETTINGS_NAV_ITEMS: ReadonlyArray<{
 
 function normalizeSettingsTab(input?: SettingsTab): SettingsCategory {
   if (!input || input === "model" || input === "models") return "models";
-  if (input === "vault" || input === "connectors" || input === "devices" || input === "privacy") return input;
+  if (
+    input === "auth" ||
+    input === "vault" ||
+    input === "connectors" ||
+    input === "devices" ||
+    input === "privacy"
+  ) {
+    return input;
+  }
   if (input === "appearance" || input === "general") return "general";
   return "models";
+}
+
+function SettingsTabSkeleton({ label }: { readonly label: string }) {
+  return (
+    <div
+      role="status"
+      aria-label={label}
+      className="min-h-[420px] h-full flex flex-col justify-start space-y-4 py-1"
+    >
+      <div className="h-6 w-40 rounded-sm bg-recessed" />
+      <div className="h-24 w-full rounded-control bg-recessed" />
+      <div className="h-24 w-full rounded-control bg-recessed" />
+    </div>
+  );
 }
 
 const PROVIDER_SECRET_NAMES: Readonly<Record<string, string>> = {
@@ -95,8 +126,8 @@ const BUILTIN_PROVIDERS = [
 ] as const;
 
 function formatCredentialSource(source?: string): { label: string; tone: BadgeTone } {
-  if (source === "env_and_vault") return { label: "环境变量与保险库已就绪", tone: "success" };
-  if (source === "vault") return { label: "本机保险库已配置", tone: "success" };
+  if (source === "env_and_vault") return { label: "环境变量与本机凭据已就绪", tone: "success" };
+  if (source === "vault") return { label: "本机密钥已配置", tone: "success" };
   if (source === "env") return { label: "环境变量已配置", tone: "success" };
   if (source === "keyless") return { label: "免密钥本机服务", tone: "accent" };
   return { label: "尚未配置密钥", tone: "neutral" };
@@ -224,7 +255,8 @@ export function SettingsDialogView({
     PROVIDER_SECRET_NAMES[provider] ??
     `${provider.toUpperCase().replace(/[^A-Z0-9_]/g, "_")}_API_KEY`;
   const secretDisplay = formatFriendlySecretName(expectedSecretName);
-  const hasStoredKey = secrets.some((s) => s.name.toUpperCase() === expectedSecretName.toUpperCase());
+  const existingSecret = secrets.find((s) => s.name.toUpperCase() === expectedSecretName.toUpperCase());
+  const hasStoredKey = Boolean(existingSecret);
   const providerProbe = probe?.providers.find((p) => p.provider.toLowerCase() === provider.toLowerCase());
   const credBadge = formatCredentialSource(
     providerProbe?.source ?? (activeCustomGw && !activeCustomGw.secretName ? "keyless" : hasStoredKey ? "vault" : "none"),
@@ -261,7 +293,19 @@ export function SettingsDialogView({
     setModelError(null);
     try {
       if (apiKeyInput.trim()) {
-        await systemApi.storeSecret({ name: expectedSecretName, value: apiKeyInput.trim(), spaceId: null, kind: "api_key" });
+        if (existingSecret) {
+          await systemApi.rotateSecret(existingSecret.id, {
+            value: apiKeyInput.trim(),
+            callerSpaceId: existingSecret.spaceId,
+          });
+        } else {
+          await systemApi.storeSecret({
+            name: expectedSecretName,
+            value: apiKeyInput.trim(),
+            spaceId: null,
+            kind: "api_key",
+          });
+        }
         setApiKeyInput("");
       }
       if (modelId.trim()) {
@@ -274,7 +318,7 @@ export function SettingsDialogView({
       }
       await loadModelState();
       onSettingsSaved?.();
-      onToast("模型与密钥配置已安全存入本机保险库");
+      onToast("模型与密钥配置已安全加密保存");
     } catch (err) {
       const msg = err instanceof Error ? err.message : "未知错误";
       setModelError(msg);
@@ -302,9 +346,10 @@ export function SettingsDialogView({
       open={open}
       onOpenChange={onOpenChange}
       title="设置"
-      width="xl"
+      size="settings"
+      fixedSize
     >
-      <div className="flex flex-col sm:flex-row min-h-full">
+      <div className="flex-1 min-h-0 h-full flex flex-col sm:flex-row overflow-hidden">
         {/* Mobile Category Selector (< sm) — Zero Horizontal Overflow at 390px */}
         <div className="sm:hidden px-4 py-3 border-b border-hairline bg-recessed/40 shrink-0">
           <SelectField
@@ -316,33 +361,37 @@ export function SettingsDialogView({
           />
         </div>
 
-        {/* Desktop & Tablet Calm Left Vertical Navigation Rail (184px) */}
-        <nav aria-label="设置分类" className="hidden sm:block sm:w-[184px] sm:shrink-0 border-r border-hairline bg-recessed/40">
-          <div className="sticky top-0 p-3 space-y-1">
-            {SETTINGS_NAV_ITEMS.map((item) => {
-              const active = category === item.value;
-              return (
-                <button
-                  key={item.value}
-                  type="button"
-                  aria-current={active ? "page" : undefined}
-                  onClick={() => setCategory(item.value)}
-                  className={
-                    active
-                      ? "w-full flex items-center gap-2 px-3 py-2 rounded-sm text-caption font-medium bg-accent-soft text-accent-text whitespace-nowrap transition-colors cursor-pointer"
-                      : "w-full flex items-center gap-2 px-3 py-2 rounded-sm text-caption text-ink-secondary hover:text-ink hover:bg-surface-hover whitespace-nowrap transition-colors cursor-pointer"
-                  }
-                >
-                  <Icon name={item.icon} size="sm" className="shrink-0" />
-                  <span className="truncate">{item.label}</span>
-                </button>
-              );
-            })}
-          </div>
+        {/* Desktop & Tablet Fixed Left Vertical Navigation Rail (192px) */}
+        <nav
+          aria-label="设置分类"
+          className="hidden sm:flex sm:flex-col sm:w-[192px] sm:shrink-0 border-r border-hairline bg-recessed/40 p-3 space-y-1 overflow-y-auto"
+        >
+          {SETTINGS_NAV_ITEMS.map((item) => {
+            const active = category === item.value;
+            return (
+              <button
+                key={item.value}
+                type="button"
+                aria-current={active ? "page" : undefined}
+                onClick={() => setCategory(item.value)}
+                className={
+                  active
+                    ? "w-full flex items-center gap-2 px-3 py-2 rounded-sm text-caption font-medium bg-accent-soft text-accent-text whitespace-nowrap transition-colors cursor-pointer"
+                    : "w-full flex items-center gap-2 px-3 py-2 rounded-sm text-caption text-ink-secondary hover:text-ink hover:bg-surface-hover whitespace-nowrap transition-colors cursor-pointer"
+                }
+              >
+                <Icon name={item.icon} size="sm" className="shrink-0" />
+                <span className="truncate">{item.label}</span>
+              </button>
+            );
+          })}
         </nav>
 
-        {/* Right Scrollable Content Pane */}
-        <div className="flex-1 min-w-0 p-4 sm:p-6 space-y-6">
+        {/* Right Independent Scrollable Content Pane (Stable Scrollbar Gutter, Zero Height Jumping) */}
+        <div
+          data-testid="settings-content-pane"
+          className="flex-1 min-w-0 min-h-0 overflow-y-auto [scrollbar-gutter:stable] p-4 sm:p-6 space-y-6"
+        >
           {category === "models" ? (
             <div className="space-y-6">
               <form onSubmit={(e) => void handleSaveModelAndKey(e)} className="space-y-4">
@@ -432,12 +481,27 @@ export function SettingsDialogView({
                 }
               >
                 <CustomGatewaysPanel
-                  embedded settings={settings} secrets={secrets}
+                  embedded
+                  settings={settings}
+                  secrets={secrets}
                   onSettingsUpdated={(next) => { setSettings(next); onSettingsSaved?.(); }}
+                  onSecretsChanged={() => void loadModelState()}
                   onToast={onToast}
                 />
               </CollapsibleSection>
             </div>
+          ) : null}
+
+          {category === "auth" ? (
+            <AuthConnectionSettingsPanel
+              open={open && category === "auth"}
+              connectedDeviceLabel={connectedDeviceLabel}
+              onSwitchDevice={onSwitchDevice}
+              onSignOutCloud={onSignOutCloud}
+              onLogout={onLogout}
+              onCloseDialog={() => onOpenChange(false)}
+              onToast={onToast}
+            />
           ) : null}
 
           {category === "vault" ? (
@@ -448,7 +512,7 @@ export function SettingsDialogView({
           ) : null}
 
           {category === "connectors" ? (
-            <Suspense fallback={<p className="text-caption text-ink-muted py-6">正在载入连接与扩展…</p>}>
+            <Suspense fallback={<SettingsTabSkeleton label="正在载入连接与扩展" />}>
               <LazyConnectorsMcpPanel
                 spaces={resolvedSpaces} activeSpaceId={resolvedActiveSpaceId}
                 open={open && category === "connectors"} labMode={labMode} onToast={onToast}

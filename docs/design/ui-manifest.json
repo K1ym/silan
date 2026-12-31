@@ -156,6 +156,26 @@
     "--color-island-specular-edge",
     "--color-island-surface",
     "--color-island-surface-hover",
+    "--color-paper-cobalt-hover",
+    "--color-paper-cobalt-recessed",
+    "--color-paper-cobalt-surface",
+    "--color-paper-cobalt-surround",
+    "--color-paper-cobalt-swatch",
+    "--color-paper-mist-hover",
+    "--color-paper-mist-recessed",
+    "--color-paper-mist-surface",
+    "--color-paper-mist-surround",
+    "--color-paper-mist-swatch",
+    "--color-paper-pure-hover",
+    "--color-paper-pure-recessed",
+    "--color-paper-pure-surface",
+    "--color-paper-pure-surround",
+    "--color-paper-pure-swatch",
+    "--color-paper-warm-hover",
+    "--color-paper-warm-recessed",
+    "--color-paper-warm-surface",
+    "--color-paper-warm-surround",
+    "--color-paper-warm-swatch",
     "--color-promptbar-bg",
     "--color-promptbar-ink",
     "--color-promptbar-muted",
@@ -1240,9 +1260,19 @@
       "exportName": "Dialog",
       "props": [
         {
+          "name": "bodyClassName",
+          "type": "string",
+          "required": false
+        },
+        {
           "name": "children",
           "type": "ReactNode",
           "required": true
+        },
+        {
+          "name": "fixedSize",
+          "type": "boolean",
+          "required": false
         },
         {
           "name": "onOpenChange",
@@ -1253,6 +1283,11 @@
           "name": "open",
           "type": "boolean",
           "required": true
+        },
+        {
+          "name": "size",
+          "type": "\"default\" | \"settings\"",
+          "required": false
         },
         {
           "name": "subtitle",
@@ -2396,6 +2431,11 @@
         {
           "name": "onAskSilanAboutBlock",
           "type": "(block: PaperBlockItem) => void",
+          "required": false
+        },
+        {
+          "name": "onBlocksChange",
+          "type": "(nextBlocks: readonly PaperBlockItem[]) => void",
           "required": false
         },
         {
