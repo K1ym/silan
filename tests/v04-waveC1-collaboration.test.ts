@@ -562,8 +562,13 @@ test("C1-3: >=3 real heterogeneous runs (Writer Dynamic Note, Cafe Owner mounted
     const slowGate = new Promise<void>((r) => {
       releaseSlowStep = r;
     });
+    let markSlowStepEntered!: () => void;
+    const slowStepEntered = new Promise<void>((resolve) => {
+      markSlowStepEntered = resolve;
+    });
     stepScript = [
       async () => {
+        markSlowStepEntered();
         await slowGate;
         return JSON.stringify({
           summary: "Verified app.ts version bump diff",
@@ -600,7 +605,7 @@ test("C1-3: >=3 real heterogeneous runs (Writer Dynamic Note, Cafe Owner mounted
 
     // Concurrent /step CAS: launch step 1 (blocked on slowGate), then launch competing step -> 409 CollaborationStepInFlight
     const pFirst = apiJson(daemon.url, daemon.authToken, "POST", `/api/collaborations/${dRunId}/step`, {});
-    await new Promise((r) => setTimeout(r, 40));
+    await slowStepEntered;
     const pSecond = await apiJson(daemon.url, daemon.authToken, "POST", `/api/collaborations/${dRunId}/step`, {});
     assert.equal(pSecond.status, 409);
     assert.equal(pSecond.json.error, "CollaborationStepInFlight");

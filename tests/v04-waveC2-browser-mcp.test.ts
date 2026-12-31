@@ -26,6 +26,7 @@ import {
   SpaceVaultOAuthClientProvider,
   SsrfBlockedError,
 } from "../packages/ports/src/index.ts";
+import { isPidAliveAndNotZombie, waitFor } from "./helpers/wait-for.ts";
 
 const HUMAN_TOKEN = "silan_test_human_token_wavec2_0123456789";
 const SCOPED_SPACE_A_TOKEN = "silan_test_scoped_space_a_0123456789";
@@ -402,8 +403,25 @@ test("WAVE-C2-2: Zero-IPC @playwright/mcp, native SSE passthrough, Chromium <-lo
     assert.equal(scanFileContains(kernelDbPath, PASSWORD_SECRET), false, "Password must NEVER enter kernel.sqlite");
     assert.equal(scanFileContains(kernelDbPath, "Autumn espresso beans"), false, "Form text must NEVER enter kernel.sqlite");
 
-    // 5. Decoupled witness: background ticking clock does NOT cause false-positive 409!
-    await new Promise((r) => setTimeout(r, 120));
+    // 5. Decoupled witness: background ticking clock mutates live DOM without causing false-positive 409!
+    const clockBefore = String(
+      (await apiJson(daemon, "POST", "/api/spaces/spc_brw/browser/action", {
+        sessionId,
+        action: "get_text",
+        selector: "#clock",
+      })).data.text ?? "",
+    );
+    await waitFor(
+      async () => {
+        const res = await apiJson(daemon, "POST", "/api/spaces/spc_brw/browser/action", {
+          sessionId,
+          action: "get_text",
+          selector: "#clock",
+        });
+        return String(res.data.text ?? "") !== clockBefore;
+      },
+      { timeoutMs: 3_000, intervalMs: 25, message: "Background #clock DOM node must tick before dispatch" },
+    );
     assert.equal((await apiJson(daemon, "POST", `/api/effects/${payEffectId}/authorize`)).status, 200);
     const dispOk = await apiJson(daemon, "POST", "/api/spaces/spc_brw/browser/dispatch", { sessionId, effectId: payEffectId });
     assert.equal(dispOk.status, 200);
@@ -832,9 +850,12 @@ await server.connect(transport);
     assert.equal(relRes.status, 200);
     assert.equal(relRes.data.autoShredCompleted, true);
 
-    // Wait briefly for child SIGTERM exit & verify pidToKill is dead while Space B's pidB is still unaffected!
-    await new Promise((r) => setTimeout(r, 200));
-    assert.throws(() => process.kill(pidToKill, 0), /ESRCH/);
+    // Wait for child SIGTERM exit & verify pidToKill is dead (not alive or zombie) while Space B's pidB is still unaffected!
+    await waitFor(() => !isPidAliveAndNotZombie(pidToKill), {
+      timeoutMs: 3_000,
+      message: `Expected stdio MCP child PID ${pidToKill} to exit after Forget`,
+    });
+    assert.equal(isPidAliveAndNotZombie(pidToKill), false, `Expected PID ${pidToKill} to be dead`);
     assert.equal(daemon.mcpManager.getConnectionInfo("stdio-notes", "spc_b").connected, true);
 
     // Artifacts dir & Space A Vault OAuth tokens completely purged; 0 plaintext bytes in daemon.sqlite & kernel.sqlite!
@@ -1410,8 +1431,11 @@ await server.connect(transport);
     assert.equal(detachPatch.status, 200);
     assert.equal(daemon.mcpManager.getConnectionInfo("stdio-r1", "spc_a").connected, false, "Detached space must be disconnected immediately");
     assert.equal(daemon.mcpManager.getConnectionInfo("stdio-r1", "spc_b").connected, true, "Remaining attached space stays connected");
-    await new Promise((r) => setTimeout(r, 150));
-    assert.throws(() => process.kill(pidADetach, 0), /ESRCH/);
+    await waitFor(() => !isPidAliveAndNotZombie(pidADetach), {
+      timeoutMs: 3_000,
+      message: `Expected detached stdio MCP child PID ${pidADetach} to exit`,
+    });
+    assert.equal(isPidAliveAndNotZombie(pidADetach), false, `Expected PID ${pidADetach} to be dead`);
 
     // PATCH args change disconnects remaining instances
     const argsPatch = await apiJson(daemon, "PATCH", "/api/mcp/connectors/stdio-r1", { args: [stdioScript, "--v2"] });
@@ -1659,11 +1683,24 @@ test("WAVE-C2-6: R2 regressions (C2-R2-B1..B5, QA-C2R2-3 sandboxed iframe WS, C2
       document.body.appendChild(f);
       f.submit();
     }, `${fakeHttpsOrigin}/admin/reset`);
-    await new Promise((r) => setTimeout(r, 250));
+    await waitFor(
+      () => (daemon.browserPort.getSessionDiagnostics(sid, "spc_r2")?.blockedCount ?? 0) > diagBeforeCrossPost.blockedCount,
+      { timeoutMs: 3_000, message: "Blocked cross-origin top-level POST must increment blockedRequests" },
+    );
     assert.equal(httpsTcpConnections, 0, "Cross-origin top-level POST form into allowlisted https://127.0.0.1 must be aborted before CONNECT");
     assert.ok(
       daemon.browserPort.getSessionDiagnostics(sid, "spc_r2")!.blockedCount > diagBeforeCrossPost.blockedCount,
       "Blocked cross-origin top-level POST must increment blockedRequests",
+    );
+    // Wait for aborted top-level POST error-page transition to settle, then return cleanly to siteOrigin
+    await waitFor(
+      () =>
+        apiJson(daemon, "POST", "/api/spaces/spc_r2/browser/action", {
+          sessionId: sid,
+          action: "navigate",
+          url: `${siteOrigin}/`,
+        }).then((r) => r.status === 200),
+      { timeoutMs: 3_000, intervalMs: 25, message: "Navigate back to siteOrigin after blocked cross-origin POST" },
     );
 
     const diagBeforeNoRefNav = daemon.browserPort.getSessionDiagnostics(sid, "spc_r2")!;
@@ -1674,15 +1711,23 @@ test("WAVE-C2-6: R2 regressions (C2-R2-B1..B5, QA-C2R2-3 sandboxed iframe WS, C2
       document.body.appendChild(a);
       a.click();
     }, `${fakeHttpsOrigin}/admin/no-ref`);
-    await new Promise((r) => setTimeout(r, 250));
+    await waitFor(
+      () => (daemon.browserPort.getSessionDiagnostics(sid, "spc_r2")?.blockedCount ?? 0) > diagBeforeNoRefNav.blockedCount,
+      { timeoutMs: 3_000, message: "Blocked cross-origin renderer navigation must increment blockedRequests" },
+    );
     assert.equal(httpsTcpConnections, 0, "Cross-origin renderer no-referrer navigation into allowlisted https://127.0.0.1 must be aborted before CONNECT");
     assert.ok(
       daemon.browserPort.getSessionDiagnostics(sid, "spc_r2")!.blockedCount > diagBeforeNoRefNav.blockedCount,
       "Blocked cross-origin renderer navigation must increment blockedRequests",
     );
-    assert.equal(
-      (await apiJson(daemon, "POST", "/api/spaces/spc_r2/browser/action", { sessionId: sid, action: "navigate", url: `${siteOrigin}/` })).status,
-      200,
+    await waitFor(
+      () =>
+        apiJson(daemon, "POST", "/api/spaces/spc_r2/browser/action", {
+          sessionId: sid,
+          action: "navigate",
+          url: `${siteOrigin}/`,
+        }).then((r) => r.status === 200),
+      { timeoutMs: 3_000, intervalMs: 25, message: "Navigate back to siteOrigin after blocked no-referrer navigation" },
     );
 
     // --- C2-R2-B3: Public-to-loopback 302 redirect in createSsrfSafeFetch rejected with cross_origin_local_redirect ---

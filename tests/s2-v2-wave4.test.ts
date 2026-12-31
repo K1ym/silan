@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import crypto from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
@@ -571,7 +572,7 @@ test("W4-2 (#9.2 files_patch_batch): local edits & lineEdits, smart quotes, CRLF
   }
 });
 
-test("W4-3 (#9.3 doc_search): pre-spawn PathGuard, rg vs Node 100% parity (literal/regex/glob/subdir/context/gitignore/flag-injection), symlink/hardlink/ReDoS guards, & live redaction", async () => {
+test("W4-3 (#9.3 doc_search): pre-spawn PathGuard, rg vs Node 100% parity (literal/regex/glob/subdir/context/gitignore/flag-injection), symlink/hardlink/ReDoS guards, & live redaction", async (t) => {
   const dataDir = makeTempDir("silan-w4-srch-data-");
   const m1 = makeTempDir("silan-w4-srch-m1-");
   const m2 = makeTempDir("silan-w4-srch-m2-");
@@ -608,15 +609,28 @@ test("W4-3 (#9.3 doc_search): pre-spawn PathGuard, rg vs Node 100% parity (liter
   fs.mkdirSync(secretsDir, { recursive: true });
   fs.mkdirSync(kernelDir, { recursive: true });
 
+  const rgAvailable =
+    spawnSync("rg", ["--version"], { shell: false, stdio: "ignore", timeout: 2_000 }).status === 0;
+  if (process.env.CI === "true" || process.env.GITHUB_ACTIONS === "true") {
+    assert.equal(rgAvailable, true, "CI environment MUST provide ripgrep (`rg`) for rg-vs-node parity verification");
+  } else if (!rgAvailable) {
+    t.diagnostic(
+      "ripgrep (`rg`) is not installed on this local host; running full Node engine, fail-closed RgUnavailable, and auto-fallback verification (rg parity runs whenever `rg` is present and is mandatory in CI).",
+    );
+  }
+
   const runBoth = async (rawArgs: Record<string, unknown>, mounts: string[] = [m1]) => {
     const args = S2DocSearchArgsSchema.parse(rawArgs);
-    const rgRes = await searchMountedSpaceFiles({ args, mountedFolders: mounts, secretsDir, kernelDir, redactText: (s) => s, forceEngine: "rg" });
     const nodeRes = await searchMountedSpaceFiles({ args, mountedFolders: mounts, secretsDir, kernelDir, redactText: (s) => s, forceEngine: "node" });
-    assert.equal(rgRes.engine, "rg");
     assert.equal(nodeRes.engine, "node");
-    assert.deepEqual(rgRes.hits, nodeRes.hits, `rg vs node parity mismatch for ${JSON.stringify(rawArgs)}`);
-    assert.equal(rgRes.truncated, nodeRes.truncated);
-    return rgRes;
+    if (rgAvailable) {
+      const rgRes = await searchMountedSpaceFiles({ args, mountedFolders: mounts, secretsDir, kernelDir, redactText: (s) => s, forceEngine: "rg" });
+      assert.equal(rgRes.engine, "rg");
+      assert.deepEqual(rgRes.hits, nodeRes.hits, `rg vs node parity mismatch for ${JSON.stringify(rawArgs)}`);
+      assert.equal(rgRes.truncated, nodeRes.truncated);
+      return rgRes;
+    }
+    return nodeRes;
   };
 
   try {
@@ -624,6 +638,31 @@ test("W4-3 (#9.3 doc_search): pre-spawn PathGuard, rg vs Node 100% parity (liter
     const lit = await runBoth({ query: "ERR-9081", excludeDirs: ["archive"] });
     const hitPaths = lit.hits.map((h) => h.path).sort();
     assert.deepEqual(hitPaths, ["app.log", "sales.csv", "sub/notes.md"]);
+
+    // 1b. Missing rg binary fails closed when forced (`forceEngine: "rg"`) and cleanly auto-falls back to Node otherwise
+    await assert.rejects(
+      () =>
+        searchMountedSpaceFiles({
+          args: S2DocSearchArgsSchema.parse({ query: "ERR-9081", excludeDirs: ["archive"] }),
+          mountedFolders: [m1],
+          secretsDir,
+          kernelDir,
+          redactText: (s) => s,
+          forceEngine: "rg",
+          rgBinary: "/nonexistent/silan-rg-missing",
+        }),
+      /RgUnavailable/,
+    );
+    const fallbackRes = await searchMountedSpaceFiles({
+      args: S2DocSearchArgsSchema.parse({ query: "ERR-9081", excludeDirs: ["archive"] }),
+      mountedFolders: [m1],
+      secretsDir,
+      kernelDir,
+      redactText: (s) => s,
+      rgBinary: "/nonexistent/silan-rg-missing",
+    });
+    assert.equal(fallbackRes.engine, "node");
+    assert.deepEqual(fallbackRes.hits, lit.hits);
 
     // 2. Regex + contextLines + glob
     const rx = await runBoth({ query: "ERR-[0-9]{4}", mode: "regex", glob: "*.md", contextLines: 2 });

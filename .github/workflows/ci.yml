@@ -13,9 +13,60 @@ concurrency:
   cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 jobs:
-  verify:
+  verify-checks:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+          cache: "npm"
+          cache-dependency-path: package-lock.json
+      - name: Install root dependencies
+        run: npm ci
+      - name: Audit production dependencies (high/critical advisory report)
+        # Measured on 2026-12-25: `npm audit --omit=dev --audit-level=high` reports 4 high / 0 critical
+        # from one upstream transitive chain: mailparser@3.15.6 -> html-to-text -> htmlparser2 -> domutils <=4.0.2
+        # (GHSA-42h4-gpjh-8xhf, GHSA-67qx-9g9r-35qr; only suggested fix is breaking downgrade via `--force`).
+        # Kept explicit via continue-on-error + warning annotation + step summary (never silent, never fake red);
+        # remove `continue-on-error: true` to promote to a blocking gate once upstream resolves the chain.
+        continue-on-error: true
+        run: |
+          audit_file="$(mktemp)"
+          trap 'rm -f "$audit_file"' EXIT
+          set +e
+          npm audit --omit=dev --audit-level=high > "$audit_file" 2>&1
+          audit_rc=$?
+          set -e
+          cat "$audit_file"
+          if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
+            {
+              echo "### Production Dependency Audit (\`npm audit --omit=dev --audit-level=high\`)"
+              echo ""
+              echo '```text'
+              cat "$audit_file"
+              echo '```'
+            } >> "$GITHUB_STEP_SUMMARY"
+          fi
+          if [ "$audit_rc" -ne 0 ]; then
+            echo "::warning title=npm audit (high/critical)::Production dependency audit exited ${audit_rc}. Known upstream transitive chain: mailparser -> html-to-text -> htmlparser2 -> domutils <=4.0.2 (no non-breaking fix as of 2026-12-25). Inspect output/summary for any new advisories."
+          fi
+          exit "$audit_rc"
+      - name: Typecheck workspace and browser contracts
+        run: |
+          npx tsc --noEmit
+          npm run typecheck:contracts-browser
+      - name: Run deterministic v0.2 blind eval stop-loss gate
+        run: npm run eval:v02
+
+  verify-tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -60,42 +111,23 @@ jobs:
       - name: Install Playwright Chromium (cache miss)
         if: steps.playwright-cache.outputs.cache-hit != 'true'
         run: npx playwright-core install chromium
-      - name: Audit production dependencies (high/critical advisory report)
-        # Measured on 2026-12-25: `npm audit --omit=dev --audit-level=high` reports 4 high / 0 critical
-        # from one upstream transitive chain: mailparser@3.15.6 -> html-to-text -> htmlparser2 -> domutils <=4.0.2
-        # (GHSA-42h4-gpjh-8xhf, GHSA-67qx-9g9r-35qr; only suggested fix is breaking downgrade via `--force`).
-        # Kept explicit via continue-on-error + warning annotation + step summary (never silent, never fake red);
-        # remove `continue-on-error: true` to promote to a blocking gate once upstream resolves the chain.
-        continue-on-error: true
+      - name: Run full test suite shard ${{ matrix.shard }}/3
+        run: node scripts/run-test-shard.mjs --shard ${{ matrix.shard }}/3
+
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    needs: [verify-checks, verify-tests]
+    if: always()
+    steps:
+      - name: Verify all backend checks and test shards passed
         run: |
-          audit_file="$(mktemp)"
-          trap 'rm -f "$audit_file"' EXIT
-          set +e
-          npm audit --omit=dev --audit-level=high > "$audit_file" 2>&1
-          audit_rc=$?
-          set -e
-          cat "$audit_file"
-          if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
-            {
-              echo "### Production Dependency Audit (\`npm audit --omit=dev --audit-level=high\`)"
-              echo ""
-              echo '```text'
-              cat "$audit_file"
-              echo '```'
-            } >> "$GITHUB_STEP_SUMMARY"
+          echo "verify-checks=${{ needs.verify-checks.result }}"
+          echo "verify-tests=${{ needs.verify-tests.result }}"
+          if [ "${{ needs.verify-checks.result }}" != "success" ] || [ "${{ needs.verify-tests.result }}" != "success" ]; then
+            echo "::error::One or more required verification jobs failed."
+            exit 1
           fi
-          if [ "$audit_rc" -ne 0 ]; then
-            echo "::warning title=npm audit (high/critical)::Production dependency audit exited ${audit_rc}. Known upstream transitive chain: mailparser -> html-to-text -> htmlparser2 -> domutils <=4.0.2 (no non-breaking fix as of 2026-12-25). Inspect output/summary for any new advisories."
-          fi
-          exit "$audit_rc"
-      - name: Typecheck workspace and browser contracts
-        run: |
-          npx tsc --noEmit
-          npm run typecheck:contracts-browser
-      - name: Run full boundary, kernel, v0.2, and v0.3 test suites
-        run: npm test
-      - name: Run deterministic v0.2 blind eval stop-loss gate
-        run: npm run eval:v02
 
   verify-frontend:
     runs-on: ubuntu-latest

@@ -10,6 +10,7 @@ import {
   runSandboxedScriptAsync,
   SensitiveWorkspacePathError,
 } from "../packages/sandbox/src/index.ts";
+import { isPidAliveAndNotZombie, waitFor } from "./helpers/wait-for.ts";
 
 function makeTempDir(prefix: string): string {
   return fs.mkdtempSync(path.join(os.tmpdir(), prefix));
@@ -83,45 +84,84 @@ console.log(JSON.stringify({ home: process.env.HOME, fsResults, netResult }));
   }
 });
 
-test("WAVE-D1-SANDBOX-2: Non-blocking async execution (<100ms /health during 1.5s script), AbortSignal cancel, SensitiveWorkspacePathDenied & HardSandboxUnavailable", async () => {
+test("WAVE-D1-SANDBOX-2: Non-blocking async execution (/health finishes while 1.5s script runs), AbortSignal cancel, SensitiveWorkspacePathDenied & HardSandboxUnavailable", async () => {
   const ws = makeTempDir("silan-d1-sbx-async-");
   const dataDir = makeTempDir("silan-d1-sbx-daemon-");
   const slowScript = path.join(ws, "slow.mjs");
-  fs.writeFileSync(slowScript, "setTimeout(() => console.log('DONE'), 1500);\n");
+  // Intentional 1.5s sandbox duration to prove event-loop /health completes concurrently while the child runs.
+  fs.writeFileSync(slowScript, "console.log('STARTED'); setTimeout(() => console.log('DONE'), 1500);\n");
 
   const daemon = await createDaemon({ dataDir, port: 0, authToken: "silan-d1-sbx-token-0123456789" });
   try {
-    // 1. Concurrent /health stays < 100ms while 1.5s sandbox script runs
+    // 1. Concurrent /health completes while the 1.5s sandbox script is actively running
+    let markStarted!: () => void;
+    const scriptStarted = new Promise<void>((resolve) => {
+      markStarted = resolve;
+    });
+    let scriptSettled = false;
+    let scriptElapsedMs = 0;
+    const tScript0 = performance.now();
     const runPromise = runSandboxedScriptAsync({
       workspaceDir: ws,
       scriptPath: slowScript,
       silanDataDir: dataDir,
       timeoutMs: 5_000,
+      onStdoutChunk: (chunk) => {
+        if (chunk.includes("STARTED")) markStarted();
+      },
+    }).finally(() => {
+      scriptSettled = true;
+      scriptElapsedMs = performance.now() - tScript0;
     });
-    await new Promise((r) => setTimeout(r, 80));
+    await scriptStarted;
     const t0 = performance.now();
     const healthRes = await fetch(`${daemon.url}/health`);
-    const elapsedMs = performance.now() - t0;
+    const healthElapsedMs = performance.now() - t0;
+    const healthFinishedBeforeScriptExited = !scriptSettled;
     assert.equal(healthRes.status, 200);
-    assert.ok(elapsedMs < 100, `Expected non-blocking /health < 100ms, got ${elapsedMs.toFixed(1)}ms`);
     const done = await runPromise;
     assert.equal(done.verdict, "accept");
-    assert.equal(done.stdout.trim(), "DONE");
+    assert.deepEqual(done.stdout.trim().split(/\r?\n/), ["STARTED", "DONE"]);
+    assert.equal(
+      healthFinishedBeforeScriptExited,
+      true,
+      `Expected /health (${healthElapsedMs.toFixed(1)}ms) to finish while 1.5s sandbox script was still running (${scriptElapsedMs.toFixed(1)}ms)`,
+    );
+    assert.ok(
+      healthElapsedMs < scriptElapsedMs / 2,
+      `Expected non-blocking /health (${healthElapsedMs.toFixed(1)}ms) < half of sandbox runtime (${(scriptElapsedMs / 2).toFixed(1)}ms)`,
+    );
+    assert.ok(
+      healthElapsedMs < 500,
+      `Expected non-blocking /health < 500ms, got ${healthElapsedMs.toFixed(1)}ms`,
+    );
 
-    // 2. AbortSignal cancels slow script promptly
+    // 2. AbortSignal cancels slow script promptly once started
     const ac = new AbortController();
-    setTimeout(() => ac.abort(), 120);
+    let markAbortStarted!: () => void;
+    const abortScriptStarted = new Promise<void>((resolve) => {
+      markAbortStarted = resolve;
+    });
     const tAbort0 = performance.now();
-    const aborted = await runSandboxedScriptAsync({
+    const abortPromise = runSandboxedScriptAsync({
       workspaceDir: ws,
       scriptPath: slowScript,
       signal: ac.signal,
       timeoutMs: 5_000,
+      onStdoutChunk: (chunk) => {
+        if (chunk.includes("STARTED")) markAbortStarted();
+      },
     });
+    await abortScriptStarted;
+    const tAbortSignal0 = performance.now();
+    ac.abort();
+    const aborted = await abortPromise;
     const abortElapsed = performance.now() - tAbort0;
+    const abortLatencyMs = performance.now() - tAbortSignal0;
     assert.equal(aborted.verdict, "reject");
     assert.equal(aborted.rejectReason, "SandboxAborted");
-    assert.ok(abortElapsed < 1000, `Expected prompt abort, took ${abortElapsed.toFixed(1)}ms`);
+    assert.ok(abortElapsed < 1_000, `Expected prompt abort well before 1.5s script exit, took ${abortElapsed.toFixed(1)}ms`);
+    assert.ok(abortLatencyMs < 500, `Expected fast AbortSignal teardown, took ${abortLatencyMs.toFixed(1)}ms`);
 
     // 3. SensitiveWorkspacePathDenied for silanDataDir, homedir, and /home/sandbox overlap
     const deniedData = await runSandboxedScriptAsync({
@@ -227,20 +267,27 @@ setInterval(() => {}, 1000);
       signal: ac.signal,
       timeoutMs: 10_000,
     });
-    const deadline = Date.now() + 3000;
-    while (!fs.existsSync(grandchildPidFile) && Date.now() < deadline) {
-      await new Promise((r) => setTimeout(r, 30));
-    }
-    assert.ok(fs.existsSync(grandchildPidFile), "Grandchild should have written PID");
-    const gpid = Number(fs.readFileSync(grandchildPidFile, "utf8").trim());
+    const gpid = await waitFor(
+      () => {
+        if (!fs.existsSync(grandchildPidFile)) return null;
+        const parsed = Number(fs.readFileSync(grandchildPidFile, "utf8").trim());
+        return Number.isInteger(parsed) && parsed > 0 ? parsed : null;
+      },
+      { timeoutMs: 3_000, message: "Grandchild should have written PID" },
+    );
     ac.abort();
     const abortRes = await runPromise;
     assert.equal(abortRes.verdict, "reject");
     assert.equal(abortRes.rejectReason, "SandboxAborted");
-    await new Promise((r) => setTimeout(r, 100));
-    let alive = false;
-    try { process.kill(gpid, 0); alive = true; } catch { alive = false; }
-    assert.equal(alive, false, "Grandchild PID must be killed by process-group SIGKILL on abort");
+    await waitFor(() => !isPidAliveAndNotZombie(gpid), {
+      timeoutMs: 3_000,
+      message: `Grandchild PID ${gpid} must be killed by process-group SIGKILL on abort`,
+    });
+    assert.equal(
+      isPidAliveAndNotZombie(gpid),
+      false,
+      "Grandchild PID must be killed by process-group SIGKILL on abort",
+    );
   } finally {
     fs.rmSync(ws, { recursive: true, force: true });
   }

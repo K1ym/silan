@@ -14,6 +14,7 @@ import { createModels, fauxAssistantMessage, fauxProvider, fauxText } from "@ear
 import type { BotCapPreset } from "../packages/contracts/src/index.ts";
 import { createDaemon } from "../apps/daemon/src/index.ts";
 import { createModelPort } from "../packages/ports/src/model/index.ts";
+import { waitFor } from "./helpers/wait-for.ts";
 import {
   ACP_EXECUTOR_PORT_ID,
   AcpExecutorAdapter,
@@ -1359,6 +1360,10 @@ test("E0-5 (C1-H4, C1-H5, C1-H6): SSE /run disconnect abort <300ms, autoStartFai
   let stepMode: "slow_abort" | "fail_with_cost" | "overspend_ok" | "forged_note" | "unchanged_rev_note" | "valid_preimage_file" = "fail_with_cost";
   let abortObservedAtMs = 0;
   let noteIdRef = "";
+  let markSlowAbortEntered!: () => void;
+  const slowAbortEntered = new Promise<void>((resolve) => {
+    markSlowAbortEntered = resolve;
+  });
 
   const mockCodex: ExecutorPort = {
     recordsSpendDirectly: false,
@@ -1373,6 +1378,7 @@ test("E0-5 (C1-H4, C1-H5, C1-H6): SSE /run disconnect abort <300ms, autoStartFai
     isAvailable: async () => ({ available: true }),
     executeStep: async (req: ExecutorStepRequest) => {
       if (stepMode === "slow_abort") {
+        markSlowAbortEntered();
         await new Promise<void>((resolve, reject) => {
           const onAbort = () => {
             abortObservedAtMs = Date.now();
@@ -1506,11 +1512,14 @@ test("E0-5 (C1-H4, C1-H5, C1-H6): SSE /run disconnect abort <300ms, autoStartFai
       headers: { authorization: `Bearer ${daemon.authToken!}` },
       signal: reqAbort.signal,
     }).catch(() => null);
-    await new Promise((r) => setTimeout(r, 60));
+    await slowAbortEntered;
     const disconnectedAtMs = Date.now();
     reqAbort.abort();
     await fetchPromise;
-    await new Promise((r) => setTimeout(r, 120));
+    await waitFor(() => abortObservedAtMs > 0, {
+      timeoutMs: 3_000,
+      message: "Client SSE disconnect MUST trigger executor AbortSignal",
+    });
     assert.ok(abortObservedAtMs > 0, "Client SSE disconnect MUST trigger executor AbortSignal");
     assert.ok(abortObservedAtMs - disconnectedAtMs < 300, `Expected abort < 300ms, got ${abortObservedAtMs - disconnectedAtMs}ms`);
 

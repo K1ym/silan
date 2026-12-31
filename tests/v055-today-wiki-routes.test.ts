@@ -61,6 +61,7 @@ import {
   OutputRedactor,
   PreSendSecretScanner,
 } from "../packages/secrets/src/index.ts";
+import { flushEventLoopTicks, waitFor } from "./helpers/wait-for.ts";
 
 // ---------------------------------------------------------------------------
 // Minimal in-test pure port adapters backed by real NoteStore & MemoryStore
@@ -1916,12 +1917,8 @@ test("M2-W2: post-turn non-blocking MemCell distill hook (JSON & SSE), RT-R3-NB1
     return { status: res.status, json, text };
   };
 
-  const waitUntil = async (pred: () => boolean, timeoutMs = 2000): Promise<void> => {
-    const deadline = Date.now() + timeoutMs;
-    while (Date.now() < deadline) {
-      if (pred()) return;
-      await new Promise((r) => setTimeout(r, 15));
-    }
+  const waitUntil = async (pred: () => boolean, timeoutMs = 3_000, message?: string): Promise<void> => {
+    await waitFor(pred, { timeoutMs, intervalMs: 15, message });
   };
 
   const listSpaceMemories = (spaceId: string) =>
@@ -2009,16 +2006,23 @@ test("M2-W2: post-turn non-blocking MemCell distill hook (JSON & SSE), RT-R3-NB1
     const expectedJsonHash = crypto.createHash("sha256").update(jsonPrompt.split("。").filter(Boolean).map((s) => `${s}。`).join("\n"), "utf8").digest("hex");
     assert.ok(wmRowsBefore.some((r) => r.source_kind === "chat_turn" && r.source_id.startsWith("turn_") && r.last_content_hash === expectedJsonHash));
 
+    const diagBeforeDup = getPostTurnDistillDiagnostics();
     const dupTurn = await api("/api/runtime/turn", {
       method: "POST",
       body: JSON.stringify({ spaceId: spA.id, conversationId: "conv_m2w2_1", prompt: jsonPrompt, stream: true }),
     });
     assert.equal(dupTurn.status, 200);
-    await new Promise((r) => setTimeout(r, 80));
+    await waitUntil(
+      () => getPostTurnDistillDiagnostics().judgeSucceeded > diagBeforeDup.judgeSucceeded,
+      3_000,
+      "dupTurn post-turn judge completion",
+    );
+    await flushEventLoopTicks(4);
     assert.equal(listSpaceMemories(spA.id).length, memCountBeforeDup, "Repeated turn prompt MUST be deduplicated by ingest_watermarks");
     assert.equal(daemon.commitmentStore.listCommitments({ spaceId: spA.id }).length, cmtCountBeforeDup, "Repeated turn prompt MUST NOT duplicate proposed commitments");
 
     // 4. Low-entropy chitchat & ephemeral imperative commands skipped (0 new memories)
+    const emptyBeforeChitchat = getPostTurnDistillDiagnostics().judgeEmpty;
     const chitchatTurn = await api("/api/runtime/turn", {
       method: "POST",
       body: JSON.stringify({ spaceId: spA.id, conversationId: "conv_m2w2_1", prompt: "收到，好的 👍" }),
@@ -2029,7 +2033,11 @@ test("M2-W2: post-turn non-blocking MemCell distill hook (JSON & SSE), RT-R3-NB1
       body: JSON.stringify({ spaceId: spA.id, conversationId: "conv_m2w2_1", prompt: "Review chapter 1 pacing" }),
     });
     assert.equal(imperativeTurn.status, 200);
-    await new Promise((r) => setTimeout(r, 60));
+    await waitUntil(
+      () => getPostTurnDistillDiagnostics().judgeEmpty >= emptyBeforeChitchat + 2,
+      3_000,
+      "chitchat and imperative turns must settle with empty judgment",
+    );
     assert.equal(listSpaceMemories(spA.id).length, memCountBeforeDup);
 
     // 5. Secret text blocked (dynamic literal to satisfy Push Protection) — both HTTP gate & direct hook defense-in-depth
@@ -2077,7 +2085,7 @@ test("M2-W2: post-turn non-blocking MemCell distill hook (JSON & SSE), RT-R3-NB1
       spaceId: spShredPending.id, compartmentId: spShredPending.compartmentId, conversationId: "conv_shred", turnId: "turn_shred_direct",
       userPrompt: "待遗忘空间报价 55 元不应落记忆", auth: humanAuth, speakerKind: "silan",
     });
-    await new Promise((r) => setTimeout(r, 80));
+    await flushEventLoopTicks(4);
     assert.equal(listSpaceMemories(spToctou.id).length, 0, "Stale runBasis flipped before setImmediate MUST abort distill");
     assert.equal(listSpaceMemories(spA.id).length, memCountBeforeDup);
     assert.equal(listSpaceMemories(spArchived.id).length, 0);
@@ -2196,8 +2204,13 @@ test("M2-W2: post-turn non-blocking MemCell distill hook (JSON & SSE), RT-R3-NB1
     const priceLines = Array.from({ length: 70 }, (_, i) => `品项${i + 1}：手工甜点配送报价 ${20 + i} 元/盒。`).join("\n");
     const tB2Start = performance.now();
     assert.equal((await hApi("/api/runtime/turn", { method: "POST", body: JSON.stringify({ spaceId: spPrice.id, prompt: priceLines }) })).status, 200);
-    await waitUntil(() => listHardMems(spPrice.id).length > 0);
-    await new Promise((r) => setTimeout(r, 80));
+    await waitUntil(() => {
+      const wm = hardDaemon.memoryStore
+        .getDatabase()
+        .prepare(`SELECT COUNT(*) AS c FROM ingest_watermarks WHERE compartment_id = ?`)
+        .get(spPrice.compartmentId) as { c: number };
+      return wm.c >= 1;
+    }, 3_000, "B2 70-line price list distill watermark");
     const b2Elapsed = performance.now() - tB2Start;
     const priceMems = listHardMems(spPrice.id);
     assert.ok(priceMems.length >= 1 && priceMems.length <= 6, `B2: 70-line price list must be bounded <= 6 facts, got ${priceMems.length}`);
@@ -2221,8 +2234,13 @@ test("M2-W2: post-turn non-blocking MemCell distill hook (JSON & SSE), RT-R3-NB1
       { name: "语义信号过滤空间", description: "NB2", status: "active", mountedFolders: [], tags: ["信号"] },
       hardDaemon.kernel.getAuthorityEpoch(),
     );
+    const emptyBeforeNb2 = getPostTurnDistillDiagnostics().judgeEmpty;
     assert.equal((await hApi("/api/runtime/turn", { method: "POST", body: JSON.stringify({ spaceId: spNb2.id, prompt: "What is the price of tea?\nReview chapter 1 pacing" }) })).status, 200);
-    await new Promise((r) => setTimeout(r, 80));
+    await waitUntil(
+      () => getPostTurnDistillDiagnostics().judgeEmpty > emptyBeforeNb2,
+      3_000,
+      "NB2 empty judgment settlement",
+    );
     assert.equal(listHardMems(spNb2.id).length, 0, "NB2: pure question + ephemeral command must yield 0 memories");
 
     assert.equal((await hApi("/api/runtime/turn", { method: "POST", body: JSON.stringify({ spaceId: spNb2.id, prompt: "等客户明天回复签收文件。周五前提交季度报告。" }) })).status, 200);
@@ -2257,7 +2275,7 @@ test("M2-W2: post-turn non-blocking MemCell distill hook (JSON & SSE), RT-R3-NB1
     const isoBot = (botCreate.json as { bot: { id: string } }).bot;
     assert.equal((await hApi(`/api/spaces/${spIso.id}/bots`, { method: "POST", body: JSON.stringify({ botId: isoBot.id }) })).status, 201);
     assert.equal((await hApi("/api/runtime/turn", { method: "POST", body: JSON.stringify({ spaceId: spIso.id, prompt: "@iso_bot 报价 600 元/件。" }) })).status, 200);
-    await new Promise((r) => setTimeout(r, 80));
+    await flushEventLoopTicks(4);
     assert.equal(listHardMems(spIso.id).length, 0, "NB3: non-human and @Bot turns must not distill into space compartment");
 
     assert.equal((await hApi("/api/runtime/turn", { method: "POST", body: JSON.stringify({ spaceId: spShared.id, prompt: "共享门店原料预算锁定 8800 元。" }) })).status, 200);
@@ -2474,6 +2492,7 @@ test("M2-W2: post-turn non-blocking MemCell distill hook (JSON & SSE), RT-R3-NB1
       return origFaultUpsert(entryInput);
     }) as typeof hardDaemon.memoryStore.upsertEntry;
     try {
+      const succeededBeforeFault = getPostTurnDistillDiagnostics().judgeSucceeded;
       const faultRes = await Promise.all([
         hApi("/api/runtime/turn", { method: "POST", body: JSON.stringify({ spaceId: spFault.id, prompt: faultPrompt }) }),
         hApi("/api/runtime/turn", { method: "POST", body: JSON.stringify({ spaceId: spFault.id, prompt: faultPrompt }) }),
@@ -2482,9 +2501,9 @@ test("M2-W2: post-turn non-blocking MemCell distill hook (JSON & SSE), RT-R3-NB1
       assert.ok(faultRes.every((r) => r.status === 200));
       await waitUntil(() => {
         const wm = popDb.prepare(`SELECT COUNT(*) AS c FROM ingest_watermarks WHERE compartment_id = ?`).get(spFault.compartmentId) as { c: number };
-        return wm.c >= 1;
-      });
-      await new Promise((r) => setTimeout(r, 100));
+        return wm.c >= 1 && getPostTurnDistillDiagnostics().judgeSucceeded >= succeededBeforeFault + 3;
+      }, 3_000, "R4-B2a fault recovery watermark + all 3 concurrent judges");
+      await flushEventLoopTicks(4);
       assert.equal(injectedFault, true);
       assert.equal(listHardMems(spFault.id).length, 6, `R4-B2a: fault recovery must yield exact 6 unique facts, got ${listHardMems(spFault.id).length}`);
       const faultConflicts = popDb.prepare(`SELECT COUNT(*) AS c FROM memory_conflict_candidates WHERE compartment_id = ?`).get(spFault.compartmentId) as { c: number };
@@ -2578,6 +2597,7 @@ test("M2-W2: post-turn non-blocking MemCell distill hook (JSON & SSE), RT-R3-NB1
       "铰链报价：当前 85 元/副。",
       "拉手报价：当前 96 元/套。",
     ].join("\n");
+    const succeededBeforeConc = getPostTurnDistillDiagnostics().judgeSucceeded;
     const [concA, concB] = await Promise.all([
       hApi("/api/runtime/turn", { method: "POST", body: JSON.stringify({ spaceId: spConcurrent.id, prompt: sixFactPrompt }) }),
       hApi("/api/runtime/turn", { method: "POST", body: JSON.stringify({ spaceId: spConcurrent.id, prompt: sixFactPrompt }) }),
@@ -2586,9 +2606,9 @@ test("M2-W2: post-turn non-blocking MemCell distill hook (JSON & SSE), RT-R3-NB1
     assert.equal(concB.status, 200);
     await waitUntil(() => {
       const wm = popDb.prepare(`SELECT COUNT(*) AS c FROM ingest_watermarks WHERE compartment_id = ?`).get(spConcurrent.compartmentId) as { c: number };
-      return wm.c >= 1;
-    });
-    await new Promise((r) => setTimeout(r, 100));
+      return wm.c >= 1 && getPostTurnDistillDiagnostics().judgeSucceeded >= succeededBeforeConc + 2;
+    }, 3_000, "R3-B2 concurrent turns watermark + both judges");
+    await flushEventLoopTicks(4);
     assert.equal(listHardMems(spConcurrent.id).length, 6, `R3-B2: concurrent identical turns must write exactly 6 facts, got ${listHardMems(spConcurrent.id).length}`);
     const concConflicts = popDb
       .prepare(`SELECT COUNT(*) AS c FROM memory_conflict_candidates WHERE compartment_id = ?`)
@@ -2648,8 +2668,8 @@ test("M2-W2: post-turn non-blocking MemCell distill hook (JSON & SSE), RT-R3-NB1
       }) as typeof hardDaemon.memoryStore.upsertEntry;
       try {
         assert.equal((await hApi("/api/runtime/turn", { method: "POST", body: JSON.stringify({ spaceId: spMid.id, prompt: midPrompt }) })).status, 200);
-        await waitUntil(() => triggeredCut);
-        await new Promise((r) => setTimeout(r, 100));
+        await waitUntil(() => triggeredCut, 3_000, `R3-B1 (${mode}) triggeredCut`);
+        await flushEventLoopTicks(6);
         assert.equal(listHardMems(spMid.id).length, 2, `R3-B1 (${mode}): distillation must stop at 2 facts after mid-yield ${mode}, got ${listHardMems(spMid.id).length}`);
         assert.equal(hardDaemon.commitmentStore.listCommitments({ spaceId: spMid.id }).length, 0, `R3-B1 (${mode}): 0 commitments may be written after mid-yield ${mode}`);
         const midWm = popDb.prepare(`SELECT COUNT(*) AS c FROM ingest_watermarks WHERE compartment_id = ?`).get(spMid.compartmentId) as { c: number };
@@ -2693,8 +2713,10 @@ test("M2-W2: post-turn non-blocking MemCell distill hook (JSON & SSE), RT-R3-NB1
     );
     const cmtBurstPrompt = Array.from({ length: 40 }, (_, i) => `我来跟进确认物料清单第${i + 1}号`).join("；");
     assert.equal((await hApi("/api/runtime/turn", { method: "POST", body: JSON.stringify({ spaceId: spCmtBurst.id, prompt: cmtBurstPrompt }) })).status, 200);
-    await waitUntil(() => hardDaemon.commitmentStore.listCommitments({ spaceId: spCmtBurst.id }).length >= 1);
-    await new Promise((r) => setTimeout(r, 80));
+    await waitUntil(() => {
+      const wm = popDb.prepare(`SELECT COUNT(*) AS c FROM ingest_watermarks WHERE compartment_id = ?`).get(spCmtBurst.compartmentId) as { c: number };
+      return wm.c >= 1;
+    }, 3_000, "R2-NB2 commitment burst watermark");
     const burstCmts = hardDaemon.commitmentStore.listCommitments({ spaceId: spCmtBurst.id });
     assert.ok(burstCmts.length >= 1 && burstCmts.length <= 6, `R2-NB2: post-turn commitments must be bounded <= 6, got ${burstCmts.length}`);
   } finally {
@@ -2747,9 +2769,9 @@ test("M2-W2: post-turn non-blocking MemCell distill hook (JSON & SSE), RT-R3-NB1
       });
       assert.equal(raceRes.status, 200);
       await raceRes.text();
-      await waitUntil(() => closePromise !== null);
+      await waitUntil(() => closePromise !== null, 3_000, "mid-yield closePromise trigger");
       await (closePromise ?? closeDaemon.close());
-      await new Promise((r) => setTimeout(r, 80));
+      await flushEventLoopTicks(6);
       assert.equal(unhandled.length, 0, `mid-yield daemon.close() (${useStream ? "SSE" : "JSON"}) MUST produce 0 unhandled rejections`);
       assert.equal(getPostTurnDistillDiagnostics().failedUnexpected, diagBefore.failedUnexpected, "Mid-yield shutdown race must never record unexpected failure");
     } finally {

@@ -14,6 +14,7 @@ import {
   parseSharedSpaceRecordId,
   sealE2eeEnvelope,
 } from "../packages/ports/src/index.ts";
+import { waitFor } from "./helpers/wait-for.ts";
 
 function makeTempDir(prefix: string): string {
   return fs.mkdtempSync(path.join(os.tmpdir(), prefix));
@@ -570,7 +571,10 @@ test("E3-SS4: Real 3-daemon /ws/shared + Blind StandbyRelay, replay-after-restar
 
     // Pull rotated key on B so B is synced to epoch 3
     await apiJson(daemonB.url, tokB, "POST", `/api/shared-spaces/${spaceId}/sync/pull`, {});
-    await new Promise((r) => setTimeout(r, 100));
+    await waitFor(
+      () => daemonB.sharedSpaces.getSharedSpace(spaceId)?.keyEpoch === joinC.keyEpoch,
+      { timeoutMs: 3_000, message: `Member B must sync to rotated keyEpoch ${joinC.keyEpoch}` },
+    );
 
     // 3. Host A publishes Mode B excerpt -> verify Blind Relay holds 0 plaintext bytes, B & C both decrypt
     const EXCERPT_SECRET_TEXT = "BLIND_RELAY_E2EE_PLAINTEXT_CANARY_2026";
@@ -595,7 +599,12 @@ test("E3-SS4: Real 3-daemon /ws/shared + Blind StandbyRelay, replay-after-restar
 
     await apiJson(daemonB.url, tokB, "POST", `/api/shared-spaces/${spaceId}/sync/pull`, {});
     await apiJson(daemonC.url, tokC, "POST", `/api/shared-spaces/${spaceId}/sync/pull`, {});
-    await new Promise((r) => setTimeout(r, 120));
+    await waitFor(
+      () =>
+        daemonB.sharedSpaces.listSyncRecords(spaceId).some((r) => r.body === EXCERPT_SECRET_TEXT) &&
+        daemonC.sharedSpaces.listSyncRecords(spaceId).some((r) => r.body === EXCERPT_SECRET_TEXT),
+      { timeoutMs: 3_000, message: "Members B and C must both decrypt synced excerpt" },
+    );
 
     const recB = daemonB.sharedSpaces.listSyncRecords(spaceId);
     const recC = daemonC.sharedSpaces.listSyncRecords(spaceId);
@@ -655,7 +664,10 @@ test("E3-SS4: Real 3-daemon /ws/shared + Blind StandbyRelay, replay-after-restar
     assert.equal(evictRes.status, 200);
     assert.ok(evictRes.data.evictedWithoutRemoteRecall.includes(idC.pubId));
     await apiJson(daemonB.url, tokB, "POST", `/api/shared-spaces/${spaceId}/sync/pull`, {});
-    await new Promise((r) => setTimeout(r, 80));
+    await waitFor(
+      () => daemonB.sharedSpaces.getSharedSpace(spaceId)?.keyEpoch === evictRes.data.keyEpoch,
+      { timeoutMs: 3_000, message: `Active Member B must sync to post-eviction keyEpoch ${evictRes.data.keyEpoch}` },
+    );
 
     const POST_EVICT_SECRET = "POST_EVICTION_FORWARD_SECRET_999";
     const draftAfterEvict = (await apiJson<{ draft: { id: string } }>(
@@ -667,7 +679,10 @@ test("E3-SS4: Real 3-daemon /ws/shared + Blind StandbyRelay, replay-after-restar
     });
     await apiJson(daemonB.url, tokB, "POST", `/api/shared-spaces/${spaceId}/sync/pull`, {});
     await apiJson(daemonC.url, tokC, "POST", `/api/shared-spaces/${spaceId}/sync/pull`, {});
-    await new Promise((r) => setTimeout(r, 100));
+    await waitFor(
+      () => daemonB.sharedSpaces.listSyncRecords(spaceId).some((r) => r.body === POST_EVICT_SECRET),
+      { timeoutMs: 3_000, message: "Active Member B must decrypt post-eviction delta" },
+    );
 
     assert.ok(daemonB.sharedSpaces.listSyncRecords(spaceId).some((r) => r.body === POST_EVICT_SECRET), "Active Member B must decrypt post-eviction delta");
     assert.equal(daemonC.sharedSpaces.listSyncRecords(spaceId).some((r) => r.body === POST_EVICT_SECRET), false, "Evicted Member C MUST NOT decrypt post-eviction delta");
@@ -726,7 +741,10 @@ test("E3-SS4: Real 3-daemon /ws/shared + Blind StandbyRelay, replay-after-restar
     daemonA = await createDaemon({ dataDir: dirA, host: "127.0.0.1", port: 0, authToken: tokA });
     await apiJson(daemonA.url, tokA, "POST", `/api/shared-spaces/${spaceId}/promote-host`, { newHostPubId: idB.pubId });
     await apiJson(daemonA.url, tokA, "POST", `/api/shared-spaces/${spaceId}/sync/pull`, {});
-    await new Promise((r) => setTimeout(r, 120));
+    await waitFor(
+      () => daemonA.sharedSpaces.listSyncRecords(spaceId).some((r) => r.body === PROMOTED_TEXT),
+      { timeoutMs: 3_000, message: "Returned Host A must sync cleanly from promoted Host B" },
+    );
     assert.ok(daemonA.sharedSpaces.listSyncRecords(spaceId).some((r) => r.body === PROMOTED_TEXT), "Returned Host A must sync cleanly from promoted Host B");
 
     // 9. Out-of-order Tombstone dominance + regex-metacharacter spaceId (`spc.team+1`) + Legal Hold preservation
@@ -1314,7 +1332,10 @@ test("E3-SS5: R3 Hardening Regressions (RT-E3-R3-B1..B3, NB1..NB2, QA-E3-R3-NB1.
     const p2 = (await apiJson<{ recordId: string }>(daemonA.url, tokA, "POST", `/api/shared-spaces/${sharedId}/publish-excerpt`, { draftId: d2.id, humanApproved: true })).data;
 
     await apiJson(daemonB.url, tokB, "POST", `/api/shared-spaces/${sharedId}/sync/pull`, {});
-    await new Promise((r) => setTimeout(r, 120));
+    await waitFor(
+      () => daemonB.sharedSpaces.listSyncRecords(sharedId).length === 2,
+      { timeoutMs: 3_000, message: "Peer B must sync both CJK records" },
+    );
     assert.equal(daemonB.sharedSpaces.listSyncRecords(sharedId).length, 2);
 
     // Place legal hold on p2 on Peer B, send single-record tombstone for [p1, p2] (NOT whole-space yet) to verify CJK FTS5 optimize + hold release
@@ -1343,7 +1364,10 @@ test("E3-SS5: R3 Hardening Regressions (RT-E3-R3-B1..B3, NB1..NB2, QA-E3-R3-NB1.
     const d3 = (await apiJson<{ draft: { id: string } }>(daemonA.url, tokA, "POST", `/api/shared-spaces/${sharedId}/mode-b/drafts`, { title: "终审清除", excerptText: "最终销毁验证内容" })).data.draft;
     const p3 = (await apiJson<{ recordId: string }>(daemonA.url, tokA, "POST", `/api/shared-spaces/${sharedId}/publish-excerpt`, { draftId: d3.id, humanApproved: true })).data;
     await apiJson(daemonB.url, tokB, "POST", `/api/shared-spaces/${sharedId}/sync/pull`, {});
-    await new Promise((r) => setTimeout(r, 120));
+    await waitFor(
+      () => daemonB.sharedSpaces.listSyncRecords(sharedId).some((r) => r.recordId === p3.recordId),
+      { timeoutMs: 3_000, message: "Peer B must sync p3 before host forget" },
+    );
     assert.ok(daemonB.sharedSpaces.listSyncRecords(sharedId).some((r) => r.recordId === p3.recordId));
 
     const hostForget = await apiJson<{

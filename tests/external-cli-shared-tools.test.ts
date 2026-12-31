@@ -28,6 +28,7 @@ import {
   type ExecutorEvent,
 } from "../packages/ports/src/executor/index.ts";
 import { parseXlsxAttachment } from "../packages/ports/src/model/index.ts";
+import { waitFor } from "./helpers/wait-for.ts";
 import { buildSpaceNodeS2Tools } from "../apps/daemon/src/s2/node-tools-plugin.ts";
 import { createS2ToolBackend, mintSpaceS2Cap } from "../apps/daemon/src/s2/tool-backend.ts";
 import { probeBwrapAvailable } from "../packages/sandbox/src/index.ts";
@@ -676,7 +677,10 @@ test("EXT-1: Real codex-cli (bwrap) via CodexExecutorAdapter covers permission d
 
       // AbortSignal closes Unix socket immediately
       acRev.abort();
-      await new Promise((r) => setTimeout(r, 80));
+      await waitFor(() => !fs.existsSync(revBridge.bridge.socketPath), {
+        timeoutMs: 3_000,
+        message: "AbortSignal must tear down MCP socket",
+      });
       assert.equal(fs.existsSync(revBridge.bridge.socketPath), false, "AbortSignal must tear down MCP socket");
     } finally {
       await revBridge.close();
@@ -1025,7 +1029,7 @@ test("EXT-2: Real agy 1.6.4 (agy acp in bwrap) + AcpExecutorAdapter covers permi
 
             // 1. Reject via HTTP cancel endpoint
             const p1 = editReq("eff_reject");
-            while (stagedEffectIds.length < 1) await new Promise((r) => setTimeout(r, 10));
+            await waitFor(() => stagedEffectIds.length >= 1, { timeoutMs: 3_000, message: "eff_reject staged" });
             const eff1 = stagedEffectIds[0]!;
             const c1 = await apiJson(daemon.url, daemon.authToken!, "POST", `/api/effects/${eff1}/cancel`);
             assert.equal(c1.status, 200);
@@ -1034,7 +1038,7 @@ test("EXT-2: Real agy 1.6.4 (agy acp in bwrap) + AcpExecutorAdapter covers permi
 
             // 2. Approve-only-once via HTTP authorize endpoint -> Confirmed -> replay returns 409
             const p2 = editReq("eff_approve");
-            while (stagedEffectIds.length < 2) await new Promise((r) => setTimeout(r, 10));
+            await waitFor(() => stagedEffectIds.length >= 2, { timeoutMs: 3_000, message: "eff_approve staged" });
             const eff2 = stagedEffectIds[1]!;
             const a2 = await apiJson(daemon.url, daemon.authToken!, "POST", `/api/effects/${eff2}/authorize`);
             assert.equal(a2.status, 200);
@@ -1043,14 +1047,17 @@ test("EXT-2: Real agy 1.6.4 (agy acp in bwrap) + AcpExecutorAdapter covers permi
               sessionId: "sess_2pc",
               update: { sessionUpdate: "tool_call_update", toolCallId: "eff_approve", name: "edit_file", status: "completed", rawOutput: { ok: true } },
             });
-            await new Promise((r) => setTimeout(r, 40));
+            await waitFor(() => daemon.kernel.getEffect(eff2)?.state === "Confirmed", {
+              timeoutMs: 3_000,
+              message: "eff_approve must transition to Confirmed",
+            });
             assert.equal(daemon.kernel.getEffect(eff2)?.state, "Confirmed");
             const a2Replay = await apiJson(daemon.url, daemon.authToken!, "POST", `/api/effects/${eff2}/authorize`);
             assert.equal(a2Replay.status, 409, "Ring-0 effect authorization must take effect only once");
 
             // 3. Mid-wait authority_epoch revocation cancels pending effect AND blocks all subsequent requests immediately
             const p3 = editReq("eff_revoke");
-            while (stagedEffectIds.length < 3) await new Promise((r) => setTimeout(r, 10));
+            await waitFor(() => stagedEffectIds.length >= 3, { timeoutMs: 3_000, message: "eff_revoke staged" });
             const eff3 = stagedEffectIds[2]!;
             daemon.kernel.bumpAuthorityEpoch(true);
             nativeOutcomes.revoke = (await p3).outcome.outcome;

@@ -12,6 +12,7 @@ import { createModels, fauxAssistantMessage, fauxProvider, fauxText, fauxToolCal
 import { DaemonApiError, DaemonClient } from "../apps/cli/src/client.ts";
 import { createDaemon } from "../apps/daemon/src/index.ts";
 import { loadNodeProposalRecord } from "../apps/daemon/src/s2/node-tools-plugin.ts";
+import { waitFor } from "./helpers/wait-for.ts";
 import { deleteS2ResumeSnapshot, loadS2ResumeSnapshot, saveS2ResumeSnapshot } from "../apps/daemon/src/s2/trajectory-store.ts";
 import {
   ExecutionNodeSchema,
@@ -239,21 +240,28 @@ async function waitForLeaseTerminal(
   leaseId: string,
   timeoutMs = 8_000,
 ): Promise<LeaseRecordWithExtras> {
-  const deadline = Date.now() + timeoutMs;
-  while (Date.now() < deadline) {
-    const { leases } = await owner.requestJson<{ leases: LeaseRecordWithExtras[] }>(
-      "GET",
-      `/api/spaces/${spaceId}/nodes/leases?includeResults=true`,
-    );
-    const found = leases.find((l) => l.leaseId === leaseId);
-    if (found && (found.status === "completed" || found.status === "failed" || found.status === "fenced_revoked" || found.status === "expired")) {
-      const { result: _r, adoption: _a, ...baseLease } = found;
-      NodeTaskLeaseSchema.parse(baseLease);
-      return found;
-    }
-    await new Promise((r) => setTimeout(r, 25));
-  }
-  throw new Error(`Timed out waiting for terminal lease '${leaseId}'`);
+  return await waitFor(
+    async () => {
+      const { leases } = await owner.requestJson<{ leases: LeaseRecordWithExtras[] }>(
+        "GET",
+        `/api/spaces/${spaceId}/nodes/leases?includeResults=true`,
+      );
+      const found = leases.find((l) => l.leaseId === leaseId);
+      if (
+        found &&
+        (found.status === "completed" ||
+          found.status === "failed" ||
+          found.status === "fenced_revoked" ||
+          found.status === "expired")
+      ) {
+        const { result: _r, adoption: _a, ...baseLease } = found;
+        NodeTaskLeaseSchema.parse(baseLease);
+        return found;
+      }
+      return null;
+    },
+    { timeoutMs, intervalMs: 25, message: `Timed out waiting for terminal lease '${leaseId}'` },
+  );
 }
 
 function assertNoWorkspaceLeakInStateDir(stateDir: string, forbiddenNeedles: readonly string[]): void {
@@ -982,10 +990,12 @@ test("P1 Write-Back Journey 2: 3-process isolated Storage Node A + mountless Com
   });
   await waitForLeaseTerminal(owner, space.id, dispOffline.lease.leaseId);
 
-  // Kill Storage Node A OS process
+  // Kill Storage Node A OS process and wait for Primary WS close handler to observe disconnect
   await workerA.stopGraceful();
-  // Wait briefly for Primary WS close handler to observe disconnect
-  await new Promise((r) => setTimeout(r, 80));
+  await waitFor(() => !daemon.nodeHub.isDirectNodeConnected(pairedA.nodeId), {
+    timeoutMs: 3_000,
+    message: "Primary WS close handler must observe Storage Node A disconnect",
+  });
 
   await expectApiError(
     () =>
@@ -2475,15 +2485,15 @@ test("P1 Journey 6: fib_node_* /resume separates approval, actual node execution
     { approved: true, continueRun: true },
   );
   // Wait for the new lease on pairedSlow to be created, then revoke it via HTTP!
-  let targetRevokeLeaseId = "";
-  for (let i = 0; i < 60 && !targetRevokeLeaseId; i++) {
-    const found = daemon.store.nodes
-      .listLeases({ spaceId: space.id })
-      .find((l) => l.nodeId === pairedSlow.nodeId && !existingSlowLeases.has(l.leaseId));
-    if (found) targetRevokeLeaseId = found.leaseId;
-    else await new Promise((r) => setTimeout(r, 15));
-  }
-  assert.ok(targetRevokeLeaseId, "In-flight slow lease must be observable for revocation");
+  const targetRevokeLeaseId = await waitFor(
+    () => {
+      const found = daemon.store.nodes
+        .listLeases({ spaceId: space.id })
+        .find((l) => l.nodeId === pairedSlow.nodeId && !existingSlowLeases.has(l.leaseId));
+      return found ? found.leaseId : null;
+    },
+    { timeoutMs: 3_000, intervalMs: 15, message: "In-flight slow lease must be observable for revocation" },
+  );
   await owner.requestJson("POST", `/api/nodes/${pairedSlow.nodeId}/revoke`, {});
   const res6Revoke = S2ResumeResponseSchema.parse(await resumeRevokePromise);
   assert.equal(res6Revoke.status, "action_failed");
