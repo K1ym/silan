@@ -331,7 +331,7 @@ export function PaperStudioView({
     {
       id: "copy-md",
       label: "复制 Markdown",
-      icon: "copy",
+      icon: "copy" as const,
       onSelect: handleCopyMarkdown,
     },
     ...(!hideRightRail
@@ -339,7 +339,7 @@ export function PaperStudioView({
           {
             id: "open-history",
             label: "版本历史",
-            icon: "history" as const,
+            icon: "clock" as const,
             onSelect: () => {
               setInspectorTab("history");
               setRightOpen(true);
@@ -356,13 +356,17 @@ export function PaperStudioView({
           },
         ]
       : []),
-    {
-      id: "delete-note",
-      label: "删除笔记",
-      icon: "trash",
-      danger: true,
-      onSelect: onDeleteNote,
-    },
+    ...(onDeleteNote
+      ? [
+          {
+            id: "delete-note",
+            label: "删除笔记",
+            icon: "trash" as const,
+            danger: true,
+            onSelect: onDeleteNote,
+          },
+        ]
+      : []),
   ];
 
   const renderCoverPickerPopover = () => (

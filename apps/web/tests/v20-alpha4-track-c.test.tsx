@@ -516,6 +516,7 @@ describe("Silan v2.0.0-alpha.4 Track C — Frameless Safe-Zone, Physical Feel, P
 
     const { container: spacesDom } = render(
       <SidebarSpacesSection
+        variant="desktop"
         spaces={[supersededPersonal, sharedSpace]}
         activeSpace={sharedSpace}
         destination="space"
