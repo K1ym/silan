@@ -38,7 +38,7 @@ export const FeedbackClientLogEntrySchema = z
   })
   .strict();
 
-export const CreateFeedbackBundleBodySchema = z
+const CanonicalFeedbackBundleBodySchema = z
   .object({
     kind: z.enum(["bug", "feature_or_ux"]),
     summary: z.string().trim().min(1).max(16_000),
@@ -49,6 +49,77 @@ export const CreateFeedbackBundleBodySchema = z
     userAgent: z.string().trim().max(512).optional(),
   })
   .strict();
+
+const UiFeedbackDialogBodySchema = z
+  .object({
+    kind: z.enum(["bug", "suggestion", "feature_or_ux"]),
+    title: z.string().trim().min(1).max(512),
+    description: z.string().max(15_000).optional(),
+    routeTag: z.string().trim().max(256).optional(),
+    includeDiagnostics: z.boolean().optional(),
+    diagnostics: z
+      .array(
+        z.object({
+          timestampMs: z.number().finite(),
+          kind: z.string().trim().min(1).max(64),
+          message: z.string().max(4000),
+          detail: z.string().max(4000).optional(),
+          route: z.string().max(256).optional(),
+        }),
+      )
+      .max(MAX_FEEDBACK_CLIENT_LOGS)
+      .optional(),
+    screenshot: z
+      .object({
+        filename: z.string().max(256).optional(),
+        mimeType: z.string().max(64),
+        dataBase64: z.string(),
+      })
+      .nullable()
+      .optional(),
+    clientMeta: z
+      .object({
+        userAgent: z.string().max(512).optional(),
+        viewport: z.string().max(64).optional(),
+        timestampIso: z.string().max(64).optional(),
+      })
+      .optional(),
+  })
+  .strict();
+
+export const CreateFeedbackBundleBodySchema = z.preprocess((val) => {
+  if (val && typeof val === "object" && !Array.isArray(val) && "title" in val && !("summary" in val)) {
+    const parsedUi = UiFeedbackDialogBodySchema.safeParse(val);
+    if (!parsedUi.success) return val;
+    const u = parsedUi.data;
+    const combinedSummary = u.description?.trim()
+      ? `${u.title.trim()}\n\n${u.description.trim()}`
+      : u.title.trim();
+    const screenshotDataUrl =
+      u.screenshot && u.screenshot.mimeType.toLowerCase() === "image/png" && u.screenshot.dataBase64
+        ? `data:image/png;base64,${u.screenshot.dataBase64}`
+        : null;
+    return {
+      kind: u.kind === "suggestion" ? ("feature_or_ux" as const) : u.kind,
+      summary: combinedSummary,
+      ...(u.routeTag ? { routeModule: u.routeTag } : {}),
+      ...(u.includeDiagnostics !== undefined ? { includeLogs: u.includeDiagnostics } : {}),
+      ...(screenshotDataUrl ? { screenshotDataUrl } : {}),
+      ...(u.diagnostics
+        ? {
+            clientLogs: u.diagnostics.map((d) => ({
+              ts: d.timestampMs,
+              level: d.kind.includes("warn") ? "warn" : "error",
+              source: d.route ? `${d.kind}@${d.route}` : d.kind,
+              message: d.detail ? `${d.message} — ${d.detail}` : d.message,
+            })),
+          }
+        : {}),
+      ...(u.clientMeta?.userAgent ? { userAgent: u.clientMeta.userAgent } : {}),
+    };
+  }
+  return val;
+}, CanonicalFeedbackBundleBodySchema);
 
 export type CreateFeedbackBundleBody = z.infer<typeof CreateFeedbackBundleBodySchema>;
 

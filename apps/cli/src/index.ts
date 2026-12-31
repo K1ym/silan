@@ -105,7 +105,7 @@ function stripLeadingCommandTokens(argv: readonly string[], tokens: readonly str
 }
 
 const HELP_TEXT = [
-  "Silan Headless CLI (v2.0.0-alpha.2)",
+  "Silan Headless CLI (v2.0.0-alpha.3)",
   "",
   "Usage: silan <command> [subcommand] [args] [global options]",
   "",

@@ -85,9 +85,9 @@ export const DAEMON_VERSION: string = (() => {
     const raw = JSON.parse(readFileSync(new URL("../../../../package.json", import.meta.url), "utf8")) as {
       version?: unknown;
     };
-    return typeof raw.version === "string" && raw.version.length > 0 ? raw.version : "2.0.0-alpha.2";
+    return typeof raw.version === "string" && raw.version.length > 0 ? raw.version : "2.0.0-alpha.3";
   } catch {
-    return "2.0.0-alpha.2";
+    return "2.0.0-alpha.3";
   }
 })();
 

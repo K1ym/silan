@@ -371,16 +371,20 @@ export function createRuntimeApi(http: SilanHttpClient) {
       const now = typeof raw.generatedAtMs === "number" ? raw.generatedAtMs : Date.now();
       const rawRunning = Array.isArray(raw.running)
         ? raw.running
-        : Array.isArray(raw.executing)
-          ? raw.executing
-          : [];
+        : Array.isArray(raw.activeRuns)
+          ? raw.activeRuns
+          : Array.isArray(raw.executing)
+            ? raw.executing
+            : [];
       const rawWaiting = Array.isArray(raw.waitingConfirmation)
         ? raw.waitingConfirmation
-        : Array.isArray(raw.pendingApprovals)
-          ? raw.pendingApprovals
-          : Array.isArray(raw.waiting)
-            ? raw.waiting
-            : [];
+        : Array.isArray(raw.pendingConfirmations)
+          ? raw.pendingConfirmations
+          : Array.isArray(raw.pendingApprovals)
+            ? raw.pendingApprovals
+            : Array.isArray(raw.waiting)
+              ? raw.waiting
+              : [];
       const rawCompleted = Array.isArray(raw.recentCompleted)
         ? raw.recentCompleted
         : Array.isArray(raw.completed)
@@ -398,9 +402,11 @@ export function createRuntimeApi(http: SilanHttpClient) {
             actorLabel:
               typeof r.actorLabel === "string"
                 ? r.actorLabel
-                : typeof r.botName === "string"
-                  ? r.botName
-                  : undefined,
+                : typeof r.agentLabel === "string"
+                  ? r.agentLabel
+                  : typeof r.botName === "string"
+                    ? r.botName
+                    : undefined,
             spaceId: typeof r.spaceId === "string" ? r.spaceId : null,
             startedAtMs: typeof r.startedAtMs === "number" ? r.startedAtMs : now,
             deviceLabel: typeof r.deviceLabel === "string" ? r.deviceLabel : "本机",
@@ -413,23 +419,35 @@ export function createRuntimeApi(http: SilanHttpClient) {
             title: String(w.title ?? w.label ?? w.summary ?? "待确认操作"),
             scopeText: typeof w.scopeText === "string" ? w.scopeText : undefined,
             spaceId: typeof w.spaceId === "string" ? w.spaceId : null,
-            updatedAtMs: typeof w.updatedAtMs === "number" ? w.updatedAtMs : now,
+            updatedAtMs:
+              typeof w.updatedAtMs === "number"
+                ? w.updatedAtMs
+                : typeof w.createdAtMs === "number"
+                  ? w.createdAtMs
+                  : now,
           })),
         recentCompleted: rawCompleted
           .filter((c): c is Record<string, unknown> => Boolean(c && typeof c === "object"))
           .map((c, idx) => ({
             id: String(c.id ?? c.entryId ?? `done_${idx}`),
             title: String(c.title ?? c.headline ?? c.label ?? "后台协作已完成"),
-            outcomeLabel: typeof c.outcomeLabel === "string" ? c.outcomeLabel : undefined,
+            outcomeLabel:
+              typeof c.outcomeLabel === "string"
+                ? c.outcomeLabel
+                : typeof c.summary === "string"
+                  ? c.summary
+                  : undefined,
             spaceId: typeof c.spaceId === "string" ? c.spaceId : null,
             targetNoteId: typeof c.targetNoteId === "string" ? c.targetNoteId : undefined,
             targetCanvasId: typeof c.targetCanvasId === "string" ? c.targetCanvasId : undefined,
             completedAtMs:
               typeof c.completedAtMs === "number"
                 ? c.completedAtMs
-                : typeof c.occurredAtMs === "number"
-                  ? c.occurredAtMs
-                  : now,
+                : typeof c.finishedAtMs === "number"
+                  ? c.finishedAtMs
+                  : typeof c.occurredAtMs === "number"
+                    ? c.occurredAtMs
+                    : now,
           })),
       };
     },

@@ -238,8 +238,10 @@ interface RemoteCoverGalleryPayloadItem {
   readonly label?: unknown;
   readonly title?: unknown;
   readonly credit?: unknown;
+  readonly subtitle?: unknown;
   readonly artist?: unknown;
   readonly url?: unknown;
+  readonly imageUrl?: unknown;
   readonly src?: unknown;
 }
 
@@ -256,13 +258,15 @@ function parseRemoteGalleryResponse(raw: unknown): DocumentCoverOption[] {
     const rec = entry as RemoteCoverGalleryPayloadItem;
     const id = typeof rec.id === "string" ? rec.id.trim() : "";
     const rawUrl =
-      typeof rec.url === "string"
-        ? rec.url.trim()
-        : typeof rec.src === "string"
-          ? rec.src.trim()
-          : id
-            ? `${REMOTE_COVER_BASE_URL}/${encodeURIComponent(id)}.webp`
-            : "";
+      typeof rec.imageUrl === "string"
+        ? rec.imageUrl.trim()
+        : typeof rec.url === "string"
+          ? rec.url.trim()
+          : typeof rec.src === "string"
+            ? rec.src.trim()
+            : id
+              ? `${REMOTE_COVER_BASE_URL}/${encodeURIComponent(id)}.webp`
+              : "";
     if (!id || !isCustomCoverUrl(rawUrl)) continue;
     const label =
       typeof rec.label === "string" && rec.label.trim()
@@ -273,9 +277,11 @@ function parseRemoteGalleryResponse(raw: unknown): DocumentCoverOption[] {
     const credit =
       typeof rec.credit === "string" && rec.credit.trim()
         ? rec.credit.trim()
-        : typeof rec.artist === "string" && rec.artist.trim()
-          ? rec.artist.trim()
-          : "Silan 画廊";
+        : typeof rec.subtitle === "string" && rec.subtitle.trim()
+          ? rec.subtitle.trim()
+          : typeof rec.artist === "string" && rec.artist.trim()
+            ? rec.artist.trim()
+            : "Silan 画廊";
     parsed.push({
       id,
       label,

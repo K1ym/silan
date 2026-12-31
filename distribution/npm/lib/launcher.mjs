@@ -14,7 +14,7 @@ export function readLauncherPackageMeta() {
   const raw = JSON.parse(fs.readFileSync(pkgJsonPath, "utf8"));
   return {
     name: String(raw.name ?? "@eremion/silan"),
-    version: String(raw.version ?? "2.0.0-alpha.2"),
+    version: String(raw.version ?? "2.0.0-alpha.3"),
   };
 }
 
