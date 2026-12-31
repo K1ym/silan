@@ -1,3 +1,4 @@
+import type { AuthMethodsResponse } from "@silan/contracts";
 import type { AuthSessionStatus, DaemonHealthStatus, WsTicketResponse } from "./types.ts";
 
 /**
@@ -128,6 +129,10 @@ export function createAuthApi(http: SilanHttpClient) {
   return {
     setToken(token: string | null): void {
       http.setToken(token);
+    },
+
+    getAuthMethods(): Promise<AuthMethodsResponse> {
+      return http.fetchJson<AuthMethodsResponse>("/api/auth/methods");
     },
 
     getAuthSession(): Promise<AuthSessionStatus> {

@@ -2,6 +2,7 @@ import { OutputRedactor } from "../../../packages/secrets/src/index.ts";
 import { CliUsageError, extractGlobalOptions, parseArgv } from "./argv.ts";
 import { DaemonApiError, DaemonClient, resolveAuthToken } from "./client.ts";
 import { handleBotCommand, handleWorkstreamCommand } from "./commands-bots.ts";
+import { handleCloudCommand } from "./commands-cloud.ts";
 import { handleCollabCommand } from "./collab.ts";
 import { handleCalCommand, handleMailCommand } from "./commands-connectors.ts";
 import { handleNodeCommand, handleRelayCommand } from "./commands-nodes.ts";
@@ -104,7 +105,7 @@ function stripLeadingCommandTokens(argv: readonly string[], tokens: readonly str
 }
 
 const HELP_TEXT = [
-  "Silan Headless CLI (v0.4.0-waveB)",
+  "Silan Headless CLI (v0.5.9)",
   "",
   "Usage: silan <command> [subcommand] [args] [global options]",
   "",
@@ -117,6 +118,7 @@ const HELP_TEXT = [
   "  cal accounts|sync|list|draft|stage|dispatch                   CalDAV calendar connector with ETag If-Match & 2PC",
   "  node pair-token|start|list|status|dispatch|revoke|forget      Multi-machine E2EE execution nodes with fencing leases",
   "  relay start|status                                            Account-free blind E2EE standby relay",
+  "  cloud status|probe|link|unlink|tunnel                         Optional Silan Connect (Cloudflare Relay + Clerk + cloudflared)",
   "  mcp list|catalog|add|connect|disconnect|tools|invoke|dispatch|remove  Universal 1-Click MCP connectors",
   "  mcp-memory serve|clients|proposals                           External audited Memory MCP server proxy & administration",
   "  browser open|act|dispatch|close                               Zero-IPC managed browser with last-inch 2PC confirmation",
@@ -438,6 +440,9 @@ export async function runCli(argv: readonly string[], deps: CliDeps = {}): Promi
         break;
       case "audit":
         out = await handleAuditCommand(ctx);
+        break;
+      case "cloud":
+        out = await handleCloudCommand(ctx, rest);
         break;
       case "revoke-device":
         out = await handleRevokeDeviceCommand(ctx, rest);

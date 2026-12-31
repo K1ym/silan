@@ -62,6 +62,7 @@ import { DAEMON_VERSION } from "./index.ts";
 type CoreRouteDeps = Pick<RouteStorageCoreDeps, "dataDir" | "kernel" | "store" | "envelopeStore" | "startupReport" | "nowMs"> &
   Partial<Pick<RouteStorageCoreDeps, "daemonShutdownSignal">> &
   Pick<AuthSecurityDeps, "kekManager" | "vault" | "getRedactorForAuth" | "getRedactorForSpace"> &
+  Partial<Pick<AuthSecurityDeps, "cloudConnectService">> &
   Pick<SpaceConversationDeps, "shredCompartment" | "teardownSpaceExternalPorts"> &
   Pick<RouteMemoryWikiDeps, "memoryStore" | "cognitionQueries" | "deliberationSearchStore"> &
   Pick<CognitionRuntimeDeps, "modelPort" | "planStore" | "trustCellStore" | "workspaceGrantStore" | "activeCollaborationAborts"> &
@@ -187,6 +188,8 @@ export function registerCoreRoutes(
         workspaceGrantsEnabled,
         detachedStorageEnabled,
         eventsSse: true,
+        cloudConnect: Boolean(deps.cloudConnectService),
+        cloudConnectLinked: deps.cloudConnectService?.getStatus().linked === true,
       },
     });
   });

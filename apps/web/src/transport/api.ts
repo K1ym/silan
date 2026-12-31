@@ -21,6 +21,7 @@ import { createRuntimeApi } from "./runtime-api.ts";
 import { createWorkspaceApi } from "./workspace-api.ts";
 
 export { automationApi } from "./automation-api.ts";
+export { cloudConnectApi, createCloudConnectApi } from "./cloud-connect-api.ts";
 export { cognitionApi } from "./cognition-api.ts";
 export {
   connectorsApi,

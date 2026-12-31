@@ -60,7 +60,8 @@ import { acquireDaemonLock } from "./lock.ts";
 import { recoverPendingShredsOnStartup } from "./runtime/isolated-cascade.ts";
 import { PrimaryNodeHub, rehydrateExecutionNodePorts } from "./connectors/node-hub.ts";
 import { deriveActorId, executeCompartmentShred } from "./routes/helpers.ts";
-import { createDaemonRouter } from "./routes/index.ts";
+import { createDaemonRouter, DAEMON_VERSION } from "./routes/index.ts";
+import { CloudConnectService } from "./services/cloud-connect.ts";
 import { pausePlansOnAuthorityFlip } from "./services/plans.ts";
 import { attachNodeHubForShred, attachPreferenceRecorderForShred } from "./services/shred-participants.ts";
 import { revokeTrustCellsOnFlip } from "./services/trust-cells.ts";
@@ -144,6 +145,7 @@ export async function createDaemon(config: DaemonConfig): Promise<DaemonHandle> 
   let idleCognitionScheduler: IdleCognitionScheduler | null = null;
   let proactiveTriggerService: ProactiveTriggerService | null = null;
   let federationService: FederationService | null = null;
+  let cloudConnectService: CloudConnectService | null = null;
   let bgModelHealthTracker: BackgroundModelHealthTracker | null = null;
   let kekRenewalTimer: ReturnType<typeof setInterval> | null = null;
   let unsubscribeSessionLockSignal: (() => void) | null = null;
@@ -225,6 +227,7 @@ export async function createDaemon(config: DaemonConfig): Promise<DaemonHandle> 
     abortAllActiveDaemonRuns({ activeIsolatedRunAborts, activeCollaborationAborts, activeS2RunAborts, activeConnectorAborts });
     sharedSpaceHubClose?.();
     if (nodeHub) await nodeHub.closeAll().catch(() => {});
+    if (cloudConnectService) await cloudConnectService.close().catch(() => {});
     if (waveC2) await waveC2.closeAll().catch(() => {});
     if (wsHub) await wsHub.closeAll().catch(() => {});
     if (server && server.listening) {
@@ -675,6 +678,15 @@ export async function createDaemon(config: DaemonConfig): Promise<DaemonHandle> 
       watch: config.watchS2Assets, nowMs, onAuditReload: createS2AssetAuditLogger(activeKernelRef, nowMs),
     });
     const activeS2Assets = s2AssetRegistry;
+    cloudConnectService = new CloudConnectService({
+      dataDir,
+      secretsDir: path.join(dataDir, "secrets"),
+      getLocalOrigin: () => ({ host, port: boundPort }),
+      serverVersion: DAEMON_VERSION,
+      ...config.cloudConnect,
+      nowMs,
+    });
+    const activeCloudConnect = cloudConnectService;
     const closeDaemon = (opts?: { gracefulHttp?: boolean }): Promise<void> => {
       if (closePromise) {
         if (!opts?.gracefulHttp) server?.closeAllConnections?.();
@@ -692,6 +704,7 @@ export async function createDaemon(config: DaemonConfig): Promise<DaemonHandle> 
         abortAllActiveDaemonRuns({ activeIsolatedRunAborts, activeCollaborationAborts, activeS2RunAborts, activeConnectorAborts });
         await drainDetachedDaemonRuns(activeS2RunAborts, 3_000);
         waveE3.sharedSpaceHub.close();
+        await activeCloudConnect.close();
         await activeNodeHub.closeAll();
         await activeWaveC2.closeAll();
         if (wsHub) await wsHub.closeAll();
@@ -784,6 +797,8 @@ export async function createDaemon(config: DaemonConfig): Promise<DaemonHandle> 
       baseAuthenticator,
       sessionManager,
       allowedOrigins: originConfig.allowedOrigins,
+      getDynamicAllowedOrigins: () => activeCloudConnect.getDynamicAllowedOrigins(),
+      cloudConnectService: activeCloudConnect,
       webDistDir: config.webDistDir,
       startupReport,
       wsHub: activeWsHub,
@@ -830,6 +845,7 @@ export async function createDaemon(config: DaemonConfig): Promise<DaemonHandle> 
         bindHost: host,
         maxBodyBytes: config.maxBodyBytes,
         ...originConfig,
+        getAllowedOrigins: () => activeCloudConnect.getDynamicAllowedOrigins(),
       }),
     );
     attachDaemonWsUpgrade(server, wsHub, activeNodeHub, waveE3.sharedSpaceHub);
@@ -931,6 +947,7 @@ export async function createDaemon(config: DaemonConfig): Promise<DaemonHandle> 
       idleCognitionScheduler: activeIdleScheduler,
       proactiveTriggerService: activeProactiveTriggerService,
       federationService: activeFederationService,
+      cloudConnectService: activeCloudConnect,
       renewUnlockedKeks(params) {
         return activeKekRef.renewUnlockedKeks({
           ...params,

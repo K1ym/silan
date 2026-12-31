@@ -1,6 +1,7 @@
 export * from "./audio/index.ts";
 export * from "./background-cognition/controlled-harness-port.ts";
 export * from "./browser/index.ts";
+export * from "./cloud/index.ts";
 export * from "./connectors/index.ts";
 export * from "./effects/index.ts";
 export * from "./executor/index.ts";

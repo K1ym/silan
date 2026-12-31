@@ -88,12 +88,12 @@ SILAN_STAGING_RESTART_CMD="<your-explicit-staging-restart-command>" \
 
 ---
 
-## 3. `v0.6` 桌面打包与跨平台发布（预留位）
+## 3. `@eremion/silan` npm 接管分发与 `v0.6` 跨平台发布
 
-> 对应 [路线图](architecture/ROADMAP.md#2-milestone-schedule-v01--v10--data-gated-s3) `v0.6 · 日用`（`F-09.01` `Tauri v2` 桌面原生薄壳、`F-09.03` 多平台安装包与数据安全自动更新）。当前阶段尚未启动桌面打包，以下表位预留待 `v0.6` 打包验收时补齐：
+> 保持原 npm 包名 **`@eremion/silan`**（命令 `silan`）不变，以 SemVer **`≥ 2.0.0`**（预发布 `2.0.0-alpha.x` 走 `--tag next`，不覆盖旧 `1.3.1` `latest` 直至正式发布 `v2.0.0`）平滑接管分发。配套构建脚本见 [scripts/build-npm-release.mjs](../scripts/build-npm-release.mjs)、发布包见 [distribution/npm/package.json](../distribution/npm/package.json)、自动发布流见 [.github/workflows/release.yml](../.github/workflows/release.yml)。
 
-| 项目 | 状态 | 预留口径 |
+| 项目 | 状态 | 发布口径 |
 | --- | --- | --- |
-| 发布平台（macOS / Windows / Linux） | 预留（`v0.6` 启填） | 架构清单、签名与公证凭证边界、离线校验和 |
-| 预览与稳定渠道（Alpha / Beta / Stable） | 预留（`v0.6` 启填） | 分发渠道、灰度准入条件、回退窗口 |
-| 升级前数据快照与自动回退 | 预留（`v0.6` 启填） | 升级前自动一致性快照、启动健康自检与失败回退 |
+| npm CLI 启动器（`@eremion/silan`） | 已落地（`v2.0.0-alpha.1` 骨架 + CI 自动化流 + 回归单测） | 零外部依赖，从 GitHub Release 下载 `silan-runtime-v<ver>.tar.gz` 并在解压前强制校验 `SHA256SUMS.txt` 与 tar 防穿越 |
+| 预发布与正式渠道（`next` / `latest`） | 已落地门禁 | `2.0.0-alpha/beta/rc` 强制走 `--tag next --provenance`（CI 硬阻断预发布覆盖 `latest`）；`< 2.0.0` 版本号硬拒阻 |
+| 桌面薄壳与跨平台安装包（macOS / Win / Linux） | 预留（`v0.6` `Tauri v2` 启填） | 架构清单、签名与公证凭证边界、升级前自动一致性快照与失败回退 |

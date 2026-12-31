@@ -66,3 +66,5 @@
 | `REG-059` | 跨画布段落写穿绕过块级挂载隔离或漏发多画布 SSE 刷新 | `refBlockId` 引用投影/反查/写穿未按空间与块挂载边界隔离脱敏，或落库后未按空间隔离向多画布广播 `note.updated` | [v059-canvas-transclusion.test.ts](../../tests/v059-canvas-transclusion.test.ts) |
 | `REG-060` | 执行策略热降级遗留活跃授权/在途任务或 `/api/health` 阻塞 SQLite | `explicit_default_b` 热降级未原子撤权与升纪元、热关闭离页未收尾在途尝试与队列，或 `/api/health` 退化为重查询而非 O(1) 内存读取 | [v059-execution-policy.test.ts](../../tests/v059-execution-policy.test.ts) |
 | `REG-061` | 中文字体打包回退破坏 emoji 显示或引入外部网络字体依赖 | `@fontsource-variable/noto-serif-sc` CSS 转换范围失准影响非汉字字符回退或产生外部 CDN 字体请求 | [vite-cjk-fonts.test.ts](../../tests/vite-cjk-fonts.test.ts) |
+| `REG-062` | Silan Connect 可选云接入绕过未绑定拒阻、重放 Relay 证明或明文泄漏隧道令牌 | 未绑定状态开放 `/api/t3-connect/*`、未拦截 `jti` 重放、通过 CLI 明文参数暴露 `cloudflared` 令牌、或破坏本地免登录闭环 | [v06-cloud-connect.test.ts](../../tests/v06-cloud-connect.test.ts) |
+| `REG-063` | `@eremion/silan` npm 接管分发误降级覆盖旧版 `1.3.1` 或未拦截篡改压缩包 | 打包脚本放行 `< 2.0.0` 版本号、启动器引入外部依赖、未对 `SHA256SUMS.txt` 篡改 fail-closed 拒阻或放行 tar 路径穿越 | [v06-npm-release.test.ts](../../tests/v06-npm-release.test.ts) |

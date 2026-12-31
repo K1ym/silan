@@ -1,8 +1,8 @@
 import { useEffect, useState, type FormEvent } from "react";
-import type { Space, SpaceRecipePackage } from "@silan/contracts";
+import type { AuthMethodsResponse, Space, SpaceRecipePackage } from "@silan/contracts";
 import { Badge, Button, ErrorBanner, Icon, Input } from "@silan/ui/components";
 import { SilanLogo } from "@silan/ui/brand";
-import { COVER_WELCOME_VELVET } from "../lib/covers.ts";
+import { COVER_WELCOME_VELVET } from "../lib/welcome-cover.ts";
 import { SilanApiError, automationApi, silanApi } from "../transport/api.ts";
 import type { SpaceRecipeTemplateView } from "../transport/automation-api.ts";
 
@@ -10,12 +10,88 @@ export interface WelcomeViewProps {
   readonly onSignedIn: () => Promise<void> | void;
 }
 
+function extractCloudCredentialFromLocation(): string | null {
+  if (typeof window === "undefined") return null;
+  const hashRaw = window.location.hash.startsWith("#") ? window.location.hash.slice(1) : "";
+  const hashParams = new URLSearchParams(hashRaw);
+  const fromHash = hashParams.get("cloudCredential")?.trim() ?? "";
+  if (fromHash.startsWith("slnc_")) {
+    hashParams.delete("cloudCredential");
+    const nextHash = hashParams.toString();
+    const cleanUrl = `${window.location.pathname}${window.location.search}${nextHash ? `#${nextHash}` : ""}`;
+    window.history.replaceState(null, "", cleanUrl);
+    return fromHash;
+  }
+  const queryParams = new URLSearchParams(window.location.search);
+  const fromQuery = queryParams.get("cloudCredential")?.trim() ?? "";
+  if (fromQuery.startsWith("slnc_")) {
+    queryParams.delete("cloudCredential");
+    const nextSearch = queryParams.toString();
+    const cleanUrl = `${window.location.pathname}${nextSearch ? `?${nextSearch}` : ""}${window.location.hash}`;
+    window.history.replaceState(null, "", cleanUrl);
+    return fromQuery;
+  }
+  return null;
+}
+
 export function WelcomeView({ onSignedIn }: WelcomeViewProps) {
   const [token, setToken] = useState("");
+  const [entryMode, setEntryMode] = useState<"local" | "cloud">("local");
+  const [authMethods, setAuthMethods] = useState<AuthMethodsResponse | null>(null);
   const [submitting, setSubmitting] = useState(false);
+  const [autoCloudSigningIn, setAutoCloudSigningIn] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
   const hasToken = token.trim().length > 0;
+
+  useEffect(() => {
+    let cancelled = false;
+    void silanApi
+      .getAuthMethods()
+      .then((res) => {
+        if (
+          !cancelled &&
+          res &&
+          typeof res === "object" &&
+          res.cloudConnect &&
+          typeof res.cloudConnect.available === "boolean" &&
+          typeof res.cloudConnect.cloudAppUrl === "string"
+        ) {
+          setAuthMethods(res);
+        }
+      })
+      .catch(() => {
+        // Gracefully fall back to standard local token entry.
+      });
+
+    const cloudCred = extractCloudCredentialFromLocation();
+    if (cloudCred) {
+      setAutoCloudSigningIn(true);
+      setErrorMessage(null);
+      void silanApi
+        .loginSession(cloudCred)
+        .then(async (res) => {
+          if (cancelled) return;
+          if (res.authenticated) {
+            await onSignedIn();
+          } else {
+            setErrorMessage("云端一次性连接凭据已失效，请重新通过 Silan Connect 账号发起连接。");
+          }
+        })
+        .catch(() => {
+          if (!cancelled) {
+            setErrorMessage("云端一次性连接凭据未通过验证或已过期，请重新发起连接或使用本机令牌。");
+          }
+        })
+        .finally(() => {
+          if (!cancelled) setAutoCloudSigningIn(false);
+        });
+    }
+
+    return () => {
+      cancelled = true;
+    };
+  }, [onSignedIn]);
 
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
@@ -97,7 +173,7 @@ export function WelcomeView({ onSignedIn }: WelcomeViewProps) {
                 htmlFor="silan-welcome-token"
                 className="silan-welcome-label block text-micro"
               >
-                工作区访问令牌
+                {entryMode === "cloud" ? "云端一次性连接凭据" : "工作区访问令牌"}
               </label>
               <div className="mt-1 silan-welcome-input-scope">
                 <Input
@@ -112,10 +188,14 @@ export function WelcomeView({ onSignedIn }: WelcomeViewProps) {
                     setToken(next);
                     if (errorMessage) setErrorMessage(null);
                   }}
-                  placeholder="粘贴或输入令牌"
-                  hint="可在启动终端或本机工作区配置中查看访问令牌"
+                  placeholder={entryMode === "cloud" ? "粘贴 slnc_... 一次性连接凭据" : "粘贴或输入令牌"}
+                  hint={
+                    entryMode === "cloud"
+                      ? "由 Silan Connect 账号中继签发（单次有效、5 分钟过期），或从 app.silan.io 一键跳转免手贴"
+                      : "可在启动终端或本机工作区配置中查看访问令牌"
+                  }
                   autoComplete="current-password"
-                  disabled={submitting}
+                  disabled={submitting || autoCloudSigningIn}
                   inputClassName="silan-welcome-input text-body md:text-ui"
                 />
               </div>
@@ -130,14 +210,14 @@ export function WelcomeView({ onSignedIn }: WelcomeViewProps) {
             <div className="flex flex-col sm:flex-row sm:items-center gap-4">
               <button
                 type="submit"
-                disabled={submitting || !hasToken}
-                data-idle={hasToken && !submitting ? "false" : "true"}
+                disabled={submitting || autoCloudSigningIn || !hasToken}
+                data-idle={hasToken && !submitting && !autoCloudSigningIn ? "false" : "true"}
                 className="silan-welcome-cta h-12 px-6 w-full sm:w-auto text-ui font-medium inline-flex items-center justify-center gap-2 cursor-pointer disabled:cursor-default"
               >
-                {submitting ? (
+                {submitting || autoCloudSigningIn ? (
                   <>
                     <Icon name="loader" size="md" className="animate-spin" />
-                    正在验证…
+                    {autoCloudSigningIn ? "正在通过 Silan Connect 验证…" : "正在验证…"}
                   </>
                 ) : (
                   <>
@@ -147,6 +227,30 @@ export function WelcomeView({ onSignedIn }: WelcomeViewProps) {
                 )}
               </button>
             </div>
+
+            {authMethods?.cloudConnect?.available ? (
+              <div className="pt-2 flex flex-wrap items-center gap-x-5 gap-y-2 text-micro">
+                <a
+                  href={authMethods.cloudConnect.cloudAppUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="silan-welcome-link inline-flex items-center gap-1 pb-0.5"
+                >
+                  <span>通过 Silan Connect 账号登录</span>
+                  <Icon name="externalLink" size="sm" />
+                </a>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setEntryMode((m) => (m === "local" ? "cloud" : "local"));
+                    setErrorMessage(null);
+                  }}
+                  className="silan-welcome-link inline-flex items-center gap-1 pb-0.5 cursor-pointer bg-transparent border-0 p-0"
+                >
+                  <span>{entryMode === "local" ? "使用云端连接凭据" : "切回本机令牌"}</span>
+                </button>
+              </div>
+            ) : null}
           </form>
         </div>
       </main>

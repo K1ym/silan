@@ -86,6 +86,8 @@ test("ExecutionPolicy E2E: default safety, sovereign gate, hot enable/disable de
     workspaceGrantsEnabled: false,
     detachedStorageEnabled: false,
     eventsSse: true,
+    cloudConnect: true,
+    cloudConnectLinked: false,
   });
   assert.equal(hasWorkspaceGrantsTable(daemon.memoryStore.getDatabase()), false);
   assert.equal(daemon.outboxDeliveryStore.hasSchema(), false);

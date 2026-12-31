@@ -36,4 +36,5 @@ export * from "./v057-space-recipe.ts";
 export * from "./v058-seams-rsi.ts";
 export * from "./v059-notes-canvas-policy.ts";
 export * from "./v06-federation.ts";
+export * from "./cloud-connect.ts";
 export * from "./privacy-devices.ts";

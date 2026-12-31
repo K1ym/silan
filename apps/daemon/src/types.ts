@@ -64,6 +64,7 @@ import type { SystemDesktopWsBroadcaster } from "./routes/system-desktop.ts";
 import type { BrowserSessionManager } from "./security/session-auth.ts";
 import type { ActiveWorkStore } from "./s2/active-work-store.ts";
 import type { S2AssetRegistry } from "./s2/asset-loader.ts";
+import type { CloudConnectService, CloudConnectServiceOptions } from "./services/cloud-connect.ts";
 import type { FederationService, FederationServiceOptions } from "./services/federation-service.ts";
 import type {
   IdleCognitionScheduler,
@@ -157,6 +158,13 @@ export interface DaemonConfig {
    * injectable `models`/`modelPort` test harnesses default to opt-in unless `autoPostTurnDistill: true`).
    */
   autoPostTurnDistill?: boolean;
+  /** Optional Ring-2 Silan Connect (Cloudflare Relay + Clerk + cloudflared) configuration overrides. */
+  cloudConnect?: Partial<
+    Pick<
+      CloudConnectServiceOptions,
+      "defaultRelayUrl" | "defaultClerkIssuer" | "defaultClerkClientId" | "cloudflaredBinaryPath" | "fetchFn" | "spawnFn"
+    >
+  >;
   kernelConfig?: Partial<Omit<KernelConfig, "dir" | "clock">>;
   spendBudget?: Partial<SpendBudgetConfig>;
   /** Optional injectable pi-ai Models instance (e.g., fauxProvider for deterministic tests/evals). */
@@ -352,6 +360,7 @@ export interface DaemonHandle {
   readonly idleCognitionScheduler?: IdleCognitionScheduler;
   readonly proactiveTriggerService?: ProactiveTriggerService;
   readonly federationService?: FederationService;
+  readonly cloudConnectService?: CloudConnectService;
   /** Controlled KEK TTL renewal bound to an unlocked keychain and active user session (locks & zeroes KEKs on lock/idle). */
   renewUnlockedKeks(params: Omit<RenewUnlockedKeksParams, "kernel">): RenewUnlockedKeksResult;
   /** Deterministic clock-driven outbox flush & WS broadcast helper for detached runs. */
@@ -441,6 +450,8 @@ export interface AuthSecurityDeps {
   baseAuthenticator: DaemonAuthenticator;
   sessionManager: BrowserSessionManager;
   allowedOrigins?: readonly string[];
+  getDynamicAllowedOrigins?: () => readonly string[];
+  cloudConnectService?: CloudConnectService;
   webDistDir?: string;
   syncRedactor: () => void;
   scrubPostSendSecret?: (params: {

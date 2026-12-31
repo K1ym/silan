@@ -21,6 +21,11 @@ import { registerBotRoutes } from "./bots.ts";
 import { registerBrowserRoutes } from "./browser.ts";
 import { registerCanvasRoutes } from "./canvases.ts";
 import { registerCognitionOnboardingRoutes } from "./cognition-onboarding.ts";
+import {
+  isPublicCloudConnectCallbackPath,
+  registerAdminCloudConnectRoutes,
+  registerPublicCloudConnectRoutes,
+} from "./cloud-connect.ts";
 import { registerCognitionRoutes } from "./cognition.ts";
 import { registerCollaborationRoutes } from "./collaborations.ts";
 import { registerConnectorRoutes } from "./connectors.ts";
@@ -110,13 +115,15 @@ export function createDaemonRouter(deps: DaemonDeps): Hono<{ Variables: DaemonVa
   registerImeOAuthRoutes(app, deps);
   registerPublicMcpMemoryRoutes(app, deps);
   registerPublicAuthRoutes(app, deps);
+  registerPublicCloudConnectRoutes(app, deps);
 
   app.use("/api/*", async (c, next) => {
     // Strictly isolate `/api/ime/*` (ES256 DPoP), `/api/auth/session` (public browser login/probe/logout),
-    // and `/api/federation/inbox/receive` (Ed25519 cryptographic envelope auth, zero local side effects).
+    // `/api/t3-connect/*` (Ed25519 Relay callbacks), and `/api/federation/inbox/receive` (Ed25519 envelope auth).
     if (
       isImeApiPath(c.req.path) ||
       isPublicSessionAuthPath(c.req.path) ||
+      isPublicCloudConnectCallbackPath(c.req.path) ||
       isFederationInboxReceivePath(c.req.path)
     ) {
       await next();
@@ -224,6 +231,7 @@ export function createDaemonRouter(deps: DaemonDeps): Hono<{ Variables: DaemonVa
   registerEffectsRoutes(app, deps);
   registerSecurityRoutes(app, deps);
   registerSystemDesktopRoutes(app, deps, { wsHub: deps.wsHub });
+  registerAdminCloudConnectRoutes(app, deps);
   if (deps.federationService) {
     registerFederationRoutes(app, deps, { federationService: deps.federationService });
   }

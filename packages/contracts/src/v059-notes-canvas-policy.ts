@@ -377,6 +377,8 @@ export const DaemonHealthCapabilitiesSchema = z
     workspaceGrantsEnabled: z.boolean(),
     detachedStorageEnabled: z.boolean(),
     eventsSse: z.boolean(),
+    cloudConnect: z.boolean().optional(),
+    cloudConnectLinked: z.boolean().optional(),
   })
   .strict();
 export type DaemonHealthCapabilities = z.infer<typeof DaemonHealthCapabilitiesSchema>;

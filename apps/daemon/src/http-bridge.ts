@@ -397,6 +397,7 @@ export function createNodeHonoHandler(params: {
   trustedProxies?: boolean | readonly string[];
   publicOrigin?: string;
   allowedOrigins?: readonly string[];
+  getAllowedOrigins?: () => readonly string[];
 }): (req: http.IncomingMessage, res: http.ServerResponse) => void {
   const maxBodyBytes = params.maxBodyBytes ?? DEFAULT_MAX_BODY_BYTES;
 
@@ -464,12 +465,15 @@ export function createNodeHonoHandler(params: {
 
       try {
         const bodyBuf = hasBody ? await readRequestBody(req, effectiveMaxBodyBytes) : undefined;
+        const mergedAllowedOrigins = params.getAllowedOrigins
+          ? Array.from(new Set([...(params.allowedOrigins ?? []), ...params.getAllowedOrigins()]))
+          : params.allowedOrigins;
         const origin = resolveCanonicalOrigin(req, {
           bindHost: params.bindHost,
           localPort: req.socket?.localPort,
           trustedProxies: params.trustedProxies,
           publicOrigin: params.publicOrigin,
-          allowedOrigins: params.allowedOrigins,
+          allowedOrigins: mergedAllowedOrigins,
         });
         const url = new URL(rawUrl, origin);
         const webReq = new Request(url, {

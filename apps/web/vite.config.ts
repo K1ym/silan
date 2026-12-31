@@ -75,6 +75,10 @@ export default defineConfig({
             return "react-vendor";
           }
           if (id.includes("@xyflow/")) return "xyflow-canvas-vendor";
+          if (id.includes("/node_modules/motion/") || id.includes("framer-motion")) {
+            return "motion-vendor";
+          }
+          if (id.includes("/node_modules/zod/")) return "zod-vendor";
           return undefined;
         },
       },

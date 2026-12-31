@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useMemo, useState } from "react";
 import type { CanvasDocument, NoteDocument, Space } from "@silan/contracts";
 import {
   Button, DropdownMenu, ErrorBanner, Icon, Toaster, TooltipProvider, toast,
@@ -17,18 +17,36 @@ import { silanApi, type GlobalSearchHit } from "./transport/api.ts";
 import { AppShellOverlays } from "./views/AppShellOverlays.tsx";
 import { AppSidebar, type PrimaryDestination } from "./views/AppSidebar.tsx";
 import { AppStudioStage } from "./views/AppStudioStage.tsx";
-import { ArtifactsLibraryView } from "./views/ArtifactsLibraryView.tsx";
-import { BotsView } from "./views/BotsView.tsx";
-import { KnowledgeSpaceView, type KnowledgeTab } from "./views/KnowledgeSpaceView.tsx";
+import type { KnowledgeTab } from "./views/KnowledgeSpaceView.tsx";
 import { MobileBottomNav } from "./views/MobileBottomNav.tsx";
 import { MobileHomeView } from "./views/MobileHomeView.tsx";
 import { RightRailHostProvider } from "./views/RightRailPortal.tsx";
 import type { SettingsTab, ThemeChoice } from "./views/SettingsDialogView.tsx";
-import { SharedSpacesPanel } from "./views/SharedSpacesPanel.tsx";
 import type { SpaceDrawerKind } from "./views/SpaceGovernanceDrawers.tsx";
 import { SpaceHomeView } from "./views/SpaceHomeView.tsx";
-import { TodayView, type TodayTab } from "./views/TodayView.tsx";
-import { FirstSpaceOnboarding, WelcomeView } from "./views/WelcomeView.tsx";
+import type { TodayTab } from "./views/TodayView.tsx";
+
+const LazyArtifactsLibraryView = lazy(() =>
+  import("./views/ArtifactsLibraryView.tsx").then((m) => ({ default: m.ArtifactsLibraryView })),
+);
+const LazyBotsView = lazy(() =>
+  import("./views/BotsView.tsx").then((m) => ({ default: m.BotsView })),
+);
+const LazyKnowledgeSpaceView = lazy(() =>
+  import("./views/KnowledgeSpaceView.tsx").then((m) => ({ default: m.KnowledgeSpaceView })),
+);
+const LazySharedSpacesPanel = lazy(() =>
+  import("./views/SharedSpacesPanel.tsx").then((m) => ({ default: m.SharedSpacesPanel })),
+);
+const LazyTodayView = lazy(() =>
+  import("./views/TodayView.tsx").then((m) => ({ default: m.TodayView })),
+);
+const LazyWelcomeView = lazy(() =>
+  import("./views/WelcomeView.tsx").then((m) => ({ default: m.WelcomeView })),
+);
+const LazyFirstSpaceOnboarding = lazy(() =>
+  import("./views/WelcomeView.tsx").then((m) => ({ default: m.FirstSpaceOnboarding })),
+);
 
 export function App() {
   const isMobileViewport = useIsMobileViewport();
@@ -310,7 +328,9 @@ export function App() {
     return (
       <TooltipProvider>
         <Toaster position="top-right" />
-        <WelcomeView onSignedIn={workspace.handleSignedIn} />
+        <Suspense fallback={<div className="h-full w-full bg-studio" />}>
+          <LazyWelcomeView onSignedIn={workspace.handleSignedIn} />
+        </Suspense>
       </TooltipProvider>
     );
   }
@@ -643,69 +663,79 @@ export function App() {
                   onMobileBack={() => setDestination(returnDest)}
                 />
               ) : destination === "today" ? (
-                <TodayView
-                  activeSpaceId={workspace.activeSpaceId}
-                  hideRightRail={dock.mode === "docked" || activeDrawer !== null}
-                  initialTab={todayInitialTab}
-                  commitments={workspace.commitments}
-                  widgets={workspace.todayWidgets}
-                  spaces={workspace.spaces}
-                  notesBySpace={workspace.notesBySpace}
-                  canvasesBySpace={workspace.canvasesBySpace}
-                  onCreateCommitment={workspace.createCommitment}
-                  onToggleCommitment={workspace.toggleCommitment}
-                  onOpenNoteById={openNoteById}
-                  onOpenCanvasById={(canvasId) => openCanvasById(canvasId)}
-                  onToast={showToast}
-                />
+                <Suspense fallback={<div className="h-full w-full bg-studio" />}>
+                  <LazyTodayView
+                    activeSpaceId={workspace.activeSpaceId}
+                    hideRightRail={dock.mode === "docked" || activeDrawer !== null}
+                    initialTab={todayInitialTab}
+                    commitments={workspace.commitments}
+                    widgets={workspace.todayWidgets}
+                    spaces={workspace.spaces}
+                    notesBySpace={workspace.notesBySpace}
+                    canvasesBySpace={workspace.canvasesBySpace}
+                    onCreateCommitment={workspace.createCommitment}
+                    onToggleCommitment={workspace.toggleCommitment}
+                    onOpenNoteById={openNoteById}
+                    onOpenCanvasById={(canvasId) => openCanvasById(canvasId)}
+                    onToast={showToast}
+                  />
+                </Suspense>
               ) : destination === "artifacts" ? (
-                <ArtifactsLibraryView
-                  spaces={workspace.spaces}
-                  notesBySpace={workspace.notesBySpace}
-                  canvasesBySpace={workspace.canvasesBySpace}
-                  mountsBySpace={workspace.mountsBySpace}
-                  initialSpaceId={artifactsSpaceId}
-                  onOpenNote={(_spaceId, noteId) => openNoteById(noteId)}
-                  onOpenCanvas={(_spaceId, canvasId) => openCanvasById(canvasId)}
-                  onOpenSpace={handleSelectSpace}
-                  onCreateNote={(spaceId) => void handleCreateNote({ spaceId })}
-                  onCreateCanvas={(spaceId) => void handleCreateCanvas(spaceId)}
-                  onTogglePinNote={async (spaceId, noteId, nextPinned) => {
-                    await handleTogglePinNote(spaceId, noteId, nextPinned);
-                  }}
-                  onOpenMobileMenu={() => setMobileNavOpen(true)}
-                  onToast={showToast}
-                />
+                <Suspense fallback={<div className="h-full w-full bg-studio" />}>
+                  <LazyArtifactsLibraryView
+                    spaces={workspace.spaces}
+                    notesBySpace={workspace.notesBySpace}
+                    canvasesBySpace={workspace.canvasesBySpace}
+                    mountsBySpace={workspace.mountsBySpace}
+                    initialSpaceId={artifactsSpaceId}
+                    onOpenNote={(_spaceId, noteId) => openNoteById(noteId)}
+                    onOpenCanvas={(_spaceId, canvasId) => openCanvasById(canvasId)}
+                    onOpenSpace={handleSelectSpace}
+                    onCreateNote={(spaceId) => void handleCreateNote({ spaceId })}
+                    onCreateCanvas={(spaceId) => void handleCreateCanvas(spaceId)}
+                    onTogglePinNote={async (spaceId, noteId, nextPinned) => {
+                      await handleTogglePinNote(spaceId, noteId, nextPinned);
+                    }}
+                    onOpenMobileMenu={() => setMobileNavOpen(true)}
+                    onToast={showToast}
+                  />
+                </Suspense>
               ) : destination === "bots" ? (
-                <BotsView
-                  bots={workspace.bots}
-                  onBotsRefresh={workspace.refreshBots}
-                  onSummonBot={(bot) => { dock.askAboutSelection(`@${bot.handle} `); }}
-                  onWorkbenchOpenChange={setBotWorkbenchOpen}
-                  onToast={showToast}
-                />
+                <Suspense fallback={<div className="h-full w-full bg-studio" />}>
+                  <LazyBotsView
+                    bots={workspace.bots}
+                    onBotsRefresh={workspace.refreshBots}
+                    onSummonBot={(bot) => { dock.askAboutSelection(`@${bot.handle} `); }}
+                    onWorkbenchOpenChange={setBotWorkbenchOpen}
+                    onToast={showToast}
+                  />
+                </Suspense>
               ) : destination === "shared-spaces" ? (
-                <SharedSpacesPanel
-                  standalone
-                  open
-                  personalSpaces={workspace.spaces}
-                  activeSpaceId={workspace.activeSpaceId}
-                  onOpenMobileMenu={() => setMobileNavOpen(true)}
-                  onSharedSpacesChanged={() => void workspace.bootstrapWorkspace(workspace.activeSpaceId ?? undefined)}
-                  onToast={showToast}
-                />
+                <Suspense fallback={<div className="h-full w-full bg-studio" />}>
+                  <LazySharedSpacesPanel
+                    standalone
+                    open
+                    personalSpaces={workspace.spaces}
+                    activeSpaceId={workspace.activeSpaceId}
+                    onOpenMobileMenu={() => setMobileNavOpen(true)}
+                    onSharedSpacesChanged={() => void workspace.bootstrapWorkspace(workspace.activeSpaceId ?? undefined)}
+                    onToast={showToast}
+                  />
+                </Suspense>
               ) : destination === "knowledge" ? (
-                <KnowledgeSpaceView
-                  allNotes={workspace.allNotes}
-                  spaces={workspace.spaces}
-                  activeSpaceId={workspace.activeSpaceId}
-                  initialTab={knowledgeInitialTab}
-                  onOpenNote={openNoteById}
-                  onCreateWikiNote={() =>
-                    void handleCreateNote({ title: "未命名 Wiki 词条", tags: ["wiki"] })
-                  }
-                  onToast={showToast}
-                />
+                <Suspense fallback={<div className="h-full w-full bg-studio" />}>
+                  <LazyKnowledgeSpaceView
+                    allNotes={workspace.allNotes}
+                    spaces={workspace.spaces}
+                    activeSpaceId={workspace.activeSpaceId}
+                    initialTab={knowledgeInitialTab}
+                    onOpenNote={openNoteById}
+                    onCreateWikiNote={() =>
+                      void handleCreateNote({ title: "未命名 Wiki 词条", tags: ["wiki"] })
+                    }
+                    onToast={showToast}
+                  />
+                </Suspense>
               ) : workspace.activeSpace ? (
                 isMobileViewport && !mobileSpaceDrilled ? (
                   <MobileHomeView
@@ -783,7 +813,9 @@ export function App() {
                   </div>
                 </div>
               ) : (
-                <FirstSpaceOnboarding onCreateSpace={handleCreateSpace} />
+                <Suspense fallback={<div className="h-full w-full bg-studio" />}>
+                  <LazyFirstSpaceOnboarding onCreateSpace={handleCreateSpace} />
+                </Suspense>
               )}
             </main>
 

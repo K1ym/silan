@@ -7,11 +7,24 @@ import {
   isOriginAllowed,
   parseStrictOrigin,
 } from "../http-bridge.ts";
+import {
+  DEFAULT_CLOUD_APP_ORIGIN,
+  DEFAULT_CLOUD_RELAY_URL,
+} from "../../../../packages/contracts/src/index.ts";
 import { parseJsonBody } from "./helpers.ts";
 import { SESSION_COOKIE_NAME, SESSION_TTL_SECONDS } from "../security/session-auth.ts";
 import type { AuthSecurityDeps, DaemonAuthContext, DaemonVariables } from "../types.ts";
 
-type AuthRouteDeps = Pick<AuthSecurityDeps, "allowedOrigins" | "authenticator" | "baseAuthenticator" | "sessionManager">;
+type AuthRouteDeps = Pick<
+  AuthSecurityDeps,
+  "allowedOrigins" | "getDynamicAllowedOrigins" | "cloudConnectService" | "authenticator" | "baseAuthenticator" | "sessionManager"
+>;
+
+function effectiveAllowedOrigins(deps: Pick<AuthSecurityDeps, "allowedOrigins" | "getDynamicAllowedOrigins">): readonly string[] | undefined {
+  const dynamic = deps.getDynamicAllowedOrigins?.() ?? [];
+  if (dynamic.length === 0) return deps.allowedOrigins;
+  return Array.from(new Set([...(deps.allowedOrigins ?? []), ...dynamic]));
+}
 
 const LoginSessionBodySchema = z
   .object({
@@ -20,7 +33,7 @@ const LoginSessionBodySchema = z
   .strict();
 
 export function isPublicSessionAuthPath(pathname: string): boolean {
-  return pathname === "/api/auth/session";
+  return pathname === "/api/auth/session" || pathname === "/api/auth/methods";
 }
 
 function isJsonContentType(raw: string | undefined): boolean {
@@ -79,7 +92,7 @@ export async function authenticateAdminApiRequest(
       canonicalOrigin: reqUrl.origin,
       originHeader: c.req.header("origin"),
       refererHeader: c.req.header("referer"),
-      allowedOrigins: deps.allowedOrigins,
+      allowedOrigins: effectiveAllowedOrigins(deps),
     })
   ) {
     return { ok: false, status: 403, error: "CsrfOriginMismatch" };
@@ -95,6 +108,23 @@ export function registerPublicAuthRoutes(
   app: Hono<{ Variables: DaemonVariables }>,
   deps: AuthRouteDeps,
 ): void {
+  app.get("/api/auth/methods", (c) => {
+    c.header("Cache-Control", "no-store");
+    const status = deps.cloudConnectService?.getStatus();
+    return c.json(
+      {
+        localToken: true as const,
+        cloudConnect: {
+          available: Boolean(deps.cloudConnectService),
+          linked: status?.linked === true,
+          cloudAppUrl: DEFAULT_CLOUD_APP_ORIGIN,
+          relayUrl: status?.relayUrl ?? DEFAULT_CLOUD_RELAY_URL,
+        },
+      },
+      200,
+    );
+  });
+
   app.get("/api/auth/session", async (c) => {
     c.header("Cache-Control", "no-store");
     const rawAuthHeader = (c.req.header("authorization") ?? "").trim();
@@ -132,7 +162,7 @@ export function registerPublicAuthRoutes(
 
     const reqUrl = new URL(c.req.url);
     const originHeader = c.req.header("origin");
-    if (originHeader !== undefined && !isOriginAllowed(originHeader, reqUrl.origin, deps.allowedOrigins)) {
+    if (originHeader !== undefined && !isOriginAllowed(originHeader, reqUrl.origin, effectiveAllowedOrigins(deps))) {
       return c.json({ error: "CrossOriginDenied" }, 403);
     }
 
@@ -147,7 +177,7 @@ export function registerPublicAuthRoutes(
     }
 
     const token = parsed.data.token;
-    const auth: DaemonAuthContext = /[\r\n]/.test(token)
+    let auth: DaemonAuthContext = /[\r\n]/.test(token)
       ? { ok: false }
       : await deps.baseAuthenticator({
           authorization: `Bearer ${token}`,
@@ -156,6 +186,10 @@ export function registerPublicAuthRoutes(
           remoteAddress,
           origin: originHeader,
         });
+    if (!auth.ok && !/[\r\n]/.test(token) && deps.cloudConnectService) {
+      const cloudAuth = deps.cloudConnectService.consumeBootstrapCredential(token);
+      if (cloudAuth?.ok) auth = cloudAuth;
+    }
     if (!auth.ok) {
       deps.sessionManager.recordLoginFailure(remoteAddress);
       return c.json({ error: "Unauthorized" }, 401);
@@ -191,7 +225,7 @@ export function registerPublicAuthRoutes(
     const hasCookieHeader = Boolean(c.req.header("cookie"));
 
     if (originHeader !== undefined || existingSid !== undefined || hasCookieHeader) {
-      if (!isOriginAllowed(originHeader, reqUrl.origin, deps.allowedOrigins)) {
+      if (!isOriginAllowed(originHeader, reqUrl.origin, effectiveAllowedOrigins(deps))) {
         return c.json({ error: "CrossOriginDenied" }, 403);
       }
     }
@@ -224,7 +258,7 @@ export function registerWsTicketRoute(
     }
     const reqUrl = new URL(c.req.url);
     const originHeader = c.req.header("origin");
-    if (originHeader !== undefined && !isOriginAllowed(originHeader, reqUrl.origin, deps.allowedOrigins)) {
+    if (originHeader !== undefined && !isOriginAllowed(originHeader, reqUrl.origin, effectiveAllowedOrigins(deps))) {
       return c.json({ error: "CrossOriginDenied" }, 403);
     }
     const boundOrigin =

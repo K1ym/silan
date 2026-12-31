@@ -1,0 +1,37 @@
+{
+  "name": "@eremion/silan",
+  "version": "2.0.0-alpha.1",
+  "description": "Silan Agentic OS CLI & Daemon launcher. Installs and runs the verified Silan runtime from GitHub Releases.",
+  "license": "Apache-2.0",
+  "type": "module",
+  "bin": {
+    "silan": "bin/silan.mjs"
+  },
+  "files": [
+    "bin/",
+    "lib/launcher.mjs",
+    "README.md"
+  ],
+  "engines": {
+    "node": ">=24.0.0"
+  },
+  "keywords": [
+    "silan",
+    "agentic-os",
+    "ai-agent",
+    "local-first",
+    "cli"
+  ],
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/K1ym/silan.git"
+  },
+  "homepage": "https://silan.io",
+  "bugs": {
+    "url": "https://github.com/K1ym/silan/issues"
+  },
+  "publishConfig": {
+    "access": "public",
+    "provenance": true
+  }
+}

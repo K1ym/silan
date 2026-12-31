@@ -1,0 +1,198 @@
+name: Release (@eremion/silan)
+
+on:
+  push:
+    tags:
+      - "v2.*"
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "SemVer >= 2.0.0 (e.g. 2.0.0-alpha.1 or 2.0.0)"
+        required: true
+        type: string
+      dist_tag:
+        description: "npm dist-tag (prereleases default to next)"
+        required: true
+        default: "next"
+        type: choice
+        options:
+          - next
+          - latest
+      dry_run:
+        description: "Build, verify, and pack without creating a GitHub Release or publishing to npm"
+        required: true
+        default: true
+        type: boolean
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  verify-and-package:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    outputs:
+      version: ${{ steps.resolve.outputs.version }}
+      is_prerelease: ${{ steps.resolve.outputs.is_prerelease }}
+      dist_tag: ${{ steps.resolve.outputs.dist_tag }}
+      dry_run: ${{ steps.resolve.outputs.dry_run }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+          cache: "npm"
+      - name: Resolve and validate SemVer >= 2.0.0 release version
+        id: resolve
+        run: |
+          set -euo pipefail
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            RAW_VER="${{ inputs.version }}"
+            DRY_RUN="${{ inputs.dry_run }}"
+            REQ_TAG="${{ inputs.dist_tag }}"
+          else
+            RAW_VER="${GITHUB_REF_NAME#v}"
+            DRY_RUN="false"
+            REQ_TAG=""
+          fi
+          CLEAN_VER="${RAW_VER#v}"
+          node --input-type=module -e '
+            import { validateReleaseVersion } from "./scripts/build-npm-release.mjs";
+            const v = validateReleaseVersion(process.argv[1]);
+            process.stdout.write(v);
+          ' "$CLEAN_VER" > /tmp/clean_ver
+          VERSION="$(cat /tmp/clean_ver)"
+          if [[ "$VERSION" == *-* ]]; then
+            IS_PRE="true"
+            DIST_TAG="${REQ_TAG:-next}"
+            if [ "$DIST_TAG" = "latest" ]; then
+              echo "::error::Refusing to publish prerelease '$VERSION' to npm 'latest' dist-tag." >&2
+              exit 1
+            fi
+          else
+            IS_PRE="false"
+            DIST_TAG="${REQ_TAG:-latest}"
+          fi
+          echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
+          echo "is_prerelease=${IS_PRE}" >> "$GITHUB_OUTPUT"
+          echo "dist_tag=${DIST_TAG}" >> "$GITHUB_OUTPUT"
+          echo "dry_run=${DRY_RUN}" >> "$GITHUB_OUTPUT"
+      - name: Install dependencies (root + UI + Web + Website)
+        run: |
+          npm ci
+          npm --prefix packages/ui ci
+          npm --prefix apps/web ci
+          npm --prefix apps/website ci
+      - name: Install system sandbox dependencies
+        run: sudo apt-get update && sudo apt-get install -y bubblewrap ripgrep
+      - name: Install Playwright Chromium for full verification
+        run: npx playwright-core install chromium
+      - name: Run full release verification gates
+        run: |
+          npx tsc --noEmit
+          npm run typecheck:contracts-browser
+          node scripts/generate-ui-manifest.ts --check
+          npm --prefix packages/ui run typecheck
+          npm --prefix packages/ui test
+          npm --prefix apps/web run typecheck
+          npm --prefix apps/web test
+          npm --prefix apps/web run build
+          npm --prefix apps/website run build
+          npm test
+          npm run eval:v02
+      - name: Build @eremion/silan release artifacts & SHA256SUMS
+        run: |
+          node scripts/build-npm-release.mjs \
+            --version "${{ steps.resolve.outputs.version }}" \
+            --out-dir release-artifacts \
+            --skip-web-build
+      - name: Upload release artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: silan-release-artifacts
+          path: release-artifacts/*
+          if-no-files-found: error
+
+  github-release:
+    needs: verify-and-package
+    if: needs.verify-and-package.outputs.dry_run != 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: silan-release-artifacts
+          path: release-artifacts
+      - name: Create or update GitHub Release v${{ needs.verify-and-package.outputs.version }}
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          VERSION: ${{ needs.verify-and-package.outputs.version }}
+          IS_PRE: ${{ needs.verify-and-package.outputs.is_prerelease }}
+        run: |
+          set -euo pipefail
+          TAG="v${VERSION}"
+          EXTRA_ARGS=()
+          if [ "$IS_PRE" = "true" ]; then
+            EXTRA_ARGS+=(--prerelease)
+          fi
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" \
+              "release-artifacts/silan-runtime-v${VERSION}.tar.gz" \
+              "release-artifacts/SHA256SUMS.txt" \
+              --clobber
+          else
+            gh release create "$TAG" \
+              "release-artifacts/silan-runtime-v${VERSION}.tar.gz" \
+              "release-artifacts/SHA256SUMS.txt" \
+              --title "Silan ${TAG}" \
+              --generate-notes \
+              "${EXTRA_ARGS[@]}"
+          fi
+
+  publish-npm:
+    needs: [verify-and-package, github-release]
+    if: needs.verify-and-package.outputs.dry_run != 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+          registry-url: "https://registry.npmjs.org"
+      - uses: actions/download-artifact@v4
+        with:
+          name: silan-release-artifacts
+          path: release-artifacts
+      - name: Verify @eremion/silan tarball metadata before publish
+        env:
+          VERSION: ${{ needs.verify-and-package.outputs.version }}
+        run: |
+          set -euo pipefail
+          TARBALL="release-artifacts/eremion-silan-${VERSION}.tgz"
+          test -f "$TARBALL"
+          PKG_JSON="$(tar -xOzf "$TARBALL" package/package.json)"
+          node --input-type=module -e '
+            const pkg = JSON.parse(process.argv[1]);
+            const expected = process.argv[2];
+            if (pkg.name !== "@eremion/silan") throw new Error(`Expected @eremion/silan, got ${pkg.name}`);
+            if (pkg.version !== expected) throw new Error(`Expected ${expected}, got ${pkg.version}`);
+            if (pkg.bin?.silan !== "bin/silan.mjs") throw new Error("Missing bin.silan");
+          ' "$PKG_JSON" "$VERSION"
+      - name: Publish @eremion/silan to npm
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+          VERSION: ${{ needs.verify-and-package.outputs.version }}
+          DIST_TAG: ${{ needs.verify-and-package.outputs.dist_tag }}
+        run: |
+          set -euo pipefail
+          npm publish "release-artifacts/eremion-silan-${VERSION}.tgz" \
+            --access public \
+            --provenance \
+            --tag "$DIST_TAG"

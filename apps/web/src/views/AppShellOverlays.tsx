@@ -1,8 +1,15 @@
+import { lazy, Suspense } from "react";
 import type { Space } from "@silan/contracts";
 import { CommandPalette, type CommandPaletteItem } from "@silan/ui/components";
-import { QuickCaptureModal } from "./QuickCaptureModal.tsx";
-import { SettingsDialogView, type SettingsTab, type ThemeChoice } from "./SettingsDialogView.tsx";
+import type { SettingsTab, ThemeChoice } from "./SettingsDialogView.tsx";
 import { SpaceGovernanceDrawers, type SpaceDrawerKind } from "./SpaceGovernanceDrawers.tsx";
+
+const LazyQuickCaptureModal = lazy(() =>
+  import("./QuickCaptureModal.tsx").then((m) => ({ default: m.QuickCaptureModal })),
+);
+const LazySettingsDialogView = lazy(() =>
+  import("./SettingsDialogView.tsx").then((m) => ({ default: m.SettingsDialogView })),
+);
 
 export interface AppShellOverlaysProps {
   readonly activeSpace: Space | null;
@@ -100,19 +107,23 @@ export function AppShellOverlays({
         onToast={onToast}
       />
 
-      <QuickCaptureModal
-        open={quickCaptureOpen}
-        onOpenChange={onQuickCaptureOpenChange}
-        spaces={spaces}
-        activeSpaceId={activeSpaceId}
-        onOpenNote={(_spaceId, noteId) => {
-          onQuickCaptureOpenChange(false);
-          onOpenNoteId(noteId);
-        }}
-        onSendToSilan={onSendCaptureToSilan}
-        onCaptureComplete={onCaptureComplete}
-        onToast={onToast}
-      />
+      {quickCaptureOpen ? (
+        <Suspense fallback={null}>
+          <LazyQuickCaptureModal
+            open={quickCaptureOpen}
+            onOpenChange={onQuickCaptureOpenChange}
+            spaces={spaces}
+            activeSpaceId={activeSpaceId}
+            onOpenNote={(_spaceId, noteId) => {
+              onQuickCaptureOpenChange(false);
+              onOpenNoteId(noteId);
+            }}
+            onSendToSilan={onSendCaptureToSilan}
+            onCaptureComplete={onCaptureComplete}
+            onToast={onToast}
+          />
+        </Suspense>
+      ) : null}
 
       <CommandPalette
         open={paletteOpen}
@@ -121,22 +132,26 @@ export function AppShellOverlays({
         onQueryChange={onPaletteQueryChange}
       />
 
-      <SettingsDialogView
-        open={settingsOpen}
-        onOpenChange={onSettingsOpenChange}
-        activeSpace={activeSpace}
-        spaces={spaces}
-        activeSpaceId={activeSpaceId}
-        initialTab={settingsTab}
-        theme={theme}
-        onThemeChange={onThemeChange}
-        onMountFolder={onMountFolder}
-        onForgetSpace={onForgetSpace}
-        onSettingsSaved={onSettingsSaved}
-        onSpacesChanged={onSpacesChanged}
-        onLogout={onLogout}
-        onToast={onToast}
-      />
+      {settingsOpen ? (
+        <Suspense fallback={null}>
+          <LazySettingsDialogView
+            open={settingsOpen}
+            onOpenChange={onSettingsOpenChange}
+            activeSpace={activeSpace}
+            spaces={spaces}
+            activeSpaceId={activeSpaceId}
+            initialTab={settingsTab}
+            theme={theme}
+            onThemeChange={onThemeChange}
+            onMountFolder={onMountFolder}
+            onForgetSpace={onForgetSpace}
+            onSettingsSaved={onSettingsSaved}
+            onSpacesChanged={onSpacesChanged}
+            onLogout={onLogout}
+            onToast={onToast}
+          />
+        </Suspense>
+      ) : null}
     </>
   );
 }
