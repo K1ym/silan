@@ -236,10 +236,12 @@ create_data_snapshot() {
     const SQLITE_MAGIC = Buffer.from("SQLite format 3\0", "utf8");
     const SQLITE_EXT_RX = /\.(?:sqlite|db)$/i;
     const SIDECAR_SUFFIXES = ["-wal", "-shm", "-journal"];
+    const EPHEMERAL_LOCK_BASES = new Set(["daemon.lock.sqlite"]);
 
     const sqliteSnapshots = [];
     const copiedFiles = [];
     const skippedSidecars = [];
+    const skippedEphemeralLocks = [];
 
     function isSqliteFile(filePath, size) {
       if (size < SQLITE_MAGIC.length || !SQLITE_EXT_RX.test(filePath)) return false;
@@ -302,8 +304,10 @@ create_data_snapshot() {
       const entries = fs.readdirSync(curSrc).sort();
       const sqliteBases = new Set();
 
-      // Pre-identify real SQLite files in this directory so we skip their live WAL/SHM/journal sidecars.
+      // Pre-identify real SQLite files in this directory so we skip their live WAL/SHM/journal sidecars,
+      // while excluding ephemeral exclusive process-lock DBs (e.g. daemon.lock.sqlite) held by a live daemon.
       for (const name of entries) {
+        if (EPHEMERAL_LOCK_BASES.has(name)) continue;
         const srcPath = path.join(curSrc, name);
         const st = fs.lstatSync(srcPath);
         if (st.isFile() && isSqliteFile(srcPath, st.size)) {
@@ -318,6 +322,15 @@ create_data_snapshot() {
         const st = fs.lstatSync(srcPath);
 
         if (st.isFile()) {
+          const isEphemeralLock =
+            EPHEMERAL_LOCK_BASES.has(name) ||
+            SIDECAR_SUFFIXES.some(
+              (sfx) => name.endsWith(sfx) && EPHEMERAL_LOCK_BASES.has(name.slice(0, -sfx.length)),
+            );
+          if (isEphemeralLock) {
+            skippedEphemeralLocks.push(rel);
+            continue;
+          }
           const isSidecarOfSnapshotted = SIDECAR_SUFFIXES.some(
             (sfx) => name.endsWith(sfx) && sqliteBases.has(name.slice(0, -sfx.length)),
           );
@@ -360,6 +373,7 @@ create_data_snapshot() {
       sqliteSnapshots,
       copiedFileCount: copiedFiles.length,
       skippedSidecars,
+      skippedEphemeralLocks,
     };
     const manifestPath = path.join(dstRoot, "backup-manifest.json");
     fs.writeFileSync(manifestPath, `${JSON.stringify(manifest, null, 2)}\n`, { mode: 0o600 });
