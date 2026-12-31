@@ -211,6 +211,8 @@ export function createRuntimeApi(http: SilanHttpClient) {
     }): Promise<TurnExecutionResult> {
       return executeRuntimeTurnStream({
         ...input,
+        url: http.resolveUrl("/api/runtime/turn"),
+        credentials: http.credentialsMode(),
         headers: http.headers(true),
         createError: (message, status, code, body) => new SilanApiError(message, status, code, body),
       });

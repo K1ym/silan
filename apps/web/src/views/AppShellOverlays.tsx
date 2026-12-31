@@ -49,6 +49,9 @@ export interface AppShellOverlaysProps {
   readonly onSettingsSaved: () => void;
   readonly onSpacesChanged: () => void;
   readonly onLogout?: () => Promise<void>;
+  readonly connectedDeviceLabel?: string | null;
+  readonly onSwitchDevice?: () => void;
+  readonly onSignOutCloud?: () => Promise<void>;
   readonly onToast: (msg: string) => void;
 }
 
@@ -86,6 +89,9 @@ export function AppShellOverlays({
   onSettingsSaved,
   onSpacesChanged,
   onLogout,
+  connectedDeviceLabel,
+  onSwitchDevice,
+  onSignOutCloud,
   onToast,
 }: AppShellOverlaysProps) {
   return (
@@ -148,6 +154,9 @@ export function AppShellOverlays({
             onSettingsSaved={onSettingsSaved}
             onSpacesChanged={onSpacesChanged}
             onLogout={onLogout}
+            connectedDeviceLabel={connectedDeviceLabel}
+            onSwitchDevice={onSwitchDevice}
+            onSignOutCloud={onSignOutCloud}
             onToast={onToast}
           />
         </Suspense>

@@ -13,6 +13,8 @@ export interface RuntimeTurnRequest {
   readonly detachOnDisconnect?: boolean;
   readonly clientRequestId?: string;
   readonly signal?: AbortSignal;
+  readonly url?: string;
+  readonly credentials?: RequestCredentials;
   readonly headers: HeadersInit;
   readonly onStreamEvent?: (ev: TurnStreamEvent) => void;
   readonly createError: (message: string, status: number, code?: string, body?: unknown) => Error;
@@ -338,9 +340,9 @@ export function normalizeTurnPayload(
  * `s2_status`, `done`, `error`) and handles non-streaming JSON responses identically.
  */
 export async function executeRuntimeTurnStream(input: RuntimeTurnRequest): Promise<TurnExecutionResult> {
-  const res = await fetch("/api/runtime/turn", {
+  const res = await fetch(input.url ?? "/api/runtime/turn", {
     method: "POST",
-    credentials: "same-origin",
+    credentials: input.credentials ?? "same-origin",
     signal: input.signal,
     headers: input.headers,
     body: JSON.stringify({

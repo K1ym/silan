@@ -1,10 +1,11 @@
-import { lazy, Suspense, useCallback, useEffect, useMemo, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { CanvasDocument, NoteDocument, Space } from "@silan/contracts";
 import {
   Button, DropdownMenu, ErrorBanner, Icon, Toaster, TooltipProvider, toast,
   type CommandPaletteItem,
 } from "@silan/ui/components";
 import { SilanDock, type ApprovalGrantDecision, type SilanDockTurn } from "@silan/ui/ai";
+import { useHostedConnection } from "./hooks/useHostedConnection.ts";
 import { useIsMobileViewport } from "./hooks/useIsMobileViewport.ts";
 import { usePaperEditor } from "./hooks/usePaperEditor.ts";
 import { useSilanDock } from "./hooks/useSilanDock.ts";
@@ -80,17 +81,37 @@ export function App() {
   }, []);
   const showToast = useCallback((msg: string) => { toast(msg); }, []);
 
-  const workspace = useWorkspaceData({ onToast: showToast });
+  const onHostedConnectedRef = useRef<() => Promise<void>>(() => Promise.resolve());
+  const onHostedDisconnectedRef = useRef<() => void>(() => {});
+  const hosted = useHostedConnection({
+    onConnected: () => onHostedConnectedRef.current(),
+    onDisconnected: () => onHostedDisconnectedRef.current(),
+    onToast: showToast,
+  });
+
+  const workspace = useWorkspaceData({
+    onToast: showToast,
+    deferAuthProbe: hosted.isHosted && !hosted.activeDevice,
+  });
   const editor = usePaperEditor({
     onNoteSaved: workspace.upsertNote,
     onNoteDeleted: workspace.removeNote,
     onToast: showToast,
   });
 
+  onHostedConnectedRef.current = workspace.handleSignedIn;
+  onHostedDisconnectedRef.current = () => {
+    editor.closeNote();
+    setSettingsOpen(false);
+    setActiveDrawer(null);
+    workspace.lockWorkspace();
+  };
+
   useEffect(() => { applyThemeChoice(theme); }, [theme]);
 
   useWorkspaceRealtime({
     enabled: !workspace.booting && !workspace.needsAuth && !workspace.startupError,
+    endpointKey: hosted.activeEndpointKey,
     activeSpace: workspace.activeSpace,
     activeCanvas: workspace.activeCanvas,
     activeNoteId: editor.note?.id ?? null,
@@ -329,7 +350,10 @@ export function App() {
       <TooltipProvider>
         <Toaster position="top-right" />
         <Suspense fallback={<div className="h-full w-full bg-studio" />}>
-          <LazyWelcomeView onSignedIn={workspace.handleSignedIn} />
+          <LazyWelcomeView
+            onSignedIn={workspace.handleSignedIn}
+            hosted={hosted.isHosted ? hosted : undefined}
+          />
         </Suspense>
       </TooltipProvider>
     );
@@ -522,6 +546,8 @@ export function App() {
             }}
             onOpenSearch={() => setPaletteOpen(true)}
             onOpenSettings={() => openSettings("models")}
+            connectedDeviceLabel={hosted.activeDevice?.label ?? null}
+            onSwitchDevice={hosted.isHosted ? hosted.switchDevice : undefined}
           />
 
           {/* Main Work Column */}
@@ -803,13 +829,23 @@ export function App() {
                 )
               ) : workspace.startupError ? (
                 <div className="h-full overflow-y-auto bg-surface md:bg-studio flex items-center justify-center p-6">
-                  <div className="w-full max-w-[460px] rounded-card bg-surface p-6 md:shadow-[var(--shadow-paper)]">
+                  <div className="w-full max-w-[460px] rounded-card bg-surface p-6 space-y-4 md:shadow-[var(--shadow-paper)]">
                     <ErrorBanner
                       title="无法连接工作区"
                       message={workspace.startupError}
                       onRetry={workspace.retryBootstrap}
                       retryLabel="重新连接"
                     />
+                    {hosted.isHosted ? (
+                      <div className="flex flex-wrap items-center gap-2">
+                        <Button variant="secondary" size="sm" onClick={hosted.switchDevice}>
+                          切换其他设备
+                        </Button>
+                        <Button variant="ghost" size="sm" onClick={() => void hosted.signOutCloud()}>
+                          退出账号
+                        </Button>
+                      </div>
+                    ) : null}
                   </div>
                 </div>
               ) : (
@@ -906,6 +942,9 @@ export function App() {
             onSettingsSaved={() => void workspace.refreshModelSummary()}
             onSpacesChanged={() => void workspace.bootstrapWorkspace(workspace.activeSpaceId ?? undefined)}
             onLogout={workspace.sessionAuthenticated ? handleLogout : undefined}
+            connectedDeviceLabel={hosted.activeDevice?.label ?? null}
+            onSwitchDevice={hosted.isHosted ? hosted.switchDevice : undefined}
+            onSignOutCloud={hosted.isHosted ? hosted.signOutCloud : undefined}
             onToast={showToast}
           />
         </div>

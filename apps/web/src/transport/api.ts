@@ -2,6 +2,7 @@ import {
   createAuthApi,
   createHttpClient,
   defaultHttpClient,
+  normalizeTargetEndpoint,
   DaemonApiError,
   SilanApiError,
   buildQueryString,
@@ -9,6 +10,7 @@ import {
   fetchJson,
   requestRaw,
   type QueryParamValue,
+  type SilanEndpointTarget,
   type SilanHttpClient,
 } from "./http.ts";
 import {
@@ -70,12 +72,15 @@ export {
   buildQueryString,
   clampInt,
   createHttpClient,
+  defaultHttpClient,
   fetchJson,
+  normalizeTargetEndpoint,
   requestRaw,
   sanitizeCanvasEdgeInput,
   sanitizeCanvasNodeInput,
   sanitizeCanvasPatchOperation,
   type QueryParamValue,
+  type SilanEndpointTarget,
   type SilanHttpClient,
 };
 

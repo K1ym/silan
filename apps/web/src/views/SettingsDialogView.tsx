@@ -41,6 +41,9 @@ export interface SettingsDialogViewProps {
   readonly onSettingsSaved?: () => void;
   readonly onSpacesChanged?: () => void;
   readonly onLogout?: () => Promise<void>;
+  readonly connectedDeviceLabel?: string | null;
+  readonly onSwitchDevice?: () => void;
+  readonly onSignOutCloud?: () => Promise<void>;
   readonly onToast: (msg: string) => void;
 }
 
@@ -101,7 +104,8 @@ function formatCredentialSource(source?: string): { label: string; tone: BadgeTo
 
 export function SettingsDialogView({
   open, onOpenChange, activeSpace, spaces, activeSpaceId, initialTab,
-  theme, onThemeChange, onMountFolder, onForgetSpace, onSettingsSaved, onLogout, onToast,
+  theme, onThemeChange, onMountFolder, onForgetSpace, onSettingsSaved, onLogout,
+  connectedDeviceLabel, onSwitchDevice, onSignOutCloud, onToast,
 }: SettingsDialogViewProps) {
   const [labMode, setLabMode] = useLabMode();
   const [category, setCategory] = useState<SettingsCategory>(() => normalizeSettingsTab(initialTab));
@@ -547,7 +551,40 @@ export function SettingsDialogView({
                 </div>
               ) : null}
 
-              {onLogout ? (
+              {connectedDeviceLabel && onSwitchDevice ? (
+                <div className="pt-6 border-t border-hairline flex flex-wrap items-center justify-between gap-3">
+                  <div className="min-w-0">
+                    <div className="text-ui font-medium text-ink">当前连接设备</div>
+                    <p className="text-micro text-ink-muted mt-1 truncate">{connectedDeviceLabel}</p>
+                  </div>
+                  <div className="flex items-center gap-2 shrink-0">
+                    <Button
+                      variant="secondary"
+                      size="sm"
+                      onClick={() => {
+                        onOpenChange(false);
+                        onSwitchDevice();
+                      }}
+                    >
+                      切换设备
+                    </Button>
+                    {onSignOutCloud ? (
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        onClick={() => {
+                          onOpenChange(false);
+                          void onSignOutCloud();
+                        }}
+                      >
+                        退出账号
+                      </Button>
+                    ) : null}
+                  </div>
+                </div>
+              ) : null}
+
+              {onLogout && !onSignOutCloud ? (
                 <div className="pt-6 border-t border-hairline flex flex-wrap items-center justify-between gap-3">
                   <div className="text-ui font-medium text-ink">当前浏览器会话</div>
                   <Button variant="secondary" size="sm" onClick={() => void onLogout()}>退出登录</Button>

@@ -28,6 +28,19 @@ on:
         required: true
         default: true
         type: boolean
+      deploy_web:
+        description: "Deploy hosted web (apps/web via infra/web) to Cloudflare Workers Static Assets (ignored when dry_run=true; requires CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID)"
+        required: false
+        default: false
+        type: boolean
+      web_env:
+        description: "Target Cloudflare environment for hosted web deploy"
+        required: false
+        default: "preview"
+        type: choice
+        options:
+          - preview
+          - production
 
 permissions:
   contents: read
@@ -46,6 +59,8 @@ jobs:
       dist_tag: ${{ steps.resolve.outputs.dist_tag }}
       dry_run: ${{ steps.resolve.outputs.dry_run }}
       publish_npm: ${{ steps.resolve.outputs.publish_npm }}
+      deploy_web: ${{ steps.resolve.outputs.deploy_web }}
+      web_env: ${{ steps.resolve.outputs.web_env }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -61,11 +76,20 @@ jobs:
             DRY_RUN="${{ inputs.dry_run }}"
             REQ_TAG="${{ inputs.dist_tag }}"
             PUBLISH_NPM="${{ inputs.publish_npm }}"
+            DEPLOY_WEB="${{ inputs.deploy_web }}"
+            WEB_ENV="${{ inputs.web_env }}"
           else
             RAW_VER="${GITHUB_REF_NAME#v}"
             DRY_RUN="false"
             REQ_TAG=""
             PUBLISH_NPM="true"
+            DEPLOY_WEB="false"
+            WEB_ENV="preview"
+          fi
+          WEB_ENV="${WEB_ENV:-preview}"
+          if [ "$WEB_ENV" != "preview" ] && [ "$WEB_ENV" != "production" ]; then
+            echo "::error::Invalid web_env '$WEB_ENV' (expected 'preview' or 'production')." >&2
+            exit 1
           fi
           CLEAN_VER="${RAW_VER#v}"
           node --input-type=module -e '
@@ -90,6 +114,8 @@ jobs:
           echo "dist_tag=${DIST_TAG}" >> "$GITHUB_OUTPUT"
           echo "dry_run=${DRY_RUN}" >> "$GITHUB_OUTPUT"
           echo "publish_npm=${PUBLISH_NPM}" >> "$GITHUB_OUTPUT"
+          echo "deploy_web=${DEPLOY_WEB:-false}" >> "$GITHUB_OUTPUT"
+          echo "web_env=${WEB_ENV}" >> "$GITHUB_OUTPUT"
       - name: Install dependencies (root + UI + Web + Website)
         run: |
           npm ci
@@ -235,3 +261,65 @@ jobs:
             --access public \
             --provenance \
             --tag "$DIST_TAG"
+
+  deploy-hosted-web:
+    needs: verify-and-package
+    if: needs.verify-and-package.outputs.dry_run != 'true' && needs.verify-and-package.outputs.deploy_web == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+          cache: "npm"
+      - name: Verify Cloudflare deployment secrets
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          set -euo pipefail
+          if [ -z "${CLOUDFLARE_API_TOKEN}" ] || [ -z "${CLOUDFLARE_ACCOUNT_ID}" ]; then
+            echo "::error::Missing CLOUDFLARE_API_TOKEN or CLOUDFLARE_ACCOUNT_ID secret required for deploy-hosted-web." >&2
+            exit 1
+          fi
+      - name: Install frontend dependencies (UI + Web)
+        run: |
+          npm --prefix packages/ui ci
+          npm --prefix apps/web ci
+      - name: Build apps/web and stage infra/web assets
+        env:
+          WEB_ENV: ${{ needs.verify-and-package.outputs.web_env }}
+          VITE_CLERK_PUBLISHABLE_KEY: ${{ vars.CLERK_PUBLISHABLE_KEY }}
+          VITE_SILAN_RELAY_URL: ${{ vars.SILAN_RELAY_URL }}
+          VITE_CLERK_JWT_TEMPLATE: ${{ vars.CLERK_JWT_TEMPLATE }}
+        run: |
+          set -euo pipefail
+          npm --prefix apps/web run build
+          node infra/web/scripts/prepare-assets.mjs --env "$WEB_ENV"
+      - name: Deploy hosted web to Cloudflare Workers Static Assets (${{ needs.verify-and-package.outputs.web_env }})
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          WEB_ENV: ${{ needs.verify-and-package.outputs.web_env }}
+          CLERK_PUBLISHABLE_KEY: ${{ vars.CLERK_PUBLISHABLE_KEY }}
+          SILAN_RELAY_URL: ${{ vars.SILAN_RELAY_URL }}
+          CLERK_JWT_TEMPLATE: ${{ vars.CLERK_JWT_TEMPLATE }}
+        run: |
+          set -euo pipefail
+          WRANGLER_ARGS=(deploy --config infra/web/wrangler.jsonc)
+          if [ "$WEB_ENV" = "preview" ]; then
+            WRANGLER_ARGS+=(--env preview)
+          fi
+          if [ -n "${CLERK_PUBLISHABLE_KEY}" ]; then
+            WRANGLER_ARGS+=(--var "CLERK_PUBLISHABLE_KEY:${CLERK_PUBLISHABLE_KEY}")
+          fi
+          if [ -n "${SILAN_RELAY_URL}" ]; then
+            WRANGLER_ARGS+=(--var "SILAN_RELAY_URL:${SILAN_RELAY_URL}")
+          fi
+          if [ -n "${CLERK_JWT_TEMPLATE}" ]; then
+            WRANGLER_ARGS+=(--var "CLERK_JWT_TEMPLATE:${CLERK_JWT_TEMPLATE}")
+          fi
+          npx --yes wrangler@4 "${WRANGLER_ARGS[@]}"

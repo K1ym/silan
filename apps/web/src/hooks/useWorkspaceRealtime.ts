@@ -4,7 +4,7 @@ import {
   TRANSCLUSION_SYNC_EVENT,
   type TransclusionSyncEventDetail,
 } from "../lib/canvas-adapter.ts";
-import { silanApi } from "../transport/api.ts";
+import { defaultHttpClient, silanApi } from "../transport/api.ts";
 import { SilanRealtimeClient } from "../transport/ws-client.ts";
 
 function readNonEmptyString(value: unknown): string | undefined {
@@ -98,6 +98,8 @@ function dispatchTransclusionSyncForNoteUpdate(
 
 export interface UseWorkspaceRealtimeOptions {
   readonly enabled: boolean;
+  /** Changing this key (e.g. switching bound hosted device) tears down and reconnects the WebSocket. */
+  readonly endpointKey?: string | null;
   readonly activeSpace: Space | null;
   readonly activeCanvas: CanvasDocument | null;
   readonly activeNoteId: string | null;
@@ -138,6 +140,7 @@ export function useWorkspaceRealtime(options: UseWorkspaceRealtimeOptions): void
     };
 
     const client = new SilanRealtimeClient({
+      wsOriginProvider: () => defaultHttpClient.getWsBaseUrl(),
       ticketProvider: async () => {
         const res = await silanApi.createWsTicket();
         if (!res || typeof res.ticket !== "string" || res.ticket.trim().length === 0) {
@@ -234,5 +237,5 @@ export function useWorkspaceRealtime(options: UseWorkspaceRealtimeOptions): void
       if (refreshTimer !== null) clearTimeout(refreshTimer);
       client.disconnect();
     };
-  }, [options.enabled]);
+  }, [options.enabled, options.endpointKey]);
 }

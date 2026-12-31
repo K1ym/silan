@@ -51,18 +51,122 @@ export function clampInt(value: number, min: number, max: number): number {
   return Math.min(max, Math.max(min, Math.floor(value)));
 }
 
+export interface SilanEndpointTarget {
+  readonly httpBaseUrl: string;
+  readonly wsBaseUrl?: string;
+}
+
 export interface SilanHttpClient {
   setToken(token: string | null): void;
+  setBaseUrl(target: SilanEndpointTarget | null): void;
+  getHttpBaseUrl(): string;
+  getWsBaseUrl(): string | null;
+  resolveUrl(path: string): string;
+  credentialsMode(): RequestCredentials;
   headers(hasJsonBody?: boolean): HeadersInit;
   requestRaw(path: string, init?: RequestInit): Promise<Response>;
   fetchJson<T>(path: string, init?: RequestInit): Promise<T>;
 }
 
+function isLoopbackHostname(hostname: string): boolean {
+  const lower = hostname.trim().toLowerCase();
+  return lower === "127.0.0.1" || lower === "localhost" || lower === "::1" || lower === "[::1]";
+}
+
+export function normalizeTargetEndpoint(target: SilanEndpointTarget): {
+  readonly httpBaseUrl: string;
+  readonly wsBaseUrl: string;
+} {
+  const rawHttp = target.httpBaseUrl.trim().replace(/\/+$/u, "");
+  let parsedHttp: URL;
+  try {
+    parsedHttp = new URL(rawHttp);
+  } catch {
+    throw new Error(`无效的服务地址：${target.httpBaseUrl}`);
+  }
+  if (
+    parsedHttp.protocol !== "https:" &&
+    !(parsedHttp.protocol === "http:" && isLoopbackHostname(parsedHttp.hostname))
+  ) {
+    throw new Error(`远程设备地址必须使用 HTTPS：${parsedHttp.origin}`);
+  }
+  if (parsedHttp.username || parsedHttp.password) {
+    throw new Error("设备地址不得包含内嵌凭据");
+  }
+  const httpBaseUrl = `${parsedHttp.origin}${parsedHttp.pathname === "/" ? "" : parsedHttp.pathname.replace(/\/+$/u, "")}`;
+
+  if (target.wsBaseUrl && target.wsBaseUrl.trim().length > 0) {
+    const rawWs = target.wsBaseUrl.trim().replace(/\/+$/u, "");
+    let parsedWs: URL;
+    try {
+      parsedWs = new URL(rawWs);
+    } catch {
+      throw new Error(`无效的实时流地址：${target.wsBaseUrl}`);
+    }
+    if (
+      parsedWs.protocol !== "wss:" &&
+      !(parsedWs.protocol === "ws:" && isLoopbackHostname(parsedWs.hostname))
+    ) {
+      throw new Error(`远程实时流地址必须使用 WSS：${parsedWs.origin}`);
+    }
+    if (parsedWs.username || parsedWs.password) {
+      throw new Error("实时流地址不得包含内嵌凭据");
+    }
+    const wsBaseUrl = `${parsedWs.origin}${parsedWs.pathname === "/" ? "" : parsedWs.pathname.replace(/\/+$/u, "")}`;
+    return { httpBaseUrl, wsBaseUrl };
+  }
+
+  const wsProto = parsedHttp.protocol === "https:" ? "wss:" : "ws:";
+  const wsBaseUrl = `${wsProto}//${parsedHttp.host}${parsedHttp.pathname === "/" ? "" : parsedHttp.pathname.replace(/\/+$/u, "")}`;
+  return { httpBaseUrl, wsBaseUrl };
+}
+
 export function createHttpClient(): SilanHttpClient {
   let bearerToken: string | null = null;
+  let activeHttpBaseUrl = "";
+  let activeWsBaseUrl: string | null = null;
 
   function setToken(token: string | null): void {
     bearerToken = token && token.trim().length > 0 ? token.trim() : null;
+  }
+
+  function setBaseUrl(target: SilanEndpointTarget | null): void {
+    if (!target) {
+      activeHttpBaseUrl = "";
+      activeWsBaseUrl = null;
+      return;
+    }
+    const normalized = normalizeTargetEndpoint(target);
+    activeHttpBaseUrl = normalized.httpBaseUrl;
+    activeWsBaseUrl = normalized.wsBaseUrl;
+  }
+
+  function getHttpBaseUrl(): string {
+    return activeHttpBaseUrl;
+  }
+
+  function getWsBaseUrl(): string | null {
+    return activeWsBaseUrl;
+  }
+
+  function resolveUrl(path: string): string {
+    if (!activeHttpBaseUrl) return path;
+    if (/^https?:\/\//i.test(path)) return path;
+    return path.startsWith("/") ? `${activeHttpBaseUrl}${path}` : `${activeHttpBaseUrl}/${path}`;
+  }
+
+  function credentialsMode(): RequestCredentials {
+    if (!activeHttpBaseUrl) return "same-origin";
+    if (typeof window !== "undefined" && window.location?.origin) {
+      try {
+        if (new URL(activeHttpBaseUrl).origin === window.location.origin) {
+          return "same-origin";
+        }
+      } catch {
+        // Fall through to cross-origin credentialed mode
+      }
+    }
+    return "include";
   }
 
   function headers(hasJsonBody = false): HeadersInit {
@@ -74,8 +178,8 @@ export function createHttpClient(): SilanHttpClient {
 
   function requestRaw(path: string, init?: RequestInit): Promise<Response> {
     const hasBody = init?.body !== undefined;
-    return fetch(path, {
-      credentials: "same-origin",
+    return fetch(resolveUrl(path), {
+      credentials: credentialsMode(),
       ...init,
       headers: {
         ...headers(hasBody),
@@ -112,7 +216,17 @@ export function createHttpClient(): SilanHttpClient {
     return parsed as T;
   }
 
-  return { setToken, headers, requestRaw, fetchJson };
+  return {
+    setToken,
+    setBaseUrl,
+    getHttpBaseUrl,
+    getWsBaseUrl,
+    resolveUrl,
+    credentialsMode,
+    headers,
+    requestRaw,
+    fetchJson,
+  };
 }
 
 export const defaultHttpClient = createHttpClient();

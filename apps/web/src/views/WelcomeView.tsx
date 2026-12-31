@@ -5,9 +5,12 @@ import { SilanLogo } from "@silan/ui/brand";
 import { COVER_WELCOME_VELVET } from "../lib/welcome-cover.ts";
 import { SilanApiError, automationApi, silanApi } from "../transport/api.ts";
 import type { SpaceRecipeTemplateView } from "../transport/automation-api.ts";
+import type { HostedConnectionController } from "../hooks/useHostedConnection.ts";
+import { HostedConnectPanel } from "./HostedConnectPanel.tsx";
 
 export interface WelcomeViewProps {
   readonly onSignedIn: () => Promise<void> | void;
+  readonly hosted?: HostedConnectionController;
 }
 
 function extractCloudCredentialFromLocation(): string | null {
@@ -34,7 +37,8 @@ function extractCloudCredentialFromLocation(): string | null {
   return null;
 }
 
-export function WelcomeView({ onSignedIn }: WelcomeViewProps) {
+export function WelcomeView({ onSignedIn, hosted }: WelcomeViewProps) {
+  const isHostedMode = hosted?.isHosted === true;
   const [token, setToken] = useState("");
   const [entryMode, setEntryMode] = useState<"local" | "cloud">("local");
   const [authMethods, setAuthMethods] = useState<AuthMethodsResponse | null>(null);
@@ -45,6 +49,7 @@ export function WelcomeView({ onSignedIn }: WelcomeViewProps) {
   const hasToken = token.trim().length > 0;
 
   useEffect(() => {
+    if (isHostedMode) return;
     let cancelled = false;
     void silanApi
       .getAuthMethods()
@@ -91,7 +96,7 @@ export function WelcomeView({ onSignedIn }: WelcomeViewProps) {
     return () => {
       cancelled = true;
     };
-  }, [onSignedIn]);
+  }, [isHostedMode, onSignedIn]);
 
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
@@ -160,98 +165,102 @@ export function WelcomeView({ onSignedIn }: WelcomeViewProps) {
       </header>
 
       {/* Left-Aligned Editorial Entry Column in Open Velvet Sky (Zero Modal Box, Zero Glass Pill) */}
-      <main className="relative z-10 flex-1 flex items-end md:items-center px-6 pb-8 md:px-16 md:pb-12">
-        <div className="w-full max-w-[400px]">
+      <main className="relative z-10 flex-1 flex items-end md:items-center px-6 pb-8 md:px-16 md:pb-12 overflow-y-auto">
+        <div className={isHostedMode && hosted?.cloudSignedIn ? "w-full max-w-[460px]" : "w-full max-w-[400px]"}>
           <p className="silan-welcome-kicker">THE AGENTIC OS</p>
           <h1 className="silan-welcome-heading mt-3 text-balance">
             去触碰你本该拥有的一切。
           </h1>
 
-          <form onSubmit={(e) => void handleSubmit(e)} className="mt-8 space-y-6">
-            <div>
-              <label
-                htmlFor="silan-welcome-token"
-                className="silan-welcome-label block text-micro"
-              >
-                {entryMode === "cloud" ? "云端一次性连接凭据" : "工作区访问令牌"}
-              </label>
-              <div className="mt-1 silan-welcome-input-scope">
-                <Input
-                  id="silan-welcome-token"
-                  aria-label="访问令牌"
-                  variant="underline"
-                  size="lg"
-                  type="password"
-                  revealable
-                  value={token}
-                  onValueChange={(next) => {
-                    setToken(next);
-                    if (errorMessage) setErrorMessage(null);
-                  }}
-                  placeholder={entryMode === "cloud" ? "粘贴 slnc_... 一次性连接凭据" : "粘贴或输入令牌"}
-                  hint={
-                    entryMode === "cloud"
-                      ? "由 Silan Connect 账号中继签发（单次有效、5 分钟过期），或从 app.silan.io 一键跳转免手贴"
-                      : "可在启动终端或本机工作区配置中查看访问令牌"
-                  }
-                  autoComplete="current-password"
-                  disabled={submitting || autoCloudSigningIn}
-                  inputClassName="silan-welcome-input text-body md:text-ui"
-                />
-              </div>
-            </div>
-
-            {errorMessage ? (
-              <div className="silan-welcome-error-scope">
-                <ErrorBanner message={errorMessage} />
-              </div>
-            ) : null}
-
-            <div className="flex flex-col sm:flex-row sm:items-center gap-4">
-              <button
-                type="submit"
-                disabled={submitting || autoCloudSigningIn || !hasToken}
-                data-idle={hasToken && !submitting && !autoCloudSigningIn ? "false" : "true"}
-                className="silan-welcome-cta h-12 px-6 w-full sm:w-auto text-ui font-medium inline-flex items-center justify-center gap-2 cursor-pointer disabled:cursor-default"
-              >
-                {submitting || autoCloudSigningIn ? (
-                  <>
-                    <Icon name="loader" size="md" className="animate-spin" />
-                    {autoCloudSigningIn ? "正在通过 Silan Connect 验证…" : "正在验证…"}
-                  </>
-                ) : (
-                  <>
-                    <span>进入工作区</span>
-                    <Icon name="arrowRight" size="md" />
-                  </>
-                )}
-              </button>
-            </div>
-
-            {authMethods?.cloudConnect?.available ? (
-              <div className="pt-2 flex flex-wrap items-center gap-x-5 gap-y-2 text-micro">
-                <a
-                  href={authMethods.cloudConnect.cloudAppUrl}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="silan-welcome-link inline-flex items-center gap-1 pb-0.5"
+          {isHostedMode && hosted ? (
+            <HostedConnectPanel hosted={hosted} />
+          ) : (
+            <form onSubmit={(e) => void handleSubmit(e)} className="mt-8 space-y-6">
+              <div>
+                <label
+                  htmlFor="silan-welcome-token"
+                  className="silan-welcome-label block text-micro"
                 >
-                  <span>通过 Silan Connect 账号登录</span>
-                  <Icon name="externalLink" size="sm" />
-                </a>
+                  {entryMode === "cloud" ? "云端一次性连接凭据" : "工作区访问令牌"}
+                </label>
+                <div className="mt-1 silan-welcome-input-scope">
+                  <Input
+                    id="silan-welcome-token"
+                    aria-label="访问令牌"
+                    variant="underline"
+                    size="lg"
+                    type="password"
+                    revealable
+                    value={token}
+                    onValueChange={(next) => {
+                      setToken(next);
+                      if (errorMessage) setErrorMessage(null);
+                    }}
+                    placeholder={entryMode === "cloud" ? "粘贴 slnc_... 一次性连接凭据" : "粘贴或输入令牌"}
+                    hint={
+                      entryMode === "cloud"
+                        ? "由 Silan Connect 账号中继签发（单次有效、5 分钟过期），或从 app.silan.io 一键跳转免手贴"
+                        : "可在启动终端或本机工作区配置中查看访问令牌"
+                    }
+                    autoComplete="current-password"
+                    disabled={submitting || autoCloudSigningIn}
+                    inputClassName="silan-welcome-input text-body md:text-ui"
+                  />
+                </div>
+              </div>
+
+              {errorMessage ? (
+                <div className="silan-welcome-error-scope">
+                  <ErrorBanner message={errorMessage} />
+                </div>
+              ) : null}
+
+              <div className="flex flex-col sm:flex-row sm:items-center gap-4">
                 <button
-                  type="button"
-                  onClick={() => {
-                    setEntryMode((m) => (m === "local" ? "cloud" : "local"));
-                    setErrorMessage(null);
-                  }}
-                  className="silan-welcome-link inline-flex items-center gap-1 pb-0.5 cursor-pointer bg-transparent border-0 p-0"
+                  type="submit"
+                  disabled={submitting || autoCloudSigningIn || !hasToken}
+                  data-idle={hasToken && !submitting && !autoCloudSigningIn ? "false" : "true"}
+                  className="silan-welcome-cta h-12 px-6 w-full sm:w-auto text-ui font-medium inline-flex items-center justify-center gap-2 cursor-pointer disabled:cursor-default"
                 >
-                  <span>{entryMode === "local" ? "使用云端连接凭据" : "切回本机令牌"}</span>
+                  {submitting || autoCloudSigningIn ? (
+                    <>
+                      <Icon name="loader" size="md" className="animate-spin" />
+                      {autoCloudSigningIn ? "正在通过 Silan Connect 验证…" : "正在验证…"}
+                    </>
+                  ) : (
+                    <>
+                      <span>进入工作区</span>
+                      <Icon name="arrowRight" size="md" />
+                    </>
+                  )}
                 </button>
               </div>
-            ) : null}
-          </form>
+
+              {authMethods?.cloudConnect?.available ? (
+                <div className="pt-2 flex flex-wrap items-center gap-x-5 gap-y-2 text-micro">
+                  <a
+                    href={authMethods.cloudConnect.cloudAppUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="silan-welcome-link inline-flex items-center gap-1 pb-0.5"
+                  >
+                    <span>通过 Silan Connect 账号登录</span>
+                    <Icon name="externalLink" size="sm" />
+                  </a>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setEntryMode((m) => (m === "local" ? "cloud" : "local"));
+                      setErrorMessage(null);
+                    }}
+                    className="silan-welcome-link inline-flex items-center gap-1 pb-0.5 cursor-pointer bg-transparent border-0 p-0"
+                  >
+                    <span>{entryMode === "local" ? "使用云端连接凭据" : "切回本机令牌"}</span>
+                  </button>
+                </div>
+              ) : null}
+            </form>
+          )}
         </div>
       </main>
 

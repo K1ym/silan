@@ -45,6 +45,8 @@ export interface AppSidebarProps {
   readonly onViewAllSpaceArtifacts?: (spaceId: string) => void;
   readonly onOpenSearch: () => void;
   readonly onOpenSettings: () => void;
+  readonly connectedDeviceLabel?: string | null;
+  readonly onSwitchDevice?: () => void;
 }
 
 function formatShortModel(label?: string): string {
@@ -91,6 +93,8 @@ export function AppSidebar({
   onViewAllSpaceArtifacts,
   onOpenSearch,
   onOpenSettings,
+  connectedDeviceLabel,
+  onSwitchDevice,
 }: AppSidebarProps) {
   const todayDayNum = useMemo(() => new Date().getDate(), []);
   const wikiCount = useMemo(() => allNotes.filter(isWikiNote).length, [allNotes]);
@@ -341,6 +345,21 @@ export function AppSidebar({
       </div>
 
       {/* Zone 4: Bottom Utility Bar */}
+      {connectedDeviceLabel && onSwitchDevice ? (
+        <div className="px-3 pt-2 pb-1 border-t border-hairline flex items-center justify-between gap-2 shrink-0">
+          <div className="flex items-center gap-2 min-w-0 text-micro text-ink-secondary">
+            <span className="size-2 rounded-pill bg-success-dot shrink-0" aria-hidden="true" />
+            <span className="truncate">{connectedDeviceLabel}</span>
+          </div>
+          <button
+            type="button"
+            onClick={onSwitchDevice}
+            className="text-micro text-accent-text hover:underline shrink-0 cursor-pointer bg-transparent border-0 p-0"
+          >
+            切换设备
+          </button>
+        </div>
+      ) : null}
       <div className="px-3 py-2 border-t border-hairline flex items-center justify-between gap-2 shrink-0">
         <Tooltip
           content={modelConfigured ? "查看本机运行时与模型配置" : "前往「设置 → 模型与服务」配置模型"}
@@ -680,7 +699,22 @@ export function AppSidebar({
       </div>
 
       <div className="px-4 pt-3 border-t border-hairline flex items-center justify-between gap-2 shrink-0">
-        {modelStatusButton(true)}
+        {connectedDeviceLabel && onSwitchDevice ? (
+          <button
+            type="button"
+            onClick={() => {
+              onMobileOpenChange(false);
+              onSwitchDevice();
+            }}
+            className="h-9 px-2 rounded-sm hover:bg-surface-hover flex items-center gap-2 min-w-0 text-micro text-ink-secondary hover:text-ink transition-colors cursor-pointer"
+          >
+            <span className="size-2 rounded-pill bg-success-dot shrink-0" aria-hidden="true" />
+            <span className="truncate">{connectedDeviceLabel}</span>
+            <span className="text-accent-text shrink-0">切换</span>
+          </button>
+        ) : (
+          modelStatusButton(true)
+        )}
         <div className="flex items-center gap-1 shrink-0">
           {onToggleTheme ? (
             <button

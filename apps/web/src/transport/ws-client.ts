@@ -26,6 +26,8 @@ export interface SilanRealtimeClientOptions {
   readonly initialCursor?: number;
   /** Optional explicit ws(s) origin (e.g. `ws://127.0.0.1:4177`); defaults to current `window.location`. */
   readonly wsOrigin?: string;
+  /** Optional dynamic ws(s) origin resolver (e.g. active hosted tunnel endpoint). */
+  readonly wsOriginProvider?: () => string | null | undefined;
   readonly baseDelayMs?: number;
   readonly maxDelayMs?: number;
   readonly heartbeatMs?: number;
@@ -63,6 +65,7 @@ export class SilanRealtimeClient {
   private connectEpoch = 0;
 
   private readonly wsOrigin?: string;
+  private readonly wsOriginProvider?: () => string | null | undefined;
   private readonly baseDelayMs: number;
   private readonly maxDelayMs: number;
   private readonly heartbeatMs: number;
@@ -79,6 +82,7 @@ export class SilanRealtimeClient {
   constructor(opts: SilanRealtimeClientOptions = {}) {
     this.cursor = Math.max(0, Math.floor(opts.initialCursor ?? 0));
     this.wsOrigin = opts.wsOrigin;
+    this.wsOriginProvider = opts.wsOriginProvider;
     this.baseDelayMs = opts.baseDelayMs ?? 500;
     this.maxDelayMs = opts.maxDelayMs ?? 30_000;
     this.heartbeatMs = opts.heartbeatMs ?? 25_000;
@@ -224,7 +228,8 @@ export class SilanRealtimeClient {
       const { ticket } = await this.ticketProvider();
       if (!this.desiredConnected || myEpoch !== this.connectEpoch) return;
 
-      const origin = (this.wsOrigin ?? resolveDefaultWsOrigin()).replace(/\/+$/, "");
+      const dynamicOrigin = this.wsOriginProvider?.()?.trim();
+      const origin = (this.wsOrigin ?? (dynamicOrigin || resolveDefaultWsOrigin())).replace(/\/+$/, "");
       const url = `${origin}/ws?ticket=${encodeURIComponent(ticket)}&afterCursor=${encodeURIComponent(String(this.cursor))}`;
       const socket = this.webSocketFactory(url);
       this.ws = socket;

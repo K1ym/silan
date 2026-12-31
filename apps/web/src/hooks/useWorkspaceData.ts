@@ -22,9 +22,11 @@ export interface CreateNotePreset {
 
 export interface UseWorkspaceDataOptions {
   readonly onToast: (msg: string) => void;
+  /** When true (hosted portal with no active bound device yet), skip probing same-origin daemon APIs. */
+  readonly deferAuthProbe?: boolean;
 }
 
-export function useWorkspaceData({ onToast }: UseWorkspaceDataOptions) {
+export function useWorkspaceData({ onToast, deferAuthProbe = false }: UseWorkspaceDataOptions) {
   const [booting, setBooting] = useState(true);
   const [needsAuth, setNeedsAuth] = useState(false);
   const [sessionAuthenticated, setSessionAuthenticated] = useState(false);
@@ -260,6 +262,13 @@ export function useWorkspaceData({ onToast }: UseWorkspaceDataOptions) {
   // Local / already-authenticated instances enter workspace immediately;
   // Web instances (e.g. app.silan.io) without an active session show the editorial WelcomeView.
   useEffect(() => {
+    if (deferAuthProbe) {
+      setNeedsAuth(true);
+      setSessionAuthenticated(false);
+      setStartupError(null);
+      setBooting(false);
+      return;
+    }
     let cancelled = false;
     void (async () => {
       try {
@@ -282,7 +291,7 @@ export function useWorkspaceData({ onToast }: UseWorkspaceDataOptions) {
     return () => {
       cancelled = true;
     };
-  }, [bootstrapWorkspace]);
+  }, [bootstrapWorkspace, deferAuthProbe]);
 
   const activeSpace = useMemo(
     () => spaces.find((s) => s.id === activeSpaceId) ?? null,
@@ -555,6 +564,16 @@ export function useWorkspaceData({ onToast }: UseWorkspaceDataOptions) {
 
   const lockWorkspace = useCallback(() => {
     clearActiveItems();
+    setSpaces([]);
+    setArchivedSpaces([]);
+    setActiveSpaceId(null);
+    setSpaceNotes([]);
+    setSpaceCanvases([]);
+    setAllNotes([]);
+    setAllCanvases([]);
+    setSpaceContents(null);
+    setSpaceActivity(null);
+    setStartupError(null);
     setSessionAuthenticated(false);
     setNeedsAuth(true);
   }, [clearActiveItems]);
