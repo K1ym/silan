@@ -122,6 +122,13 @@
     "--color-border-hairline",
     "--color-border-strong",
     "--color-border-subtle",
+    "--color-bot-coder",
+    "--color-bot-core",
+    "--color-bot-eye",
+    "--color-bot-planner",
+    "--color-bot-researcher",
+    "--color-bot-verifier",
+    "--color-bot-writer",
     "--color-callout-bg",
     "--color-canvas-dot",
     "--color-code-bg",
@@ -252,7 +259,15 @@
     "--weight-bold",
     "--weight-medium",
     "--weight-regular",
-    "--weight-semibold"
+    "--weight-semibold",
+    "--xy-background-color",
+    "--xy-background-pattern-dots-color-default",
+    "--xy-connectionline-stroke-default",
+    "--xy-edge-stroke-default",
+    "--xy-edge-stroke-selected-default",
+    "--xy-node-boxshadow-selected-default",
+    "--xy-selection-background-color-default",
+    "--xy-selection-border-default"
   ],
   "components": [
     {
@@ -274,6 +289,11 @@
           "required": false
         },
         {
+          "name": "grantProposal",
+          "type": "ApprovalGrantProposal",
+          "required": false
+        },
+        {
           "name": "id",
           "type": "string",
           "required": true
@@ -282,6 +302,16 @@
           "name": "onApprove",
           "type": "(note?: string) => void",
           "required": true
+        },
+        {
+          "name": "onApproveAndContinue",
+          "type": "(note?: string) => void",
+          "required": false
+        },
+        {
+          "name": "onApproveWithGrant",
+          "type": "(reason?: string, grantDecision?: ApprovalGrantDecision) => void",
+          "required": false
         },
         {
           "name": "onReject",
@@ -307,6 +337,11 @@
           "name": "title",
           "type": "string",
           "required": true
+        },
+        {
+          "name": "unifiedDiffs",
+          "type": "readonly ApprovalSlipDiff[]",
+          "required": false
         }
       ],
       "slots": [],
@@ -315,6 +350,79 @@
           "name": "ApprovalSlipExample",
           "file": "packages/ui/src/ai/ApprovalSlip/ApprovalSlip.examples.tsx",
           "exportName": "ApprovalSlipExample"
+        }
+      ]
+    },
+    {
+      "id": "ai/BotAvatar",
+      "name": "BotAvatar",
+      "layer": "ai",
+      "entry": "packages/ui/src/ai/BotAvatar/BotAvatar.tsx",
+      "barrel": "packages/ui/src/ai/index.ts",
+      "exportName": "BotAvatar",
+      "props": [
+        {
+          "name": "className",
+          "type": "string",
+          "required": false
+        },
+        {
+          "name": "color",
+          "type": "string",
+          "required": false
+        },
+        {
+          "name": "decorative",
+          "type": "boolean",
+          "required": false
+        },
+        {
+          "name": "followPointer",
+          "type": "boolean",
+          "required": false
+        },
+        {
+          "name": "label",
+          "type": "string",
+          "required": false
+        },
+        {
+          "name": "material",
+          "type": "SilanBotMaterial",
+          "required": false
+        },
+        {
+          "name": "role",
+          "type": "SilanBotRole",
+          "required": false
+        },
+        {
+          "name": "seed",
+          "type": "string",
+          "required": false
+        },
+        {
+          "name": "shape",
+          "type": "SilanBotShape",
+          "required": false
+        },
+        {
+          "name": "size",
+          "type": "number",
+          "required": false
+        },
+        {
+          "name": "status",
+          "type": "SilanBotStatus | \"unknown\"",
+          "required": false
+        }
+      ],
+      "slots": [],
+      "examples": [
+        {
+          "name": "BotAvatarGalleryExample",
+          "file": "packages/ui/src/ai/BotAvatar/BotAvatar.examples.tsx",
+          "exportName": "BotAvatarGalleryExample"
         }
       ]
     },
@@ -463,6 +571,16 @@
           "required": false
         },
         {
+          "name": "onApproveAndContinue",
+          "type": "(id: string, note?: string) => void",
+          "required": false
+        },
+        {
+          "name": "onApproveWithGrant",
+          "type": "( id: string, reason?: string, grantDecision?: ApprovalGrantDecision, ) => void",
+          "required": false
+        },
+        {
           "name": "onClearConversation",
           "type": "() => void",
           "required": false
@@ -498,6 +616,11 @@
           "required": false
         },
         {
+          "name": "onSteer",
+          "type": "(instruction: string) => void",
+          "required": false
+        },
+        {
           "name": "onStop",
           "type": "() => void",
           "required": false
@@ -520,6 +643,16 @@
         {
           "name": "onUndoReceipt",
           "type": "(receiptId: string) => void",
+          "required": false
+        },
+        {
+          "name": "pageHeaderExtra",
+          "type": "ReactNode",
+          "required": false
+        },
+        {
+          "name": "pageHeaderSpaceLabel",
+          "type": "string",
           "required": false
         },
         {
@@ -553,7 +686,9 @@
           "required": true
         }
       ],
-      "slots": [],
+      "slots": [
+        "pageHeaderExtra"
+      ],
       "examples": [
         {
           "name": "SilanDockExample",
@@ -670,6 +805,11 @@
           "required": false
         },
         {
+          "name": "headerAction",
+          "type": "ReactNode",
+          "required": false
+        },
+        {
           "name": "icon",
           "type": "IconName",
           "required": false
@@ -688,6 +828,11 @@
           "name": "onClick",
           "type": "() => void",
           "required": true
+        },
+        {
+          "name": "onSpaceClick",
+          "type": "() => void",
+          "required": false
         },
         {
           "name": "rimTone",
@@ -725,12 +870,59 @@
           "required": false
         }
       ],
-      "slots": [],
+      "slots": [
+        "headerAction"
+      ],
       "examples": [
         {
           "name": "ArtifactCardExample",
           "file": "packages/ui/src/components/ArtifactCard/ArtifactCard.examples.tsx",
           "exportName": "ArtifactCardExample"
+        }
+      ]
+    },
+    {
+      "id": "components/Badge",
+      "name": "Badge",
+      "layer": "components",
+      "entry": "packages/ui/src/components/Badge/Badge.tsx",
+      "barrel": "packages/ui/src/components/index.ts",
+      "exportName": "Badge",
+      "props": [
+        {
+          "name": "children",
+          "type": "ReactNode",
+          "required": false
+        },
+        {
+          "name": "dot",
+          "type": "boolean",
+          "required": false
+        },
+        {
+          "name": "icon",
+          "type": "IconName",
+          "required": false
+        },
+        {
+          "name": "size",
+          "type": "BadgeSize",
+          "required": false
+        },
+        {
+          "name": "tone",
+          "type": "BadgeTone",
+          "required": false
+        }
+      ],
+      "slots": [
+        "children"
+      ],
+      "examples": [
+        {
+          "name": "BadgeTonesExample",
+          "file": "packages/ui/src/components/Badge/Badge.examples.tsx",
+          "exportName": "BadgeTonesExample"
         }
       ]
     },
@@ -879,6 +1071,124 @@
       ]
     },
     {
+      "id": "components/Combobox",
+      "name": "Combobox",
+      "layer": "components",
+      "entry": "packages/ui/src/components/Combobox/Combobox.tsx",
+      "barrel": "packages/ui/src/components/index.ts",
+      "exportName": "Combobox",
+      "props": [
+        {
+          "name": "allowCustomValue",
+          "type": "boolean",
+          "required": false
+        },
+        {
+          "name": "ariaLabel",
+          "type": "string",
+          "required": false
+        },
+        {
+          "name": "className",
+          "type": "string",
+          "required": false
+        },
+        {
+          "name": "clearable",
+          "type": "boolean",
+          "required": false
+        },
+        {
+          "name": "defaultValue",
+          "type": "string",
+          "required": false
+        },
+        {
+          "name": "disabled",
+          "type": "boolean",
+          "required": false
+        },
+        {
+          "name": "emptyMessage",
+          "type": "string",
+          "required": false
+        },
+        {
+          "name": "error",
+          "type": "string",
+          "required": false
+        },
+        {
+          "name": "hint",
+          "type": "string",
+          "required": false
+        },
+        {
+          "name": "id",
+          "type": "string",
+          "required": false
+        },
+        {
+          "name": "inputClassName",
+          "type": "string",
+          "required": false
+        },
+        {
+          "name": "label",
+          "type": "string",
+          "required": false
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "required": false
+        },
+        {
+          "name": "onValueChange",
+          "type": "(value: string) => void",
+          "required": false
+        },
+        {
+          "name": "options",
+          "type": "readonly ComboboxOptionInput[]",
+          "required": true
+        },
+        {
+          "name": "placeholder",
+          "type": "string",
+          "required": false
+        },
+        {
+          "name": "prefixIcon",
+          "type": "IconName",
+          "required": false
+        },
+        {
+          "name": "size",
+          "type": "ComboboxSize",
+          "required": false
+        },
+        {
+          "name": "value",
+          "type": "string",
+          "required": false
+        },
+        {
+          "name": "variant",
+          "type": "ComboboxVariant",
+          "required": false
+        }
+      ],
+      "slots": [],
+      "examples": [
+        {
+          "name": "ComboboxExample",
+          "file": "packages/ui/src/components/Combobox/Combobox.examples.tsx",
+          "exportName": "ComboboxExample"
+        }
+      ]
+    },
+    {
       "id": "components/CommandPalette",
       "name": "CommandPalette",
       "layer": "components",
@@ -956,7 +1266,7 @@
         },
         {
           "name": "width",
-          "type": "\"md\" | \"lg\"",
+          "type": "\"md\" | \"lg\" | \"xl\"",
           "required": false
         }
       ],
@@ -968,6 +1278,69 @@
           "name": "DialogPreviewExample",
           "file": "packages/ui/src/components/Dialog/Dialog.examples.tsx",
           "exportName": "DialogPreviewExample"
+        }
+      ]
+    },
+    {
+      "id": "components/DiffView",
+      "name": "DiffView",
+      "layer": "components",
+      "entry": "packages/ui/src/components/DiffView/DiffView.tsx",
+      "barrel": "packages/ui/src/components/index.ts",
+      "exportName": "DiffView",
+      "props": [
+        {
+          "name": "after",
+          "type": "string",
+          "required": false
+        },
+        {
+          "name": "afterLabel",
+          "type": "string",
+          "required": false
+        },
+        {
+          "name": "before",
+          "type": "string",
+          "required": false
+        },
+        {
+          "name": "beforeLabel",
+          "type": "string",
+          "required": false
+        },
+        {
+          "name": "className",
+          "type": "string",
+          "required": false
+        },
+        {
+          "name": "granularity",
+          "type": "DiffViewGranularity",
+          "required": false
+        },
+        {
+          "name": "mode",
+          "type": "DiffViewMode",
+          "required": false
+        },
+        {
+          "name": "title",
+          "type": "string",
+          "required": false
+        },
+        {
+          "name": "unifiedDiff",
+          "type": "string",
+          "required": false
+        }
+      ],
+      "slots": [],
+      "examples": [
+        {
+          "name": "DiffViewExample",
+          "file": "packages/ui/src/components/DiffView/DiffView.examples.tsx",
+          "exportName": "DiffViewExample"
         }
       ]
     },
@@ -1077,6 +1450,121 @@
       ]
     },
     {
+      "id": "components/EmptyState",
+      "name": "EmptyState",
+      "layer": "components",
+      "entry": "packages/ui/src/components/EmptyState/EmptyState.tsx",
+      "barrel": "packages/ui/src/components/index.ts",
+      "exportName": "EmptyState",
+      "props": [
+        {
+          "name": "action",
+          "type": "ReactNode",
+          "required": false
+        },
+        {
+          "name": "className",
+          "type": "string",
+          "required": false
+        },
+        {
+          "name": "compact",
+          "type": "boolean",
+          "required": false
+        },
+        {
+          "name": "description",
+          "type": "string",
+          "required": false
+        },
+        {
+          "name": "icon",
+          "type": "IconName",
+          "required": false
+        },
+        {
+          "name": "secondaryAction",
+          "type": "ReactNode",
+          "required": false
+        },
+        {
+          "name": "title",
+          "type": "string",
+          "required": true
+        },
+        {
+          "name": "visual",
+          "type": "ReactNode",
+          "required": false
+        }
+      ],
+      "slots": [
+        "action",
+        "secondaryAction",
+        "visual"
+      ],
+      "examples": [
+        {
+          "name": "EmptyStateExample",
+          "file": "packages/ui/src/components/EmptyState/EmptyState.examples.tsx",
+          "exportName": "EmptyStateExample"
+        }
+      ]
+    },
+    {
+      "id": "components/ErrorBanner",
+      "name": "ErrorBanner",
+      "layer": "components",
+      "entry": "packages/ui/src/components/ErrorBanner/ErrorBanner.tsx",
+      "barrel": "packages/ui/src/components/index.ts",
+      "exportName": "ErrorBanner",
+      "props": [
+        {
+          "name": "className",
+          "type": "string",
+          "required": false
+        },
+        {
+          "name": "message",
+          "type": "string",
+          "required": true
+        },
+        {
+          "name": "onDismiss",
+          "type": "() => void",
+          "required": false
+        },
+        {
+          "name": "onRetry",
+          "type": "() => void",
+          "required": false
+        },
+        {
+          "name": "retryLabel",
+          "type": "string",
+          "required": false
+        },
+        {
+          "name": "title",
+          "type": "string",
+          "required": false
+        },
+        {
+          "name": "tone",
+          "type": "ErrorBannerTone",
+          "required": false
+        }
+      ],
+      "slots": [],
+      "examples": [
+        {
+          "name": "ErrorBannerExample",
+          "file": "packages/ui/src/components/ErrorBanner/ErrorBanner.examples.tsx",
+          "exportName": "ErrorBannerExample"
+        }
+      ]
+    },
+    {
       "id": "components/FloatingSidePanel",
       "name": "FloatingSidePanel",
       "layer": "components",
@@ -1161,6 +1649,91 @@
           "name": "IconSetExample",
           "file": "packages/ui/src/components/Icon/Icon.examples.tsx",
           "exportName": "IconSetExample"
+        }
+      ]
+    },
+    {
+      "id": "components/Input",
+      "name": "Input",
+      "layer": "components",
+      "entry": "packages/ui/src/components/Input/Input.tsx",
+      "barrel": "packages/ui/src/components/index.ts",
+      "exportName": "Input",
+      "props": [
+        {
+          "name": "clearable",
+          "type": "boolean",
+          "required": false
+        },
+        {
+          "name": "error",
+          "type": "string",
+          "required": false
+        },
+        {
+          "name": "hint",
+          "type": "string",
+          "required": false
+        },
+        {
+          "name": "inputClassName",
+          "type": "string",
+          "required": false
+        },
+        {
+          "name": "label",
+          "type": "string",
+          "required": false
+        },
+        {
+          "name": "onChange",
+          "type": "ChangeEventHandler<HTMLInputElement>",
+          "required": false
+        },
+        {
+          "name": "onValueChange",
+          "type": "(value: string) => void",
+          "required": false
+        },
+        {
+          "name": "prefixIcon",
+          "type": "IconName",
+          "required": false
+        },
+        {
+          "name": "ref",
+          "type": "Ref<HTMLInputElement>",
+          "required": false
+        },
+        {
+          "name": "revealable",
+          "type": "boolean",
+          "required": false
+        },
+        {
+          "name": "size",
+          "type": "InputSize",
+          "required": false
+        },
+        {
+          "name": "suffix",
+          "type": "ReactNode",
+          "required": false
+        },
+        {
+          "name": "variant",
+          "type": "InputVariant",
+          "required": false
+        }
+      ],
+      "slots": [
+        "suffix"
+      ],
+      "examples": [
+        {
+          "name": "InputVariantsExample",
+          "file": "packages/ui/src/components/Input/Input.examples.tsx",
+          "exportName": "InputVariantsExample"
         }
       ]
     },
@@ -1457,6 +2030,343 @@
           "name": "SwitchExample",
           "file": "packages/ui/src/components/Switch/Switch.examples.tsx",
           "exportName": "SwitchExample"
+        }
+      ]
+    },
+    {
+      "id": "components/Tabs",
+      "name": "Tabs",
+      "layer": "components",
+      "entry": "packages/ui/src/components/Tabs/Tabs.tsx",
+      "barrel": "packages/ui/src/components/index.ts",
+      "exportName": "Tabs",
+      "props": [
+        {
+          "name": "ariaLabel",
+          "type": "string",
+          "required": false
+        },
+        {
+          "name": "className",
+          "type": "string",
+          "required": false
+        },
+        {
+          "name": "defaultValue",
+          "type": "string",
+          "required": false
+        },
+        {
+          "name": "items",
+          "type": "readonly TabItem[]",
+          "required": true
+        },
+        {
+          "name": "onValueChange",
+          "type": "(value: string) => void",
+          "required": false
+        },
+        {
+          "name": "size",
+          "type": "TabsSize",
+          "required": false
+        },
+        {
+          "name": "value",
+          "type": "string",
+          "required": false
+        },
+        {
+          "name": "variant",
+          "type": "TabsVariant",
+          "required": false
+        }
+      ],
+      "slots": [],
+      "examples": [
+        {
+          "name": "TabsExample",
+          "file": "packages/ui/src/components/Tabs/Tabs.examples.tsx",
+          "exportName": "TabsExample"
+        }
+      ]
+    },
+    {
+      "id": "components/Textarea",
+      "name": "Textarea",
+      "layer": "components",
+      "entry": "packages/ui/src/components/Textarea/Textarea.tsx",
+      "barrel": "packages/ui/src/components/index.ts",
+      "exportName": "Textarea",
+      "props": [
+        {
+          "name": "autoGrow",
+          "type": "boolean",
+          "required": false
+        },
+        {
+          "name": "error",
+          "type": "string",
+          "required": false
+        },
+        {
+          "name": "hint",
+          "type": "string",
+          "required": false
+        },
+        {
+          "name": "label",
+          "type": "string",
+          "required": false
+        },
+        {
+          "name": "onValueChange",
+          "type": "(value: string) => void",
+          "required": false
+        },
+        {
+          "name": "ref",
+          "type": "Ref<HTMLTextAreaElement>",
+          "required": false
+        },
+        {
+          "name": "textareaClassName",
+          "type": "string",
+          "required": false
+        },
+        {
+          "name": "variant",
+          "type": "TextareaVariant",
+          "required": false
+        }
+      ],
+      "slots": [],
+      "examples": [
+        {
+          "name": "TextareaExample",
+          "file": "packages/ui/src/components/Textarea/Textarea.examples.tsx",
+          "exportName": "TextareaExample"
+        }
+      ]
+    },
+    {
+      "id": "components/Toaster",
+      "name": "Toaster",
+      "layer": "components",
+      "entry": "packages/ui/src/components/Toast/Toast.tsx",
+      "barrel": "packages/ui/src/components/index.ts",
+      "exportName": "Toaster",
+      "props": [
+        {
+          "name": "children",
+          "type": "ReactNode",
+          "required": false
+        },
+        {
+          "name": "limit",
+          "type": "number",
+          "required": false
+        },
+        {
+          "name": "position",
+          "type": "ToastPosition",
+          "required": false
+        },
+        {
+          "name": "timeout",
+          "type": "number",
+          "required": false
+        }
+      ],
+      "slots": [
+        "children"
+      ],
+      "examples": [
+        {
+          "name": "ToastExample",
+          "file": "packages/ui/src/components/Toast/Toast.examples.tsx",
+          "exportName": "ToastExample"
+        }
+      ]
+    },
+    {
+      "id": "components/Tooltip",
+      "name": "Tooltip",
+      "layer": "components",
+      "entry": "packages/ui/src/components/Tooltip/Tooltip.tsx",
+      "barrel": "packages/ui/src/components/index.ts",
+      "exportName": "Tooltip",
+      "props": [
+        {
+          "name": "children",
+          "type": "ReactNode",
+          "required": true
+        },
+        {
+          "name": "content",
+          "type": "ReactNode",
+          "required": true
+        },
+        {
+          "name": "delay",
+          "type": "number",
+          "required": false
+        },
+        {
+          "name": "disabled",
+          "type": "boolean",
+          "required": false
+        },
+        {
+          "name": "shortcut",
+          "type": "string",
+          "required": false
+        },
+        {
+          "name": "side",
+          "type": "\"top\" | \"right\" | \"bottom\" | \"left\"",
+          "required": false
+        }
+      ],
+      "slots": [
+        "children",
+        "content"
+      ],
+      "examples": [
+        {
+          "name": "TooltipExample",
+          "file": "packages/ui/src/components/Tooltip/Tooltip.examples.tsx",
+          "exportName": "TooltipExample"
+        }
+      ]
+    },
+    {
+      "id": "components/TooltipProvider",
+      "name": "TooltipProvider",
+      "layer": "components",
+      "entry": "packages/ui/src/components/Tooltip/Tooltip.tsx",
+      "barrel": "packages/ui/src/components/index.ts",
+      "exportName": "TooltipProvider",
+      "props": [
+        {
+          "name": "children",
+          "type": "ReactNode",
+          "required": false
+        },
+        {
+          "name": "closeDelay",
+          "type": "number",
+          "required": false
+        },
+        {
+          "name": "delay",
+          "type": "number",
+          "required": false
+        },
+        {
+          "name": "timeout",
+          "type": "number",
+          "required": false
+        }
+      ],
+      "slots": [
+        "children"
+      ],
+      "examples": [
+        {
+          "name": "TooltipExample",
+          "file": "packages/ui/src/components/Tooltip/Tooltip.examples.tsx",
+          "exportName": "TooltipExample"
+        }
+      ]
+    },
+    {
+      "id": "patterns/InfiniteCanvas",
+      "name": "InfiniteCanvas",
+      "layer": "patterns",
+      "entry": "packages/ui/src/patterns/InfiniteCanvas/InfiniteCanvas.tsx",
+      "barrel": "packages/ui/src/patterns/index.ts",
+      "exportName": "InfiniteCanvas",
+      "props": [
+        {
+          "name": "className",
+          "type": "string",
+          "required": false
+        },
+        {
+          "name": "edges",
+          "type": "readonly InfiniteCanvasEdge[]",
+          "required": true
+        },
+        {
+          "name": "nodes",
+          "type": "readonly InfiniteCanvasNode[]",
+          "required": true
+        },
+        {
+          "name": "onConnect",
+          "type": "(edge: InfiniteCanvasConnection) => void",
+          "required": false
+        },
+        {
+          "name": "onDeleteSelection",
+          "type": "(selection: InfiniteCanvasSelectionDelete) => void",
+          "required": false
+        },
+        {
+          "name": "onEdgeLabelChange",
+          "type": "(edgeId: string, label: string) => void",
+          "required": false
+        },
+        {
+          "name": "onGroupLabelChange",
+          "type": "(nodeId: string, label: string) => void",
+          "required": false
+        },
+        {
+          "name": "onMoveNodes",
+          "type": "(moves: readonly InfiniteCanvasNodeMove[]) => void",
+          "required": false
+        },
+        {
+          "name": "onReconnectEdge",
+          "type": "(reconnect: InfiniteCanvasReconnect) => void",
+          "required": false
+        },
+        {
+          "name": "onResizeNode",
+          "type": "(resize: InfiniteCanvasNodeResize) => void",
+          "required": false
+        },
+        {
+          "name": "onSelectNode",
+          "type": "(nodeId: string | null) => void",
+          "required": false
+        },
+        {
+          "name": "readOnly",
+          "type": "boolean",
+          "required": false
+        },
+        {
+          "name": "renderNode",
+          "type": "( node: InfiniteCanvasNode, ctx: InfiniteCanvasRenderNodeContext, ) => ReactNode",
+          "required": true
+        },
+        {
+          "name": "showGrid",
+          "type": "boolean",
+          "required": false
+        }
+      ],
+      "slots": [
+        "renderNode"
+      ],
+      "examples": [
+        {
+          "name": "InfiniteCanvasExample",
+          "file": "packages/ui/src/patterns/InfiniteCanvas/InfiniteCanvas.examples.tsx",
+          "exportName": "InfiniteCanvasExample"
         }
       ]
     },

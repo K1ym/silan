@@ -1,26 +1,67 @@
-import { useEffect, useState } from "react";
-import type { RuntimeModelSettings, Space } from "@silan/contracts";
-import { Button, Dialog, Icon, SegmentedControl, SelectField } from "@silan/ui";
+import { lazy, Suspense, useCallback, useEffect, useMemo, useState } from "react";
+import type {
+  FetchedGatewayModelEntry, GatewayApiFormat, ModelProbeOverview,
+  RuntimeModelSettings, SecretMetadata, Space,
+} from "@silan/contracts";
 import {
-  silanApi,
-  type ModelCatalogEntry,
-  type PrivacyDeviceView,
-} from "../transport/api.ts";
+  Badge, Button, CollapsibleSection, Combobox, Dialog, ErrorBanner, Icon, Input,
+  SegmentedControl, SelectField, Switch, type BadgeTone, type ComboboxOption, type IconName,
+} from "@silan/ui/components";
+import { useLabMode } from "../lib/lab-mode.ts";
+import { silanApi, type ModelCatalogEntry, type ResolvedModelProfileView } from "../transport/api.ts";
+import { systemApi } from "../transport/system-api.ts";
+import { BackupPrivacySettingsPanel } from "./BackupPrivacySettingsPanel.tsx";
+import { ExecutionPolicySettingsCard } from "./ExecutionPolicySettingsCard.tsx";
+import { ImeDevicesSettingsPanel } from "./ImeDevicesSettingsPanel.tsx";
+import {
+  CustomGatewaysPanel,
+  formatFriendlySecretName,
+  VaultBudgetSettingsPanel,
+} from "./VaultBudgetSettingsPanel.tsx";
 
-type SettingsTab = "model" | "privacy" | "appearance";
+const LazyConnectorsMcpPanel = lazy(() =>
+  import("./ConnectorsMcpPanel.tsx").then((m) => ({ default: m.ConnectorsMcpPanel })),
+);
 
+export type SettingsCategory = "models" | "vault" | "connectors" | "devices" | "privacy" | "general";
+export type SettingsTab = SettingsCategory | "model" | "shared" | "appearance";
 export type ThemeChoice = "light" | "dark" | "system";
 
 export interface SettingsDialogViewProps {
   readonly open: boolean;
   readonly onOpenChange: (open: boolean) => void;
   readonly activeSpace: Space | null;
+  readonly spaces?: readonly Space[];
+  readonly activeSpaceId?: string | null;
+  readonly initialTab?: SettingsTab;
   readonly theme: ThemeChoice;
   readonly onThemeChange: (next: ThemeChoice) => void;
   readonly onMountFolder: (spaceId: string, folderPath: string) => Promise<void>;
   readonly onForgetSpace: (spaceId: string) => Promise<void>;
+  readonly onSettingsSaved?: () => void;
+  readonly onSpacesChanged?: () => void;
   readonly onLogout?: () => Promise<void>;
   readonly onToast: (msg: string) => void;
+}
+
+const SETTINGS_NAV_ITEMS: ReadonlyArray<{
+  readonly value: SettingsCategory;
+  readonly label: string;
+  readonly icon: IconName;
+}> = [
+  { value: "models", label: "模型与服务", icon: "sparkles" },
+  { value: "vault", label: "费用与凭据", icon: "key" },
+  { value: "connectors", label: "连接与扩展", icon: "wrench" },
+  { value: "devices", label: "设备与配对", icon: "smartphone" },
+  { value: "privacy", label: "隐私、权限与备份", icon: "shield" },
+  { value: "general", label: "常规与外观", icon: "sliders" },
+];
+
+function normalizeSettingsTab(input?: SettingsTab): SettingsCategory {
+  if (!input || input === "model" || input === "models") return "models";
+  if (input === "vault" || input === "connectors" || input === "devices" || input === "privacy") return input;
+  if (input === "appearance" || input === "general") return "general";
+  return "models";
 }
 
 const PROVIDER_SECRET_NAMES: Readonly<Record<string, string>> = {
@@ -34,7 +75,15 @@ const PROVIDER_SECRET_NAMES: Readonly<Record<string, string>> = {
   mistral: "MISTRAL_API_KEY",
 };
 
-const PROVIDER_OPTIONS = [
+const PROVIDER_GATEWAY_DEFAULTS: Readonly<Record<string, { baseUrl: string; apiFormat: GatewayApiFormat }>> = {
+  openai: { baseUrl: "https://api.openai.com/v1", apiFormat: "openai-completions" },
+  anthropic: { baseUrl: "https://api.anthropic.com/v1", apiFormat: "anthropic-messages" },
+  google: { baseUrl: "https://generativelanguage.googleapis.com/v1beta", apiFormat: "google-generative-ai" },
+  deepseek: { baseUrl: "https://api.deepseek.com/v1", apiFormat: "openai-completions" },
+  openrouter: { baseUrl: "https://openrouter.ai/api/v1", apiFormat: "openai-completions" },
+};
+
+const BUILTIN_PROVIDERS = [
   { id: "openai", label: "OpenAI" },
   { id: "anthropic", label: "Anthropic" },
   { id: "google", label: "Google Gemini" },
@@ -42,435 +91,471 @@ const PROVIDER_OPTIONS = [
   { id: "openrouter", label: "OpenRouter" },
 ] as const;
 
-function formatConnectionState(state: PrivacyDeviceView["liveConnectionState"]): string {
-  if (state === "direct_ws_connected") return "直连在线";
-  if (state === "not_connected") return "未连接";
-  return "无法观测实时连接";
-}
-
-function formatAuthStatus(status: PrivacyDeviceView["authorizationStatus"]): string {
-  if (status === "active") return "授权有效";
-  if (status === "revoked") return "已吊销";
-  if (status === "expired") return "已过期";
-  return "未启用";
+function formatCredentialSource(source?: string): { label: string; tone: BadgeTone } {
+  if (source === "env_and_vault") return { label: "环境变量与保险库已就绪", tone: "success" };
+  if (source === "vault") return { label: "本机保险库已配置", tone: "success" };
+  if (source === "env") return { label: "环境变量已配置", tone: "success" };
+  if (source === "keyless") return { label: "免密钥本机服务", tone: "accent" };
+  return { label: "尚未配置密钥", tone: "neutral" };
 }
 
 export function SettingsDialogView({
-  open,
-  onOpenChange,
-  activeSpace,
-  theme,
-  onThemeChange,
-  onMountFolder,
-  onForgetSpace,
-  onLogout,
-  onToast,
+  open, onOpenChange, activeSpace, spaces, activeSpaceId, initialTab,
+  theme, onThemeChange, onMountFolder, onForgetSpace, onSettingsSaved, onLogout, onToast,
 }: SettingsDialogViewProps) {
-  const [tab, setTab] = useState<SettingsTab>("model");
-
-  // Model & Vault
+  const [labMode, setLabMode] = useLabMode();
+  const [category, setCategory] = useState<SettingsCategory>(() => normalizeSettingsTab(initialTab));
   const [settings, setSettings] = useState<RuntimeModelSettings | null>(null);
   const [catalog, setCatalog] = useState<ModelCatalogEntry[]>([]);
-  const [secrets, setSecrets] = useState<Array<{ id: string; name: string; revoked: boolean }>>([]);
+  const [upstreamModels, setUpstreamModels] = useState<FetchedGatewayModelEntry[]>([]);
+  const [fetchingUpstream, setFetchingUpstream] = useState(false);
+  const [secrets, setSecrets] = useState<SecretMetadata[]>([]);
+  const [probe, setProbe] = useState<ModelProbeOverview | null>(null);
+  const [modelProfile, setModelProfile] = useState<ResolvedModelProfileView | null>(null);
+  const [modelError, setModelError] = useState<string | null>(null);
+
   const [provider, setProvider] = useState("openai");
   const [modelId, setModelId] = useState("");
   const [apiKeyInput, setApiKeyInput] = useState("");
   const [savingModel, setSavingModel] = useState(false);
-
-  // Privacy & Devices
-  const [devices, setDevices] = useState<PrivacyDeviceView[]>([]);
-  const [loadingDevices, setLoadingDevices] = useState(false);
-
-  // Mount & Forget
+  const [gatewaysOpen, setGatewaysOpen] = useState(false);
   const [mountPath, setMountPath] = useState("");
   const [confirmForget, setConfirmForget] = useState(false);
+  const [confirmLock, setConfirmLock] = useState(false);
+  const [lockingSystem, setLockingSystem] = useState(false);
+
+  const loadModelState = useCallback(async () => {
+    setModelError(null);
+    const [msRes, catRes, secsRes, probeRes] = await Promise.allSettled([
+      systemApi.getModelSettings(),
+      silanApi.getModelCatalog(),
+      systemApi.listSecrets({ includeGlobal: true, includeRevoked: false }),
+      silanApi.getOnboardingProbe({ spaceId: activeSpace?.id }),
+    ]);
+    if (msRes.status === "fulfilled" && msRes.value?.settings) {
+      setSettings(msRes.value.settings);
+      if (msRes.value.settings.defaultProvider) setProvider(msRes.value.settings.defaultProvider);
+      if (msRes.value.settings.defaultModelId) setModelId(msRes.value.settings.defaultModelId);
+    } else if (msRes.status === "rejected") {
+      setModelError(msRes.reason instanceof Error ? msRes.reason.message : "读取模型设置失败");
+    }
+    if (catRes.status === "fulfilled") setCatalog(catRes.value);
+    if (secsRes.status === "fulfilled") setSecrets(secsRes.value.filter((s) => !s.revoked));
+    if (probeRes.status === "fulfilled") setProbe(probeRes.value);
+  }, [activeSpace?.id]);
+
+  useEffect(() => {
+    if (open && initialTab) setCategory(normalizeSettingsTab(initialTab));
+  }, [open, initialTab]);
 
   useEffect(() => {
     if (!open) return;
     setConfirmForget(false);
-    void Promise.all([
-      silanApi.getModelSettings().catch(() => null),
-      silanApi.getModelCatalog(),
-      silanApi.listSecrets(),
-    ]).then(([ms, cat, secs]) => {
-      if (ms?.settings) {
-        setSettings(ms.settings);
-        if (ms.settings.defaultProvider) setProvider(ms.settings.defaultProvider);
-        if (ms.settings.defaultModelId) setModelId(ms.settings.defaultModelId);
-      }
-      setCatalog(cat);
-      setSecrets(secs.filter((s) => !s.revoked));
-    });
-  }, [open]);
+    setConfirmLock(false);
+    setUpstreamModels([]);
+    void loadModelState();
+  }, [open, loadModelState]);
 
+  const resolvedSpaces = useMemo(
+    () => (spaces && spaces.length > 0 ? spaces : activeSpace ? [activeSpace] : []),
+    [spaces, activeSpace],
+  );
+  const resolvedActiveSpaceId = activeSpaceId ?? activeSpace?.id ?? null;
+
+  // Guard strictly against empty/whitespace modelId so /api/settings/model/profile never returns HTTP 400
   useEffect(() => {
-    if (!open || tab !== "privacy") return;
-    setLoadingDevices(true);
-    silanApi
-      .getPrivacyDevices()
-      .then(setDevices)
-      .finally(() => setLoadingDevices(false));
-  }, [open, tab]);
+    if (!open || category !== "models") return;
+    const cleanProvider = provider.trim();
+    const cleanModelId = modelId.trim();
+    if (!cleanProvider || !cleanModelId) {
+      setModelProfile(null);
+      return;
+    }
+    let cancelled = false;
+    void silanApi
+      .getModelProfile(cleanProvider, cleanModelId)
+      .then((profile) => { if (!cancelled) setModelProfile(profile); })
+      .catch(() => { if (!cancelled) setModelProfile(null); });
+    return () => { cancelled = true; };
+  }, [open, category, provider, modelId]);
 
-  const matchingModels = catalog.filter(
-    (m) => m.providerFamily.toLowerCase() === provider.toLowerCase(),
+  const providerOptions = useMemo(() => {
+    const items: Array<{ value: string; label: string }> = BUILTIN_PROVIDERS.map((p) => ({
+      value: p.id, label: p.label,
+    }));
+    for (const gw of settings?.customGateways ?? []) {
+      if (gw.enabled && !items.some((item) => item.value === gw.providerId)) {
+        items.push({ value: gw.providerId, label: `${gw.label}（自定义接口）` });
+      }
+    }
+    return items;
+  }, [settings?.customGateways]);
+
+  const activeCustomGw = useMemo(
+    () => settings?.customGateways?.find((g) => g.providerId === provider) ?? null,
+    [settings?.customGateways, provider],
   );
-  const selectedCatalogModel = catalog.find(
-    (m) => m.id === modelId || m.displayName === modelId,
+
+  const modelComboboxOptions = useMemo<ComboboxOption[]>(() => {
+    const map = new Map<string, ComboboxOption>();
+    for (const m of upstreamModels) {
+      const meta = [m.contextWindow ? `${Math.round(m.contextWindow / 1000)}K` : "", m.name && m.name !== m.id ? m.id : ""].filter(Boolean);
+      map.set(m.id, { value: m.id, label: m.name ?? m.id, description: meta.join(" · ") || "实时模型列表" });
+    }
+    for (const m of activeCustomGw?.models ?? []) {
+      if (!map.has(m.id)) {
+        map.set(m.id, { value: m.id, label: m.name ?? m.id, description: `${Math.round(m.contextWindow / 1000)}K · 自定义接口` });
+      }
+    }
+    for (const m of catalog.filter((c) => c.providerFamily.toLowerCase() === provider.toLowerCase())) {
+      if (map.has(m.id)) continue;
+      const meta = [m.contextWindow ? `${Math.round(m.contextWindow / 1000)}K` : "", m.pricePerMillionInputUsd !== null ? `$${m.pricePerMillionInputUsd}/1M` : ""].filter(Boolean);
+      map.set(m.id, { value: m.id, label: m.displayName || m.id, description: meta.join(" · ") || m.id });
+    }
+    return [...map.values()];
+  }, [activeCustomGw, catalog, provider, upstreamModels]);
+
+  const expectedSecretName =
+    activeCustomGw?.secretName ??
+    PROVIDER_SECRET_NAMES[provider] ??
+    `${provider.toUpperCase().replace(/[^A-Z0-9_]/g, "_")}_API_KEY`;
+  const secretDisplay = formatFriendlySecretName(expectedSecretName);
+  const hasStoredKey = secrets.some((s) => s.name.toUpperCase() === expectedSecretName.toUpperCase());
+  const providerProbe = probe?.providers.find((p) => p.provider.toLowerCase() === provider.toLowerCase());
+  const credBadge = formatCredentialSource(
+    providerProbe?.source ?? (activeCustomGw && !activeCustomGw.secretName ? "keyless" : hasStoredKey ? "vault" : "none"),
   );
-  const expectedSecretName = PROVIDER_SECRET_NAMES[provider] ?? `${provider.toUpperCase()}_API_KEY`;
-  const hasStoredKey = secrets.some((s) => s.name.toUpperCase() === expectedSecretName);
+  const customGatewayCount = settings?.customGateways?.length ?? 0;
+  const activeNavItem = SETTINGS_NAV_ITEMS.find((item) => item.value === category) ?? SETTINGS_NAV_ITEMS[0]!;
+
+  const handleFetchUpstreamModels = async () => {
+    const defaults = PROVIDER_GATEWAY_DEFAULTS[provider];
+    const baseUrl = activeCustomGw?.baseUrl ?? defaults?.baseUrl;
+    const apiFormat = activeCustomGw?.apiFormat ?? defaults?.apiFormat ?? "openai-completions";
+    if (!baseUrl) return onToast("当前服务商未配置接口地址，请直接输入模型名称");
+    setFetchingUpstream(true);
+    setModelError(null);
+    try {
+      const res = await systemApi.fetchGatewayModels({
+        baseUrl, apiFormat, providerId: provider,
+        ...(apiKeyInput.trim() ? { apiKey: apiKeyInput.trim() } : hasStoredKey ? { secretName: expectedSecretName } : {}),
+      });
+      setUpstreamModels(res.models ?? []);
+      onToast(`已获取 ${res.models.length} 个可用模型`);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : "获取模型列表失败";
+      setModelError(msg);
+      onToast(`获取模型列表失败：${msg}`);
+    } finally {
+      setFetchingUpstream(false);
+    }
+  };
 
   const handleSaveModelAndKey = async (e: React.FormEvent) => {
     e.preventDefault();
     setSavingModel(true);
+    setModelError(null);
     try {
       if (apiKeyInput.trim()) {
-        await silanApi.storeSecret({
-          name: expectedSecretName,
-          value: apiKeyInput.trim(),
-          spaceId: null,
-        });
+        await systemApi.storeSecret({ name: expectedSecretName, value: apiKeyInput.trim(), spaceId: null, kind: "api_key" });
         setApiKeyInput("");
-        const refreshedSecrets = await silanApi.listSecrets();
-        setSecrets(refreshedSecrets.filter((s) => !s.revoked));
       }
       if (modelId.trim()) {
-        const nextSettings: RuntimeModelSettings = {
-          ...(settings ?? {
-            defaultProvider: null,
-            defaultModelId: null,
-            defaultThinkingEffort: "medium",
-            customGateways: [],
-          }),
+        const saved = await systemApi.saveModelSettings({
+          ...(settings ?? { defaultProvider: null, defaultModelId: null, defaultThinkingEffort: "medium", customGateways: [] }),
           defaultProvider: provider,
           defaultModelId: modelId.trim(),
-        };
-        await silanApi.saveModelSettings(nextSettings);
-        setSettings(nextSettings);
+        });
+        setSettings(saved.settings);
       }
+      await loadModelState();
+      onSettingsSaved?.();
       onToast("模型与密钥配置已安全存入本机保险库");
     } catch (err) {
-      onToast(`保存失败：${err instanceof Error ? err.message : "未知错误"}`);
+      const msg = err instanceof Error ? err.message : "未知错误";
+      setModelError(msg);
+      onToast(`保存失败：${msg}`);
     } finally {
       setSavingModel(false);
     }
   };
 
-  const handleRevokeDevice = async (device: PrivacyDeviceView) => {
+  const handleLockSystem = async () => {
+    setLockingSystem(true);
     try {
-      await silanApi.revokePrivacyDevice(device);
-      setDevices((prev) =>
-        prev.map((d) =>
-          d.entryKey === device.entryKey
-            ? { ...d, authorizationStatus: "revoked", liveConnectionState: "not_connected" }
-            : d,
-        ),
-      );
-      onToast(`已吊销「${device.label}」的授权`);
+      const res = await systemApi.lockSystem();
+      setConfirmLock(false);
+      onToast(`已锁定工作区（锁定版本 #${res.lockEpoch}）`);
     } catch (err) {
-      onToast(`吊销失败：${err instanceof Error ? err.message : "未知错误"}`);
+      onToast(`锁定失败：${err instanceof Error ? err.message : "未知错误"}`);
+    } finally {
+      setLockingSystem(false);
     }
   };
-
-  const imeDevices = devices.filter((d) => d.role === "ime_session");
-  const computeNodes = devices.filter((d) => d.role === "compute_node");
 
   return (
     <Dialog
       open={open}
       onOpenChange={onOpenChange}
       title="设置"
-      subtitle="本机密钥仅存入加密保险库，前端不会读取或明文回显。"
-      width="lg"
+      width="xl"
     >
-      <div className="p-6 space-y-6">
-        <SegmentedControl
-          ariaLabel="设置分区"
-          value={tab}
-          onValueChange={setTab}
-          options={[
-            { value: "model", label: "模型与密钥" },
-            { value: "privacy", label: "隐私与设备" },
-            { value: "appearance", label: "外观与空间" },
-          ]}
-        />
+      <div className="flex flex-col sm:flex-row min-h-full">
+        {/* Mobile Category Selector (< sm) — Zero Horizontal Overflow at 390px */}
+        <div className="sm:hidden px-4 py-3 border-b border-hairline bg-recessed/40 shrink-0">
+          <SelectField
+            ariaLabel="选择设置分类"
+            value={category}
+            onValueChange={(next) => setCategory(next as SettingsCategory)}
+            options={SETTINGS_NAV_ITEMS.map((item) => ({ value: item.value, label: item.label }))}
+            leading={<Icon name={activeNavItem.icon} size="sm" className="text-ink-secondary" />}
+          />
+        </div>
 
-        {tab === "model" ? (
-          <form onSubmit={(e) => void handleSaveModelAndKey(e)} className="space-y-4">
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              <div className="space-y-2">
-                <span className="text-caption font-medium text-ink-secondary block">模型服务商</span>
-                <SelectField
-                  ariaLabel="模型服务商"
-                  value={provider}
-                  onValueChange={(nextP) => {
-                    setProvider(nextP);
-                    const first = catalog.find((c) => c.providerFamily.toLowerCase() === nextP);
-                    if (first) setModelId(first.id);
-                  }}
-                  options={PROVIDER_OPTIONS.map((p) => ({ value: p.id, label: p.label }))}
-                />
-              </div>
-
-              <label className="space-y-2 block">
-                <span className="text-caption font-medium text-ink-secondary">默认模型</span>
-                <input
-                  list="silan-model-catalog-list"
-                  value={modelId}
-                  onChange={(e) => setModelId(e.target.value)}
-                  placeholder="选择或输入模型名称"
-                  className="w-full h-10 px-3 rounded-sm bg-recessed text-ui text-ink placeholder:text-ink-muted outline-none focus:ring-1 focus:ring-accent"
-                />
-                <datalist id="silan-model-catalog-list">
-                  {matchingModels.map((m) => (
-                    <option key={m.id} value={m.id}>
-                      {m.displayName}
-                    </option>
-                  ))}
-                </datalist>
-              </label>
-            </div>
-
-            {/* Honest context window & pricing reference */}
-            <div className="rounded-control bg-recessed px-4 py-3 text-micro text-ink-secondary flex flex-wrap items-center justify-between gap-2">
-              <span>
-                上下文窗口：
-                {selectedCatalogModel?.contextWindow
-                  ? `${Math.round(selectedCatalogModel.contextWindow / 1000)}K tokens`
-                  : "以实际服务商为准"}
-              </span>
-              <span>
-                参考费率：
-                {selectedCatalogModel && selectedCatalogModel.pricePerMillionInputUsd !== null
-                  ? `$${selectedCatalogModel.pricePerMillionInputUsd}/1M 输入`
-                  : "费用未知"}
-              </span>
-            </div>
-
-            <label className="space-y-2 block">
-              <div className="flex items-center justify-between">
-                <span className="text-caption font-medium text-ink-secondary">
-                  服务商 API Key（将加密存入本机保险库）
-                </span>
-                <span className="text-micro text-ink-muted">
-                  {hasStoredKey ? "已存入保险库" : "尚未配置"}
-                </span>
-              </div>
-              <input
-                type="password"
-                value={apiKeyInput}
-                onChange={(e) => setApiKeyInput(e.target.value)}
-                placeholder={hasStoredKey ? "留空保持现有密钥，或输入新密钥覆盖" : "粘贴 API Key（仅加密写入本机）"}
-                autoComplete="off"
-                className="w-full h-10 px-3 rounded-control bg-recessed border border-hairline text-ui text-ink placeholder:text-ink-muted outline-none focus:border-accent"
-              />
-            </label>
-
-            <div className="flex items-center justify-between pt-2">
-              <span className="text-micro text-ink-muted">
-                未配置密钥时，笔记、画布与文件浏览仍完全可用。
-              </span>
-              <Button type="submit" variant="primary" size="md" disabled={savingModel}>
-                {savingModel ? "保存中…" : "保存配置"}
-              </Button>
-            </div>
-          </form>
-        ) : null}
-
-        {tab === "privacy" ? (
-          <div className="space-y-6">
-            <p className="text-caption text-ink-muted">
-              授权状态与实时连接状态分开展示。吊销任意设备授权后立即失效，不影响其他设备。
-            </p>
-
-            {loadingDevices ? (
-              <div className="text-caption text-ink-muted py-4">正在读取已配对设备…</div>
-            ) : (
-              <>
-                <section className="space-y-2">
-                  <h3 className="text-caption font-semibold text-ink-secondary">
-                    输入法设备（{imeDevices.length}）
-                  </h3>
-                  {imeDevices.length === 0 ? (
-                    <div className="rounded-control bg-recessed px-4 py-3 text-caption text-ink-muted">
-                      暂无已配对的输入法设备
-                    </div>
-                  ) : (
-                    <div className="space-y-2">
-                      {imeDevices.map((d) => (
-                        <div
-                          key={d.entryKey}
-                          className="rounded-control border border-hairline bg-surface px-4 py-3 flex items-center justify-between gap-3"
-                        >
-                          <div className="min-w-0">
-                            <div className="text-caption font-medium text-ink truncate">{d.label}</div>
-                            <div className="text-micro text-ink-muted mt-1 flex flex-wrap gap-2">
-                              <span>{formatAuthStatus(d.authorizationStatus)}</span>
-                              <span>·</span>
-                              <span>{formatConnectionState(d.liveConnectionState)}</span>
-                              {d.visibleSpaceNames.length > 0 ? (
-                                <>
-                                  <span>·</span>
-                                  <span>可见空间：{d.visibleSpaceNames.join("、")}</span>
-                                </>
-                              ) : null}
-                            </div>
-                          </div>
-                          {d.authorizationStatus === "active" ? (
-                            <Button variant="danger" size="xs" onClick={() => void handleRevokeDevice(d)}>
-                              吊销授权
-                            </Button>
-                          ) : null}
-                        </div>
-                      ))}
-                    </div>
-                  )}
-                </section>
-
-                <section className="space-y-2">
-                  <h3 className="text-caption font-semibold text-ink-secondary">
-                    算力节点（{computeNodes.length}）
-                  </h3>
-                  {computeNodes.length === 0 ? (
-                    <div className="rounded-control bg-recessed px-4 py-3 text-caption text-ink-muted">
-                      暂无已配对的远端算力节点（所有计算默认仅在本机运行）
-                    </div>
-                  ) : (
-                    <div className="space-y-2">
-                      {computeNodes.map((d) => (
-                        <div
-                          key={d.entryKey}
-                          className="rounded-control border border-hairline bg-surface px-4 py-3 flex items-center justify-between gap-3"
-                        >
-                          <div className="min-w-0">
-                            <div className="text-caption font-medium text-ink truncate">{d.label}</div>
-                            <div className="text-micro text-ink-muted mt-1 flex flex-wrap gap-2">
-                              <span>{formatAuthStatus(d.authorizationStatus)}</span>
-                              <span>·</span>
-                              <span>{formatConnectionState(d.liveConnectionState)}</span>
-                              {d.activeLeaseCount !== null ? (
-                                <>
-                                  <span>·</span>
-                                  <span>活跃租约 {d.activeLeaseCount}</span>
-                                </>
-                              ) : null}
-                            </div>
-                          </div>
-                          {d.authorizationStatus === "active" ? (
-                            <Button variant="danger" size="xs" onClick={() => void handleRevokeDevice(d)}>
-                              吊销节点
-                            </Button>
-                          ) : null}
-                        </div>
-                      ))}
-                    </div>
-                  )}
-                </section>
-              </>
-            )}
-
-            {onLogout ? (
-              <section className="pt-4 border-t border-hairline flex items-center justify-between gap-3">
-                <div>
-                  <div className="text-caption font-medium text-ink">当前浏览器会话</div>
-                  <div className="text-micro text-ink-muted mt-1">
-                    退出后将清除本浏览器的登录 Cookie，并返回欢迎页。
-                  </div>
-                </div>
-                <Button variant="secondary" size="sm" onClick={() => void onLogout()}>
-                  退出登录
-                </Button>
-              </section>
-            ) : null}
+        {/* Desktop & Tablet Calm Left Vertical Navigation Rail (184px) */}
+        <nav aria-label="设置分类" className="hidden sm:block sm:w-[184px] sm:shrink-0 border-r border-hairline bg-recessed/40">
+          <div className="sticky top-0 p-3 space-y-1">
+            {SETTINGS_NAV_ITEMS.map((item) => {
+              const active = category === item.value;
+              return (
+                <button
+                  key={item.value}
+                  type="button"
+                  aria-current={active ? "page" : undefined}
+                  onClick={() => setCategory(item.value)}
+                  className={
+                    active
+                      ? "w-full flex items-center gap-2 px-3 py-2 rounded-sm text-caption font-medium bg-accent-soft text-accent-text whitespace-nowrap transition-colors cursor-pointer"
+                      : "w-full flex items-center gap-2 px-3 py-2 rounded-sm text-caption text-ink-secondary hover:text-ink hover:bg-surface-hover whitespace-nowrap transition-colors cursor-pointer"
+                  }
+                >
+                  <Icon name={item.icon} size="sm" className="shrink-0" />
+                  <span className="truncate">{item.label}</span>
+                </button>
+              );
+            })}
           </div>
-        ) : null}
+        </nav>
 
-        {tab === "appearance" ? (
-          <div className="space-y-6">
-            <div className="flex items-center justify-between gap-3">
-              <div>
-                <div className="text-ui font-medium text-ink">外观主题</div>
-                <div className="text-micro text-ink-muted mt-1">默认采用清透中性白面与勿忘我蓝</div>
-              </div>
-              <SegmentedControl
-                ariaLabel="外观主题选择"
-                value={theme}
-                onValueChange={onThemeChange}
-                options={[
-                  { value: "light", label: "浅色" },
-                  { value: "dark", label: "深色" },
-                  { value: "system", label: "跟随系统" },
-                ]}
-              />
-            </div>
-
-            {activeSpace ? (
-              <div className="pt-4 border-t border-hairline space-y-4">
-                <div className="space-y-2">
-                  <div className="text-ui font-medium text-ink">挂载本机目录到「{activeSpace.name}」</div>
-                  <p className="text-micro text-ink-muted">
-                    零拷贝只读挂载本机绝对路径，不上传、不复制原件。
-                  </p>
-                  <div className="flex items-center gap-2">
-                    <input
-                      type="text"
-                      value={mountPath}
-                      onChange={(e) => setMountPath(e.target.value)}
-                      placeholder="例如 /Users/you/Documents/Project"
-                      className="flex-1 min-w-0 h-10 px-3 rounded-control bg-recessed border border-hairline text-ui text-ink placeholder:text-ink-muted outline-none focus:border-accent"
-                    />
-                    <Button
-                      variant="secondary"
-                      size="md"
-                      disabled={!mountPath.trim()}
-                      onClick={() => {
-                        const target = mountPath.trim();
-                        if (!target) return;
-                        void onMountFolder(activeSpace.id, target).then(() => setMountPath(""));
+        {/* Right Scrollable Content Pane */}
+        <div className="flex-1 min-w-0 p-4 sm:p-6 space-y-6">
+          {category === "models" ? (
+            <div className="space-y-6">
+              <form onSubmit={(e) => void handleSaveModelAndKey(e)} className="space-y-4">
+                {modelError ? <ErrorBanner title="模型配置提示" message={modelError} onDismiss={() => setModelError(null)} /> : null}
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div className="space-y-1">
+                    <span className="text-caption font-medium text-ink-secondary block">模型服务商</span>
+                    <SelectField
+                      ariaLabel="模型服务商"
+                      value={provider}
+                      onValueChange={(nextP) => {
+                        setProvider(nextP);
+                        setUpstreamModels([]);
+                        const gw = settings?.customGateways?.find((g) => g.providerId === nextP);
+                        if (gw?.models[0]) return setModelId(gw.models[0].id);
+                        const first = catalog.find((c) => c.providerFamily.toLowerCase() === nextP);
+                        if (first) setModelId(first.id);
                       }}
+                      options={providerOptions}
+                    />
+                  </div>
+                  <Combobox
+                    label="默认模型" ariaLabel="默认模型" allowCustomValue clearable
+                    value={modelId} onValueChange={setModelId} options={modelComboboxOptions}
+                    placeholder="选择或输入模型名称" emptyMessage="可直接输入模型名称"
+                  />
+                </div>
+
+                <div className="flex items-center justify-between gap-2 flex-wrap">
+                  <Badge tone={credBadge.tone} size="xs" dot={credBadge.tone === "success"}>{credBadge.label}</Badge>
+                  <Button type="button" variant="ghost" size="xs" disabled={fetchingUpstream} onClick={() => void handleFetchUpstreamModels()}>
+                    <Icon name="refresh" size="sm" className={fetchingUpstream ? "animate-spin" : undefined} />
+                    {fetchingUpstream ? "拉取中…" : "拉取可用模型列表"}
+                  </Button>
+                </div>
+
+                {modelId.trim() ? (
+                  <div className="rounded-control bg-recessed px-4 py-3 text-micro text-ink-secondary flex flex-wrap items-center justify-between gap-2">
+                    <span>
+                      上下文容量：
+                      {modelProfile?.contextWindowKnown ? `${Math.round(modelProfile.contextWindow / 1000)}K tokens` : "以实际服务商为准"}
+                      {modelProfile?.workingContext?.tokens ? `（常用窗口 ${Math.round(modelProfile.workingContext.tokens / 1000)}K）` : ""}
+                    </span>
+                    <span>
+                      参考费率：
+                      {modelProfile?.pricing.isFree
+                        ? "免费"
+                        : modelProfile?.pricing.status === "known" && modelProfile.pricing.inputUsdPerMillion !== null
+                          ? `$${modelProfile.pricing.inputUsdPerMillion} 输入 / $${modelProfile.pricing.outputUsdPerMillion ?? "?"} 输出 (每 1M)`
+                          : "费用未知"}
+                    </span>
+                  </div>
+                ) : null}
+
+                <div className="space-y-1">
+                  <span className="text-caption font-medium text-ink-secondary block">
+                    {secretDisplay.label}
+                    {secretDisplay.envKey ? <span className="font-mono text-micro text-ink-muted ml-2">{secretDisplay.envKey}</span> : null}
+                  </span>
+                  <Input
+                    aria-label="服务商密钥" type="password" revealable autoComplete="off"
+                    value={apiKeyInput} onValueChange={setApiKeyInput}
+                    placeholder={hasStoredKey ? "留空保持现有密钥" : "粘贴服务密钥"}
+                  />
+                </div>
+
+                <div className="flex items-center justify-end gap-3 pt-2">
+                  <Button type="submit" variant="primary" size="md" disabled={savingModel}>
+                    {savingModel ? "保存中…" : "保存配置"}
+                  </Button>
+                </div>
+              </form>
+
+              <CollapsibleSection
+                open={gatewaysOpen} onOpenChange={setGatewaysOpen}
+                className="pt-6 border-t border-hairline"
+                triggerClassName="w-full py-2 flex items-center justify-between gap-3 text-left"
+                panelClassName="pt-3"
+                trigger={
+                  <>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="text-ui font-semibold text-ink">接入本机或自定义接口</span>
+                      {customGatewayCount > 0 ? <Badge tone="neutral" size="xs" className="tabular-nums">已配置 {customGatewayCount} 个</Badge> : null}
+                    </div>
+                    <Icon name={gatewaysOpen ? "chevronUp" : "chevronDown"} size="sm" className="text-ink-muted shrink-0" />
+                  </>
+                }
+              >
+                <CustomGatewaysPanel
+                  embedded settings={settings} secrets={secrets}
+                  onSettingsUpdated={(next) => { setSettings(next); onSettingsSaved?.(); }}
+                  onToast={onToast}
+                />
+              </CollapsibleSection>
+            </div>
+          ) : null}
+
+          {category === "vault" ? (
+            <VaultBudgetSettingsPanel
+              open={open && category === "vault"} activeSpace={activeSpace} labMode={labMode}
+              onSecretsChanged={() => void loadModelState()} onToast={onToast}
+            />
+          ) : null}
+
+          {category === "connectors" ? (
+            <Suspense fallback={<p className="text-caption text-ink-muted py-6">正在载入连接与扩展…</p>}>
+              <LazyConnectorsMcpPanel
+                spaces={resolvedSpaces} activeSpaceId={resolvedActiveSpaceId}
+                open={open && category === "connectors"} labMode={labMode} onToast={onToast}
+              />
+            </Suspense>
+          ) : null}
+
+          {category === "devices" ? (
+            <ImeDevicesSettingsPanel open={open && category === "devices"} activeSpace={activeSpace} onToast={onToast} />
+          ) : null}
+
+          {category === "privacy" ? (
+            <div className="space-y-6">
+              <ExecutionPolicySettingsCard open={open && category === "privacy"} onToast={onToast} />
+
+              <section aria-label="立即锁定工作区" className="pt-6 border-t border-hairline flex flex-wrap items-center justify-between gap-3">
+                <div>
+                  <div className="text-ui font-medium text-ink">立即锁定工作区</div>
+                  <div className="text-micro text-ink-muted mt-1">清除内存中的解密密钥，锁定后需重新解锁。</div>
+                </div>
+                {!confirmLock ? (
+                  <Button variant="secondary" size="sm" onClick={() => setConfirmLock(true)}>
+                    <Icon name="lock" size="sm" />立即锁定
+                  </Button>
+                ) : (
+                  <div className="flex items-center gap-2">
+                    <Button variant="danger" size="sm" disabled={lockingSystem} onClick={() => void handleLockSystem()}>
+                      {lockingSystem ? "锁定中…" : "确认锁定"}
+                    </Button>
+                    <Button variant="ghost" size="sm" onClick={() => setConfirmLock(false)}>取消</Button>
+                  </div>
+                )}
+              </section>
+
+              <div className="pt-6 border-t border-hairline">
+                <BackupPrivacySettingsPanel open={open && category === "privacy"} labMode={labMode} onToast={onToast} />
+              </div>
+
+              {activeSpace ? (
+                <section aria-label="彻底遗忘当前空间" className="pt-6 border-t border-hairline flex flex-wrap items-center justify-between gap-3">
+                  <div>
+                    <div className="text-ui font-medium text-danger">彻底遗忘当前空间</div>
+                    <div className="text-micro text-ink-muted mt-1">销毁「{activeSpace.name}」的加密密钥并彻底清除关联记忆，操作不可恢复。</div>
+                  </div>
+                  {!confirmForget ? (
+                    <Button variant="danger" size="sm" onClick={() => setConfirmForget(true)}>
+                      <Icon name="trash" size="sm" />彻底遗忘
+                    </Button>
+                  ) : (
+                    <div className="flex items-center gap-2">
+                      <Button variant="danger" size="sm" onClick={() => void onForgetSpace(activeSpace.id).then(() => { setConfirmForget(false); onOpenChange(false); })}>
+                        确认彻底销毁
+                      </Button>
+                      <Button variant="ghost" size="sm" onClick={() => setConfirmForget(false)}>取消</Button>
+                    </div>
+                  )}
+                </section>
+              ) : null}
+            </div>
+          ) : null}
+
+          {category === "general" ? (
+            <div className="space-y-6">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div className="text-ui font-medium text-ink">外观主题</div>
+                <SegmentedControl
+                  ariaLabel="外观主题选择" value={theme} onValueChange={onThemeChange}
+                  options={[{ value: "light", label: "浅色" }, { value: "dark", label: "深色" }, { value: "system", label: "跟随系统" }]}
+                />
+              </div>
+
+              <div className="pt-6 border-t border-hairline flex items-center justify-between gap-4">
+                <div className="min-w-0 space-y-1">
+                  <div className="text-ui font-medium text-ink">实验室与高级功能</div>
+                  <p className="text-micro text-ink-muted">演化、联邦与实验开关</p>
+                </div>
+                <Switch
+                  ariaLabel="实验室与高级功能" checked={labMode}
+                  onCheckedChange={(next) => {
+                    setLabMode(next);
+                    onToast(next ? "已开启实验室与高级功能" : "已关闭实验室与高级功能");
+                  }}
+                />
+              </div>
+
+              {activeSpace ? (
+                <div className="pt-6 border-t border-hairline space-y-2">
+                  <div className="text-ui font-medium text-ink">挂载本机目录到「{activeSpace.name}」</div>
+                  <div className="flex items-center gap-2">
+                    <div className="flex-1 min-w-0">
+                      <Input aria-label="本机目录绝对路径" prefixIcon="folder" value={mountPath} onValueChange={setMountPath} placeholder="例如 /Users/you/Documents/Project" />
+                    </div>
+                    <Button
+                      variant="secondary" size="md" disabled={!mountPath.trim()}
+                      onClick={() => { const t = mountPath.trim(); if (t) void onMountFolder(activeSpace.id, t).then(() => setMountPath("")); }}
                     >
                       挂载目录
                     </Button>
                   </div>
                 </div>
+              ) : null}
 
-                <div className="pt-4 border-t border-hairline flex items-center justify-between gap-3">
-                  <div>
-                    <div className="text-ui font-medium text-danger">彻底遗忘当前空间</div>
-                    <div className="text-micro text-ink-muted mt-1">
-                      销毁本空间加密密钥并清除所有关联记忆，操作不可恢复。
-                    </div>
-                  </div>
-                  {!confirmForget ? (
-                    <Button variant="danger" size="sm" onClick={() => setConfirmForget(true)}>
-                      <Icon name="trash" size="sm" />
-                      彻底遗忘
-                    </Button>
-                  ) : (
-                    <div className="flex items-center gap-2">
-                      <Button
-                        variant="danger"
-                        size="sm"
-                        onClick={() => {
-                          void onForgetSpace(activeSpace.id).then(() => {
-                            setConfirmForget(false);
-                            onOpenChange(false);
-                          });
-                        }}
-                      >
-                        确认彻底销毁
-                      </Button>
-                      <Button variant="ghost" size="sm" onClick={() => setConfirmForget(false)}>
-                        取消
-                      </Button>
-                    </div>
-                  )}
+              {onLogout ? (
+                <div className="pt-6 border-t border-hairline flex flex-wrap items-center justify-between gap-3">
+                  <div className="text-ui font-medium text-ink">当前浏览器会话</div>
+                  <Button variant="secondary" size="sm" onClick={() => void onLogout()}>退出登录</Button>
                 </div>
-              </div>
-            ) : null}
-          </div>
-        ) : null}
+              ) : null}
+            </div>
+          ) : null}
+        </div>
       </div>
     </Dialog>
   );

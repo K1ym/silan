@@ -1,7 +1,14 @@
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import type { CanvasDocument, NoteDocument, Space } from "@silan/contracts";
-import { Button, DropdownMenu, Icon, MobileInsetList, type MobileInsetListItem } from "@silan/ui";
-import { COVER_COLLAB_BANNER, COVER_SAINTE_ADRESSE } from "../lib/covers.ts";
+import {
+  Badge,
+  Button,
+  DropdownMenu,
+  Icon,
+  Input,
+  MobileInsetList,
+  type MobileInsetListItem,
+} from "@silan/ui/components";
 import { extractNoteSnippet } from "../lib/note-ops.ts";
 
 export interface MobileHomeViewProps {
@@ -11,7 +18,9 @@ export interface MobileHomeViewProps {
   readonly pendingCount: number;
   readonly onSelectSpace: (spaceId: string) => void;
   readonly onCreateSpace: (name: string) => Promise<void>;
+  readonly onOpenArtifacts?: () => void;
   readonly onOpenKnowledge: () => void;
+  readonly onOpenSharedSpaces?: () => void;
   readonly onOpenNote: (note: NoteDocument) => void;
   readonly onOpenCanvas: (canvas: CanvasDocument) => void;
   readonly onCreateNote: () => void;
@@ -27,7 +36,7 @@ type HomeCarouselCard =
       readonly id: string;
       readonly title: string;
       readonly snippet: string;
-      readonly coverSrc: string | null;
+      readonly isWiki: boolean;
       readonly note: NoteDocument;
     }
   | {
@@ -38,13 +47,19 @@ type HomeCarouselCard =
       readonly canvas: CanvasDocument;
     };
 
+function isWikiNote(note: NoteDocument): boolean {
+  return Boolean(
+    note.tags?.includes("wiki") || note.pageKind === "wiki" || note.spaceId === "personal",
+  );
+}
+
 /**
- * 1:1 Craft iOS 26 Home Replication built on real Konsta UI v5.6 <List> + <ListItem>:
- * - Quiet bold "首页" header with minimal Bell + CircleEllipsis icons
- * - 2.35-card horizontal portrait miniature carousel (148x182px)
+ * Craft iOS 26 Home Replication built on real Konsta UI v5.6 <List> + <ListItem>:
+ * - Quiet bold "首页" header with minimal Search + CircleEllipsis icons
+ * - Horizontal portrait miniature carousel sorted honestly by updatedAtMs
  * - Standalone "知识库" row (All Docs)
- * - "置顶 >" borderless indented-hairline rows (Starred)
- * - "空间 >" borderless indented-hairline folder rows with counts & native iOS chevrons (Folders)
+ * - "置顶" rows derived strictly from real persisted `pinned` tags
+ * - "空间" folder rows with counts & native iOS chevrons
  */
 export function MobileHomeView({
   spaces,
@@ -53,7 +68,9 @@ export function MobileHomeView({
   pendingCount,
   onSelectSpace,
   onCreateSpace,
+  onOpenArtifacts,
   onOpenKnowledge,
+  onOpenSharedSpaces,
   onOpenNote,
   onOpenCanvas,
   onCreateNote,
@@ -80,37 +97,52 @@ export function MobileHomeView({
     }
   };
 
-  // Build portrait peek carousel: mix neoclassical painted card, clean editorial white page, and canvas preview
-  const carouselCards: HomeCarouselCard[] = [
-    ...allNotes.slice(0, 3).map((note, idx) => ({
-      kind: "note" as const,
-      id: note.id,
-      title: note.title || "未命名笔记",
-      snippet: extractNoteSnippet(note),
-      coverSrc: idx === 0 ? COVER_SAINTE_ADRESSE : idx === 2 ? COVER_COLLAB_BANNER : null,
-      note,
-    })),
-    ...allCanvases.slice(0, 2).map((cv) => {
-      const summary = cv as CanvasDocument & { readonly nodeCount?: number };
-      return {
-        kind: "canvas" as const,
-        id: cv.id,
-        title: cv.title || "未命名画布",
-        nodeCount: summary.nodeCount ?? cv.nodes?.length ?? 0,
-        canvas: cv,
-      };
-    }),
-  ];
+  const carouselCards = useMemo<HomeCarouselCard[]>(() => {
+    const recentNotes = [...allNotes]
+      .sort((a, b) => b.updatedAtMs - a.updatedAtMs)
+      .slice(0, 4);
+    const recentCanvases = [...allCanvases]
+      .sort((a, b) => b.updatedAtMs - a.updatedAtMs)
+      .slice(0, 2);
 
-  const wikiCount = allNotes.filter((n) => n.pageKind === "wiki" || n.spaceId === "personal").length;
+    return [
+      ...recentNotes.map((note) => ({
+        kind: "note" as const,
+        id: note.id,
+        title: note.title || "未命名笔记",
+        snippet: extractNoteSnippet(note),
+        isWiki: isWikiNote(note),
+        note,
+      })),
+      ...recentCanvases.map((cv) => {
+        const summary = cv as CanvasDocument & { readonly nodeCount?: number };
+        return {
+          kind: "canvas" as const,
+          id: cv.id,
+          title: cv.title || "未命名画布",
+          nodeCount: summary.nodeCount ?? cv.nodes?.length ?? 0,
+          canvas: cv,
+        };
+      }),
+    ];
+  }, [allCanvases, allNotes]);
 
-  const starredItems: MobileInsetListItem[] = allNotes.slice(0, 2).map((note) => ({
-    id: note.id,
-    title: note.title || "未命名笔记",
-    icon: note.pageKind === "wiki" ? "bookOpen" : "fileText",
-    chevron: false,
-    onClick: () => onOpenNote(note),
-  }));
+  const wikiCount = useMemo(() => allNotes.filter(isWikiNote).length, [allNotes]);
+
+  // Strictly real persisted `pinned` tags — zero synthetic slicing.
+  const starredItems = useMemo<MobileInsetListItem[]>(
+    () =>
+      allNotes
+        .filter((n) => n.tags?.includes("pinned"))
+        .map((note) => ({
+          id: note.id,
+          title: note.title || "未命名笔记",
+          icon: isWikiNote(note) ? "bookOpen" : "pin",
+          chevron: false,
+          onClick: () => onOpenNote(note),
+        })),
+    [allNotes, onOpenNote],
+  );
 
   const spaceItems: MobileInsetListItem[] = spaces.map((space) => {
     const count =
@@ -161,7 +193,7 @@ export function MobileHomeView({
         </div>
       </header>
 
-      {/* High-Affordance Pending Approval Strip (Replaces Ambiguous Bell Dot) */}
+      {/* High-Affordance Pending Approval Strip */}
       {pendingCount > 0 ? (
         <div className="px-4 pb-4">
           <button
@@ -170,7 +202,9 @@ export function MobileHomeView({
             className="w-full rounded-control bg-recessed hover:bg-surface-hover px-4 py-3 flex items-center justify-between gap-3 text-left transition-colors cursor-pointer"
           >
             <span className="flex items-center gap-2 min-w-0">
-              <span aria-hidden="true" className="h-2 w-2 rounded-pill bg-confirm-dot shrink-0" />
+              <Badge tone="confirm" size="xs" dot>
+                待确认
+              </Badge>
               <span className="text-caption font-medium text-ink truncate">
                 {pendingCount} 项操作等待确认
               </span>
@@ -183,7 +217,7 @@ export function MobileHomeView({
         </div>
       ) : null}
 
-      {/* Craft iOS 26 Portrait Miniature Carousel (152x184px — Strict 8pt Multiples, Single Elevation, 12px Floor) */}
+      {/* Craft iOS 26 Portrait Miniature Carousel (Honest Editorial Pages & Canvases) */}
       {carouselCards.length > 0 ? (
         <section aria-label="近期成果" className="w-full overflow-x-auto no-scrollbar px-4 pt-1 pb-4">
           <div className="flex items-stretch gap-3 w-max">
@@ -196,33 +230,21 @@ export function MobileHomeView({
                   className="w-[152px] h-[184px] shrink-0 rounded-card bg-surface overflow-hidden flex flex-col text-left cursor-pointer transition-shadow hover:shadow-[var(--shadow-card-hover)]"
                   style={{ boxShadow: "var(--shadow-card)" }}
                 >
-                  {card.coverSrc ? (
-                    <>
-                      <img
-                        src={card.coverSrc}
-                        alt=""
-                        className="w-full h-[72px] object-cover block shrink-0"
-                      />
-                      <div className="flex-1 min-h-0 p-3 flex flex-col gap-1 overflow-hidden">
-                        <div className="text-caption font-semibold text-ink tracking-tight line-clamp-2 text-pretty">
-                          {card.title}
-                        </div>
-                        <p className="text-micro text-ink-muted line-clamp-2">
-                          {card.snippet || "点击继续编辑"}
-                        </p>
-                      </div>
-                    </>
-                  ) : (
-                    <div className="flex-1 min-h-0 p-3 flex flex-col gap-2 overflow-hidden">
-                      <div className="text-caption font-semibold text-ink tracking-tight line-clamp-2 text-pretty">
-                        {card.title}
-                      </div>
-                      <div className="h-[1px] w-full bg-hairline shrink-0" />
-                      <p className="text-micro text-ink-secondary line-clamp-5">
-                        {card.snippet || "点击继续编辑"}
-                      </p>
+                  <div className="flex-1 min-h-0 p-3 flex flex-col gap-2 overflow-hidden">
+                    <div className="inline-flex items-center gap-1 text-micro text-ink-muted">
+                      <Icon name={card.isWiki ? "bookOpen" : "fileText"} size={12} />
+                      <span>{card.isWiki ? "Wiki" : "笔记"}</span>
                     </div>
-                  )}
+                    <div className="text-caption font-semibold text-ink tracking-tight line-clamp-2 text-pretty">
+                      {card.title}
+                    </div>
+                    {card.snippet ? (
+                      <>
+                        <div className="h-[1px] w-full bg-hairline shrink-0" />
+                        <p className="text-micro text-ink-secondary line-clamp-4">{card.snippet}</p>
+                      </>
+                    ) : null}
+                  </div>
                 </button>
               ) : (
                 <button
@@ -266,27 +288,53 @@ export function MobileHomeView({
         </section>
       ) : null}
 
-      {/* Row 1: Standalone Knowledge Base Row */}
+      {/* Row 1: Elevated Primary Libraries */}
       <MobileInsetList
         className="mt-1"
         items={[
+          ...(onOpenArtifacts
+            ? [
+                {
+                  id: "artifacts-root",
+                  title: "成果",
+                  icon: "layoutGrid" as const,
+                  trailingText:
+                    allNotes.length + allCanvases.length > 0
+                      ? String(allNotes.length + allCanvases.length)
+                      : undefined,
+                  chevron: true,
+                  onClick: onOpenArtifacts,
+                },
+              ]
+            : []),
           {
             id: "knowledge-root",
             title: "知识库",
             icon: "bookMarked",
             trailingText: wikiCount > 0 ? String(wikiCount) : undefined,
-            chevron: false,
+            chevron: true,
             onClick: onOpenKnowledge,
           },
+          ...(onOpenSharedSpaces
+            ? [
+                {
+                  id: "shared-spaces-root",
+                  title: "共享空间",
+                  icon: "users" as const,
+                  chevron: true,
+                  onClick: onOpenSharedSpaces,
+                },
+              ]
+            : []),
         ]}
       />
 
-      {/* Section 2: Pinned Artifacts (No Fake Chevron, No Misleading Ellipsis) */}
+      {/* Section 2: Persisted Pinned Artifacts */}
       {starredItems.length > 0 ? (
         <MobileInsetList sectionTitle="置顶" items={starredItems} />
       ) : null}
 
-      {/* Section 3: Spaces (Explicit + Action to Create Space, No Fake Header Chevron) */}
+      {/* Section 3: Spaces */}
       <MobileInsetList
         sectionTitle="空间"
         sectionAction={
@@ -304,14 +352,15 @@ export function MobileHomeView({
 
       {creatingSpace ? (
         <form onSubmit={(e) => void handleCreateSpaceSubmit(e)} className="px-4 pt-3 flex items-center gap-2">
-          <input
-            type="text"
-            value={newSpaceName}
-            onChange={(e) => setNewSpaceName(e.target.value)}
-            placeholder="输入新空间名称…"
-            autoFocus
-            className="flex-1 min-w-0 h-10 px-3 rounded-control bg-recessed text-ui text-ink placeholder:text-ink-muted outline-none focus:ring-1 focus:ring-accent"
-          />
+          <div className="flex-1 min-w-0">
+            <Input
+              aria-label="输入新空间名称"
+              value={newSpaceName}
+              onValueChange={setNewSpaceName}
+              placeholder="输入新空间名称…"
+              autoFocus
+            />
+          </div>
           <Button type="submit" variant="primary" size="md" disabled={submitting}>
             创建
           </Button>

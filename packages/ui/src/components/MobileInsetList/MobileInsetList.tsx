@@ -1,6 +1,7 @@
 import type { ReactNode } from "react";
 import { KonstaProvider, List, ListItem } from "konsta/react";
 import { cn } from "../../lib/cn.ts";
+import { useIsDarkTheme } from "../../lib/useIsDarkTheme.ts";
 import { Icon, type IconName } from "../Icon/Icon.tsx";
 
 export interface MobileInsetListItem {
@@ -34,8 +35,10 @@ export function MobileInsetList({
   sectionAction,
   className,
 }: MobileInsetListProps) {
+  const isDark = useIsDarkTheme();
+
   return (
-    <KonstaProvider theme="ios" dark={false}>
+    <KonstaProvider theme="ios" dark={isDark}>
       <section className={cn("w-full", className)}>
         {sectionTitle ? (
           <div className="px-4 pt-6 pb-1 flex items-center justify-between gap-2">

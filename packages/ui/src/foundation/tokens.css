@@ -127,6 +127,15 @@
     --k-color-ios-primary-tint: #2D62F0;
     --k-color-ios-primary-shade: #123EC2;
 
+    /* ── Velvet Bot Companion Palette (Semantic Role & Eye Tokens) ── */
+    --color-bot-core: #164CE0;
+    --color-bot-researcher: #1A2342;
+    --color-bot-writer: #1C1D21;
+    --color-bot-planner: #2F6A5B;
+    --color-bot-verifier: #B95234;
+    --color-bot-coder: #5A498E;
+    --color-bot-eye: #F8FAFF;
+
     /* ── Semantic States ── */
     --color-confirm-text: #A05200;
     --color-confirm-bg: #FFF8EB;
@@ -194,7 +203,7 @@
     /* ── Typography & Canonical 7-Step Scale (12px Strict Floor, 4-Role Aligned DNA) ── */
     --font-ui: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Silan Sans Variable", "PingFang SC", "Hiragino Sans GB", "Noto Sans CJK SC", "Noto Sans SC", "Segoe UI", "Microsoft YaHei", system-ui, sans-serif;
     --font-display: -apple-system, BlinkMacSystemFont, "SF Pro Display", "Silan Sans Variable", "PingFang SC", "Hiragino Sans GB", "Noto Sans CJK SC", "Noto Sans SC", "Segoe UI", "Microsoft YaHei", system-ui, sans-serif;
-    --font-editorial: "Cormorant Garamond", "Noto Serif SC", "Songti SC", "Source Han Serif SC", Georgia, serif;
+    --font-editorial: "Cormorant Garamond", "Songti SC", "STSong", "Noto Serif CJK SC", "Source Han Serif SC", "Noto Serif SC Variable", "Noto Serif SC", Georgia, serif;
     --font-wordmark: "Syne", -apple-system, BlinkMacSystemFont, system-ui, sans-serif;
     --font-mono: "JetBrains Mono Variable", "SF Mono", ui-monospace, "Cascadia Mono", Menlo, Consolas, monospace;
 
@@ -231,8 +240,8 @@
 
     /* ── Velvet Forget-Me-Not Product Welcome Stage (Extracted Hero Atmosphere, Zero Glass Box) ── */
     --color-welcome-bg: #0E319E;
-    --color-welcome-veil-desktop: linear-gradient(90deg, rgba(7, 22, 76, 0.88) 0%, rgba(10, 34, 118, 0.74) 38%, rgba(16, 54, 174, 0.28) 62%, rgba(22, 76, 224, 0.04) 84%), linear-gradient(180deg, rgba(7, 22, 76, 0.56) 0%, rgba(7, 22, 76, 0.16) 14%, rgba(7, 22, 76, 0) 26%, rgba(7, 22, 76, 0) 80%, rgba(7, 22, 76, 0.42) 100%);
-    --color-welcome-veil-mobile: linear-gradient(0deg, #071958 0%, rgba(10, 32, 112, 0.92) 38%, rgba(14, 48, 158, 0.56) 58%, rgba(22, 76, 224, 0.08) 78%, rgba(7, 22, 76, 0.34) 100%);
+    --color-welcome-veil-desktop: radial-gradient(ellipse 38% 24% at 96% 0%, rgba(7, 22, 76, 0.62) 0%, rgba(7, 22, 76, 0) 100%), linear-gradient(90deg, rgba(7, 22, 76, 0.88) 0%, rgba(10, 34, 118, 0.74) 38%, rgba(16, 54, 174, 0.28) 62%, rgba(22, 76, 224, 0.04) 84%), linear-gradient(180deg, rgba(7, 22, 76, 0.68) 0%, rgba(7, 22, 76, 0.34) 11%, rgba(7, 22, 76, 0) 24%, rgba(7, 22, 76, 0) 80%, rgba(7, 22, 76, 0.42) 100%);
+    --color-welcome-veil-mobile: linear-gradient(0deg, #071958 0%, rgba(10, 32, 112, 0.92) 38%, rgba(14, 48, 158, 0.56) 58%, rgba(22, 76, 224, 0.12) 76%, rgba(7, 22, 76, 0.54) 90%, rgba(7, 22, 76, 0.74) 100%);
     --color-welcome-ink: #FFFFFF;
     --color-welcome-ink-soft: rgba(242, 247, 255, 0.88);
     --color-welcome-ink-muted: rgba(228, 238, 255, 0.72);
@@ -247,7 +256,7 @@
     --color-welcome-cta-idle-fg: rgba(242, 247, 255, 0.76);
     --color-welcome-error-bg: rgba(153, 27, 27, 0.82);
     --color-welcome-error-border: rgba(255, 255, 255, 0.28);
-    --shadow-welcome-heading: 0 6px 28px rgba(6, 18, 66, 0.36);
+    --shadow-welcome-heading: 0 1px 4px rgba(6, 18, 66, 0.68), 0 6px 26px rgba(6, 18, 66, 0.42);
   }
 
   [data-theme="dark"] {
@@ -257,7 +266,7 @@
     --color-bg-app: #12151F;
     --color-bg-studio: #171B26;
     --color-bg-surface: #1C202E;
-    --color-bg-surface-elevated: #232838;
+    --color-bg-surface-elevated: #2A3042;
     --color-bg-surface-hover: #252B3C;
     --color-bg-surface-active: #2D3448;
     --color-bg-recessed: #222736;
@@ -297,9 +306,9 @@
     --color-border-glass: rgba(210, 224, 255, 0.13);
     --color-canvas-dot: rgba(210, 224, 255, 0.14);
 
-    --color-ink-solid: #F2F4F9;
-    --color-ink-solid-hover: #FFFFFF;
-    --color-ink-on-solid: #12151F;
+    --color-ink-solid: #2555D4;
+    --color-ink-solid-hover: #3567EB;
+    --color-ink-on-solid: #FFFFFF;
 
     --color-accent-solid: #2F6BFF;
     --color-accent-hover: #477EFF;
@@ -313,6 +322,14 @@
     --k-color-ios-primary: #2F6BFF;
     --k-color-ios-primary-tint: #477EFF;
     --k-color-ios-primary-shade: #1D56E6;
+
+    --color-bot-core: #2F6BFF;
+    --color-bot-researcher: #2B3B6E;
+    --color-bot-writer: #323642;
+    --color-bot-planner: #377D6C;
+    --color-bot-verifier: #CC6344;
+    --color-bot-coder: #6E5AA8;
+    --color-bot-eye: #F8FAFF;
 
     --color-confirm-text: #FBBF24;
     --color-confirm-bg: rgba(217, 119, 6, 0.18);
@@ -531,10 +548,28 @@
     animation-delay: -0.68s;
   }
 
+  /* Calm Focused Velvet Bot Breathing (Replaces Frantic Spinning Eyes While Executing) */
+  @keyframes silan-bot-breathe {
+    0%, 100% {
+      transform: scale(1);
+    }
+    50% {
+      transform: scale(1.036);
+    }
+  }
+
+  .silan-bot-running {
+    animation: silan-bot-breathe 2.4s ease-in-out infinite;
+    will-change: transform;
+  }
+
   @media (prefers-reduced-motion: reduce) {
     .silan-wave-bar {
       animation: none;
       height: 10px;
+    }
+    .silan-bot-running {
+      animation: none;
     }
     .silan-shimmer {
       animation: none;
@@ -653,6 +688,21 @@
 
   .silan-welcome-input::placeholder {
     color: var(--color-welcome-ink-faint);
+  }
+
+  .silan-welcome-input-scope {
+    --color-text-primary: var(--color-welcome-ink);
+    --color-text-secondary: var(--color-welcome-ink-soft);
+    --color-text-muted: var(--color-welcome-ink-muted);
+    --color-border-subtle: var(--color-welcome-line);
+    --color-accent-solid: var(--color-welcome-line-strong);
+    --color-bg-surface-hover: var(--color-welcome-cta-idle-bg);
+  }
+
+  .silan-welcome-error-scope {
+    --color-danger-bg: var(--color-welcome-error-bg);
+    --color-danger-text: var(--color-welcome-ink);
+    --color-border-hairline: var(--color-welcome-error-border);
   }
 
   .silan-welcome-toggle {
@@ -1106,7 +1156,6 @@
   .silan-flow .react-flow__controls {
     border-radius: var(--radius-control);
     overflow: hidden;
-    border: 1px solid var(--color-border-hairline);
     box-shadow: var(--shadow-card);
   }
 
@@ -1121,6 +1170,67 @@
   .silan-flow .react-flow__controls-button:hover {
     background: var(--color-bg-surface-hover);
     color: var(--color-text-primary);
+  }
+
+  /* InfiniteCanvas (@xyflow/react) Scoped Semantic Skin */
+  .silan-xyflow {
+    --xy-background-color: var(--color-bg-surface);
+    --xy-background-pattern-dots-color-default: var(--color-canvas-dot);
+    --xy-edge-stroke-default: var(--color-border-strong);
+    --xy-edge-stroke-selected-default: var(--color-accent-solid);
+    --xy-connectionline-stroke-default: var(--color-accent-solid);
+    --xy-selection-background-color-default: var(--color-selection-bg);
+    --xy-selection-border-default: 1px solid var(--color-accent-border);
+    --xy-node-boxshadow-selected-default: none;
+  }
+
+  .silan-xyflow .react-flow__node {
+    border-radius: var(--radius-card);
+  }
+
+  .silan-xyflow .react-flow__handle.silan-xyflow-handle {
+    width: 10px;
+    height: 10px;
+    border-radius: var(--radius-pill);
+    background: var(--color-bg-surface);
+    border: 2px solid var(--color-accent-solid);
+    transition: opacity var(--duration-fast) var(--ease-silan), transform var(--duration-fast) var(--ease-silan);
+  }
+
+  .silan-xyflow .react-flow__handle.silan-xyflow-handle:hover {
+    background: var(--color-accent-solid);
+  }
+
+  .silan-xyflow .react-flow__resize-control.line.silan-xyflow-resize-line {
+    border-color: var(--color-accent-border);
+  }
+
+  .silan-xyflow .react-flow__resize-control.handle.silan-xyflow-resize-handle {
+    width: 8px;
+    height: 8px;
+    border-radius: var(--radius-pill);
+    background: var(--color-bg-surface);
+    border: 2px solid var(--color-accent-solid);
+  }
+
+  .silan-xyflow-guide-v {
+    position: absolute;
+    top: -10000px;
+    height: 20000px;
+    width: 1px;
+    background: var(--color-accent-solid);
+    opacity: 0.55;
+    pointer-events: none;
+  }
+
+  .silan-xyflow-guide-h {
+    position: absolute;
+    left: -10000px;
+    width: 20000px;
+    height: 1px;
+    background: var(--color-accent-solid);
+    opacity: 0.55;
+    pointer-events: none;
   }
 
   @media (max-width: 767px) {

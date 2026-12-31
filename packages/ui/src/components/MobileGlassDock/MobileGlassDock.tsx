@@ -1,6 +1,7 @@
 import type { ReactNode } from "react";
 import { Glass, KonstaProvider, Tabbar, TabbarLink, ToolbarPane } from "konsta/react";
 import { cn } from "../../lib/cn.ts";
+import { useIsDarkTheme } from "../../lib/useIsDarkTheme.ts";
 import { Icon, type IconName } from "../Icon/Icon.tsx";
 
 export interface MobileGlassDockTab {
@@ -23,7 +24,7 @@ export interface MobileGlassDockProps {
 
 /**
  * Genuine Konsta UI v5.6 iOS 26 Liquid Glass split bottom dock:
- * Left floating optical glass <Tabbar icons> + <ToolbarPane> with sliding glass thumb,
+ * Left floating optical glass <Tabbar icons labels> + <ToolbarPane> with sliding glass thumb,
  * paired with a detached circular <Glass> primary orb on the right.
  */
 export function MobileGlassDock({
@@ -36,14 +37,18 @@ export function MobileGlassDock({
   onActionClick,
   className,
 }: MobileGlassDockProps) {
+  const isDark = useIsDarkTheme();
+
   return (
-    <KonstaProvider theme="ios" dark={false}>
+    <KonstaProvider theme="ios" dark={isDark}>
       <nav
         aria-label="移动端底部切换栏"
+        data-theme-mode={isDark ? "dark" : "light"}
         className={cn("md:hidden pointer-events-none absolute inset-x-0 bottom-0 z-30", className)}
       >
         <Tabbar
           icons
+          labels
           className="pointer-events-none bg-transparent"
           bgClassName="hidden"
           innerClassName="pointer-events-auto gap-3 h-[56px] w-full max-w-[440px] mx-auto items-center"
@@ -74,6 +79,16 @@ export function MobileGlassDock({
                           className="absolute -top-1 -right-1 h-2 w-2 rounded-pill bg-accent"
                         />
                       ) : null}
+                    </span>
+                  }
+                  label={
+                    <span
+                      className={cn(
+                        "text-micro font-medium leading-none whitespace-nowrap",
+                        active ? "text-accent" : "text-ink-secondary",
+                      )}
+                    >
+                      {tab.label}
                     </span>
                   }
                 />

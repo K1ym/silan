@@ -1,0 +1,142 @@
+import type { Space } from "@silan/contracts";
+import { CommandPalette, type CommandPaletteItem } from "@silan/ui/components";
+import { QuickCaptureModal } from "./QuickCaptureModal.tsx";
+import { SettingsDialogView, type SettingsTab, type ThemeChoice } from "./SettingsDialogView.tsx";
+import { SpaceGovernanceDrawers, type SpaceDrawerKind } from "./SpaceGovernanceDrawers.tsx";
+
+export interface AppShellOverlaysProps {
+  readonly activeSpace: Space | null;
+  readonly activeSpaceId: string | null;
+  readonly spaces: readonly Space[];
+  readonly labMode: boolean;
+  readonly activeDrawer: SpaceDrawerKind | null;
+  readonly onCloseDrawer: () => void;
+  readonly activeConversationId: string | null;
+  readonly onSelectConversation: (convId: string) => void;
+  readonly onStartNewConversation: () => void;
+  readonly onDeletedConversation: (convId: string) => void;
+  readonly onResumeRecovery: (input: {
+    readonly conversationId: string;
+    readonly batchId: string;
+    readonly suspendedFiberId: string;
+  }) => void;
+  readonly onOpenNoteId: (noteId: string) => void;
+  readonly onApplyDelegationPrompt: (prompt: string) => void;
+  readonly onSpaceUpdated: (updated: Space) => void;
+  readonly onSpaceImported: (imported: Space) => void;
+  readonly quickCaptureOpen: boolean;
+  readonly onQuickCaptureOpenChange: (open: boolean) => void;
+  readonly onSendCaptureToSilan: (text: string, spaceId?: string) => void;
+  readonly onCaptureComplete: (spaceId: string) => void;
+  readonly paletteOpen: boolean;
+  readonly onPaletteOpenChange: (open: boolean) => void;
+  readonly paletteItems: readonly CommandPaletteItem[];
+  readonly onPaletteQueryChange: (query: string) => void;
+  readonly settingsOpen: boolean;
+  readonly onSettingsOpenChange: (open: boolean) => void;
+  readonly settingsTab?: SettingsTab;
+  readonly theme: ThemeChoice;
+  readonly onThemeChange: (theme: ThemeChoice) => void;
+  readonly onMountFolder: (spaceId: string, folderPath: string) => Promise<void>;
+  readonly onForgetSpace: (spaceId: string) => Promise<void>;
+  readonly onSettingsSaved: () => void;
+  readonly onSpacesChanged: () => void;
+  readonly onLogout?: () => Promise<void>;
+  readonly onToast: (msg: string) => void;
+}
+
+export function AppShellOverlays({
+  activeSpace,
+  activeSpaceId,
+  spaces,
+  labMode,
+  activeDrawer,
+  onCloseDrawer,
+  activeConversationId,
+  onSelectConversation,
+  onStartNewConversation,
+  onDeletedConversation,
+  onResumeRecovery,
+  onOpenNoteId,
+  onApplyDelegationPrompt,
+  onSpaceUpdated,
+  onSpaceImported,
+  quickCaptureOpen,
+  onQuickCaptureOpenChange,
+  onSendCaptureToSilan,
+  onCaptureComplete,
+  paletteOpen,
+  onPaletteOpenChange,
+  paletteItems,
+  onPaletteQueryChange,
+  settingsOpen,
+  onSettingsOpenChange,
+  settingsTab,
+  theme,
+  onThemeChange,
+  onMountFolder,
+  onForgetSpace,
+  onSettingsSaved,
+  onSpacesChanged,
+  onLogout,
+  onToast,
+}: AppShellOverlaysProps) {
+  return (
+    <>
+      <SpaceGovernanceDrawers
+        activeDrawer={activeDrawer}
+        onClose={onCloseDrawer}
+        space={activeSpace}
+        labMode={labMode}
+        activeConversationId={activeConversationId}
+        onSelectConversation={onSelectConversation}
+        onStartNewConversation={onStartNewConversation}
+        onDeletedConversation={onDeletedConversation}
+        onResumeRecovery={onResumeRecovery}
+        onOpenNoteId={onOpenNoteId}
+        onApplyDelegationPrompt={onApplyDelegationPrompt}
+        onSpaceUpdated={onSpaceUpdated}
+        onSpaceImported={onSpaceImported}
+        onToast={onToast}
+      />
+
+      <QuickCaptureModal
+        open={quickCaptureOpen}
+        onOpenChange={onQuickCaptureOpenChange}
+        spaces={spaces}
+        activeSpaceId={activeSpaceId}
+        onOpenNote={(_spaceId, noteId) => {
+          onQuickCaptureOpenChange(false);
+          onOpenNoteId(noteId);
+        }}
+        onSendToSilan={onSendCaptureToSilan}
+        onCaptureComplete={onCaptureComplete}
+        onToast={onToast}
+      />
+
+      <CommandPalette
+        open={paletteOpen}
+        onOpenChange={onPaletteOpenChange}
+        items={paletteItems}
+        onQueryChange={onPaletteQueryChange}
+      />
+
+      <SettingsDialogView
+        open={settingsOpen}
+        onOpenChange={onSettingsOpenChange}
+        activeSpace={activeSpace}
+        spaces={spaces}
+        activeSpaceId={activeSpaceId}
+        initialTab={settingsTab}
+        theme={theme}
+        onThemeChange={onThemeChange}
+        onMountFolder={onMountFolder}
+        onForgetSpace={onForgetSpace}
+        onSettingsSaved={onSettingsSaved}
+        onSpacesChanged={onSpacesChanged}
+        onLogout={onLogout}
+        onToast={onToast}
+      />
+    </>
+  );
+}

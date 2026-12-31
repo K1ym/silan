@@ -1,7 +1,10 @@
-import { useState, type FormEvent } from "react";
-import { Button, Icon, SilanLogo } from "@silan/ui";
+import { useEffect, useState, type FormEvent } from "react";
+import type { Space, SpaceRecipePackage } from "@silan/contracts";
+import { Badge, Button, ErrorBanner, Icon, Input } from "@silan/ui/components";
+import { SilanLogo } from "@silan/ui/brand";
 import { COVER_WELCOME_VELVET } from "../lib/covers.ts";
-import { DaemonApiError, silanApi } from "../transport/api.ts";
+import { SilanApiError, automationApi, silanApi } from "../transport/api.ts";
+import type { SpaceRecipeTemplateView } from "../transport/automation-api.ts";
 
 export interface WelcomeViewProps {
   readonly onSignedIn: () => Promise<void> | void;
@@ -9,7 +12,6 @@ export interface WelcomeViewProps {
 
 export function WelcomeView({ onSignedIn }: WelcomeViewProps) {
   const [token, setToken] = useState("");
-  const [revealToken, setRevealToken] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
@@ -31,7 +33,7 @@ export function WelcomeView({ onSignedIn }: WelcomeViewProps) {
         setErrorMessage("会话未能建立，请核对访问令牌后重试。");
       }
     } catch (err) {
-      if (err instanceof DaemonApiError) {
+      if (err instanceof SilanApiError) {
         if (err.status === 401) {
           setErrorMessage("访问令牌未通过验证，请检查令牌是否完整或已更新。");
         } else if (err.status === 429) {
@@ -88,9 +90,6 @@ export function WelcomeView({ onSignedIn }: WelcomeViewProps) {
           <h1 className="silan-welcome-heading mt-3 text-balance">
             去触碰你本该拥有的一切。
           </h1>
-          <p className="silan-welcome-sub mt-3 text-ui">
-            输入当前实例的访问令牌，回到你的工作现场。
-          </p>
 
           <form onSubmit={(e) => void handleSubmit(e)} className="mt-8 space-y-6">
             <div>
@@ -100,35 +99,31 @@ export function WelcomeView({ onSignedIn }: WelcomeViewProps) {
               >
                 工作区访问令牌
               </label>
-              <div className="silan-welcome-field mt-1 flex items-center gap-2 h-12">
-                <input
+              <div className="mt-1 silan-welcome-input-scope">
+                <Input
                   id="silan-welcome-token"
                   aria-label="访问令牌"
-                  type={revealToken ? "text" : "password"}
+                  variant="underline"
+                  size="lg"
+                  type="password"
+                  revealable
                   value={token}
-                  onChange={(e) => {
-                    setToken(e.target.value);
+                  onValueChange={(next) => {
+                    setToken(next);
                     if (errorMessage) setErrorMessage(null);
                   }}
                   placeholder="粘贴或输入令牌"
+                  hint="可在启动终端或本机工作区配置中查看访问令牌"
                   autoComplete="current-password"
                   disabled={submitting}
-                  className="silan-welcome-input flex-1 min-w-0 h-full bg-transparent text-body md:text-ui outline-none"
+                  inputClassName="silan-welcome-input text-body md:text-ui"
                 />
-                <button
-                  type="button"
-                  aria-label={revealToken ? "隐藏访问令牌" : "显示访问令牌"}
-                  onClick={() => setRevealToken((v) => !v)}
-                  className="silan-welcome-toggle size-8 shrink-0 inline-flex items-center justify-center cursor-pointer"
-                >
-                  <Icon name={revealToken ? "eyeOff" : "eye"} size="md" />
-                </button>
               </div>
             </div>
 
             {errorMessage ? (
-              <div role="alert" className="silan-welcome-error px-4 py-3 text-caption">
-                {errorMessage}
+              <div className="silan-welcome-error-scope">
+                <ErrorBanner message={errorMessage} />
               </div>
             ) : null}
 
@@ -153,10 +148,6 @@ export function WelcomeView({ onSignedIn }: WelcomeViewProps) {
               </button>
             </div>
           </form>
-
-          <p className="silan-welcome-meta mt-6 text-micro">
-            本地优先 · 本机访问自动直通 · 会话仅留存当前浏览器
-          </p>
         </div>
       </main>
 
@@ -168,53 +159,209 @@ export function WelcomeView({ onSignedIn }: WelcomeViewProps) {
   );
 }
 
-export interface FirstSpaceOnboardingProps {
-  readonly onCreateSpace: (name: string) => Promise<void>;
+function buildStarterRecipePackage(tpl: SpaceRecipeTemplateView, spaceName: string): SpaceRecipePackage {
+  const worktree = tpl.capabilities.worktreeIsolation;
+  return {
+    schemaVersion: 1,
+    name: spaceName,
+    description: tpl.summary,
+    tags: [tpl.id],
+    guidance: {
+      purpose: tpl.summary,
+      instructionFiles: [],
+      starterChecklist: [],
+    },
+    capabilities: {
+      verificationRecipes: tpl.capabilities.verificationRecipes,
+      reviewRecipes: tpl.capabilities.reviewRecipes,
+      ...(worktree
+        ? {
+            worktreeIsolation: {
+              enabled: worktree.enabled,
+              allowNativeCliWorktreeWrite: false,
+              strategy: worktree.strategy,
+              requireCleanDiffBeforeMerge: true,
+              requireOutboundLeakFirewall: true,
+            },
+          }
+        : {}),
+      ...(tpl.capabilities.customInstructions
+        ? { customInstructions: tpl.capabilities.customInstructions }
+        : {}),
+    },
+    playbooks: [],
+    surfaceTemplates: [],
+    proactiveDefaults: {
+      enabled: false,
+      emailReplyEnabled: false,
+      calendarChangeEnabled: false,
+      allowDraftReplies: false,
+      allowMarginNotes: true,
+      routineIntervalMs: 30 * 60_000,
+      externalConnectorsEnabled: false,
+      mountedFoldersCount: 0,
+    },
+  };
 }
 
-export function FirstSpaceOnboarding({ onCreateSpace }: FirstSpaceOnboardingProps) {
+export interface FirstSpaceOnboardingProps {
+  readonly onCreateSpace: (name: string) => Promise<void>;
+  readonly onSpaceImported?: (space: Space) => void;
+  readonly onToast?: (msg: string) => void;
+}
+
+export function FirstSpaceOnboarding({
+  onCreateSpace,
+  onSpaceImported,
+  onToast,
+}: FirstSpaceOnboardingProps) {
   const [name, setName] = useState("");
   const [creating, setCreating] = useState(false);
+  const [templates, setTemplates] = useState<SpaceRecipeTemplateView[]>([]);
+  const [importingId, setImportingId] = useState<string | null>(null);
+  const [importedNotice, setImportedNotice] = useState<string | null>(null);
+  const [errorMessage, setErrorMessage] = useState<string | null>(null);
+
+  useEffect(() => {
+    let cancelled = false;
+    void automationApi
+      .listRecipeTemplates()
+      .then((res) => {
+        if (!cancelled && Array.isArray(res.templates)) {
+          setTemplates(res.templates);
+        }
+      })
+      .catch(() => {
+        // Gracefully remain on blank space creation with zero fabricated templates.
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  const handleImportTemplate = async (tpl: SpaceRecipeTemplateView) => {
+    if (creating || importingId) return;
+    const chosenName = name.trim() || tpl.label;
+    setImportingId(tpl.id);
+    setErrorMessage(null);
+    setImportedNotice(null);
+    try {
+      const recipe = buildStarterRecipePackage(tpl, chosenName);
+      const res = await automationApi.importSpaceRecipe({
+        recipe,
+        spaceName: chosenName,
+      });
+      setName("");
+      onToast?.(`已从场景模板创建空间「${res.space.name}」`);
+      if (onSpaceImported) {
+        onSpaceImported(res.space);
+      } else {
+        setImportedNotice(`已从场景模板创建空间「${res.space.name}」，刷新工作区即可进入。`);
+      }
+    } catch {
+      // Fallback cleanly to blank space creation with the chosen template title.
+      try {
+        await onCreateSpace(chosenName);
+        setName("");
+      } catch (err) {
+        setErrorMessage(err instanceof Error ? err.message : "创建空间失败，请重试");
+      }
+    } finally {
+      setImportingId(null);
+    }
+  };
 
   return (
     <div className="h-full overflow-y-auto bg-surface md:bg-studio flex items-center justify-center p-6">
-      <div className="w-full max-w-[424px] rounded-card bg-surface p-8 space-y-6 md:shadow-[var(--shadow-paper)]">
-        <div className="space-y-2">
-          <h1 className="text-title font-semibold tracking-tight text-ink">创建你的第一个空间</h1>
-          <p className="text-caption text-ink-muted">
-            一个空间用于承接一件持续推进的事情——你可以挂载本机目录、写作动态笔记、搭建无边画布，并随时唤起 Silan 一起推进。
-          </p>
-        </div>
+      <div className="w-full max-w-[480px] rounded-card bg-surface p-8 space-y-6 md:shadow-[var(--shadow-paper)]">
+        <h1 className="font-editorial text-display font-semibold tracking-tight text-ink">
+          创建你的第一个空间
+        </h1>
+
+        {importedNotice ? (
+          <div className="rounded-control bg-success-surface px-4 py-3 text-caption text-success flex items-center justify-between gap-2">
+            <span>{importedNotice}</span>
+            <Button variant="secondary" size="xs" onClick={() => window.location.reload()}>
+              立即进入
+            </Button>
+          </div>
+        ) : null}
+
+        {errorMessage ? (
+          <ErrorBanner message={errorMessage} onDismiss={() => setErrorMessage(null)} />
+        ) : null}
+
         <form
           onSubmit={(e) => {
             e.preventDefault();
             const clean = name.trim();
-            if (!clean || creating) return;
+            if (!clean || creating || importingId) return;
             setCreating(true);
+            setErrorMessage(null);
             void onCreateSpace(clean)
               .then(() => setName(""))
+              .catch((err) => {
+                setErrorMessage(err instanceof Error ? err.message : "创建空间失败，请重试");
+              })
               .finally(() => setCreating(false));
           }}
           className="space-y-3"
         >
-          <input
-            type="text"
+          <Input
+            aria-label="空间名称"
+            size="lg"
             value={name}
-            onChange={(e) => setName(e.target.value)}
+            onValueChange={setName}
             placeholder="例如：个人日常、秋季旅行、新书策划"
             autoFocus
-            className="w-full h-12 px-4 rounded-control bg-recessed text-ui text-ink placeholder:text-ink-muted outline-none focus:ring-1 focus:ring-accent focus:bg-surface"
           />
           <Button
             type="submit"
             variant="primary"
             size="md"
-            disabled={creating || !name.trim()}
+            disabled={creating || importingId !== null || !name.trim()}
             className="w-full"
           >
             {creating ? "正在创建…" : "创建空间"}
           </Button>
         </form>
+
+        {templates.length > 0 ? (
+          <section aria-label="场景起步模板" className="pt-4 border-t border-hairline space-y-3">
+            <div className="flex items-center justify-between gap-2">
+              <h2 className="text-caption font-semibold text-ink-secondary">或从场景起步</h2>
+              <Badge tone="neutral" size="xs" className="tabular-nums">
+                {templates.length} 个预设
+              </Badge>
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+              {templates.map((tpl) => {
+                const busy = importingId === tpl.id;
+                return (
+                  <button
+                    key={tpl.id}
+                    type="button"
+                    disabled={creating || importingId !== null}
+                    onClick={() => void handleImportTemplate(tpl)}
+                    className="rounded-control bg-recessed hover:bg-surface-hover p-3 text-left space-y-1 transition-colors cursor-pointer disabled:opacity-50"
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-caption font-semibold text-ink truncate">
+                        {tpl.label}
+                      </span>
+                      <Icon
+                        name={busy ? "loader" : "arrowRight"}
+                        size="sm"
+                        className={busy ? "animate-spin text-accent-text shrink-0" : "text-ink-muted shrink-0"}
+                      />
+                    </div>
+                    <p className="text-micro text-ink-muted line-clamp-2">{tpl.summary}</p>
+                  </button>
+                );
+              })}
+            </div>
+          </section>
+        ) : null}
       </div>
     </div>
   );

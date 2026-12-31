@@ -2,10 +2,10 @@ import { useEffect, useMemo, useState } from "react";
 import { Streamdown, type CodeHighlighterPlugin } from "streamdown";
 import { cjk } from "@streamdown/cjk";
 import { StickToBottom } from "use-stick-to-bottom";
-import { SilanLogo } from "../../brand/SilanLogo.tsx";
 import { Icon } from "../../components/Icon/Icon.tsx";
 import { cn } from "../../lib/cn.ts";
-import { ApprovalSlip } from "../ApprovalSlip/ApprovalSlip.tsx";
+import { ApprovalSlip, type ApprovalGrantDecision } from "../ApprovalSlip/ApprovalSlip.tsx";
+import { BotAvatar, normalizeSilanBotStatus } from "../BotAvatar/BotAvatar.tsx";
 import { HonestReceipt } from "../HonestReceipt/HonestReceipt.tsx";
 import { ReasoningTrace } from "../ReasoningTrace/ReasoningTrace.tsx";
 import { SourceCitations } from "../SourceCitations/SourceCitations.tsx";
@@ -48,6 +48,12 @@ export interface SilanConversationStreamProps {
   readonly copiedTurnId: string | null;
   readonly onCopyTurn: (turnId: string, content: string) => void;
   readonly onDecideApproval?: (id: string, approve: boolean, note?: string) => void;
+  readonly onApproveWithGrant?: (
+    id: string,
+    reason?: string,
+    grantDecision?: ApprovalGrantDecision,
+  ) => void;
+  readonly onApproveAndContinue?: (id: string, note?: string) => void;
   readonly onOpenArtifact?: (artifactId: string) => void;
   readonly onUndoReceipt?: (receiptId: string) => void;
   readonly hasCopyHandler: boolean;
@@ -65,6 +71,8 @@ export function SilanConversationStream({
   copiedTurnId,
   onCopyTurn,
   onDecideApproval,
+  onApproveWithGrant,
+  onApproveAndContinue,
   onOpenArtifact,
   onUndoReceipt,
   hasCopyHandler,
@@ -72,6 +80,8 @@ export function SilanConversationStream({
   const lastTurn = turns[turns.length - 1];
   const hasStreamingAssistantTail =
     status === "running" && lastTurn?.role === "assistant";
+  const liveBotStatus = normalizeSilanBotStatus(status);
+  const turnAvatarSize = isPage ? 24 : 20;
   const hasFencedCode = useMemo(
     () => turns.some((t) => t.role === "assistant" && (t.content.includes("```") || t.content.includes("~~~"))),
     [turns],
@@ -151,7 +161,7 @@ export function SilanConversationStream({
         ) : turns.length === 0 ? (
           <div className="py-12 text-center space-y-2">
             <div className="flex justify-center">
-              <SilanLogo variant="cobalt" size={24} decorative />
+              <BotAvatar role="core" size={44} status={liveBotStatus} decorative />
             </div>
             <div className="text-ui font-medium text-ink">Silan 已就绪</div>
             <p className="text-micro text-ink-muted">
@@ -163,6 +173,12 @@ export function SilanConversationStream({
             {turns.map((turn, idx) => {
               const isLastTurn = idx === turns.length - 1;
               const isTurnStreaming = isLastTurn && status === "running";
+              const turnBotStatus =
+                isLastTurn && (status === "running" || status === "waiting")
+                  ? turn.thinkingStreaming
+                    ? "thinking"
+                    : liveBotStatus
+                  : "idle";
               return (
                 <div key={turn.id}>
                   {turn.role === "user" ? (
@@ -181,7 +197,7 @@ export function SilanConversationStream({
                   ) : (
                     <div className="flex items-start gap-3">
                       <div className="pt-1 shrink-0">
-                        <SilanLogo variant="cobalt" size={isPage ? 22 : 18} decorative />
+                        <BotAvatar role="core" size={turnAvatarSize} status={turnBotStatus} decorative />
                       </div>
                       <div className="flex-1 min-w-0 space-y-3">
                         {/* 1. prompt-kit ReasoningTrace (auto-opens while thinking, folds on finish) */}
@@ -228,7 +244,7 @@ export function SilanConversationStream({
                         ) : null}
 
                         {/* 5. ApprovalSlip (Progressive Disclosure Confirmation) */}
-                        {turn.approval && onDecideApproval ? (
+                        {turn.approval && (onDecideApproval || onApproveWithGrant) ? (
                           <ApprovalSlip
                             id={turn.approval.id}
                             title={turn.approval.title}
@@ -236,9 +252,22 @@ export function SilanConversationStream({
                             scopeText={turn.approval.scopeText}
                             actorLabel={turn.approval.actorLabel}
                             status={turn.approval.status}
+                            unifiedDiffs={turn.approval.unifiedDiffs}
+                            grantProposal={turn.approval.grantProposal}
                             busy={busyAction}
-                            onApprove={(note) => onDecideApproval(turn.approval!.id, true, note)}
-                            onReject={(note) => onDecideApproval(turn.approval!.id, false, note)}
+                            onApprove={(note) => onDecideApproval?.(turn.approval!.id, true, note)}
+                            onApproveWithGrant={
+                              onApproveWithGrant
+                                ? (reason, grantDecision) =>
+                                    onApproveWithGrant(turn.approval!.id, reason, grantDecision)
+                                : undefined
+                            }
+                            onApproveAndContinue={
+                              onApproveAndContinue
+                                ? (note) => onApproveAndContinue(turn.approval!.id, note)
+                                : undefined
+                            }
+                            onReject={(note) => onDecideApproval?.(turn.approval!.id, false, note)}
                           />
                         ) : null}
 
@@ -288,7 +317,7 @@ export function SilanConversationStream({
 
             {status === "running" && !hasStreamingAssistantTail ? (
               <div className="flex items-center gap-3">
-                <SilanLogo variant="cobalt" size={isPage ? 22 : 18} decorative className="shrink-0" />
+                <BotAvatar role="core" size={turnAvatarSize} status={liveBotStatus} decorative />
                 <div className="flex items-center gap-2 text-caption text-ink-muted">
                   <span className="flex items-center gap-1 h-4" aria-hidden="true">
                     <span className="silan-wave-bar" />

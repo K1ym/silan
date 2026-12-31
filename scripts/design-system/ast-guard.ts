@@ -979,3 +979,118 @@ export function scanForbiddenJsxClassNames(
     }
   });
 }
+
+export const FORBIDDEN_APP_RAW_JSX_TAGS: ReadonlySet<string> = new Set([
+  "input",
+  "textarea",
+  "select",
+  "dialog",
+  "datalist",
+]);
+
+const RAW_JSX_REPLACEMENT_HINTS: Readonly<Record<string, string>> = {
+  input: "Input or Combobox from '@silan/ui'",
+  textarea: "Textarea from '@silan/ui'",
+  select: "SelectField or Combobox from '@silan/ui'",
+  dialog: "Dialog or Drawer from '@silan/ui'",
+  datalist: "Combobox from '@silan/ui'",
+};
+
+const FIXED_POSITION_CLASS_RX =
+  /(?:^|[\s:'"`(])(?:(?:[a-z0-9-[\]]+:)*)fixed(?=$|[\s'"`])/;
+
+function extractJsxAttributeStaticString(attrValue: unknown): string | null {
+  if (!isPlainObject(attrValue)) return null;
+  if (attrValue.type === "Literal" && typeof attrValue.value === "string") {
+    return attrValue.value;
+  }
+  if (attrValue.type === "JSXExpressionContainer") {
+    return extractStaticStringLiteral(attrValue.expression);
+  }
+  return null;
+}
+
+function hasStaticFixedClassToken(attrValue: unknown): boolean {
+  let found = false;
+  walkAst(attrValue, null, null, (cur) => {
+    if (found) return false;
+    if (cur.type === "Literal" && typeof cur.value === "string") {
+      if (FIXED_POSITION_CLASS_RX.test(cur.value)) found = true;
+    } else if (
+      cur.type === "TemplateElement" &&
+      isPlainObject(cur.value) &&
+      typeof cur.value.raw === "string"
+    ) {
+      if (FIXED_POSITION_CLASS_RX.test(cur.value.raw)) found = true;
+    }
+  });
+  return found;
+}
+
+export function scanForbiddenRawJsxElements(
+  entry: ParsedFileCacheEntry,
+  relPath: string,
+  errors: string[],
+): void {
+  const { src, parsed } = entry;
+  walkAst(parsed.program, null, null, (node) => {
+    if (node.type !== "JSXOpeningElement") return;
+    if (
+      !isPlainObject(node.name) ||
+      node.name.type !== "JSXIdentifier" ||
+      typeof node.name.name !== "string"
+    ) {
+      return;
+    }
+
+    const tagName = node.name.name;
+    const line = typeof node.start === "number" ? getLineNumber(src, node.start) : 1;
+
+    if (FORBIDDEN_APP_RAW_JSX_TAGS.has(tagName)) {
+      const hint =
+        RAW_JSX_REPLACEMENT_HINTS[tagName] ??
+        "Input, Textarea, Combobox, SelectField, Dialog, or Drawer from '@silan/ui'";
+      errors.push(
+        `${relPath}:${line} (application anti-hand-rolling) forbids raw HTML form/dialog element '<${tagName}>' in apps/web — use ${hint} instead`,
+      );
+      return;
+    }
+
+    if (!/^[a-z]/.test(tagName) || !Array.isArray(node.attributes)) return;
+
+    let roleValue: string | null = null;
+    let roleLine = line;
+    let classNameAttrValue: unknown = null;
+
+    for (const attr of node.attributes) {
+      if (
+        !isPlainObject(attr) ||
+        attr.type !== "JSXAttribute" ||
+        !isPlainObject(attr.name) ||
+        attr.name.type !== "JSXIdentifier"
+      ) {
+        continue;
+      }
+      if (attr.name.name === "role") {
+        roleValue = extractJsxAttributeStaticString(attr.value);
+        if (typeof attr.start === "number") roleLine = getLineNumber(src, attr.start);
+      } else if (attr.name.name === "className") {
+        classNameAttrValue = attr.value;
+      }
+    }
+
+    if (roleValue === "tablist") {
+      errors.push(
+        `${relPath}:${roleLine} (application anti-hand-rolling) forbids hand-rolled '<${tagName} role="tablist">' in apps/web — use Tabs from '@silan/ui' instead`,
+      );
+    } else if (
+      roleValue === "status" &&
+      classNameAttrValue &&
+      hasStaticFixedClassToken(classNameAttrValue)
+    ) {
+      errors.push(
+        `${relPath}:${roleLine} (application anti-hand-rolling) forbids hand-rolled fixed '<${tagName} role="status">' toast overlay in apps/web — use Toaster / toast from '@silan/ui' instead`,
+      );
+    }
+  });
+}

@@ -2,6 +2,8 @@ import { useEffect, useState, type ReactNode } from "react";
 import { AnimatePresence, motion } from "motion/react";
 import { cn } from "../../lib/cn.ts";
 import { BaseDrawer } from "../../primitives/BaseDrawer.tsx";
+import { Button } from "../Button/Button.tsx";
+import { Icon } from "../Icon/Icon.tsx";
 
 export interface FloatingSidePanelProps {
   readonly open: boolean;
@@ -53,9 +55,27 @@ export function FloatingSidePanel({
         onOpenChange={onOpenChange}
         side="bottom"
         title={title}
+        hideHandle
         popupClassName="w-full max-h-[82%] rounded-t-card bg-surface flex flex-col overflow-hidden outline-none"
       >
-        {children}
+        <div className="px-4 pt-2 pb-1 flex items-center justify-between gap-2 shrink-0 select-none">
+          <span className="size-8 shrink-0" aria-hidden="true" />
+          <span
+            aria-hidden="true"
+            className="h-1 w-10 rounded-pill bg-strong"
+          />
+          <Button
+            variant="ghost"
+            size="icon"
+            aria-label={`关闭${title}`}
+            onClick={() => onOpenChange(false)}
+          >
+            <Icon name="x" size="md" />
+          </Button>
+        </div>
+        <div className="flex-1 min-h-0 flex flex-col overflow-hidden pb-[env(safe-area-inset-bottom)]">
+          {children}
+        </div>
       </BaseDrawer>
     );
   }

@@ -1,4 +1,4 @@
-import { Button, Icon } from "@silan/ui";
+import { Badge, Button, ErrorBanner, Icon } from "@silan/ui/components";
 import type { ReadFileView } from "../transport/api.ts";
 
 export interface FilePreviewViewProps {
@@ -7,6 +7,7 @@ export interface FilePreviewViewProps {
   readonly error: string | null;
   readonly spaceName?: string;
   readonly onBack: () => void;
+  readonly onRetry?: () => void;
   readonly onCreateAnnotationNote: (file: ReadFileView) => void;
   readonly onAskSilanAboutFile: (file: ReadFileView) => void;
 }
@@ -17,6 +18,7 @@ export function FilePreviewView({
   error,
   spaceName,
   onBack,
+  onRetry,
   onCreateAnnotationNote,
   onAskSilanAboutFile,
 }: FilePreviewViewProps) {
@@ -50,10 +52,11 @@ export function FilePreviewView({
           {loading ? (
             <div className="py-12 text-center text-caption text-ink-muted">正在读取原件…</div>
           ) : error ? (
-            <div className="py-12 text-center space-y-2">
-              <div className="text-ui font-medium text-danger">无法读取该原件</div>
-              <p className="text-caption text-ink-muted">{error}</p>
-            </div>
+            <ErrorBanner
+              title="无法读取该原件"
+              message={error}
+              onRetry={onRetry}
+            />
           ) : file ? (
             <>
               <div className="space-y-2 border-b border-hairline pb-4">
@@ -61,9 +64,9 @@ export function FilePreviewView({
                 <div className="flex flex-wrap items-center gap-3 text-micro text-ink-muted">
                   <span>{Math.max(1, Math.round(file.sizeBytes / 1024))} KB</span>
                   <span>摘要 {file.sha256.slice(0, 12)}</span>
-                  <span className="h-6 px-2 inline-flex items-center rounded-pill bg-recessed text-ink-secondary">
+                  <Badge tone="neutral" size="sm" icon="shield">
                     本机只读原件 · 未上传或发送给模型
-                  </span>
+                  </Badge>
                 </div>
               </div>
 

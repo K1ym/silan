@@ -80,9 +80,12 @@ export const CANONICAL_UI_LIBRARY_PACKAGES = [
   "@tanstack/react-table",
   "@tanstack/react-virtual",
   "@tiptap/",
+  "@xyflow/react",
+  "boopface",
   "class-variance-authority",
   "clsx",
   "date-fns",
+  "diff",
   "konsta",
   "lucide-react",
   "motion",
@@ -103,6 +106,56 @@ export function isAllowedUiLibraryPackage(spec: string): boolean {
   return CANONICAL_UI_LIBRARY_PACKAGES.some((pkg) =>
     pkg.endsWith("/") ? spec.startsWith(pkg) : spec === pkg || spec.startsWith(`${pkg}/`),
   );
+}
+
+// External packages permitted directly inside apps/web/src/** (all UI, icon, canvas, editor,
+// diff, calendar, motion, and markdown vendors MUST live behind swappable ports in packages/ui).
+export const CANONICAL_APP_ALLOWED_EXTERNAL_PACKAGES = [
+  "react",
+  "react-dom",
+  "zod",
+  "@fontsource-variable/",
+] as const;
+
+export function isAllowedAppExternalPackage(spec: string): boolean {
+  return CANONICAL_APP_ALLOWED_EXTERNAL_PACKAGES.some((pkg) =>
+    pkg.endsWith("/") ? spec.startsWith(pkg) : spec === pkg || spec.startsWith(`${pkg}/`),
+  );
+}
+
+// Single-port vendor isolation lock inside packages/ui/src/**: every swappable third-party UI
+// vendor is confined strictly to its designated adapter directory (or file), so replacing any
+// vendor later is mechanically guaranteed to touch only its declared adapter boundary.
+export const CANONICAL_UI_VENDOR_PORT_SCOPES: Readonly<Record<string, readonly string[]>> = {
+  "@base-ui/react": ["packages/ui/src/primitives/"],
+  "lucide-react": ["packages/ui/src/components/Icon/", "packages/ui/src/primitives/"],
+  "@xyflow/react": ["packages/ui/src/patterns/InfiniteCanvas/engines/xyflow/"],
+  "@tiptap/": ["packages/ui/src/patterns/PaperBlockEditor/"],
+  "boopface": ["packages/ui/src/ai/BotAvatar/"],
+  "diff": ["packages/ui/src/components/DiffView/"],
+  "streamdown": ["packages/ui/src/ai/SilanDock/", "packages/ui/src/ai/ReasoningTrace/"],
+  "@streamdown/": ["packages/ui/src/ai/SilanDock/", "packages/ui/src/ai/ReasoningTrace/"],
+  "react-day-picker": ["packages/ui/src/components/Calendar/"],
+  "@tanstack/react-table": ["packages/ui/src/patterns/PaperBlockEditor/"],
+  "konsta": [
+    "packages/ui/src/foundation/tailwind-theme.css",
+    "packages/ui/src/components/MobileGlassButton/",
+    "packages/ui/src/components/MobileGlassDock/",
+    "packages/ui/src/components/MobileInsetList/",
+    "packages/ui/src/ai/SilanDock/",
+  ],
+};
+
+export function findUiVendorPortScope(
+  spec: string,
+): { vendorKey: string; allowedPrefixes: readonly string[] } | null {
+  for (const [vendorKey, allowedPrefixes] of Object.entries(CANONICAL_UI_VENDOR_PORT_SCOPES)) {
+    const matched = vendorKey.endsWith("/")
+      ? spec.startsWith(vendorKey)
+      : spec === vendorKey || spec.startsWith(`${vendorKey}/`);
+    if (matched) return { vendorKey, allowedPrefixes };
+  }
+  return null;
 }
 
 // Canonical excluded/forbidden workspace packages per TECH_STACK.md §3.2 & Frontend Plan A (shared single source of truth).

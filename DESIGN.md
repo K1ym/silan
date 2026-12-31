@@ -32,7 +32,7 @@ typography:
     fontFamily: '"Syne", -apple-system, BlinkMacSystemFont, system-ui, sans-serif'
     usage: "SILAN wordmark & THE AGENTIC OS eyebrow only (replaces legacy Outfit)"
   editorial:
-    fontFamily: '"Cormorant Garamond", "Noto Serif SC", "Songti SC", "Source Han Serif SC", Georgia, serif'
+    fontFamily: '"Cormorant Garamond", "Songti SC", "STSong", "Noto Serif CJK SC", "Source Han Serif SC", "Noto Serif SC Variable", "Noto Serif SC", Georgia, serif'
     usage: "Welcome headline, empty-state awakening line, space & document display titles (>= 24px)"
   ui:
     fontFamily: '-apple-system, BlinkMacSystemFont, "SF Pro Text", "Silan Sans Variable", "PingFang SC", "Hiragino Sans GB", "Noto Sans CJK SC", "Noto Sans SC", "Segoe UI", "Microsoft YaHei", system-ui, sans-serif'
@@ -72,7 +72,7 @@ Silan's visual soul is **丝绒勿忘我 (Velvet Forget-Me-Not)**: neither neon 
 - **Primary Declaration**: `去触碰你本该拥有的一切。` (`Reach everything meant for you.`)
 - **Empty-State Awakening Line**: `Silan，暂且这么叫你。`
 - **Category Subtitle**: `THE AGENTIC OS`
-- **Frozen Brand Emblem**: Ring-0 Canon C-B quarter forget-me-not SVGs in [`packages/ui/logo/`](packages/ui/logo/), rendered exclusively through `SilanLogo`.
+- **Frozen Brand Emblem**: Ring-0 Canon C-B quarter forget-me-not SVGs in [`packages/ui/logo/`](packages/ui/logo/), rendered exclusively through `SilanLogo` (geometry permanently unchanged; used for OS brand identity in sidebars, welcome stage, mobile nav, and favicons—distinct from live companion avatars).
 
 ---
 
@@ -126,7 +126,7 @@ All bundled offline Latin `.woff2` assets live in [`packages/ui/src/foundation/f
 | Role | Token | Self-Hosted Asset / Stack | Scope |
 | :--- | :--- | :--- | :--- |
 | **1 · Wordmark** | `--font-wordmark` | `Syne` `500 / 600` (`syne-latin-500.woff2`, `syne-latin-600.woff2`, `28KB`) | `SILAN` wordmark & `THE AGENTIC OS` eyebrow only (replaces legacy `Outfit`) |
-| **2 · Editorial Serif** | `--font-editorial` | `Cormorant Garamond` `400–700` (`cormorant-garamond-latin-wght.woff2`, `39KB`) + `"Noto Serif SC", "Songti SC", "Source Han Serif SC", Georgia` | `>= 24px` ceremonial anchors only (`WelcomeView`, empty chat awakening line, space & paper titles); never applied to `<= 15px` controls or tables |
+| **2 · Editorial Serif** | `--font-editorial` | `Cormorant Garamond` `400–700` (`cormorant-garamond-latin-wght.woff2`, `39KB`) + `local()`-first CJK fallback (`Songti SC` / `STSong` / `Noto Serif CJK SC` / `Source Han Serif SC` → `@fontsource-variable/noto-serif-sc` via [`scripts/vite-cjk-fonts.ts`](scripts/vite-cjk-fonts.ts)) | `>= 24px` ceremonial anchors only (`WelcomeView`, empty chat awakening line, space & paper titles); **0 KB** CJK webfont download on macOS & Noto-Linux, emoji-safe (`U+1F000–1FFFF` stripped), `400–700` weight-clamped, `font-display: swap`; never applied to `<= 15px` controls or tables |
 | **3 · UI & Prose Sans** | `--font-ui` / `--font-display` | System-first (`-apple-system`, `SF Pro`) + `Silan Sans Variable` (`inter-latin-wght-normal.woff2`, `48KB`, `400–700`) + `PingFang SC / Noto Sans CJK SC / Segoe UI / Microsoft YaHei` | Preserves native `SF Pro` on macOS/iOS while giving Windows & Linux crisp Latin/tabular metrics |
 | **4 · Code & Metadata Mono** | `--font-mono` | `JetBrains Mono Variable` `400–700` (`jetbrains-mono-latin-wght-normal.woff2`, `40KB`) + `SF Mono / ui-monospace` | Code blocks, tool traces, SHA digests, timestamps, tabular metadata (replaces legacy `IBM Plex Mono`) |
 
@@ -143,6 +143,11 @@ All bundled offline Latin `.woff2` assets live in [`packages/ui/src/foundation/f
 | `text-micro` | `12px / 16px` | `400` / `500` | Timestamps, revisions, shortcuts, metadata (**hard 12px floor**) |
 
 - **`tailwind-merge` Safety**: [`packages/ui/src/lib/cn.ts`](packages/ui/src/lib/cn.ts) registers all 7 font-size utilities and custom radii via `extendTailwindMerge` so foreground text-color tokens (`text-solid-fg`, `text-accent-fg`) are never stripped when merged with semantic font sizes.
+
+### Copy & Label Restraint
+- **Avoid unnecessary secondary labels and descriptions. Let the layout do the explaining.**
+- Omit explanatory subtitles directly beneath self-evident page or section headings, verbose empty-state paragraphs that restate the title or primary action, and duplicate badges when icons, spatial grouping, or interactive controls already communicate the state.
+- Retain essential primary labels, live dynamic data (counts, timestamps, revisions, errors), and concise safety disclosures for irreversible or security-boundary actions (physical forget, withdraw share, conflict recovery, unconfigured runtime fallbacks).
 
 ### 4-Tier Radii & Single Elevation Iron Law
 
@@ -176,6 +181,7 @@ All bundled offline Latin `.woff2` assets live in [`packages/ui/src/foundation/f
 - **Asymmetric Editorial Atelier Composition**: Places a restrained, left-aligned product entry flow directly in the natural open velvet sky on the left half—human-scale editorial serif heading (`去触碰你本该拥有的一切。`), bare `1px` bottom-hairline token input (zero frosted modal box, zero glass pill), and one crisp pure-white architectural CTA (`进入工作区 →`)—leaving the right half open for the oil light and forget-me-nots. On mobile (`< 768px`), the painting breathes cleanly across the top half with a vertical velvet veil anchoring the hairline entry flow below.
 
 ### Agentic OS Editorial Surfaces & Motion
+- **Live Companion Avatar (`BotAvatar` / VelvetBoop)**: Built on MIT `boopface/lite` with a procedural Charlie-Sheen `细密微绒` (`material="flocked"`) velvet finish and semantic `--color-bot-*` Design Tokens in [`tokens.css`](packages/ui/src/foundation/tokens.css) (never hardcoded in app views). Enforces four strict invariants: permanently antenna-free (`antenna="false"`), crisp optical silhouette at `<= 36px` (no outer fuzz halo on 20–24px icons), calm steady forward gaze during `running` / `thinking` / `waiting` with zero spinning eyes (paired with subtle `.silan-bot-running` breathing that honors `prefers-reduced-motion`), and clear separation from the frozen Ring-0 Canon C-B `SilanLogo` brand emblem.
 - **Editorial Approval Slip (`ApprovalSlip`)**: Pure luminous white paper (`bg-surface rounded-card border border-hairline`) divided into header / scope-bearing summary / hairline-separated action bar (`添加附言`, `暂不执行`, Velvet Cobalt `允许本次操作`)—never a heavy gray alert box and never a one-sided accent stripe inside a rounded box.
 - **Tool Trace (`ToolTrace`)**: Silent vertical 1px timeline; omits redundant `"只读"` / `"可撤回"` badges on routine steps and surfaces `"需确认"` only when `effectClass === "irreversible"`.
 - **Memory List & Zero-Blur Forget Dissolution**: Frameless `divide-y divide-hairline` rows with generous `py-4` vertical breathing room; clicking `遗忘` triggers `.silan-forget-row[data-forgetting="true"]` (pure `opacity + translate3d(0, -6px, 0) scale(0.985) + max-height` using `cubic-bezier(0.16, 1, 0.3, 1)`, zero `filter: blur`, backed by real `DELETE /api/memory/:id`).
@@ -189,6 +195,8 @@ All bundled offline Latin `.woff2` assets live in [`packages/ui/src/foundation/f
 
 Every change under `packages/ui`, `apps/web`, or `DESIGN.md` must pass:
 1. `node scripts/generate-ui-manifest.ts --check` & `node --test tests/design-system.test.ts` (Gate v2: zero raw hex outside `tokens.css`, zero `filter: blur`, zero raw `backdrop-filter: blur(...)`, zero `vh/dvh/svh/lvh`, valid WOFF2 signatures in `foundation/fonts/`).
-2. `node --test tests/brand-boundary.test.ts tests/documentation.test.ts` & `npm run test:boundary` (4-Ring DAG, pure Props-Only `packages/ui`, `<= 1000` LOC ceiling).
-3. `.agents/skills/impeccable/scripts/impeccable detect --json packages/ui/src apps/web/src` (`[]` zero warnings — blocks one-sided borders on rounded cards, low contrast, undersized text, nested bordered cards).
-4. Strict 4/8pt spacing scan (`0` off-grid classes) and semantic typography scan (`0` arbitrary `text-[...px]` classes).
+2. **Zero-Hand-Rolling Form Gate** (`scanForbiddenRawJsxElements` in `scripts/design-system/ast-guard.ts`): Runtime `apps/web/src/**/*.tsx` cannot hand-roll raw `<input>`, `<textarea>`, `<select>`, `<dialog>`, `<datalist>`, `<* role="tablist">`, or fixed `<* role="status">` toast overlays—all interactive form, feedback, and canvas chrome must compose `@silan/ui`'s high-frequency catalog (`Input`, `Textarea`, `Combobox`, `SelectField`, `Tabs`, `Tooltip`, `Toast` / `Toaster`, `Badge`, `EmptyState`, `ErrorBanner`, `DiffView`, `Dialog`, `Drawer`, `InfiniteCanvas`).
+3. **Single-Port Vendor Isolation Gate** (`CANONICAL_APP_ALLOWED_EXTERNAL_PACKAGES` & `CANONICAL_UI_VENDOR_PORT_SCOPES` in `scripts/design-system/schema.ts` + `import-graph.ts`): `apps/web/src/**` may import only `react`, `react-dom`, `zod`, `@fontsource-variable/*`, and workspace ports (`@silan/ui`, `@silan/contracts`); inside `packages/ui/src/**`, every swappable third-party UI vendor (`@base-ui/react`, `lucide-react`, `@xyflow/react`, `@tiptap/*`, `boopface`, `diff`, `streamdown` / `@streamdown/*`, `react-day-picker`, `@tanstack/react-table`, `konsta`) is strictly confined to its designated adapter directory so any future vendor swap stays bounded to its port.
+4. `node --test tests/brand-boundary.test.ts tests/documentation.test.ts` & `npm run test:boundary` (4-Ring DAG, pure Props-Only `packages/ui`, `<= 1000` LOC ceiling).
+5. `.agents/skills/impeccable/scripts/impeccable detect --json packages/ui/src apps/web/src` (`[]` zero warnings — blocks one-sided borders on rounded cards, low contrast, undersized text, nested bordered cards).
+6. Strict 4/8pt spacing scan (`0` off-grid classes) and semantic typography scan (`0` arbitrary `text-[...px]` classes).

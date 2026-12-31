@@ -1,41 +1,142 @@
-import { useEffect, useState } from "react";
-import { Button, Dialog, Icon, SelectField } from "@silan/ui";
-import { silanApi, type BotItem } from "../transport/api.ts";
+import { useCallback, useEffect, useMemo, useState } from "react";
+import {
+  Badge,
+  Button,
+  CollapsibleSection,
+  Combobox,
+  Dialog,
+  EmptyState,
+  ErrorBanner,
+  Icon,
+  Input,
+  Switch,
+  Textarea,
+} from "@silan/ui/components";
+import { BotAvatar, type SilanBotRole } from "@silan/ui/ai";
+import { cognitionApi, type BotDetail } from "../transport/cognition-api.ts";
+import type { BotItem } from "../transport/types.ts";
+import { BotWorkbenchPanel } from "./BotWorkbenchPanel.tsx";
 
 export interface BotsViewProps {
   readonly bots: readonly BotItem[];
   readonly onBotsRefresh: () => Promise<void>;
   readonly onSummonBot: (bot: BotItem) => void;
+  readonly onWorkbenchOpenChange?: (open: boolean) => void;
   readonly onToast: (msg: string) => void;
 }
 
-const HARNESS_LABELS: Readonly<Record<string, string>> = {
-  s2: "Silan S2",
-  model: "纯对话模型",
-  codex: "Codex",
-  claude: "Claude Code",
-  pi: "Pi",
-  acp: "ACP",
-  browser: "托管浏览器",
+interface HarnessProfile {
+  readonly label: string;
+  readonly description?: string;
+  readonly avatarRole?: SilanBotRole;
+}
+
+const HARNESS_PROFILES: Readonly<Record<string, HarnessProfile>> = {
+  s2: { label: "Silan 通用执行", description: "通用文件核查与整理", avatarRole: "researcher" },
+  model: { label: "纯对话模型", description: "轻量文字讨论与建议" },
+  codex: { label: "Codex", description: "代码与复杂脚本任务", avatarRole: "coder" },
+  claude: { label: "Claude Code", description: "长文与多文件编辑", avatarRole: "writer" },
+  pi: { label: "Pi", description: "轻量外部执行器", avatarRole: "planner" },
+  acp: { label: "ACP", description: "协议化协作执行器", avatarRole: "planner" },
+  antigravity: { label: "Antigravity", description: "智能体协作执行器", avatarRole: "researcher" },
+  browser: { label: "托管浏览器", description: "网页核查与资料检索", avatarRole: "verifier" },
 };
+
+const HARNESS_OPTIONS = Object.entries(HARNESS_PROFILES).map(([value, profile]) => ({
+  value,
+  label: profile.label,
+  description: profile.description,
+}));
+
+function getHarnessLabel(harness?: string): string {
+  const key = harness?.trim().toLowerCase();
+  if (!key) return HARNESS_PROFILES.model?.label ?? "模型";
+  return HARNESS_PROFILES[key]?.label ?? harness ?? "模型";
+}
+
+function resolveBotAvatarIdentity(input: {
+  readonly id?: string;
+  readonly handle?: string;
+  readonly name?: string;
+  readonly defaultHarness?: string;
+}): { readonly seed: string; readonly role?: SilanBotRole } {
+  const harnessKey = input.defaultHarness?.trim().toLowerCase();
+  const role = harnessKey ? HARNESS_PROFILES[harnessKey]?.avatarRole : undefined;
+  const seed = input.id?.trim() || input.handle?.trim() || input.name?.trim() || "new-bot";
+  return { seed, role };
+}
 
 export function BotsView({
   bots,
   onBotsRefresh,
   onSummonBot,
+  onWorkbenchOpenChange,
   onToast,
 }: BotsViewProps) {
+  const [selectedBotId, setSelectedBotId] = useState<string | null>(null);
+  const [includeArchived, setIncludeArchived] = useState(false);
+  const [archivedInclusiveBots, setArchivedInclusiveBots] = useState<BotDetail[] | null>(null);
+
   const [createOpen, setCreateOpen] = useState(false);
+  const [showAdvancedEngine, setShowAdvancedEngine] = useState(false);
   const [name, setName] = useState("");
   const [handle, setHandle] = useState("");
   const [description, setDescription] = useState("");
+  const [discipline, setDiscipline] = useState("");
   const [personaPrompt, setPersonaPrompt] = useState("");
   const [harness, setHarness] = useState("s2");
+  const [defaultProvider, setDefaultProvider] = useState("");
+  const [defaultModel, setDefaultModel] = useState("");
+  const [allowFileWrite, setAllowFileWrite] = useState(false);
+  const [allowBrowser, setAllowBrowser] = useState(false);
+  const [allowExternalEgress, setAllowExternalEgress] = useState(false);
   const [saving, setSaving] = useState(false);
+  const [loadError, setLoadError] = useState<string | null>(null);
+
+  const refreshAll = useCallback(async () => {
+    setLoadError(null);
+    try {
+      await onBotsRefresh();
+      if (includeArchived) {
+        const full = await cognitionApi.listBots(true);
+        setArchivedInclusiveBots(full);
+      } else {
+        setArchivedInclusiveBots(null);
+      }
+    } catch (err) {
+      setLoadError(err instanceof Error ? err.message : "无法读取协作者列表");
+    }
+  }, [includeArchived, onBotsRefresh]);
 
   useEffect(() => {
-    void onBotsRefresh();
-  }, [onBotsRefresh]);
+    void refreshAll();
+  }, [refreshAll]);
+
+  useEffect(() => {
+    onWorkbenchOpenChange?.(selectedBotId !== null);
+  }, [onWorkbenchOpenChange, selectedBotId]);
+
+  useEffect(() => {
+    return () => {
+      onWorkbenchOpenChange?.(false);
+    };
+  }, [onWorkbenchOpenChange]);
+
+  const displayedBots: readonly BotItem[] = useMemo(() => {
+    if (includeArchived && archivedInclusiveBots) return archivedInclusiveBots;
+    return bots;
+  }, [archivedInclusiveBots, bots, includeArchived]);
+
+  const selectedBot = useMemo(
+    () => displayedBots.find((b) => b.id === selectedBotId),
+    [displayedBots, selectedBotId],
+  );
+
+  const previewAvatar = resolveBotAvatarIdentity({
+    handle,
+    name,
+    defaultHarness: harness,
+  });
 
   const handleCreate = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -43,22 +144,40 @@ export function BotsView({
       onToast("请填写协作者名称与职责说明");
       return;
     }
+    const cleanHarness = harness.trim() || "s2";
     setSaving(true);
     try {
-      await silanApi.createBot({
+      const created = await cognitionApi.createBot({
         name: name.trim(),
         handle: handle.trim() || undefined,
         description: description.trim() || undefined,
+        discipline: discipline.trim() || undefined,
         personaPrompt: personaPrompt.trim(),
-        defaultHarness: harness,
+        defaultHarness: cleanHarness,
+        defaultProvider: defaultProvider.trim() || undefined,
+        defaultModel: defaultModel.trim() || undefined,
+        capPreset: {
+          allowedRights: ["ReadPlain", "Propose"],
+          allowFileWrite,
+          allowBrowser,
+          allowExternalEgress,
+        },
       });
-      await onBotsRefresh();
+      await refreshAll();
       setName("");
       setHandle("");
       setDescription("");
+      setDiscipline("");
       setPersonaPrompt("");
+      setHarness("s2");
+      setDefaultProvider("");
+      setDefaultModel("");
+      setAllowFileWrite(false);
+      setAllowBrowser(false);
+      setAllowExternalEgress(false);
       setCreateOpen(false);
-      onToast("已创建具名协作者");
+      setSelectedBotId(created.id);
+      onToast(`已创建具名协作者「${created.name}」`);
     } catch (err) {
       onToast(`创建失败：${err instanceof Error ? err.message : "请检查输入"}`);
     } finally {
@@ -71,155 +190,274 @@ export function BotsView({
       <div className="flex-1 min-h-0 px-0 md:p-3 flex">
         <div className="flex-1 min-h-0 overflow-y-auto rounded-none md:rounded-card bg-surface md:shadow-[var(--shadow-paper)]">
           <div className="w-full max-w-[1040px] mx-auto px-4 sm:px-8 pt-6 sm:pt-8 pb-24 md:pb-32 space-y-6">
-          <div className="flex items-start sm:items-center justify-between gap-3">
-            <div className="min-w-0">
-              <h1 className="text-display font-semibold text-ink tracking-tight">Bot</h1>
-              <p className="hidden sm:block text-caption text-ink-muted mt-1">
-                具名协作者拥有独立记忆舱与权限上限，可 1v1 对话或在空间中用 @ 召唤
-              </p>
-            </div>
+            {selectedBotId ? (
+              <BotWorkbenchPanel
+                botId={selectedBotId}
+                initialBot={selectedBot}
+                onBack={() => setSelectedBotId(null)}
+                onBotUpdated={refreshAll}
+                onSummonInSpace={onSummonBot}
+                onToast={onToast}
+              />
+            ) : (
+              <>
+                <div className="flex items-center justify-between gap-3">
+                  <h1 className="text-display font-semibold text-ink tracking-tight">协作者</h1>
 
-            <button
-              type="button"
-              aria-label="新建 Bot"
-              onClick={() => setCreateOpen(true)}
-              className="sm:hidden size-10 rounded-pill bg-recessed text-ink hover:bg-surface-hover inline-flex items-center justify-center shrink-0 transition-colors cursor-pointer"
-            >
-              <Icon name="plus" size="md" strokeWidth={2} />
-            </button>
-            <Button variant="solid" size="sm" className="hidden sm:inline-flex shrink-0" onClick={() => setCreateOpen(true)}>
-              <Icon name="plus" size="sm" />
-              新建 Bot
-            </Button>
-          </div>
-
-          {bots.length === 0 ? (
-            <div className="py-12 text-center space-y-3">
-              <div className="size-12 rounded-pill bg-recessed mx-auto flex items-center justify-center text-ink-muted">
-                <Icon name="bot" size="lg" />
-              </div>
-              <p className="text-ui font-medium text-ink">还没有自定义协作者</p>
-              <p className="text-caption text-ink-muted max-w-[384px] mx-auto">
-                日常可以直接找 Silan；当某类工作需要长期固定视角（如文字校对、报价核查、代码评审）时，可以新建一位专属 Bot。
-              </p>
-              <Button variant="primary" size="sm" onClick={() => setCreateOpen(true)}>
-                创建第一位 Bot
-              </Button>
-            </div>
-          ) : (
-            <div className="divide-y divide-hairline sm:divide-y-0 grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 sm:gap-4">
-              {bots.map((bot) => (
-                <div
-                  key={bot.id}
-                  className="py-4 sm:p-4 sm:rounded-card bg-surface flex flex-col justify-between gap-3 sm:gap-4 sm:shadow-[var(--shadow-card)] sm:transition-shadow sm:hover:shadow-[var(--shadow-card-hover)]"
-                >
-                  <div className="space-y-2">
-                    <div className="flex items-center justify-between gap-2">
-                      <div className="flex items-center gap-3 min-w-0">
-                        <div className="size-10 rounded-control bg-accent-soft text-accent-text flex items-center justify-center shrink-0">
-                          <Icon name="bot" size="lg" />
-                        </div>
-                        <div className="min-w-0">
-                          <div className="text-heading sm:text-ui font-semibold text-ink truncate">{bot.name}</div>
-                          <div className="text-micro text-ink-muted truncate">
-                            @{bot.handle} · {HARNESS_LABELS[bot.defaultHarness ?? "model"] ?? bot.defaultHarness ?? "模型"}
-                          </div>
-                        </div>
-                      </div>
-                      <Button variant="secondary" size="xs" className="shrink-0" onClick={() => onSummonBot(bot)}>
-                        <Icon name="message" size="sm" />
-                        对话
-                      </Button>
+                  <div className="flex items-center gap-3 shrink-0">
+                    <div className="hidden sm:flex items-center gap-2">
+                      <Switch
+                        checked={includeArchived}
+                        onCheckedChange={setIncludeArchived}
+                        ariaLabel="显示已归档协作者"
+                      />
+                      <span className="text-caption text-ink-secondary">已归档</span>
                     </div>
-
-                    {bot.description ? (
-                      <p className="text-caption text-ink-secondary line-clamp-2">
-                        {bot.description}
-                      </p>
-                    ) : null}
-
-                    <div className="text-micro text-ink-muted flex flex-wrap items-center gap-x-2 gap-y-1 pt-1">
-                      <span>{bot.capPreset?.allowFileWrite ? "可按授权改稿" : "默认只读建议"}</span>
-                      <span>·</span>
-                      <span>{bot.capPreset?.allowExternalEgress ? "允许外发确认" : "禁止外发"}</span>
-                      <span>·</span>
-                      <span className="truncate">{bot.defaultModel ?? "跟随默认模型"}</span>
-                    </div>
+                    <button
+                      type="button"
+                      aria-label="新建协作者"
+                      onClick={() => setCreateOpen(true)}
+                      className="sm:hidden size-10 rounded-pill bg-recessed text-ink hover:bg-surface-hover inline-flex items-center justify-center shrink-0 transition-colors cursor-pointer"
+                    >
+                      <Icon name="plus" size="md" strokeWidth={2} />
+                    </button>
+                    <Button
+                      variant="solid"
+                      size="sm"
+                      className="hidden sm:inline-flex shrink-0"
+                      onClick={() => setCreateOpen(true)}
+                    >
+                      <Icon name="plus" size="sm" />
+                      新建协作者
+                    </Button>
                   </div>
                 </div>
-              ))}
-            </div>
-          )}
+
+                {loadError ? (
+                  <ErrorBanner
+                    title="读取协作者列表失败"
+                    message={loadError}
+                    onRetry={() => void refreshAll()}
+                  />
+                ) : null}
+
+                {displayedBots.length === 0 ? (
+                  <EmptyState
+                    visual={<BotAvatar role="core" size={64} material="flocked" decorative />}
+                    title="还没有自定义协作者"
+                    action={
+                      <Button variant="primary" size="sm" onClick={() => setCreateOpen(true)}>
+                        创建第一位协作者
+                      </Button>
+                    }
+                  />
+                ) : (
+                  <div className="divide-y divide-hairline sm:divide-y-0 grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 sm:gap-4">
+                    {displayedBots.map((bot) => {
+                      const avatar = resolveBotAvatarIdentity(bot);
+                      const isArchived = bot.lifecycleState === "archived";
+                      return (
+                        <div
+                          key={bot.id}
+                          className="py-4 sm:p-4 sm:rounded-card bg-surface flex flex-col justify-between gap-4 sm:shadow-[var(--shadow-card)] sm:transition-shadow sm:hover:shadow-[var(--shadow-card-hover)]"
+                        >
+                          <div className="space-y-3">
+                            <div className="flex items-start justify-between gap-2">
+                              <button
+                                type="button"
+                                onClick={() => setSelectedBotId(bot.id)}
+                                className="flex items-center gap-3 min-w-0 text-left cursor-pointer group"
+                              >
+                                <BotAvatar seed={avatar.seed} role={avatar.role} size={44} decorative />
+                                <div className="min-w-0">
+                                  <div className="text-heading sm:text-ui font-semibold text-ink group-hover:text-accent transition-colors truncate">
+                                    {bot.name}
+                                  </div>
+                                  <div className="text-micro text-ink-muted truncate">
+                                    @{bot.handle} · {getHarnessLabel(bot.defaultHarness)}
+                                  </div>
+                                </div>
+                              </button>
+                              {isArchived ? (
+                                <Badge tone="confirm" size="xs">
+                                  已归档
+                                </Badge>
+                              ) : null}
+                            </div>
+
+                            {bot.description ? (
+                              <p className="text-caption text-ink-secondary line-clamp-2">
+                                {bot.description}
+                              </p>
+                            ) : null}
+
+                            {bot.capPreset?.allowFileWrite || bot.capPreset?.allowExternalEgress || bot.defaultModel ? (
+                              <div className="flex flex-wrap items-center gap-2">
+                                {bot.capPreset?.allowFileWrite ? (
+                                  <Badge tone="accent" size="xs">可按授权改稿</Badge>
+                                ) : null}
+                                {bot.capPreset?.allowExternalEgress ? (
+                                  <Badge tone="confirm" size="xs">允许外发确认</Badge>
+                                ) : null}
+                                {bot.defaultModel ? (
+                                  <Badge tone="neutral" size="xs" className="max-w-[160px] truncate">
+                                    {bot.defaultModel}
+                                  </Badge>
+                                ) : null}
+                              </div>
+                            ) : null}
+                          </div>
+
+                          <div className="flex items-center justify-between gap-2 pt-2 border-t border-hairline">
+                            <Button
+                              variant="primary"
+                              size="xs"
+                              onClick={() => setSelectedBotId(bot.id)}
+                            >
+                              <Icon name="sliders" size="sm" />
+                              打开工作台
+                            </Button>
+                            {!isArchived ? (
+                              <Button
+                                variant="ghost"
+                                size="xs"
+                                onClick={() => onSummonBot(bot)}
+                              >
+                                <Icon name="message" size="sm" />
+                                空间 @ 召唤
+                              </Button>
+                            ) : null}
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </>
+            )}
           </div>
         </div>
       </div>
 
       <Dialog
         open={createOpen}
-        onOpenChange={setCreateOpen}
-        title="新建具名协作者（Bot）"
-        subtitle="新 Bot 默认仅拥有只读建议权限与独立私有记忆舱。"
+        onOpenChange={(open) => {
+          setCreateOpen(open);
+          if (!open) setShowAdvancedEngine(false);
+        }}
+        title="新建协作者"
       >
         <form onSubmit={(e) => void handleCreate(e)} className="p-6 space-y-4">
-          <div className="grid sm:grid-cols-2 gap-3">
-            <label className="space-y-2 block">
-              <span className="text-caption font-medium text-ink-secondary">名称</span>
-              <input
-                type="text"
+          <div className="flex items-start gap-4">
+            <div className="pt-6 shrink-0">
+              <BotAvatar
+                seed={previewAvatar.seed}
+                role={previewAvatar.role}
+                size={48}
+                decorative
+              />
+            </div>
+            <div className="flex-1 min-w-0 grid sm:grid-cols-2 gap-3">
+              <Input
+                label="名称"
                 value={name}
-                onChange={(e) => setName(e.target.value)}
+                onValueChange={setName}
                 placeholder="例如：印务校对员"
-                className="w-full h-10 px-3 rounded-sm bg-recessed text-ui text-ink placeholder:text-ink-muted outline-none focus:ring-1 focus:ring-accent"
               />
-            </label>
-            <label className="space-y-2 block">
-              <span className="text-caption font-medium text-ink-secondary">@ 召唤代号（可选）</span>
-              <input
-                type="text"
+              <Input
+                label="@ 召唤代号（可选）"
                 value={handle}
-                onChange={(e) => setHandle(e.target.value)}
+                onValueChange={setHandle}
                 placeholder="例如：校对员"
-                className="w-full h-10 px-3 rounded-sm bg-recessed text-ui text-ink placeholder:text-ink-muted outline-none focus:ring-1 focus:ring-accent"
               />
-            </label>
+            </div>
           </div>
 
-          <label className="space-y-2 block">
-            <span className="text-caption font-medium text-ink-secondary">一句话简介</span>
-            <input
-              type="text"
+          <div className="grid sm:grid-cols-2 gap-3">
+            <Input
+              label="一句话简介"
               value={description}
-              onChange={(e) => setDescription(e.target.value)}
+              onValueChange={setDescription}
               placeholder="专门核对排期、纸张规格与对外邮件措辞"
-              className="w-full h-10 px-3 rounded-sm bg-recessed text-ui text-ink placeholder:text-ink-muted outline-none focus:ring-1 focus:ring-accent"
             />
-          </label>
+            <Input
+              label="专业领域（可选）"
+              value={discipline}
+              onValueChange={setDiscipline}
+              placeholder="例如：排版审校 / 数据核验"
+            />
+          </div>
 
-          <label className="space-y-2 block">
-            <span className="text-caption font-medium text-ink-secondary">执行方式</span>
-            <SelectField
-              value={harness}
-              onValueChange={setHarness}
-              ariaLabel="选择执行方式"
-              options={[
-                { value: "s2", label: "Silan S2", description: "通用文件核查与整理" },
-                { value: "model", label: "纯对话模型", description: "轻量文字讨论与建议" },
-                { value: "codex", label: "Codex", description: "代码与复杂脚本任务" },
-                { value: "claude", label: "Claude Code", description: "长文与多文件编辑" },
-              ]}
-            />
-          </label>
+          <Textarea
+            label="协作风格与原则"
+            value={personaPrompt}
+            onValueChange={setPersonaPrompt}
+            rows={3}
+            placeholder="描述这位协作者的专注方向、语气以及不能越界的原则…"
+          />
 
-          <label className="space-y-2 block">
-            <span className="text-caption font-medium text-ink-secondary">协作风格与原则</span>
-            <textarea
-              value={personaPrompt}
-              onChange={(e) => setPersonaPrompt(e.target.value)}
-              rows={3}
-              placeholder="描述这位协作者的专注方向、语气以及不能越界的原则…"
-              className="w-full p-3 rounded-sm bg-recessed text-ui text-ink placeholder:text-ink-muted outline-none focus:ring-1 focus:ring-accent resize-y"
-            />
-          </label>
+          <CollapsibleSection
+            open={showAdvancedEngine}
+            onOpenChange={setShowAdvancedEngine}
+            triggerClassName="w-full py-2 flex items-center justify-between text-caption font-medium text-ink-secondary hover:text-ink border-t border-hairline cursor-pointer"
+            trigger={
+              <span className="inline-flex items-center gap-2">
+                <Icon name="sliders" size="sm" />
+                <span>高级引擎设置</span>
+              </span>
+            }
+            panelClassName="pt-3"
+          >
+            <div className="grid sm:grid-cols-3 gap-3">
+              <Combobox
+                label="运行引擎"
+                value={harness}
+                onValueChange={setHarness}
+                options={HARNESS_OPTIONS}
+                allowCustomValue
+                placeholder="选择运行引擎"
+              />
+              <Input
+                label="默认服务商（可选）"
+                value={defaultProvider}
+                onValueChange={setDefaultProvider}
+                placeholder="留空跟随默认"
+              />
+              <Input
+                label="默认模型（可选）"
+                value={defaultModel}
+                onValueChange={setDefaultModel}
+                placeholder="留空跟随默认"
+              />
+            </div>
+          </CollapsibleSection>
+
+          <div className="grid sm:grid-cols-3 gap-3">
+            <div className="flex items-center justify-between gap-2 rounded-control bg-recessed px-3 py-2">
+              <span className="text-caption text-ink">允许按授权改稿</span>
+              <Switch
+                checked={allowFileWrite}
+                onCheckedChange={setAllowFileWrite}
+                ariaLabel="新 Bot 允许按授权改稿"
+              />
+            </div>
+            <div className="flex items-center justify-between gap-2 rounded-control bg-recessed px-3 py-2">
+              <span className="text-caption text-ink">允许托管浏览器</span>
+              <Switch
+                checked={allowBrowser}
+                onCheckedChange={setAllowBrowser}
+                ariaLabel="新 Bot 允许托管浏览器"
+              />
+            </div>
+            <div className="flex items-center justify-between gap-2 rounded-control bg-recessed px-3 py-2">
+              <span className="text-caption text-ink">允许外发确认</span>
+              <Switch
+                checked={allowExternalEgress}
+                onCheckedChange={setAllowExternalEgress}
+                ariaLabel="新 Bot 允许外发确认"
+              />
+            </div>
+          </div>
 
           <div className="flex items-center justify-end gap-2 pt-2">
             <Button variant="ghost" size="sm" onClick={() => setCreateOpen(false)}>
