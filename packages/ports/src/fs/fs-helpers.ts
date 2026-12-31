@@ -1,7 +1,7 @@
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
-import { fsyncDir } from "../../../secrets/src/index.ts";
+import { fsyncDir, withDirectoryIdentityGuard } from "../../../secrets/src/index.ts";
 import type { PathGuard } from "./path-guard.ts";
 import type {
   ListDirEntry,
@@ -101,8 +101,7 @@ export function listDirChecked(pathGuard: PathGuard, dirPath?: string): ListDirR
     throw new Error("AmbiguousRelativePath: specify dirPath when multiple folders are mounted");
   }
   const resolved = pathGuard.resolveAndValidate(input, { allowMountRoot: true });
-  const dirFd = fs.openSync(resolved.canonicalTarget, fs.constants.O_RDONLY | O_DIRECTORY | O_NOFOLLOW);
-  try {
+  return withDirectoryIdentityGuard(resolved.canonicalTarget, () => {
     if (fs.realpathSync(resolved.canonicalTarget) !== resolved.canonicalTarget) {
       throw new Error("SymlinkEscapeDenied: directory realpath drifted before listing");
     }
@@ -127,9 +126,7 @@ export function listDirChecked(pathGuard: PathGuard, dirPath?: string): ListDirR
     }
     entries.sort((a, b) => a.name.localeCompare(b.name));
     return { dirPath: resolved.canonicalTarget, entries };
-  } finally {
-    fs.closeSync(dirFd);
-  }
+  });
 }
 
 /**
@@ -152,9 +149,7 @@ export function scanDirBoundedChecked(
     throw new Error("AmbiguousRelativePath: specify dirPath when multiple folders are mounted");
   }
   const resolved = pathGuard.resolveAndValidate(input, { allowMountRoot: true });
-  const dirFd = fs.openSync(resolved.canonicalTarget, fs.constants.O_RDONLY | O_DIRECTORY | O_NOFOLLOW);
-  try {
-    const fdStat = fs.fstatSync(dirFd);
+  return withDirectoryIdentityGuard(resolved.canonicalTarget, (fdStat) => {
     if (fs.realpathSync(resolved.canonicalTarget) !== resolved.canonicalTarget) {
       throw new Error("SymlinkEscapeDenied: directory realpath drifted before scanning");
     }
@@ -246,7 +241,5 @@ export function scanDirBoundedChecked(
     } finally {
       dir.closeSync();
     }
-  } finally {
-    fs.closeSync(dirFd);
-  }
+  });
 }

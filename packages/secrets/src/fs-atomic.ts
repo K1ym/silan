@@ -19,11 +19,44 @@ export function assertSafePathNoNulls(targetPath: string): void {
 }
 
 export function fsyncDir(dirPath: string): void {
+  if (process.platform === "win32") {
+    const st = fs.lstatSync(dirPath);
+    if (st.isSymbolicLink() || !st.isDirectory()) {
+      throw new Error("InsecureSecretsDir: path must be a real directory, not a symlink");
+    }
+    return;
+  }
   const fd = fs.openSync(dirPath, fs.constants.O_RDONLY | O_DIRECTORY | O_NOFOLLOW);
   try {
     fs.fsyncSync(fd);
   } finally {
     fs.closeSync(fd);
+  }
+}
+
+/**
+ * Pins directory identity for TOCTOU-hardened reads/writes.
+ * On POSIX, opens a real `O_RDONLY | O_DIRECTORY | O_NOFOLLOW` fd and stats it (`fstatSync`).
+ * On Windows, where `openSync` on directories fails with `EISDIR`/`EPERM`, verifies a non-symlink
+ * directory via `lstatSync` and passes `dirFd = null` while preserving caller post-open checks.
+ */
+export function withDirectoryIdentityGuard<T>(
+  dirPath: string,
+  fn: (beforeStat: fs.Stats, dirFd: number | null) => T,
+): T {
+  if (process.platform === "win32") {
+    const beforeStat = fs.lstatSync(dirPath);
+    if (beforeStat.isSymbolicLink() || !beforeStat.isDirectory()) {
+      throw new Error("SymlinkEscapeDenied: directory is missing, non-directory, or a symlink");
+    }
+    return fn(beforeStat, null);
+  }
+  const dirFd = fs.openSync(dirPath, fs.constants.O_RDONLY | O_DIRECTORY | O_NOFOLLOW);
+  try {
+    const beforeStat = fs.fstatSync(dirFd);
+    return fn(beforeStat, dirFd);
+  } finally {
+    fs.closeSync(dirFd);
   }
 }
 
@@ -41,7 +74,9 @@ export function ensureSecureDir(dirPath: string): string {
   } else {
     fs.mkdirSync(resolved, { recursive: true, mode: 0o700 });
   }
-  fs.chmodSync(resolved, 0o700);
+  if (process.platform !== "win32") {
+    fs.chmodSync(resolved, 0o700);
+  }
   const verified = fs.lstatSync(resolved);
   if (verified.isSymbolicLink() || !verified.isDirectory()) {
     throw new Error("InsecureSecretsDir: symlink race detected");

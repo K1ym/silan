@@ -142,6 +142,12 @@ jobs:
           npm --prefix apps/web ci
           npm --prefix apps/web run build
 
+      - name: Run native OS runtime & pre-upgrade snapshot smoke tests (${{ matrix.id }})
+        shell: bash
+        run: |
+          set -euo pipefail
+          node --test tests/windows-runtime-smoke.test.ts tests/desktop-packaging.test.ts
+
       - name: Cache official Node 24 runtime archive
         uses: actions/cache@v4
         with:

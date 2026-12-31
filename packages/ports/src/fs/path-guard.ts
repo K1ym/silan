@@ -1,8 +1,8 @@
 import fs from "node:fs";
 import path from "node:path";
+import { withDirectoryIdentityGuard } from "../../../secrets/src/index.ts";
 
 const O_NOFOLLOW = fs.constants.O_NOFOLLOW ?? 0;
-const O_DIRECTORY = fs.constants.O_DIRECTORY ?? 0;
 const O_NONBLOCK = fs.constants.O_NONBLOCK ?? 0;
 const CONTROL_CHAR_RX = /[\u0000-\u001f\u007f]/;
 
@@ -389,9 +389,7 @@ export class PathGuard {
     resolved: ResolvedSafePath,
     maxBytes: number,
   ): { existed: false } | { existed: true; content: Buffer; mode: number; dev: number; ino: number } {
-    const parentFd = fs.openSync(resolved.canonicalParent, fs.constants.O_RDONLY | O_DIRECTORY | O_NOFOLLOW);
-    try {
-      const parentBefore = fs.fstatSync(parentFd);
+    return withDirectoryIdentityGuard(resolved.canonicalParent, (parentBefore) => {
       if (fs.realpathSync(resolved.canonicalParent) !== resolved.canonicalParent) {
         throw new Error("SymlinkEscapeDenied: parent directory realpath drifted before open");
       }
@@ -459,8 +457,6 @@ export class PathGuard {
       } finally {
         fs.closeSync(fileFd);
       }
-    } finally {
-      fs.closeSync(parentFd);
-    }
+    });
   }
 }

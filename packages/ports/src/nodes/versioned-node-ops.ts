@@ -4,13 +4,12 @@ import path from "node:path";
 import zlib from "node:zlib";
 import { xchacha20poly1305 } from "@noble/ciphers/chacha.js";
 import { createTwoFilesPatch } from "diff";
-import { atomicWriteSecretFile, ensureSecureDir, readSecretFileChecked, zeroBuffer } from "../../../secrets/src/index.ts";
+import { atomicWriteSecretFile, ensureSecureDir, readSecretFileChecked, withDirectoryIdentityGuard, zeroBuffer } from "../../../secrets/src/index.ts";
 import { isPathWithin } from "../fs/path-guard.ts";
 import type { NodeTaskDispatchPayload, NodeTaskExecutionContext } from "./node-worker.ts";
 import { SandboxedArtifactError } from "./sandboxed-artifact-handler.ts";
 
 const O_NOFOLLOW = fs.constants.O_NOFOLLOW ?? 0;
-const O_DIRECTORY = fs.constants.O_DIRECTORY ?? 0;
 const O_NONBLOCK = fs.constants.O_NONBLOCK ?? 0;
 const SHA256_HEX_RX = /^[0-9a-f]{64}$/;
 const CONTROL_CHAR_RX = /[\u0000-\u001f\u007f]/;
@@ -116,9 +115,7 @@ function readRegularBytesNoFollow(
   signal: AbortSignal,
 ): { existed: false } | { existed: true; content: Buffer; mode: number; dev: number; ino: number } {
   if (signal.aborted) throw new SandboxedArtifactError("LeaseAborted", "Task aborted before reading file");
-  const parentFd = fs.openSync(canonicalParent, fs.constants.O_RDONLY | O_DIRECTORY | O_NOFOLLOW);
-  try {
-    const parentBefore = fs.fstatSync(parentFd);
+  return withDirectoryIdentityGuard(canonicalParent, (parentBefore) => {
     if (fs.realpathSync(canonicalParent) !== canonicalParent) {
       throw new SandboxedArtifactError("SymlinkEscapeDenied", "Parent realpath drifted before open");
     }
@@ -160,9 +157,7 @@ function readRegularBytesNoFollow(
     } finally {
       fs.closeSync(fd);
     }
-  } finally {
-    fs.closeSync(parentFd);
-  }
+  });
 }
 
 /**
@@ -526,47 +521,48 @@ export function executeApplyVersionedWriteback(params: {
         })
       : undefined;
 
-  const parentFd = fs.openSync(canonicalParent, fs.constants.O_RDONLY | O_DIRECTORY | O_NOFOLLOW);
-  const tmpPath = path.join(canonicalParent, `.silan-tmp-nodewb-${crypto.randomBytes(8).toString("hex")}`);
-  let tmpCreated = false;
-  try {
-    const parentStat = fs.fstatSync(parentFd);
-    const tmpFd = fs.openSync(tmpPath, fs.constants.O_WRONLY | fs.constants.O_CREAT | fs.constants.O_EXCL | O_NOFOLLOW, targetMode);
-    tmpCreated = true;
+  withDirectoryIdentityGuard(canonicalParent, (parentStat, parentFd) => {
+    const tmpPath = path.join(canonicalParent, `.silan-tmp-nodewb-${crypto.randomBytes(8).toString("hex")}`);
+    let tmpCreated = false;
     try {
-      fs.writeSync(tmpFd, outBuf, 0, outBuf.byteLength, 0);
-      fs.fsyncSync(tmpFd);
-    } finally {
-      fs.closeSync(tmpFd);
-    }
-    const pNow = fs.lstatSync(canonicalParent);
-    if (pNow.isSymbolicLink() || pNow.dev !== parentStat.dev || pNow.ino !== parentStat.ino || fs.realpathSync(canonicalParent) !== canonicalParent) {
-      throw new SandboxedArtifactError("SymlinkEscapeDenied", "Parent directory drifted before atomic rename");
-    }
-    if (preDevIno) {
-      const tNow = fs.lstatSync(canonicalTarget);
-      if (tNow.isSymbolicLink() || !tNow.isFile() || tNow.nlink > 1 || tNow.dev !== preDevIno.dev || tNow.ino !== preDevIno.ino) {
-        throw new SandboxedArtifactError("PreStateMismatch", "Target file identity changed before atomic rename");
-      }
-      const recheck = readRegularBytesNoFollow(canonicalParent, canonicalTarget, relativePath, limit, ctx.signal);
-      if (!recheck.existed || recheck.content.byteLength !== preBytes || sha256Hex(recheck.content) !== preSha256) {
-        throw new SandboxedArtifactError("PreStateMismatch", "Target file content changed before atomic rename; manual edit preserved");
-      }
-    } else {
+      const tmpFd = fs.openSync(tmpPath, fs.constants.O_WRONLY | fs.constants.O_CREAT | fs.constants.O_EXCL | O_NOFOLLOW, targetMode);
+      tmpCreated = true;
       try {
-        fs.lstatSync(canonicalTarget);
-        throw new SandboxedArtifactError("PreStateMismatch", "Target file appeared before atomic rename");
-      } catch (err) {
-        if ((err as NodeJS.ErrnoException).code !== "ENOENT") throw err;
+        fs.writeSync(tmpFd, outBuf, 0, outBuf.byteLength, 0);
+        fs.fsyncSync(tmpFd);
+      } finally {
+        fs.closeSync(tmpFd);
       }
+      const pNow = fs.lstatSync(canonicalParent);
+      if (pNow.isSymbolicLink() || pNow.dev !== parentStat.dev || pNow.ino !== parentStat.ino || fs.realpathSync(canonicalParent) !== canonicalParent) {
+        throw new SandboxedArtifactError("SymlinkEscapeDenied", "Parent directory drifted before atomic rename");
+      }
+      if (preDevIno) {
+        const tNow = fs.lstatSync(canonicalTarget);
+        if (tNow.isSymbolicLink() || !tNow.isFile() || tNow.nlink > 1 || tNow.dev !== preDevIno.dev || tNow.ino !== preDevIno.ino) {
+          throw new SandboxedArtifactError("PreStateMismatch", "Target file identity changed before atomic rename");
+        }
+        const recheck = readRegularBytesNoFollow(canonicalParent, canonicalTarget, relativePath, limit, ctx.signal);
+        if (!recheck.existed || recheck.content.byteLength !== preBytes || sha256Hex(recheck.content) !== preSha256) {
+          throw new SandboxedArtifactError("PreStateMismatch", "Target file content changed before atomic rename; manual edit preserved");
+        }
+      } else {
+        try {
+          fs.lstatSync(canonicalTarget);
+          throw new SandboxedArtifactError("PreStateMismatch", "Target file appeared before atomic rename");
+        } catch (err) {
+          if ((err as NodeJS.ErrnoException).code !== "ENOENT") throw err;
+        }
+      }
+      fs.renameSync(tmpPath, canonicalTarget);
+      tmpCreated = false;
+      if (parentFd !== null) {
+        try { fs.fsyncSync(parentFd); } catch { /* fsync on directory fd may be unsupported on some FS */ }
+      }
+    } finally {
+      if (tmpCreated) { try { fs.unlinkSync(tmpPath); } catch { /* ignore */ } }
     }
-    fs.renameSync(tmpPath, canonicalTarget);
-    tmpCreated = false;
-    try { fs.fsyncSync(parentFd); } catch { /* fsync on directory fd may be unsupported on some FS */ }
-  } finally {
-    if (tmpCreated) { try { fs.unlinkSync(tmpPath); } catch { /* ignore */ } }
-    fs.closeSync(parentFd);
-  }
+  });
 
   return {
     relativePath, preExisted, preSha256, preBytes, postSha256, postBytes: outBuf.byteLength,

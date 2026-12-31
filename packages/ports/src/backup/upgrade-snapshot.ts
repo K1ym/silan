@@ -221,7 +221,9 @@ function snapshotSqliteConsistent(srcDbPath: string, destSnapPath: string): Buff
   const st = fs.lstatSync(destSnapPath);
   if (st.isSymbolicLink() || !st.isFile()) throw new UpgradeSnapshotError("symlink_blocked", "Snapshot target is not a regular file");
   if (process.platform !== "win32") fs.chmodSync(destSnapPath, 0o600);
-  const fd = fs.openSync(destSnapPath, fs.constants.O_RDONLY | O_NOFOLLOW);
+  const syncFlags =
+    (process.platform === "win32" ? fs.constants.O_RDWR : fs.constants.O_RDONLY) | O_NOFOLLOW;
+  const fd = fs.openSync(destSnapPath, syncFlags);
   try { fs.fsyncSync(fd); } finally { fs.closeSync(fd); }
   return readRegularFileNoFollow(destSnapPath);
 }
@@ -275,7 +277,15 @@ function secureRemoveDirectoryTree(dirPath: string): void {
       const st = fs.lstatSync(full);
       if (st.isSymbolicLink()) fs.unlinkSync(full);
       else if (st.isDirectory()) walk(full);
-      else if (st.isFile()) { try { secureDeleteFile(full); } catch { fs.unlinkSync(full); } }
+      else if (st.isFile()) {
+        try {
+          secureDeleteFile(full);
+        } catch {
+          try { fs.unlinkSync(full); } catch (unlinkErr) {
+            if ((unlinkErr as NodeJS.ErrnoException).code !== "ENOENT") throw unlinkErr;
+          }
+        }
+      }
     }
   };
   try { walk(dirPath); } finally { fs.rmSync(dirPath, { recursive: true, force: true }); }
@@ -382,7 +392,11 @@ export function createPreUpgradeSnapshot(opts: CreatePreUpgradeSnapshotOptions):
     }
     return { snapshotId, fromVersion, toVersion, createdAtMs: now, entriesCount: entries.length, summary: manifest.summary, manifest, prunedSnapshotIds };
   } catch (err) {
-    secureRemoveDirectoryTree(stagingDir);
+    try {
+      secureRemoveDirectoryTree(stagingDir);
+    } catch {
+      // Never mask the primary snapshot error with secondary cleanup failures.
+    }
     throw err;
   }
 }

@@ -3,6 +3,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { createTwoFilesPatch } from "diff";
+import { withDirectoryIdentityGuard } from "../../../secrets/src/index.ts";
 import { canonicalizeBestEffort, isPathWithin } from "../fs/path-guard.ts";
 import type { NodeTaskDispatchPayload, NodeTaskExecutionContext, NodeTaskHandler } from "./node-worker.ts";
 import {
@@ -14,7 +15,6 @@ import {
 } from "./versioned-node-ops.ts";
 
 const O_NOFOLLOW = fs.constants.O_NOFOLLOW ?? 0;
-const O_DIRECTORY = fs.constants.O_DIRECTORY ?? 0;
 const O_NONBLOCK = fs.constants.O_NONBLOCK ?? 0;
 const CONTROL_CHAR_RX = /[\u0000-\u001f\u007f]/;
 const SENSITIVE_SEGMENTS = new Set([".ssh", ".gnupg", ".aws", ".kube", ".claude", ".codex", ".git", "secrets", ".secrets"]);
@@ -373,9 +373,7 @@ function readConfinedRegularBytes(
   signal: AbortSignal,
 ): { content: Buffer; sha256: string; bytes: number } {
   if (signal.aborted) throw new SandboxedArtifactError("LeaseAborted", "Artifact task aborted before reading file");
-  const parentFd = fs.openSync(resolved.canonicalParent, fs.constants.O_RDONLY | O_DIRECTORY | O_NOFOLLOW);
-  try {
-    const parentBefore = fs.fstatSync(parentFd);
+  return withDirectoryIdentityGuard(resolved.canonicalParent, (parentBefore) => {
     if (fs.realpathSync(resolved.canonicalParent) !== resolved.canonicalParent) {
       throw new SandboxedArtifactError("SymlinkEscapeDenied", "Parent realpath drifted before open");
     }
@@ -418,9 +416,7 @@ function readConfinedRegularBytes(
     } finally {
       fs.closeSync(fileFd);
     }
-  } finally {
-    fs.closeSync(parentFd);
-  }
+  });
 }
 
 function readConfinedRegularFile(
