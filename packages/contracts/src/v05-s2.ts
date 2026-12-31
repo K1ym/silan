@@ -54,7 +54,10 @@ export const S2_TOOL_NAMES = [
   "recall_evidence",
   "activate_tools",
   "sandbox_compute",
+  "note_create",
   "note_patch_blocks",
+  "canvas_create",
+  "bot_create",
   "files_patch_batch",
   "spreadsheet_write",
   "verify_recipe",
@@ -63,6 +66,75 @@ export const S2_TOOL_NAMES = [
 
 export const S2ToolNameSchema = z.enum(S2_TOOL_NAMES);
 export type S2ToolName = z.infer<typeof S2ToolNameSchema>;
+
+export const IsolationModeSchema = z.enum([
+  "bwrap-minroot-seccomp",
+  "bwrap-minroot-unshare-all",
+  "windows-restricted",
+  "degraded-audit-only",
+]);
+export type IsolationMode = z.infer<typeof IsolationModeSchema>;
+
+export const S2NoteCreateBlockKindSchema = z.enum(["paragraph", "heading", "bullet", "todo", "quote", "code"]);
+export type S2NoteCreateBlockKind = z.infer<typeof S2NoteCreateBlockKindSchema>;
+
+export const S2NoteCreateBlockInputSchema = z
+  .object({
+    kind: S2NoteCreateBlockKindSchema.optional(),
+    content: z.string().max(64_000),
+    headingLevel: z.number().int().min(1).max(3).optional(),
+  })
+  .strict();
+export type S2NoteCreateBlockInput = z.infer<typeof S2NoteCreateBlockInputSchema>;
+
+export const S2NoteCreateArgsSchema = z
+  .object({
+    title: z.string().trim().min(1).max(300),
+    blocks: z.array(S2NoteCreateBlockInputSchema).max(128).optional(),
+    tags: z.array(z.string().trim().min(1).max(64)).max(32).optional(),
+  })
+  .strict();
+export type S2NoteCreateArgs = z.infer<typeof S2NoteCreateArgsSchema>;
+
+export const S2CanvasCreateNodeInputSchema = z
+  .object({
+    id: IdSchema.optional(),
+    label: z.string().trim().min(1).max(500),
+    kind: z.string().trim().min(1).max(64).optional(),
+    x: z.number().finite().optional(),
+    y: z.number().finite().optional(),
+    content: z.string().max(16_000).optional(),
+  })
+  .strict();
+export type S2CanvasCreateNodeInput = z.infer<typeof S2CanvasCreateNodeInputSchema>;
+
+export const S2CanvasCreateEdgeInputSchema = z
+  .object({
+    from: IdSchema,
+    to: IdSchema,
+    label: z.string().max(500).optional(),
+  })
+  .strict();
+export type S2CanvasCreateEdgeInput = z.infer<typeof S2CanvasCreateEdgeInputSchema>;
+
+export const S2CanvasCreateArgsSchema = z
+  .object({
+    title: z.string().trim().min(1).max(300),
+    nodes: z.array(S2CanvasCreateNodeInputSchema).max(128).optional(),
+    edges: z.array(S2CanvasCreateEdgeInputSchema).max(256).optional(),
+  })
+  .strict();
+export type S2CanvasCreateArgs = z.infer<typeof S2CanvasCreateArgsSchema>;
+
+export const S2BotCreateArgsSchema = z
+  .object({
+    name: z.string().trim().min(1).max(120),
+    roleSummary: z.string().trim().min(1).max(1000).optional(),
+    systemInstructions: z.string().trim().min(1).max(16_000),
+    bindCurrentSpace: z.boolean().optional(),
+  })
+  .strict();
+export type S2BotCreateArgs = z.infer<typeof S2BotCreateArgsSchema>;
 
 export const S2FileExpectedPreStateSchema = z
   .object({
@@ -411,7 +483,7 @@ export const S2ToolCallTraceSchema = z
   .strict();
 export type S2ToolCallTrace = z.infer<typeof S2ToolCallTraceSchema>;
 
-export const S2TouchedNoteSourceSchema = z.enum(["note_patch_blocks", "batch_coedit"]);
+export const S2TouchedNoteSourceSchema = z.enum(["note_create", "note_patch_blocks", "batch_coedit"]);
 export type S2TouchedNoteSource = z.infer<typeof S2TouchedNoteSourceSchema>;
 
 export const S2TouchedNoteRefSchema = z
@@ -651,3 +723,59 @@ export const UpdateTrustCellEnvelopeInputSchema = z
     "At least one envelope field must be provided",
   );
 export type UpdateTrustCellEnvelopeInput = z.infer<typeof UpdateTrustCellEnvelopeInputSchema>;
+
+export const WorkQueueRunKindSchema = z.enum(["chat", "subagent", "collaboration"]);
+export type WorkQueueRunKind = z.infer<typeof WorkQueueRunKindSchema>;
+
+export const WorkQueueActiveRunStatusSchema = z.enum(["running", "queued", "waiting_confirmation"]);
+export type WorkQueueActiveRunStatus = z.infer<typeof WorkQueueActiveRunStatusSchema>;
+
+export const WorkQueueActiveRunItemSchema = z
+  .object({
+    id: IdSchema,
+    kind: WorkQueueRunKindSchema,
+    title: z.string().max(400),
+    status: WorkQueueActiveRunStatusSchema,
+    startedAtMs: NonNegativeEpochMsSchema,
+    spaceId: SpaceIdSchema,
+    spaceName: z.string().max(200),
+    agentLabel: z.string().max(160),
+    detail: z.string().max(500),
+  })
+  .strict();
+export type WorkQueueActiveRunItem = z.infer<typeof WorkQueueActiveRunItemSchema>;
+
+export const WorkQueuePendingConfirmationItemSchema = z
+  .object({
+    id: IdSchema,
+    label: z.string().max(500),
+    spaceId: SpaceIdSchema,
+    spaceName: z.string().max(200),
+    createdAtMs: NonNegativeEpochMsSchema,
+  })
+  .strict();
+export type WorkQueuePendingConfirmationItem = z.infer<typeof WorkQueuePendingConfirmationItemSchema>;
+
+export const WorkQueueCompletedItemSchema = z
+  .object({
+    id: IdSchema,
+    kind: WorkQueueRunKindSchema,
+    title: z.string().max(400),
+    status: z.string().trim().min(1).max(64),
+    completedAtMs: NonNegativeEpochMsSchema,
+    spaceId: SpaceIdSchema,
+    spaceName: z.string().max(200),
+    agentLabel: z.string().max(160),
+    detail: z.string().max(500),
+  })
+  .strict();
+export type WorkQueueCompletedItem = z.infer<typeof WorkQueueCompletedItemSchema>;
+
+export const WorkQueueResponseSchema = z
+  .object({
+    activeRuns: z.array(WorkQueueActiveRunItemSchema),
+    pendingConfirmations: z.array(WorkQueuePendingConfirmationItemSchema),
+    recentCompleted: z.array(WorkQueueCompletedItemSchema).max(10),
+  })
+  .strict();
+export type WorkQueueResponse = z.infer<typeof WorkQueueResponseSchema>;

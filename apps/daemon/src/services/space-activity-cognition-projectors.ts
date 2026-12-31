@@ -1,3 +1,4 @@
+import { isSupervisedInteractiveSubtaskAllowed } from "../runtime/collaboration-async.ts";
 import { ASYNC_SUBTASK_RECIPE_TAG } from "../runtime/collaboration-baseline.ts";
 import { isIdentifiedHumanOwner } from "../runtime/detached-runs.ts";
 import type { SpaceActivityEntry, SpaceActivityOutcome } from "./space-activity-access.ts";
@@ -251,7 +252,7 @@ export function projectRemainingDomainEvents(ctx: ProjectionContext): SpaceActiv
         !access.isHumanViewer ||
         access.effectiveBot !== null ||
         space.spaceKind !== "personal" ||
-        deps.enableDetachedRuns !== true ||
+        !isSupervisedInteractiveSubtaskAllowed(deps, { spaceId: space.id }) ||
         !isIdentifiedHumanOwner(normViewer) ||
         normInit !== normViewer
       ) {
@@ -263,8 +264,9 @@ export function projectRemainingDomainEvents(ctx: ProjectionContext): SpaceActiv
     const outcome: SpaceActivityOutcome =
       event.type === "collaboration.revoked" ? "revoked"
         : event.type === "collaboration.cancelled" ? "cancelled"
-          : event.type === "collaboration.stalled" || event.type === "collaboration.paused_recoverable" ? "interrupted"
-            : event.type === "collaboration.completed" ? "committed" : "in_progress";
+          : event.type === "collaboration.failed" ? "failed"
+            : event.type === "collaboration.stalled" || event.type === "collaboration.paused_recoverable" ? "interrupted"
+              : event.type === "collaboration.completed" ? "committed" : "in_progress";
     const actor =
       event.type === "collaboration.created"
         ? (resolveVerifiedEventActor(event.payload) ?? actorFromNormalizedId(collab.run.initiatorActor))
@@ -332,22 +334,6 @@ export function projectRemainingDomainEvents(ctx: ProjectionContext): SpaceActiv
         superseded: event.type === "node.lease_dispatched" && lease !== null && lease.status !== "leased" && lease.status !== "running",
       },
       verifiedStores: lease ? ["daemon_events", "node_store"] : ["daemon_events"],
-    });
-  }
-
-  if (event.type === "runtime.turn") {
-    const turnId = event.entityId;
-    const liveTurn = turnId ? deps.store.getChatTurnById(space.id, turnId) : null;
-    if (!turnId || !liveTurn) return null;
-    const turnBotId = liveTurn.speaker?.botId ?? null;
-    if ((turnBotId && lookups.excludedBotIds.has(turnBotId)) || (access.effectiveBot && turnBotId && turnBotId !== access.effectiveBot.id)) {
-      return null;
-    }
-    return makeEntry(ctx, {
-      category: "run", outcome: "recorded",
-      actor: actorOf("assistant", "verified", turnBotId ? `bot:${turnBotId}` : "silan:brain", { botId: turnBotId }),
-      target: { kind: "turn", id: turnId, label: liveTurn.mode ? `turn:${liveTurn.mode}` : "turn", observedVersion: liveTurn.turnWeight, currentVersion: liveTurn.turnWeight, currentState: "recorded" },
-      verifiedStores: ["daemon_events", "chat_turns_metadata"],
     });
   }
 

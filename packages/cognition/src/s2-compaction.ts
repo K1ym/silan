@@ -348,7 +348,14 @@ export class S2CompactionLivelockGuard {
       outcomes.filter((o) => o.trace.status === "ok" || o.trace.status === "suspended").map((o) => o.callId),
     );
     for (const tc of calls) {
-      if ((tc.name === "files_patch_batch" || tc.name === "note_patch_blocks") && okSet.has(tc.id)) {
+      if (
+        (tc.name === "files_patch_batch" ||
+          tc.name === "note_patch_blocks" ||
+          tc.name === "note_create" ||
+          tc.name === "canvas_create" ||
+          tc.name === "bot_create") &&
+        okSet.has(tc.id)
+      ) {
         this.hasWriteSinceCompaction = true;
         this.consecutiveCycles = 0;
         continue;

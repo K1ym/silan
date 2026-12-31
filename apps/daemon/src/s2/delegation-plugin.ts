@@ -136,6 +136,7 @@ export function buildSpaceAsyncSubtaskS2Tools(
       bot: params.bot,
       capCeiling: params.capCeiling,
       delegationDepth: params.delegationDepth,
+      parentRunId: params.runId,
     })
   ) {
     return { tools: [], toolNames: [] };

@@ -1,9 +1,12 @@
+import crypto from "node:crypto";
 import path from "node:path";
 import type { Context, Hono } from "hono";
-import { IdSchema } from "../../../../packages/contracts/src/index.ts";
+import { z } from "zod";
+import { IdSchema, PERSONAL_CHAT_SPACE_ALIAS, PERSONAL_INBOX_SPACE_ID, type Space } from "../../../../packages/contracts/src/index.ts";
 import { isBotCompartmentShredded, isSpaceCompartmentShredded } from "../runtime/basis.ts";
 import { isIdentifiedHumanOwner } from "../runtime/detached-runs.ts";
 import { buildDetachedRunStatus } from "../s2/run-status.ts";
+import { resolveOrProvisionPersonalInboxSpace } from "../s2/space-instructions.ts";
 import { purgeConversationS2Artifacts } from "../s2/trajectory-store.ts";
 import { mergeDetachedConversationSummaries } from "../stores/attempts.ts";
 import { buildCompartmentShredded410Body } from "../stores/cursor-monotonic.ts";
@@ -16,6 +19,7 @@ type ConversationRouteDeps = RecoveryDeps &
   Partial<
     Pick<
       RouteSafeDaemonDeps,
+      | "kekManager"
       | "enableDetachedRuns"
       | "noteStore"
       | "getRedactorForSpace"
@@ -23,8 +27,17 @@ type ConversationRouteDeps = RecoveryDeps &
       | "outboxDeliveryStore"
       | "brainExecutorSessions"
       | "activeWorkStore"
+      | "nowMs"
     >
   >;
+
+const CreateSpaceConversationBodySchema = z
+  .object({
+    id: IdSchema.optional(),
+    conversationId: IdSchema.optional(),
+    title: z.string().trim().min(1).max(200).optional(),
+  })
+  .strict();
 
 function parseTurnsQuery(
   c: Context<{ Variables: DaemonVariables }>,
@@ -98,24 +111,57 @@ export function registerConversationRoutes(
   app: Hono<{ Variables: DaemonVariables }>,
   deps: ConversationRouteDeps,
 ): void {
+  const resolveTargetSpace = (
+    c: Context<{ Variables: DaemonVariables }>,
+    rawSpaceId: string,
+  ): { ok: true; space: Space } | { ok: false; res: Response } => {
+    const auth = c.get("auth");
+    if (rawSpaceId === PERSONAL_CHAT_SPACE_ALIAS || rawSpaceId === PERSONAL_INBOX_SPACE_ID) {
+      const personalRes = resolveOrProvisionPersonalInboxSpace(deps, auth);
+      if (!personalRes.ok) {
+        if (personalRes.status === 410) {
+          return {
+            ok: false,
+            res: c.json(
+              buildCompartmentShredded410Body({
+                compartmentId: "cmp_personal_spc_personal_inbox",
+                shreddedSpaceId: PERSONAL_INBOX_SPACE_ID,
+                snapshotCursor: deps.store.getLatestCursor(),
+              }),
+              410,
+            ),
+          };
+        }
+        return { ok: false, res: c.json({ error: personalRes.error }, personalRes.status) };
+      }
+      return { ok: true, space: personalRes.space };
+    }
+    const scope = resolveAuthorizedSpaceId(auth, rawSpaceId);
+    if (!scope.ok) return { ok: false, res: c.json({ error: scope.error }, scope.status) };
+    const space = deps.store.getSpace(rawSpaceId);
+    if (!space) return { ok: false, res: c.json({ error: "SpaceNotFound" }, 404) };
+    if (isSpaceCompartmentShredded(deps, space)) {
+      return {
+        ok: false,
+        res: c.json(
+          buildCompartmentShredded410Body({
+            compartmentId: space.compartmentId,
+            shreddedSpaceId: space.id,
+            snapshotCursor: deps.store.getLatestCursor(),
+          }),
+          410,
+        ),
+      };
+    }
+    return { ok: true, space };
+  };
+
   // --- Space Conversations & Turns ---
   app.get("/api/spaces/:id/conversations", (c) => {
     const auth = c.get("auth");
-    const spaceId = c.req.param("id");
-    const scope = resolveAuthorizedSpaceId(auth, spaceId);
-    if (!scope.ok) return c.json({ error: scope.error }, scope.status);
-    const space = deps.store.getSpace(spaceId);
-    if (!space) return c.json({ error: "SpaceNotFound" }, 404);
-    if (isSpaceCompartmentShredded(deps, space)) {
-      return c.json(
-        buildCompartmentShredded410Body({
-          compartmentId: space.compartmentId,
-          shreddedSpaceId: space.id,
-          snapshotCursor: deps.store.getLatestCursor(),
-        }),
-        410,
-      );
-    }
+    const resolved = resolveTargetSpace(c, c.req.param("id"));
+    if (!resolved.ok) return resolved.res;
+    const { space } = resolved;
     const exclusions = collectSpaceHistoryExclusions(deps);
     const persisted = deps.store.listSpaceConversations(space.id, exclusions);
     const actor = deriveActorId(auth);
@@ -138,22 +184,58 @@ export function registerConversationRoutes(
     return c.json({ spaceId: space.id, conversations });
   });
 
-  app.get("/api/spaces/:id/turns", (c) => {
-    const spaceId = c.req.param("id");
-    const scope = resolveAuthorizedSpaceId(c.get("auth"), spaceId);
-    if (!scope.ok) return c.json({ error: scope.error }, scope.status);
-    const space = deps.store.getSpace(spaceId);
-    if (!space) return c.json({ error: "SpaceNotFound" }, 404);
-    if (isSpaceCompartmentShredded(deps, space)) {
-      return c.json(
-        buildCompartmentShredded410Body({
-          compartmentId: space.compartmentId,
-          shreddedSpaceId: space.id,
-          snapshotCursor: deps.store.getLatestCursor(),
-        }),
-        410,
-      );
+  app.post("/api/spaces/:id/conversations", async (c) => {
+    const auth = c.get("auth");
+    if (!auth.isHuman) {
+      return c.json({ error: "SovereignGateDenied: creating conversations requires human authority" }, 403);
     }
+    const resolved = resolveTargetSpace(c, c.req.param("id"));
+    if (!resolved.ok) return resolved.res;
+    const { space } = resolved;
+    if (space.lifecycleState === "archived") {
+      return c.json({ error: `SpaceArchived: wake space '${space.id}' first` }, 409);
+    }
+    let rawBody: unknown = {};
+    const rawText = await c.req.raw.text();
+    if (rawText.trim().length > 0) {
+      try {
+        rawBody = JSON.parse(rawText);
+      } catch {
+        return c.json({ error: "InvalidJsonBody" }, 400);
+      }
+    }
+    const parsed = CreateSpaceConversationBodySchema.safeParse(rawBody);
+    if (!parsed.success) {
+      const issue = parsed.error.issues[0];
+      return c.json({ error: `ValidationError: ${issue?.path.join(".") || "body"} ${issue?.message ?? "invalid"}` }, 400);
+    }
+    const conversationId = parsed.data.conversationId ?? parsed.data.id ?? `conv_${crypto.randomUUID()}`;
+    const createdAtMs = deps.nowMs ? deps.nowMs() : Date.now();
+    const effectiveTitle = parsed.data.title ?? "新对话";
+    return c.json(
+      {
+        ok: true,
+        spaceId: space.id,
+        conversationId,
+        title: effectiveTitle,
+        createdAtMs,
+        conversation: {
+          id: conversationId,
+          spaceId: space.id,
+          title: effectiveTitle,
+          createdAtMs,
+          updatedAtMs: createdAtMs,
+          turnCount: 0,
+        },
+      },
+      201,
+    );
+  });
+
+  app.get("/api/spaces/:id/turns", (c) => {
+    const resolved = resolveTargetSpace(c, c.req.param("id"));
+    if (!resolved.ok) return resolved.res;
+    const { space } = resolved;
     const q = parseTurnsQuery(c);
     if (!q.ok) return c.json({ error: q.error }, 400);
     const exclusions = collectSpaceHistoryExclusions(deps);
@@ -218,21 +300,9 @@ export function registerConversationRoutes(
     if (!auth.isHuman) {
       return c.json({ error: "SovereignGateDenied: deleting conversations requires human authority" }, 403);
     }
-    const spaceId = c.req.param("id");
-    const scope = resolveAuthorizedSpaceId(auth, spaceId);
-    if (!scope.ok) return c.json({ error: scope.error }, scope.status);
-    const space = deps.store.getSpace(spaceId);
-    if (!space) return c.json({ error: "SpaceNotFound" }, 404);
-    if (isSpaceCompartmentShredded(deps, space)) {
-      return c.json(
-        buildCompartmentShredded410Body({
-          compartmentId: space.compartmentId,
-          shreddedSpaceId: space.id,
-          snapshotCursor: deps.store.getLatestCursor(),
-        }),
-        410,
-      );
-    }
+    const resolved = resolveTargetSpace(c, c.req.param("id"));
+    if (!resolved.ok) return resolved.res;
+    const { space } = resolved;
     const convId = c.req.param("convId");
     if (!IdSchema.safeParse(convId).success) return c.json({ error: "InvalidConversationId" }, 400);
 

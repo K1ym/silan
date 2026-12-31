@@ -19,6 +19,7 @@ import { NoteNotFoundError } from "../../../../packages/notes/src/index.ts";
 import { createStreamingChunkRedactor } from "../../../../packages/ports/src/model/index.ts";
 import {
   computeHarnessClosureHash,
+  resolveSandboxPythonCommand,
   runSandboxedScriptAsync,
   type BwrapRoBindMount,
 } from "../../../../packages/sandbox/src/index.ts";
@@ -48,6 +49,12 @@ import {
   isXlsxPath,
   readMountedOfficeDocument,
 } from "./office-document-tools.ts";
+import {
+  checkOrSuspendWindowsRestrictedSandboxCompute,
+  executeS2BotCreate,
+  executeS2CanvasCreate,
+  executeS2NoteCreate,
+} from "./os-creation-tools.ts";
 import {
   S2_CONFIRM_PROGRAM_HASH,
   abortS2RunsForTarget,
@@ -132,7 +139,27 @@ export function createS2ToolBackend(params: CreateS2BackendParams): S2ToolBacken
         leakFirewall: firewall,
       })
     : null;
-  const noteAuthor: "silan" | "persona" = bot || !effectiveAuth.isHuman ? "persona" : "silan";
+  const noteAuthor: "silan" | "persona" =
+    bot ? "persona" : effectiveAuth.isHuman || actorId === "silan:brain" || params.actorScope === "silan:brain" ? "silan" : "persona";
+  const effectivePlatform: NodeJS.Platform = params.platform ?? process.platform;
+  const effectiveActorScope =
+    params.actorScope ?? (bot ? `bot:${bot.id}` : effectiveAuth.isHuman ? "silan:brain" : `agent:${effectiveAuth.principal?.trim() || "unknown"}`);
+  const verifiedInitiatedBy =
+    effectiveAuth.isHuman && actorId.startsWith("human:") && actorId !== "human:unknown" && actorId !== "human:anonymous"
+      ? actorId
+      : null;
+  const creationToolEnv = {
+    deps,
+    effectiveAuth,
+    space,
+    bot: bot ?? null,
+    actorId,
+    verifiedInitiatedBy,
+    firewall,
+    redactText,
+    onBeforeMutatingEffect: params.onBeforeMutatingEffect,
+    onNotePatchCommitted: params.onNotePatchCommitted,
+  };
   const hasSpaceNodes = Boolean(
     space && deps.store.nodes.listNodes().some((n) => n.allowedSpaceIds.includes(space.id)),
   );
@@ -452,6 +479,22 @@ export function createS2ToolBackend(params: CreateS2BackendParams): S2ToolBacken
     },
 
     async sandboxCompute(args, ctx) {
+      if (effectivePlatform === "win32") {
+        const gated = checkOrSuspendWindowsRestrictedSandboxCompute({
+          deps,
+          space,
+          bot: bot ?? null,
+          actorId,
+          effectiveActorScope,
+          resolvedOwnerGrantEligible,
+          runId,
+          callId: ctx.callId,
+          sagaBackend,
+          onBeforeMutatingEffect: params.onBeforeMutatingEffect,
+        });
+        if (gated) return gated;
+      }
+
       const tmpDir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "silan-s2-sbx-")));
       if (process.platform !== "win32") fs.chmodSync(tmpDir, 0o700);
       const policyTools = ctx.policyTools ?? deps.s2AssetRegistry?.getSnapshot().policy.tools;
@@ -475,8 +518,9 @@ export function createS2ToolBackend(params: CreateS2BackendParams): S2ToolBacken
         const isPy = args.language === "python";
         const scriptFile = path.join(tmpDir, isPy ? "compute.py" : "compute.mjs");
         fs.writeFileSync(scriptFile, args.code, { encoding: "utf8", mode: 0o600 });
-        const argv = isPy
-          ? ["python3", scriptFile]
+        const pyResolved = isPy ? resolveSandboxPythonCommand(effectivePlatform) : null;
+        const argv = pyResolved
+          ? [pyResolved.command, ...pyResolved.prefixArgs, scriptFile]
           : [fs.realpathSync(process.execPath), scriptFile];
         let sbx: Awaited<ReturnType<typeof runSandboxedScriptAsync>>;
         try {
@@ -487,6 +531,8 @@ export function createS2ToolBackend(params: CreateS2BackendParams): S2ToolBacken
             timeoutMs,
             signal: ctx.signal,
             requireHardIsolation: true,
+            allowWindowsRestricted: effectivePlatform === "win32",
+            platformOverride: effectivePlatform,
             silanDataDir: deps.dataDir,
             roBindMounts,
             onStdoutChunk: (chunk) => {
@@ -523,6 +569,10 @@ export function createS2ToolBackend(params: CreateS2BackendParams): S2ToolBacken
           // best-effort cleanup
         }
       }
+    },
+
+    async noteCreate(args) {
+      return executeS2NoteCreate(creationToolEnv, args);
     },
 
     async notePatchBlocks(args) {
@@ -586,6 +636,14 @@ export function createS2ToolBackend(params: CreateS2BackendParams): S2ToolBacken
         title: updated.title,
         blockCount: updated.blocks.length,
       };
+    },
+
+    async canvasCreate(args) {
+      return executeS2CanvasCreate(creationToolEnv, args);
+    },
+
+    async botCreate(args) {
+      return executeS2BotCreate(creationToolEnv, args);
     },
 
     async filesPatchBatch(args, ctx) {

@@ -2,14 +2,21 @@ import { z } from "zod";
 import rawS2ToolCatalog from "../../../config/s2/tool-catalog.json" with { type: "json" };
 import type { CapToken, Right } from "../../kernel/src/index.ts";
 import {
-  IdSchema, S2DocSearchArgsSchema, S2FileExpectedPreStateSchema, S2FilesPatchBatchInputSchema,
+  IdSchema, S2BotCreateArgsSchema, S2CanvasCreateArgsSchema, S2DocSearchArgsSchema,
+  S2FileExpectedPreStateSchema, S2FilesPatchBatchInputSchema, S2NoteCreateArgsSchema,
   S2NoteEditOpSchema, S2SandboxComputeArgsSchema, S2ToolNameSchema, S2_HARD_KERNEL_CEILINGS,
   S2_MAX_COEDIT_TARGETS, S2_TOOL_NAMES, WorkspaceGrantRequestedTermSchema,
-  type S2DocSearchArgs, type S2FilesPatchBatchInput, type S2NoteEditOp, type S2SandboxComputeArgs,
+  type S2BotCreateArgs, type S2CanvasCreateArgs, type S2DocSearchArgs, type S2FilesPatchBatchInput,
+  type S2NoteCreateArgs, type S2NoteEditOp, type S2SandboxComputeArgs,
   type S2SoftHarnessPolicy, type S2ToolName, type WorkspaceGrantProposal, type WorkspaceGrantRevokeProposal,
 } from "../../contracts/src/index.ts";
 
-export { S2DocSearchArgsSchema, S2SandboxComputeArgsSchema, type S2DocSearchArgs, type S2SandboxComputeArgs };
+export {
+  S2BotCreateArgsSchema, S2CanvasCreateArgsSchema, S2DocSearchArgsSchema,
+  S2NoteCreateArgsSchema, S2SandboxComputeArgsSchema,
+  type S2BotCreateArgs, type S2CanvasCreateArgs, type S2DocSearchArgs,
+  type S2NoteCreateArgs, type S2SandboxComputeArgs,
+};
 
 export type S2ToolEffectClass = "pure_read" | "reversible" | "irreversible";
 export type S2BuiltinToolName = S2ToolName;
@@ -225,7 +232,10 @@ const S2_BUILTIN_TOOL_SCHEMAS: Readonly<Record<S2BuiltinToolName, z.ZodTypeAny>>
   recall_evidence: S2RecallEvidenceArgsSchema,
   activate_tools: S2ActivateToolsArgsSchema,
   sandbox_compute: S2SandboxComputeArgsSchema,
+  note_create: S2NoteCreateArgsSchema,
   note_patch_blocks: S2NotePatchBlocksArgsSchema,
+  canvas_create: S2CanvasCreateArgsSchema,
+  bot_create: S2BotCreateArgsSchema,
   files_patch_batch: S2FilesPatchBatchInputSchema,
   spreadsheet_write: S2SpreadsheetWriteArgsSchema,
   verify_recipe: S2VerifyRecipeArgsSchema,
@@ -248,7 +258,10 @@ const S2_TOOL_SECURITY_BINDINGS: Readonly<Record<S2BuiltinToolName, S2ToolSecuri
   recall_evidence: { effectClass: "pure_read", requiredRight: "ReadPlain" },
   activate_tools: { effectClass: "pure_read", requiredRight: "ReadPlain" },
   sandbox_compute: { effectClass: "pure_read", requiredRight: "ReadPlain" },
+  note_create: { effectClass: "reversible", requiredRight: "Commit", requiresSpace: true },
   note_patch_blocks: { effectClass: "reversible", requiredRight: "Commit", requiresSpace: true },
+  canvas_create: { effectClass: "reversible", requiredRight: "Commit", requiresSpace: true },
+  bot_create: { effectClass: "reversible", requiredRight: "Commit", requiresSpace: true },
   files_patch_batch: {
     effectClass: "reversible",
     requiredRight: "Commit",
@@ -966,10 +979,13 @@ export interface S2ToolBackend {
   docReadWindow(args: S2DocReadWindowArgs, ctx: S2ToolInvocationContext): Promise<unknown>;
   docSearch(args: S2DocSearchArgs, ctx: S2ToolInvocationContext): Promise<unknown>;
   sandboxCompute(args: S2SandboxComputeArgs, ctx: S2ToolInvocationContext): Promise<unknown>;
+  noteCreate?(args: S2NoteCreateArgs, ctx: S2ToolInvocationContext): Promise<unknown>;
   notePatchBlocks(
     args: S2NotePatchBlocksArgs & { operations: S2NoteEditOp[] },
     ctx: S2ToolInvocationContext,
   ): Promise<unknown>;
+  canvasCreate?(args: S2CanvasCreateArgs, ctx: S2ToolInvocationContext): Promise<unknown>;
+  botCreate?(args: S2BotCreateArgs, ctx: S2ToolInvocationContext): Promise<unknown>;
   filesPatchBatch(args: S2FilesPatchBatchInput, ctx: S2ToolInvocationContext): Promise<S2BatchToolResult>;
   spreadsheetWrite?(args: S2SpreadsheetWriteArgs, ctx: S2ToolInvocationContext): Promise<S2BatchToolResult>;
   verifyRecipe(args: S2VerifyRecipeArgs, ctx: S2ToolInvocationContext): Promise<unknown>;

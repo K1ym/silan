@@ -552,12 +552,12 @@ function mergePriorContinuationTrace(params: {
   }
 
   for (const call of prior.trace.toolCalls) {
-    if (call.toolName === "note_patch_blocks" && call.status === "ok" && call.noteId) {
+    if ((call.toolName === "note_patch_blocks" || call.toolName === "note_create") && call.status === "ok" && call.noteId) {
       if (!isLiveOwnedNote(call.noteId)) continue;
       const sanitized: S2ToolCallTrace = {
         stepIndex: call.stepIndex,
         callId: call.callId,
-        toolName: "note_patch_blocks",
+        toolName: call.toolName,
         effectClass: "reversible",
         status: "ok",
         durationMs: call.durationMs,
@@ -746,7 +746,7 @@ export function persistS2TurnOutcome(params: {
     try {
       const addTouchedTargets: ActiveWorkTouchedTarget[] = [];
       for (const tc of stepResult.s2Trace?.toolCalls ?? []) {
-        if (tc.toolName === "note_patch_blocks" && tc.status === "ok" && tc.noteId) {
+        if ((tc.toolName === "note_patch_blocks" || tc.toolName === "note_create") && tc.status === "ok" && tc.noteId) {
           addTouchedTargets.push({
             kind: "note",
             ref: tc.noteId,

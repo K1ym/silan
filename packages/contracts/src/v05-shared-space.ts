@@ -219,3 +219,37 @@ export const SharedSpaceNoteEditInputSchema = z
   })
   .strict();
 export type SharedSpaceNoteEditInput = z.infer<typeof SharedSpaceNoteEditInputSchema>;
+
+export const UpgradePersonalSpaceRoleSchema = z.enum(["editor", "viewer"]);
+export type UpgradePersonalSpaceRole = z.infer<typeof UpgradePersonalSpaceRoleSchema>;
+
+export const UpgradePersonalSpaceToSharedInputSchema = z
+  .object({
+    inviteeLabel: z.string().trim().min(1).max(120).optional(),
+    role: UpgradePersonalSpaceRoleSchema.default("editor"),
+    ttlSeconds: z.number().int().min(30).max(86_400).default(3600).optional(),
+  })
+  .strict();
+export type UpgradePersonalSpaceToSharedInput = z.infer<typeof UpgradePersonalSpaceToSharedInputSchema>;
+
+export const UpgradePersonalSpaceInviteSummarySchema = z
+  .object({
+    inviteId: IdSchema,
+    inviteToken: z.string().trim().min(16).max(256),
+    expiresAtMs: NonNegativeEpochMsSchema,
+    role: UpgradePersonalSpaceRoleSchema,
+    inviteeLabel: z.string().trim().min(1).max(120).nullable().default(null),
+  })
+  .strict();
+export type UpgradePersonalSpaceInviteSummary = z.infer<typeof UpgradePersonalSpaceInviteSummarySchema>;
+
+export const UpgradePersonalSpaceToSharedResponseSchema = z
+  .object({
+    ok: z.literal(true),
+    spaceId: SpaceIdSchema,
+    sharedSpaceId: SpaceIdSchema,
+    invite: UpgradePersonalSpaceInviteSummarySchema,
+    alreadyShared: z.boolean(),
+  })
+  .strict();
+export type UpgradePersonalSpaceToSharedResponse = z.infer<typeof UpgradePersonalSpaceToSharedResponseSchema>;

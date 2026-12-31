@@ -3,8 +3,9 @@ import { invoke, type Program } from "../../vm/src/index.ts";
 import { IdSchema, type S2FilesPatchBatchInput, type S2NoteEditOp, type S2SoftHarnessPolicy, type S2TaintState } from "../../contracts/src/index.ts";
 import {
   getS2ToolDescriptors, validateS2ToolArgs,
-  type S2ActivateToolsArgs, type S2BuiltinToolName, type S2DocCatalogArgs, type S2DocReadWindowArgs,
-  type S2DocSearchArgs, type S2NotePatchBlocksArgs, type S2RecallEvidenceArgs, type S2RequestConfirmationArgs,
+  type S2ActivateToolsArgs, type S2BotCreateArgs, type S2BuiltinToolName, type S2CanvasCreateArgs,
+  type S2DocCatalogArgs, type S2DocReadWindowArgs, type S2DocSearchArgs, type S2NoteCreateArgs,
+  type S2NotePatchBlocksArgs, type S2RecallEvidenceArgs, type S2RequestConfirmationArgs,
   type S2SandboxComputeArgs, type S2SpreadsheetWriteArgs, type S2ToolBackend, type S2ToolDescriptor,
   type S2ToolDescriptorModeOptions, type S2ToolEffectClass, type S2ToolInvocationContext, type S2VerifyRecipeArgs,
 } from "./s2-aci.ts";
@@ -31,7 +32,7 @@ function extractCommittedNotePatchTrace(
   traceStatus: "ok" | "error" | "blocked" | "suspended",
   output: unknown,
 ): { noteId: string; noteRevision?: number } | null {
-  if (toolName !== "note_patch_blocks" || traceStatus !== "ok") return null;
+  if ((toolName !== "note_patch_blocks" && toolName !== "note_create") || traceStatus !== "ok") return null;
   if (!output || typeof output !== "object" || Array.isArray(output)) return null;
   const obj = output as Record<string, unknown>;
   if (obj.ok === false || Boolean(obj.error)) return null;
@@ -137,8 +138,36 @@ const BUILTIN_TOOL_EXECUTORS: Record<S2BuiltinToolName, BuiltinExecutor> = {
       ...(act.added.length > 0 ? { activatedTools: act.added } : {}),
     };
   },
-  sandbox_compute: async (a, c, e) => ({ ok: true, output: await e.backend.sandboxCompute(a as S2SandboxComputeArgs, c) }),
+  sandbox_compute: async (a, c, e) => {
+    const r = await e.backend.sandboxCompute(a as S2SandboxComputeArgs, c);
+    const fiberId =
+      typeof r === "object" &&
+      r !== null &&
+      (r as { suspended?: unknown }).suspended === true &&
+      typeof (r as { fiberId?: unknown }).fiberId === "string"
+        ? (r as { fiberId: string }).fiberId
+        : null;
+    return { ok: true, output: r, ...(fiberId ? { suspendedFiberId: fiberId } : {}) };
+  },
+  note_create: async (a, c, e) => {
+    if (!e.backend.noteCreate) {
+      return { ok: false, deniedError: "NoteCreateUnavailable: backend does not support note_create" };
+    }
+    return { ok: true, output: await e.backend.noteCreate(a as S2NoteCreateArgs, c) };
+  },
   note_patch_blocks: async (a, c, e) => ({ ok: true, output: await e.backend.notePatchBlocks(a as S2NotePatchBlocksArgs & { operations: S2NoteEditOp[] }, c) }),
+  canvas_create: async (a, c, e) => {
+    if (!e.backend.canvasCreate) {
+      return { ok: false, deniedError: "CanvasCreateUnavailable: backend does not support canvas_create" };
+    }
+    return { ok: true, output: await e.backend.canvasCreate(a as S2CanvasCreateArgs, c) };
+  },
+  bot_create: async (a, c, e) => {
+    if (!e.backend.botCreate) {
+      return { ok: false, deniedError: "BotCreateUnavailable: backend does not support bot_create" };
+    }
+    return { ok: true, output: await e.backend.botCreate(a as S2BotCreateArgs, c) };
+  },
   files_patch_batch: async (a, c, e) => {
     const r = await e.backend.filesPatchBatch(a as S2FilesPatchBatchInput, c);
     return { ok: true, output: r, batchId: r.batchId, suspendedFiberId: r.status === "suspended" && r.fiberId ? r.fiberId : null };
