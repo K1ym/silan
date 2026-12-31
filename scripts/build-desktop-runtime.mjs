@@ -190,21 +190,29 @@ function runNpmSync(args, options) {
   return execFileSync("npm", args, options);
 }
 
+function resolveTarBinary() {
+  if (process.platform === "win32") {
+    // Explicitly prefer Windows System32 bsdtar (`tar.exe`) so Git Bash's GNU `tar` never shadows it.
+    const systemTar = path.join(process.env.SystemRoot || "C:\\Windows", "System32", "tar.exe");
+    if (fs.existsSync(systemTar)) return systemTar;
+  }
+  return "tar";
+}
+
 function extractNodeBinaryFromArchive(archivePath, targetSpec, distMeta, workDir) {
   const extractDir = path.join(workDir, "extracted");
   fs.mkdirSync(extractDir, { recursive: true });
 
   if (targetSpec.archiveExt === "tar.gz") {
-    const listed = execFileSync("tar", ["-tzf", archivePath], { encoding: "utf8" });
+    const tarBin = resolveTarBinary();
+    const listed = execFileSync(tarBin, ["-tzf", archivePath], { encoding: "utf8" });
     validateArchiveEntryPaths(listed.split(/\r?\n/u));
-    execFileSync("tar", ["-xzf", archivePath, "-C", extractDir, distMeta.innerNodePath], {
+    execFileSync(tarBin, ["-xzf", archivePath, "-C", extractDir, distMeta.innerNodePath], {
       stdio: "ignore",
     });
   } else if (targetSpec.archiveExt === "zip") {
     if (process.platform === "win32") {
-      // Explicitly prefer Windows System32 bsdtar (`tar.exe`) so Git Bash's GNU `tar` never shadows it.
-      const systemTar = path.join(process.env.SystemRoot || "C:\\Windows", "System32", "tar.exe");
-      const tarBin = fs.existsSync(systemTar) ? systemTar : "tar";
+      const tarBin = resolveTarBinary();
       const listed = execFileSync(tarBin, ["-tf", archivePath], { encoding: "utf8" });
       validateArchiveEntryPaths(listed.split(/\r?\n/u));
       execFileSync(tarBin, ["-xf", archivePath, "-C", extractDir, distMeta.innerNodePath], {

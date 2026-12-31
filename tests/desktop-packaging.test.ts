@@ -8,6 +8,7 @@ import os from "node:os";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import test from "node:test";
+import { fileURLToPath } from "node:url";
 import { applyPendingUpgradeRollbackIfPresent } from "../packages/ports/src/backup/upgrade-snapshot.ts";
 import { BANNED_BRAND_TERMS } from "../scripts/brand-terms.ts";
 import {
@@ -22,7 +23,15 @@ import {
 } from "../scripts/build-desktop-runtime.mjs";
 import { validateReleaseVersion } from "../scripts/build-npm-release.mjs";
 
-const ROOT = path.resolve(path.dirname(new URL(import.meta.url).pathname), "..");
+const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+
+function resolveTarBin(): string {
+  if (process.platform === "win32") {
+    const systemTar = path.join(process.env.SystemRoot || "C:\\Windows", "System32", "tar.exe");
+    if (fs.existsSync(systemTar)) return systemTar;
+  }
+  return "tar";
+}
 
 function makeTempDir(prefix: string): string {
   return fs.mkdtempSync(path.join(os.tmpdir(), prefix));
@@ -223,7 +232,7 @@ test("DESKTOP-RUNTIME-1: build-desktop-runtime.mjs validates targets, verifies N
 
   const archiveName = `${stem}.tar.gz`;
   const archivePath = path.join(tmpRoot, archiveName);
-  execFileSync("tar", ["-czf", archivePath, "-C", fakeArchiveSrc, stem]);
+  execFileSync(resolveTarBin(), ["-czf", archivePath, "-C", fakeArchiveSrc, stem]);
   const archiveBytes = fs.readFileSync(archivePath);
   const archiveSha = sha256Buf(archiveBytes);
 
