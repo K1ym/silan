@@ -10,7 +10,7 @@ export const OFFLINE_MCP_CATALOG: readonly McpCatalogEntry[] = [
     suggestedId: "managed-browser",
     title: "Managed Browser",
     description: "Built-in zero-IPC privacy-isolated browser with DNS-pinned proxy and last-inch confirmation.",
-    version: "0.4.0",
+    version: "0.5.9",
     category: "web",
     transport: "stdio",
     trustTier: "builtin_verified",

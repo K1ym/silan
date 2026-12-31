@@ -12,7 +12,7 @@ TARGET_REF="${SILAN_STAGING_TARGET_REF:-origin/main}"
 REPO_DIR="${DEFAULT_REPO_DIR}"
 DATA_DIR="${SILAN_DATA_DIR:-${HOME}/.silan-data}"
 BACKUP_DIR="${SILAN_BACKUP_DIR:-${HOME}/.silan-backups}"
-# Source-verified unauthenticated daemon liveness route (apps/daemon/src/routes/index.ts:91).
+# Source-verified unauthenticated daemon liveness route (apps/daemon/src/routes/index.ts:98).
 HEALTH_URL="${SILAN_STAGING_HEALTH_URL:-http://127.0.0.1:4731/health}"
 HEALTH_TIMEOUT="${SILAN_STAGING_HEALTH_TIMEOUT:-30}"
 RESTART_CMD="${SILAN_STAGING_RESTART_CMD:-}"
@@ -583,8 +583,8 @@ step_conditional_frontend_build() {
   log "Building apps/web -> apps/web/dist..."
   (cd "${REPO_DIR}/apps/web" && npm run build) || return 1
 
-  if [ ! -d "${REPO_DIR}/apps/web/dist" ]; then
-    err "apps/web build finished without producing ${REPO_DIR}/apps/web/dist"
+  if [ ! -f "${REPO_DIR}/apps/web/dist/index.html" ]; then
+    err "apps/web build finished without producing ${REPO_DIR}/apps/web/dist/index.html"
     return 1
   fi
   return 0

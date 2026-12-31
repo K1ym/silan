@@ -35,8 +35,8 @@
 | **长期白盒记忆与遗忘** | 5 层披露边界记忆（`global / space / conversation / bot / botInSpace`）、`512d Int8` 混合向量 + 中文 FTS5 召回、无损历史原档检索、回合后无阻塞 `MemCell` 提炼与睡眠期**个人 Wiki** 编译（`≤ 5%` 日预算、安静**边注**）。**彻底遗忘**会销毁分区密钥。内核测试验证了 SQLite、WAL 与 FTS5 中的样本明文清理。[跨空间派生副本](docs/product/NOW.md)仍需验证，备份、导出与系统交换区另受[物理边界](docs/architecture/KERNEL_LIMITS.md)限制。 |
 | **放心放手、守住底线与零明文隐私** | 把人从频繁审批中解放出来：推动已授权范围内的可恢复改动低摩擦执行、诚实回执与冲突安全一键撤回；把真实花钱、扩大访问范围与不可逆外发守在 Ring-0 `2PC` **待确认**边界内，并配套零明文密钥库、Aho-Corasick 出站泄漏防火墙与 `bwrap --unshare-all` 沙箱。 |
 | **受控 `S2` 执行核与可替换执行生态** | 内置受控 `S2` 执行核（热更新 Markdown 提示词与 JSON 软策略 + 内核硬安全顶盖、KEK 加密轨迹与 True Resume、Space MCP 工具注册表），同时通过 `@earendil-works/pi-ai` 与可替换重型执行器端口原生调度 **Codex / Claude Code / Pi / Antigravity ACP**，拒绝整仓分叉绑定。 |
-| **前后端全栈合拢与七层设计系统（`v0.5.9`）** | 在 `main`（`cb5bbb60`）上，后端 **记忆与 SEAMS 自我演化 P0–P4**（`v0.5.8`）、**笔记任意历史版本时间轴 / 跨画布实时改块写穿 / 主权持久化执行策略热开关**（`v0.5.9`）、路线 A **`@silan/ui`**（`37` 组件 / `177` Tokens / `6` Logo，`31/31` Vitest；`Tailwind CSS v4` + `@base-ui/react` + `Tiptap v3` + `@xyflow/react` + `boopface` + `Streamdown/Shiki`）、**`@silan/web`**（Wave 0–5 全量直通 **105 个真实后端路由 + WS/SSE**，`88/88` Vitest，构建输出 `.silan/dist-next/`）以及双语官网 **`apps/website`**（`silan.io` / `silan.io/en`）已全部合拢（累计 **0 改 Ring-0/1**，根仓 `npm test` **`760/760` PASS**）。下一站 `v0.6` 聚焦桌面原生薄壳（`Tauri v2`）、浏览器剪藏扩展、Android 输入法 M5 真机联调与 14 天主力日用；线上 staging `:4731`（`apps/web/dist/`、`/home/ubuntu/.silan-data`）与安全冷启动默认策略（`legacy_trust_cell`、`enableDetachedRuns=false`）在切流签字前原样保留。 |
-| **机械化 4 环闭合架构与 CI** | 由自动化边界门禁（`BOUNDARY-1..5`、`BOUNDARY-UI`、`BOUNDARY-ROUTE-NO-SQL`、`tsconfig.contracts-browser.json` 与设计系统 Gate v2）守卫全仓单向依赖：Ring-0 零业务名词、Ring-0/1 零外部 npm 依赖、HTTP 路由零裸 SQL；CI `verify-frontend` 自动检查 `packages/ui` 与 `apps/web`，并落地零云端密钥 [Staging 发布脚本](scripts/deploy-staging.sh)。 |
+| **前后端全栈合拢与七层设计系统（`v0.5.9`）** | 在 `main` 上，后端 **记忆与 SEAMS 自我演化 P0–P4**（`v0.5.8`）、**笔记任意历史版本时间轴 / 跨画布实时改块写穿 / 主权持久化执行策略热开关**（`v0.5.9`）、路线 A **`@silan/ui`**（`37` 组件 / `177` Tokens / `6` Logo，`31/31` Vitest；`Tailwind CSS v4` + `@base-ui/react` + `Tiptap v3` + `@xyflow/react` + `boopface` + `Streamdown/Shiki`）、**`@silan/web`**（Wave 0–5 全量直通 **105 个真实后端路由 + WS/SSE**，`88/88` Vitest，构建已对齐 `apps/web/dist/`）以及双语官网 **`apps/website`**（`silan.io` / `silan.io/en`）已全部合拢（累计 **0 改 Ring-0/1**，根仓 `npm test` **`760/760` PASS**）。下一站 `v0.6` 聚焦桌面原生薄壳（`Tauri v2`）、浏览器剪藏扩展、Android 输入法 M5 真机联调、Silan Connect 账号中继对接与 14 天主力日用；安全冷启动默认策略（`legacy_trust_cell`、`enableDetachedRuns=false`）保持不变。 |
+| **机械化 4 环闭合架构与 CI** | 由自动化边界门禁（`BOUNDARY-1..5`、`BOUNDARY-UI`、`BOUNDARY-ROUTE-NO-SQL`、`tsconfig.contracts-browser.json` 与设计系统 Gate v2）守卫全仓单向依赖：Ring-0 零业务名词、Ring-0/1 零外部 npm 依赖、HTTP 路由零裸 SQL；CI `verify-frontend` 自动检查 `packages/ui`、`apps/web` 与 `apps/website`，并落地零云端密钥 [Staging 发布脚本](scripts/deploy-staging.sh)。 |
 
 ---
 
@@ -77,7 +77,7 @@ silan/
 ├── apps/
 │   ├── daemon/         # 单权威本地守护进程（routes/ stores/ services/ s2/ runtime/ security/ connectors/）
 │   ├── cli/            # 无头 CLI 客户端与交互式 silan tui
-│   ├── web/            # React 19 + Vite 8 主工作空间，直通 105 个后端路由（构建至 .silan/dist-next/）
+│   ├── web/            # React 19 + Vite 8 主工作空间，直通 105 个后端路由（构建至 apps/web/dist/）
 │   └── website/        # 双语官网（silan.io / silan.io/en）
 ├── config/
 │   ├── s2/             # 可热更新 Markdown 提示词与 JSON 软策略资产
@@ -91,7 +91,7 @@ silan/
 
 ## 快速验证与启动
 
-需要 **Node.js ≥ 24**（已在 CI 的 Node 24 与本地 Node 26 原生 TypeScript 和内置 `node:sqlite` 环境通过实测）。当前 `main`（`cb5bbb60`）根仓测试 **`760/760` PASS**（143 份测试文件，覆盖内核、后端、SEAMS P0–P4、`v0.5.9` 新能力、架构边界与 Gate v2），**`@silan/ui` `31/31` PASS**，**`@silan/web` `88/88` PASS**（11 个测试文件，构建输出至 `.silan/dist-next/`），**`@silan/website`** 类型检查 `0` 错误；线上 `:4731`（`apps/web/dist/`）与冷启动默认策略在切流签字前原样保留：
+需要 **Node.js ≥ 24**（已在 CI 的 Node 24 与本地 Node 26 原生 TypeScript 和内置 `node:sqlite` 环境通过实测）。当前 `main`（`v0.5.9`）根仓测试 **`760/760` PASS**（143 份测试文件，覆盖内核、后端、SEAMS P0–P4、`v0.5.9` 新能力、架构边界与 Gate v2），**`@silan/ui` `31/31` PASS**，**`@silan/web` `88/88` PASS**（11 个测试文件，构建输出至 `apps/web/dist/`），**`@silan/website`** 构建与类型检查 `0` 错误；冷启动安全策略默认保持 `legacy_trust_cell` 与 `enableDetachedRuns=false`：
 
 ```bash
 # 1. 安装依赖（根仓与前端子包）

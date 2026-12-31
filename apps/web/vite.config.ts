@@ -62,7 +62,7 @@ export default defineConfig({
     },
   },
   build: {
-    outDir: path.resolve(rootDir, "../../.silan/dist-next"),
+    outDir: path.resolve(rootDir, "dist"),
     emptyOutDir: true,
     rollupOptions: {
       output: {
