@@ -76,6 +76,17 @@ export function formatFriendlySecretName(rawName: string): {
   return { label: rawName, envKey: null };
 }
 
+export function buildGatewaySecretName(providerId: string): string {
+  const slug =
+    providerId
+      .trim()
+      .toUpperCase()
+      .replace(/[^A-Z0-9]+/g, "_")
+      .replace(/^_+|_+$/g, "")
+      .slice(0, 48) || "CUSTOM";
+  return `GATEWAY_${slug}_API_KEY`;
+}
+
 function formatUsd(amount: number): string {
   if (!Number.isFinite(amount)) return "$0.00";
   return amount > 0 && amount < 0.01 ? `$${amount.toFixed(4)}` : `$${amount.toFixed(2)}`;
@@ -105,6 +116,7 @@ export interface CustomGatewaysPanelProps {
   readonly secrets: readonly SecretMetadata[];
   readonly embedded?: boolean;
   readonly onSettingsUpdated: (next: RuntimeModelSettings) => void;
+  readonly onSecretsChanged?: () => void;
   readonly onToast: (msg: string) => void;
 }
 
@@ -113,6 +125,7 @@ export function CustomGatewaysPanel({
   secrets,
   embedded = false,
   onSettingsUpdated,
+  onSecretsChanged,
   onToast,
 }: CustomGatewaysPanelProps) {
   const [showAddForm, setShowAddForm] = useState(false);
@@ -120,10 +133,14 @@ export function CustomGatewaysPanel({
   const [providerId, setProviderId] = useState("");
   const [baseUrl, setBaseUrl] = useState("");
   const [apiFormat, setApiFormat] = useState<GatewayApiFormat>("openai-completions");
+  const [apiKey, setApiKey] = useState("");
   const [secretName, setSecretName] = useState("");
   const [modelsText, setModelsText] = useState("");
   const [testingId, setTestingId] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
+  const [editingKeyGwId, setEditingKeyGwId] = useState<string | null>(null);
+  const [editingKeyValue, setEditingKeyValue] = useState("");
+  const [updatingKeyId, setUpdatingKeyId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   const secretOptions = useMemo<ComboboxOption[]>(
@@ -141,6 +158,37 @@ export function CustomGatewaysPanel({
   );
 
   const customGateways = settings?.customGateways ?? [];
+
+  const upsertGatewaySecret = async (targetName: string, rawKeyValue: string): Promise<string> => {
+    const cleanVal = rawKeyValue.trim();
+    const existing = secrets.find(
+      (s) => !s.revoked && s.spaceId === null && s.name.toUpperCase() === targetName.toUpperCase(),
+    );
+    if (existing) {
+      await systemApi.rotateSecret(existing.id, { value: cleanVal, callerSpaceId: null });
+      onSecretsChanged?.();
+      return existing.name;
+    }
+    try {
+      const created = await systemApi.storeSecret({
+        name: targetName,
+        value: cleanVal,
+        spaceId: null,
+        kind: "api_key",
+      });
+      onSecretsChanged?.();
+      return created.secret.name;
+    } catch (storeErr) {
+      const freshSecrets = await systemApi.listSecrets({ includeGlobal: true, includeRevoked: false });
+      const matched = freshSecrets.find(
+        (s) => !s.revoked && s.spaceId === null && s.name.toUpperCase() === targetName.toUpperCase(),
+      );
+      if (!matched) throw storeErr;
+      await systemApi.rotateSecret(matched.id, { value: cleanVal, callerSpaceId: null });
+      onSecretsChanged?.();
+      return matched.name;
+    }
+  };
 
   const persistGateways = async (nextGateways: ModelGatewayConfig[], successMsg: string) => {
     setSaving(true);
@@ -169,10 +217,16 @@ export function CustomGatewaysPanel({
     setTestingId("__draft__");
     setError(null);
     try {
+      const trimmedKey = apiKey.trim();
+      const trimmedSecret = secretName.trim();
       const res = await systemApi.fetchGatewayModels({
         baseUrl: baseUrl.trim(),
         apiFormat,
-        ...(secretName.trim() ? { secretName: secretName.trim() } : {}),
+        ...(trimmedKey
+          ? { apiKey: trimmedKey }
+          : trimmedSecret
+            ? { secretName: trimmedSecret }
+            : {}),
         ...(providerId.trim() ? { providerId: providerId.trim().toLowerCase() } : {}),
       });
       const fetchedIds = res.models.slice(0, 12).map((m) => m.id);
@@ -198,30 +252,94 @@ export function CustomGatewaysPanel({
     if (!cleanUrl) return setError("请填写接口地址（例如 http://127.0.0.1:11434/v1）");
     if (parsedModels.length === 0) return setError("请至少填写一个模型名称，或点击「测试并拉取模型」自动填充");
 
-    const nextGw: ModelGatewayConfig = {
-      id: slugGatewayId(cleanProv),
-      providerId: cleanProv,
-      label: cleanLabel,
-      baseUrl: cleanUrl,
-      apiFormat,
-      secretName: secretName.trim() || null,
-      models: parsedModels.slice(0, 64).map((id) => ({
-        id,
-        contextWindow: 128_000,
-        reasoning: false,
-        cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
-        pricingMode: "unknown",
-      })),
-      enabled: true,
-    };
+    setSaving(true);
+    setError(null);
+    try {
+      let boundSecretName: string | null = secretName.trim() || null;
+      if (apiKey.trim()) {
+        const desiredName = boundSecretName ?? buildGatewaySecretName(cleanProv);
+        boundSecretName = await upsertGatewaySecret(desiredName, apiKey.trim());
+      }
 
-    await persistGateways([...customGateways, nextGw], `已添加自定义接口「${cleanLabel}」`);
-    setLabel("");
-    setProviderId("");
-    setBaseUrl("");
-    setSecretName("");
-    setModelsText("");
-    setShowAddForm(false);
+      const nextGw: ModelGatewayConfig = {
+        id: slugGatewayId(cleanProv),
+        providerId: cleanProv,
+        label: cleanLabel,
+        baseUrl: cleanUrl,
+        apiFormat,
+        secretName: boundSecretName,
+        models: parsedModels.slice(0, 64).map((id) => ({
+          id,
+          contextWindow: 128_000,
+          reasoning: false,
+          cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+          pricingMode: "unknown",
+        })),
+        enabled: true,
+      };
+
+      const base: RuntimeModelSettings = settings ?? {
+        defaultProvider: null,
+        defaultModelId: null,
+        defaultThinkingEffort: "off",
+        customGateways: [],
+      };
+      const saved = await systemApi.saveModelSettings({
+        ...base,
+        customGateways: [...customGateways, nextGw],
+      });
+      onSettingsUpdated(saved.settings);
+      onToast(`已添加自定义接口「${cleanLabel}」`);
+      setLabel("");
+      setProviderId("");
+      setBaseUrl("");
+      setApiKey("");
+      setSecretName("");
+      setModelsText("");
+      setShowAddForm(false);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : "保存自定义接口失败";
+      setError(msg);
+      onToast(`保存失败：${msg}`);
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleUpdateExistingKey = async (gw: ModelGatewayConfig) => {
+    const cleanKey = editingKeyValue.trim();
+    if (!cleanKey) return setError("请输入新的 API Key");
+    setUpdatingKeyId(gw.id);
+    setError(null);
+    try {
+      const targetSecretName = gw.secretName || buildGatewaySecretName(gw.providerId);
+      const savedName = await upsertGatewaySecret(targetSecretName, cleanKey);
+      if (gw.secretName !== savedName) {
+        const updatedGateways = customGateways.map((item) =>
+          item.id === gw.id ? { ...item, secretName: savedName } : item,
+        );
+        const base: RuntimeModelSettings = settings ?? {
+          defaultProvider: null,
+          defaultModelId: null,
+          defaultThinkingEffort: "off",
+          customGateways: [],
+        };
+        const saved = await systemApi.saveModelSettings({
+          ...base,
+          customGateways: updatedGateways,
+        });
+        onSettingsUpdated(saved.settings);
+      }
+      setEditingKeyGwId(null);
+      setEditingKeyValue("");
+      onToast(`已更新接口「${gw.label}」的密钥`);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : "更新密钥失败";
+      setError(msg);
+      onToast(`更新失败：${msg}`);
+    } finally {
+      setUpdatingKeyId(null);
+    }
   };
 
   const handleTestExisting = async (gw: ModelGatewayConfig) => {
@@ -272,18 +390,31 @@ export function CustomGatewaysPanel({
               <SelectField ariaLabel="自定义接口协议" value={apiFormat} onValueChange={(v) => setApiFormat(v as GatewayApiFormat)} options={[...GATEWAY_FORMAT_OPTIONS]} />
             </div>
           </div>
-          <Combobox
-            label="关联凭据（本机免密钥可留空）"
-            ariaLabel="接口关联凭据名称"
-            size="sm"
-            allowCustomValue
-            clearable
-            value={secretName}
-            onValueChange={setSecretName}
-            options={secretOptions}
-            placeholder="选择已有凭据或留空"
-            emptyMessage="暂无匹配凭据"
-          />
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <Input
+              label="API Key"
+              aria-label="自定义接口 API Key"
+              size="sm"
+              type="password"
+              revealable
+              autoComplete="off"
+              value={apiKey}
+              onValueChange={setApiKey}
+              placeholder="sk-...（本地免密接口可留空）"
+            />
+            <Combobox
+              label="凭据别名（可选）"
+              ariaLabel="接口关联凭据名称"
+              size="sm"
+              allowCustomValue
+              clearable
+              value={secretName}
+              onValueChange={setSecretName}
+              options={secretOptions}
+              placeholder="留空自动命名保存"
+              emptyMessage="可直接输入或留空自动生成"
+            />
+          </div>
           <Input label="可用模型列表（逗号分隔）" aria-label="自定义接口模型列表" size="sm" value={modelsText} onValueChange={setModelsText} placeholder="例如：qwen2.5:14b, llama3.3" />
           <div className="flex flex-wrap items-center justify-end gap-2 pt-1">
             <Button variant="secondary" size="xs" disabled={testingId === "__draft__" || !baseUrl.trim()} onClick={() => void handleTestDraft()}>
@@ -303,35 +434,86 @@ export function CustomGatewaysPanel({
         <div className="divide-y divide-hairline">
           {customGateways.map((gw) => {
             const secretDisplay = gw.secretName ? formatFriendlySecretName(gw.secretName).label : "免密钥";
+            const isEditingKey = editingKeyGwId === gw.id;
+            const isUpdatingKey = updatingKeyId === gw.id;
             return (
-              <div key={gw.id} className="py-3 flex flex-wrap items-start justify-between gap-3">
-                <div className="min-w-0 space-y-1">
+              <div key={gw.id} className="py-3 space-y-2">
+                <div className="flex flex-wrap items-start justify-between gap-3">
+                  <div className="min-w-0 space-y-1">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="text-caption font-medium text-ink">{gw.label}</span>
+                      <Badge tone="neutral" size="xs">{gw.providerId}</Badge>
+                    </div>
+                    <div className="font-mono text-micro text-ink-muted break-all">{gw.baseUrl}</div>
+                    <div className="text-micro text-ink-muted">
+                      接口协议：{GATEWAY_FORMAT_LABEL[gw.apiFormat] ?? gw.apiFormat} · 模型 {gw.models.length} 个 · 凭据：{secretDisplay}
+                    </div>
+                  </div>
                   <div className="flex flex-wrap items-center gap-2">
-                    <span className="text-caption font-medium text-ink">{gw.label}</span>
-                    <Badge tone="neutral" size="xs">{gw.providerId}</Badge>
-                  </div>
-                  <div className="font-mono text-micro text-ink-muted break-all">{gw.baseUrl}</div>
-                  <div className="text-micro text-ink-muted">
-                    接口协议：{GATEWAY_FORMAT_LABEL[gw.apiFormat] ?? gw.apiFormat} · 模型 {gw.models.length} 个 · 凭据：{secretDisplay}
+                    <Switch
+                      checked={gw.enabled}
+                      disabled={saving}
+                      ariaLabel={`启用自定义接口 ${gw.label}`}
+                      onCheckedChange={(nextEnabled) => {
+                        const updated = customGateways.map((item) => (item.id === gw.id ? { ...item, enabled: nextEnabled } : item));
+                        void persistGateways(updated, nextEnabled ? `已启用接口「${gw.label}」` : `已暂停接口「${gw.label}」`);
+                      }}
+                    />
+                    <Button
+                      variant="secondary"
+                      size="xs"
+                      disabled={saving || isUpdatingKey}
+                      onClick={() => {
+                        setError(null);
+                        setEditingKeyValue("");
+                        setEditingKeyGwId(isEditingKey ? null : gw.id);
+                      }}
+                    >
+                      {gw.secretName ? "更新密钥" : "配置密钥"}
+                    </Button>
+                    <Button variant="ghost" size="xs" disabled={testingId === gw.id} onClick={() => void handleTestExisting(gw)}>
+                      {testingId === gw.id ? "测试中…" : "测试"}
+                    </Button>
+                    <Button variant="danger" size="xs" disabled={saving} onClick={() => void persistGateways(customGateways.filter((i) => i.id !== gw.id), `已移除接口「${gw.label}」`)}>
+                      移除
+                    </Button>
                   </div>
                 </div>
-                <div className="flex items-center gap-2">
-                  <Switch
-                    checked={gw.enabled}
-                    disabled={saving}
-                    ariaLabel={`启用自定义接口 ${gw.label}`}
-                    onCheckedChange={(nextEnabled) => {
-                      const updated = customGateways.map((item) => (item.id === gw.id ? { ...item, enabled: nextEnabled } : item));
-                      void persistGateways(updated, nextEnabled ? `已启用接口「${gw.label}」` : `已暂停接口「${gw.label}」`);
-                    }}
-                  />
-                  <Button variant="ghost" size="xs" disabled={testingId === gw.id} onClick={() => void handleTestExisting(gw)}>
-                    {testingId === gw.id ? "测试中…" : "测试"}
-                  </Button>
-                  <Button variant="danger" size="xs" disabled={saving} onClick={() => void persistGateways(customGateways.filter((i) => i.id !== gw.id), `已移除接口「${gw.label}」`)}>
-                    移除
-                  </Button>
-                </div>
+                {isEditingKey ? (
+                  <div className="rounded-sm bg-recessed p-3 flex flex-wrap items-center gap-2">
+                    <div className="flex-1 min-w-0">
+                      <Input
+                        aria-label={`更新 ${gw.label} API Key`}
+                        size="sm"
+                        type="password"
+                        revealable
+                        autoComplete="off"
+                        value={editingKeyValue}
+                        onValueChange={setEditingKeyValue}
+                        placeholder="sk-...（粘贴新的 API Key）"
+                      />
+                    </div>
+                    <Button
+                      variant="primary"
+                      size="xs"
+                      disabled={isUpdatingKey || !editingKeyValue.trim()}
+                      onClick={() => void handleUpdateExistingKey(gw)}
+                    >
+                      {isUpdatingKey ? "保存中…" : "保存密钥"}
+                    </Button>
+                    <Button
+                      variant="ghost"
+                      size="xs"
+                      disabled={isUpdatingKey}
+                      onClick={() => {
+                        setEditingKeyGwId(null);
+                        setEditingKeyValue("");
+                      }}
+                    >
+                      取消
+                    </Button>
+                  </div>
+                ) : null}
               </div>
             );
           })}

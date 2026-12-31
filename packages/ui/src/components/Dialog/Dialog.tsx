@@ -10,6 +10,9 @@ export interface DialogProps {
   readonly title: string;
   readonly subtitle?: string;
   readonly width?: "md" | "lg" | "xl";
+  readonly size?: "default" | "settings";
+  readonly fixedSize?: boolean;
+  readonly bodyClassName?: string;
   readonly children: ReactNode;
 }
 
@@ -25,8 +28,13 @@ export function Dialog({
   title,
   subtitle,
   width = "lg",
+  size = "default",
+  fixedSize = false,
+  bodyClassName,
   children,
 }: DialogProps) {
+  const isSettingsFixed = size === "settings" || fixedSize;
+
   return (
     <BaseDialog
       open={open}
@@ -36,7 +44,7 @@ export function Dialog({
       panelClassName={cn(
         "fixed z-50 bg-surface flex flex-col overflow-hidden",
         "inset-0 rounded-none sm:inset-auto sm:left-1/2 sm:top-1/2 sm:-translate-x-1/2 sm:-translate-y-1/2 sm:rounded-card sm:max-h-[86%]",
-        DIALOG_WIDTH_CLASSES[width],
+        isSettingsFixed ? "sm:w-[min(900px,92vw)] sm:h-[640px]" : DIALOG_WIDTH_CLASSES[width],
       )}
     >
       <div className="flex items-start justify-between gap-3 px-6 py-4 border-b border-hairline shrink-0">
@@ -48,7 +56,15 @@ export function Dialog({
           <Icon name="x" size="md" />
         </Button>
       </div>
-      <div className="flex-1 min-h-0 overflow-y-auto">{children}</div>
+      <div
+        className={cn(
+          "flex-1 min-h-0",
+          isSettingsFixed ? "overflow-hidden flex flex-col" : "overflow-y-auto",
+          bodyClassName,
+        )}
+      >
+        {children}
+      </div>
     </BaseDialog>
   );
 }

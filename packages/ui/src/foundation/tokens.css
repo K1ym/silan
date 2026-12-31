@@ -170,6 +170,31 @@
     --color-human-mark-text: #123EC2;
     --color-selection-bg: rgba(22, 76, 224, 0.16);
 
+    /* ── Harmonized Notion-Grade Paper Tones (Seamless Sheet + Desk Surround) ── */
+    --color-paper-pure-surface: #FFFFFF;
+    --color-paper-pure-surround: #F4F4F5;
+    --color-paper-pure-recessed: #F5F5F6;
+    --color-paper-pure-hover: #F2F2F4;
+    --color-paper-pure-swatch: #FFFFFF;
+
+    --color-paper-warm-surface: #FBF8F3;
+    --color-paper-warm-surround: #F3EFE7;
+    --color-paper-warm-recessed: #F4EFE6;
+    --color-paper-warm-hover: #EFE9DE;
+    --color-paper-warm-swatch: #F5EFE4;
+
+    --color-paper-mist-surface: #F7F8F9;
+    --color-paper-mist-surround: #EEF0F2;
+    --color-paper-mist-recessed: #EFF1F3;
+    --color-paper-mist-hover: #E8ECEF;
+    --color-paper-mist-swatch: #ECEFF2;
+
+    --color-paper-cobalt-surface: #F7F9FE;
+    --color-paper-cobalt-surround: #EDF1FA;
+    --color-paper-cobalt-recessed: #EEF2FB;
+    --color-paper-cobalt-hover: #E6ECFA;
+    --color-paper-cobalt-swatch: #E8EEFC;
+
     /* ── Layered Airy Shadows ── */
     --shadow-card: 0 1px 2px rgba(0, 0, 0, 0.045), 0 4px 12px rgba(0, 0, 0, 0.045);
     --shadow-card-hover: 0 2px 6px rgba(0, 0, 0, 0.07), 0 12px 26px -6px rgba(0, 0, 0, 0.10);
@@ -363,6 +388,30 @@
     --color-human-mark-bg: rgba(47, 107, 255, 0.20);
     --color-human-mark-text: #9BB8FF;
     --color-selection-bg: rgba(47, 107, 255, 0.32);
+
+    --color-paper-pure-surface: #1C202E;
+    --color-paper-pure-surround: #171B26;
+    --color-paper-pure-recessed: #222736;
+    --color-paper-pure-hover: #252B3C;
+    --color-paper-pure-swatch: #1C202E;
+
+    --color-paper-warm-surface: #23201C;
+    --color-paper-warm-surround: #1B1916;
+    --color-paper-warm-recessed: #2B2722;
+    --color-paper-warm-hover: #302C26;
+    --color-paper-warm-swatch: #2E2922;
+
+    --color-paper-mist-surface: #1D222B;
+    --color-paper-mist-surround: #161A22;
+    --color-paper-mist-recessed: #242A35;
+    --color-paper-mist-hover: #29303D;
+    --color-paper-mist-swatch: #262D38;
+
+    --color-paper-cobalt-surface: #1B2133;
+    --color-paper-cobalt-surround: #141928;
+    --color-paper-cobalt-recessed: #22293F;
+    --color-paper-cobalt-hover: #273049;
+    --color-paper-cobalt-swatch: #242D47;
 
     --shadow-card: 0 1px 2px rgba(0, 0, 0, 0.30), 0 6px 18px -4px rgba(0, 0, 0, 0.42);
     --shadow-card-hover: 0 4px 12px rgba(0, 0, 0, 0.40), 0 14px 30px -6px rgba(0, 0, 0, 0.56);
@@ -796,10 +845,92 @@
     pointer-events: none;
   }
 
+  /* Harmonized Paper Tone Surfaces (Tints Reading/Writing Sheet + Studio Surround Seamlessly) */
+  .silan-paper-stage {
+    background-color: var(--color-paper-pure-surface);
+  }
+
+  .silan-paper-stage[data-paper-tone="warm"] {
+    background-color: var(--color-paper-warm-surface);
+  }
+
+  .silan-paper-stage[data-paper-tone="mist"] {
+    background-color: var(--color-paper-mist-surface);
+  }
+
+  .silan-paper-stage[data-paper-tone="cobalt"] {
+    background-color: var(--color-paper-cobalt-surface);
+  }
+
+  @media (min-width: 768px) {
+    .silan-paper-stage {
+      background-color: var(--color-paper-pure-surround);
+    }
+
+    .silan-paper-stage[data-paper-tone="warm"] {
+      background-color: var(--color-paper-warm-surround);
+    }
+
+    .silan-paper-stage[data-paper-tone="mist"] {
+      background-color: var(--color-paper-mist-surround);
+    }
+
+    .silan-paper-stage[data-paper-tone="cobalt"] {
+      background-color: var(--color-paper-cobalt-surround);
+    }
+  }
+
+  .silan-paper-sheet[data-paper-tone="pure"] {
+    background-color: var(--color-paper-pure-surface);
+  }
+
+  .silan-paper-sheet[data-paper-tone="warm"] {
+    background-color: var(--color-paper-warm-surface);
+    --color-bg-surface: var(--color-paper-warm-surface);
+    --color-bg-recessed: var(--color-paper-warm-recessed);
+    --color-bg-surface-hover: var(--color-paper-warm-hover);
+    --color-callout-bg: var(--color-paper-warm-recessed);
+    --color-code-bg: var(--color-paper-warm-recessed);
+  }
+
+  .silan-paper-sheet[data-paper-tone="mist"] {
+    background-color: var(--color-paper-mist-surface);
+    --color-bg-surface: var(--color-paper-mist-surface);
+    --color-bg-recessed: var(--color-paper-mist-recessed);
+    --color-bg-surface-hover: var(--color-paper-mist-hover);
+    --color-callout-bg: var(--color-paper-mist-recessed);
+    --color-code-bg: var(--color-paper-mist-recessed);
+  }
+
+  .silan-paper-sheet[data-paper-tone="cobalt"] {
+    background-color: var(--color-paper-cobalt-surface);
+    --color-bg-surface: var(--color-paper-cobalt-surface);
+    --color-bg-recessed: var(--color-paper-cobalt-recessed);
+    --color-bg-surface-hover: var(--color-paper-cobalt-hover);
+    --color-callout-bg: var(--color-paper-cobalt-recessed);
+    --color-code-bg: var(--color-paper-cobalt-recessed);
+  }
+
+  .silan-paper-swatch[data-paper-tone="pure"] {
+    background-color: var(--color-paper-pure-swatch);
+  }
+
+  .silan-paper-swatch[data-paper-tone="warm"] {
+    background-color: var(--color-paper-warm-swatch);
+  }
+
+  .silan-paper-swatch[data-paper-tone="mist"] {
+    background-color: var(--color-paper-mist-swatch);
+  }
+
+  .silan-paper-swatch[data-paper-tone="cobalt"] {
+    background-color: var(--color-paper-cobalt-swatch);
+  }
+
   /* Tiptap v3 ProseMirror Editor Clean Surface Typography */
   .silan-tiptap .ProseMirror {
     outline: none;
-    color: var(--color-ink);
+    color: var(--color-text-primary);
     word-break: break-word;
   }
 
@@ -829,18 +960,30 @@
     margin-top: 0.25em;
   }
 
+  .silan-tiptap .ProseMirror a {
+    color: var(--color-accent-text);
+    text-decoration: underline;
+    text-underline-offset: 3px;
+    cursor: pointer;
+  }
+
+  .silan-tiptap .ProseMirror s {
+    color: var(--color-text-muted);
+  }
+
   .silan-tiptap .ProseMirror code {
     font-family: var(--font-mono);
     font-size: 0.86em;
-    background: var(--color-bg-code);
-    padding: 0.1em 0.35em;
+    background-color: var(--color-code-bg);
+    color: var(--color-text-primary);
+    padding: 0.12em 0.38em;
     border-radius: var(--radius-xs);
   }
 
   .silan-tiptap .ProseMirror p.is-editor-empty:first-child::before {
     content: attr(data-placeholder);
     float: left;
-    color: var(--color-ink-muted);
+    color: var(--color-text-muted);
     pointer-events: none;
     height: 0;
   }
