@@ -266,7 +266,7 @@ pub fn resolve_runtime_paths(
                 .join("desktop")
                 .join("scripts")
                 .join("desktop-pre-upgrade-snapshot.mjs");
-            let runtime_version = read_package_version(repo).unwrap_or_else(|| "2.0.0-alpha.3-dev".into());
+            let runtime_version = read_package_version(repo).unwrap_or_else(|| "2.0.0-alpha.4-dev".into());
             return Ok(ResolvedRuntime {
                 source: RuntimeSource::DevWorkspace,
                 runtime_version,
@@ -404,9 +404,9 @@ mod tests {
         let dir = env::temp_dir().join(format!("silan-cfg-data-{nonce}"));
         fs::create_dir_all(&dir).unwrap();
 
-        write_runtime_version_marker(&dir, "2.0.0-alpha.3").unwrap();
+        write_runtime_version_marker(&dir, "2.0.0-alpha.4").unwrap();
         let marker = read_runtime_version_marker(&dir).unwrap();
-        assert_eq!(marker.runtime_version, "2.0.0-alpha.3");
+        assert_eq!(marker.runtime_version, "2.0.0-alpha.4");
 
         fs::write(
             dir.join(DESKTOP_SETTINGS_FILE),

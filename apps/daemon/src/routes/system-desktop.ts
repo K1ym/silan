@@ -285,7 +285,7 @@ export function registerSystemDesktopRoutes(
       getRedactor: () => deps.redactor,
       getScanner: () => deps.scanner,
     });
-  const daemonVersion = opts?.daemonVersion ?? "2.0.0-alpha.3";
+  const daemonVersion = opts?.daemonVersion ?? "2.0.0-alpha.4";
 
   app.post("/api/system/lock", (c) => {
     c.header("Cache-Control", "no-store");

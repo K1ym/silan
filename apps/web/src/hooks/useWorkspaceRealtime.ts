@@ -192,6 +192,9 @@ export function useWorkspaceRealtime(options: UseWorkspaceRealtimeOptions): void
         if (!ev.spaceId || cur.activeSpace?.id === ev.spaceId) {
           scheduleSpaceRefresh();
         }
+        if (ev.type === "note.created" || ev.type === "note.deleted") {
+          void cur.onRefreshWorkspace(cur.activeSpace?.id);
+        }
         return;
       }
 
@@ -210,6 +213,9 @@ export function useWorkspaceRealtime(options: UseWorkspaceRealtimeOptions): void
         }
         if (!ev.spaceId || cur.activeSpace?.id === ev.spaceId) {
           scheduleSpaceRefresh();
+        }
+        if (ev.type === "canvas.created" || ev.type === "canvas.deleted") {
+          void cur.onRefreshWorkspace(cur.activeSpace?.id);
         }
         return;
       }

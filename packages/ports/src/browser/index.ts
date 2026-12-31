@@ -246,7 +246,7 @@ export class ManagedBrowserPort {
 
       const mcpServer = await createConnection({ imageResponses: "omit" }, async () => context!);
       const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
-      const mcpClient = new Client({ name: "silan-managed-browser", version: "2.0.0-alpha.3" });
+      const mcpClient = new Client({ name: "silan-managed-browser", version: "2.0.0-alpha.4" });
       await mcpServer.connect(serverTransport);
       await mcpClient.connect(clientTransport);
 

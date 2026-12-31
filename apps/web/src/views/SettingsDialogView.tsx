@@ -572,7 +572,6 @@ export function SettingsDialogView({
                 <div className="space-y-1">
                   <span className="text-caption font-medium text-ink-secondary block">
                     {secretDisplay.label}
-                    {secretDisplay.envKey ? <span className="font-mono text-micro text-ink-muted ml-2">{secretDisplay.envKey}</span> : null}
                   </span>
                   <Input
                     aria-label="服务商密钥" type="password" revealable autoComplete="off"

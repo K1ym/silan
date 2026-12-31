@@ -37,9 +37,45 @@ export interface S2CreationToolEnv {
   readonly onNotePatchCommitted?: (params: { noteId: string; revision: number }) => void;
 }
 
+function resolveArtifactDestinationSpace(env: S2CreationToolEnv): Space {
+  const { deps, space, effectiveAuth } = env;
+  if (!space) throw new Error("SpaceRequiredForEffectClass: artifact creation requires a Space");
+  const isPersonalInbox =
+    space.id === "spc_personal_inbox" || space.tags.includes("system:personal-inbox");
+  if (
+    isPersonalInbox &&
+    effectiveAuth.isHuman &&
+    (!effectiveAuth.spaceId || effectiveAuth.spaceId === space.id)
+  ) {
+    const allActive = deps.store
+      .listSpaces({ includeArchived: false })
+      .filter(
+        (s) =>
+          s.id !== "spc_personal_inbox" &&
+          !s.tags.includes("system:personal-inbox") &&
+          s.lifecycleState === "active" &&
+          s.status !== "dropped" &&
+          !isSpaceCompartmentShredded(deps, s),
+      );
+    const activeIds = new Set(allActive.map((s) => s.id));
+    const visibleUserSpaces = allActive.filter((s) => {
+      const upgradeTag = s.tags.find((t) => t.startsWith("upgraded_to_shared:"));
+      if (!upgradeTag) return true;
+      const targetSharedId = upgradeTag.slice("upgraded_to_shared:".length);
+      return !activeIds.has(targetSharedId);
+    });
+    if (visibleUserSpaces.length > 0) {
+      const chosen = [...visibleUserSpaces].sort((a, b) => b.updatedAtMs - a.updatedAtMs)[0]!;
+      deps.kekManager.ensureCompartmentKek(deps.kernel, chosen.compartmentId);
+      return chosen;
+    }
+  }
+  return space;
+}
+
 export function executeS2NoteCreate(env: S2CreationToolEnv, args: S2NoteCreateArgs): Record<string, unknown> {
-  const { deps, space, bot, verifiedInitiatedBy, firewall, redactText } = env;
-  if (!space) throw new Error("SpaceRequiredForEffectClass: note_create requires a Space");
+  const { deps, bot, verifiedInitiatedBy, firewall, redactText } = env;
+  const space = resolveArtifactDestinationSpace(env);
   if (isSpaceCompartmentShredded(deps, space)) {
     throw new Error(`CompartmentShredded: space '${space.id}' was crypto-shredded`);
   }
@@ -118,6 +154,7 @@ export function executeS2NoteCreate(env: S2CreationToolEnv, args: S2NoteCreateAr
   });
   return {
     ok: true,
+    spaceId: space.id,
     noteId: created.id,
     title: redactText(created.title),
     revision: created.revision,
@@ -125,8 +162,8 @@ export function executeS2NoteCreate(env: S2CreationToolEnv, args: S2NoteCreateAr
 }
 
 export function executeS2CanvasCreate(env: S2CreationToolEnv, args: S2CanvasCreateArgs): Record<string, unknown> {
-  const { deps, space, bot, verifiedInitiatedBy, firewall, redactText } = env;
-  if (!space) throw new Error("SpaceRequiredForEffectClass: canvas_create requires a Space");
+  const { deps, bot, verifiedInitiatedBy, firewall, redactText } = env;
+  const space = resolveArtifactDestinationSpace(env);
   if (isSpaceCompartmentShredded(deps, space)) {
     throw new Error(`CompartmentShredded: space '${space.id}' was crypto-shredded`);
   }
@@ -244,6 +281,7 @@ export function executeS2CanvasCreate(env: S2CreationToolEnv, args: S2CanvasCrea
   });
   return {
     ok: true,
+    spaceId: space.id,
     canvasId: canvas.id,
     title: redactText(canvas.title),
     nodeCount: canvas.nodes.length,

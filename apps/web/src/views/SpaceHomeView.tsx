@@ -245,8 +245,60 @@ export function SpaceHomeView({
                 />
               </div>
 
-              {/* Desktop & Tablet (>= 768px): Pure Folder Actions */}
-              <div className="hidden md:flex flex-wrap items-center justify-end gap-2 shrink-0">
+              {/* Compact Desktop (768px..1279px, e.g. 960x640): Preserve Full Folder Title + Overflow Menu */}
+              <div className="hidden md:flex xl:hidden items-center justify-end gap-2 shrink-0 pr-10">
+                <button
+                  type="button"
+                  onClick={onCreateCanvas}
+                  className="h-8 px-3 rounded-control bg-surface border border-hairline text-ink hover:bg-surface-hover text-caption font-medium inline-flex items-center gap-2 transition-colors cursor-pointer"
+                >
+                  <Icon name="layers" size="sm" />
+                  <span>新建画布</span>
+                </button>
+                <Button variant="primary" size="sm" onClick={onCreateNote}>
+                  <Icon name="plus" size="sm" />
+                  新建笔记
+                </Button>
+                <DropdownMenu
+                  align="end"
+                  trigger={
+                    <button
+                      type="button"
+                      aria-label="更多空间操作"
+                      className="size-8 rounded-control bg-surface border border-hairline text-ink-secondary hover:bg-surface-hover inline-flex items-center justify-center transition-colors cursor-pointer"
+                    >
+                      <Icon name="more" size="sm" />
+                    </button>
+                  }
+                  items={[
+                    {
+                      id: "mount",
+                      label: "关联文件夹",
+                      icon: "folderOpen",
+                      onSelect: () => setMounting((v) => !v),
+                    },
+                    {
+                      id: "invite",
+                      label: "邀请成员",
+                      icon: "users",
+                      onSelect: () => {
+                        setInviteError(null);
+                        setInviteResult(null);
+                        setInviteOpen(true);
+                      },
+                    },
+                    {
+                      id: "details",
+                      label: "空间详情",
+                      icon: "sliders",
+                      onSelect: handleOpenSpaceDetails,
+                    },
+                  ]}
+                />
+              </div>
+
+              {/* Wide Desktop (>= 1280px): Pure Folder Actions */}
+              <div className="hidden xl:flex flex-wrap items-center justify-end gap-2 shrink-0 pr-10">
                 <button
                   type="button"
                   onClick={() => {

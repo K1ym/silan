@@ -469,7 +469,7 @@ export function PaperStudioView({
       className="silan-paper-stage h-full w-full flex text-ink overflow-hidden transition-colors duration-200"
     >
       <div className="flex-1 min-w-0 h-full flex flex-col relative overflow-hidden">
-        <header className="hidden md:flex h-12 px-4 items-center justify-between gap-3 shrink-0 select-none">
+        <header className={`hidden md:flex h-12 pl-4 ${isPortaled ? "pr-14" : "pr-4"} items-center justify-between gap-3 shrink-0 select-none`}>
           <nav aria-label="文档路径" className="min-w-0 flex items-center gap-1 text-caption">
             <button
               type="button"

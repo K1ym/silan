@@ -428,7 +428,7 @@ export function SilanDock({
         <div className="flex-1 min-h-0 px-0 md:p-3 flex">
           <div className="flex-1 min-h-0 flex flex-col rounded-none md:rounded-card bg-surface md:shadow-[var(--shadow-paper)] overflow-hidden relative">
             {showTopHeader ? (
-              <header className="h-11 min-h-[44px] shrink-0 px-4 sm:px-6 border-b border-hairline flex items-center justify-between gap-3 select-none">
+              <header className="h-11 min-h-[44px] shrink-0 pl-4 pr-4 sm:pl-6 md:pr-14 border-b border-hairline flex items-center justify-between gap-3 select-none">
                 <div className="flex items-center gap-2 min-w-0">
                   {onMobileBack ? (
                     <button
@@ -721,7 +721,9 @@ export function SilanDock({
                 </span>
                 {status === "idle" ? (
                   <span className="ml-1 px-2 h-5 inline-flex items-center rounded-pill bg-island-surface text-micro font-medium text-island-muted tracking-tight">
-                    ⌘J
+                    {typeof navigator !== "undefined" && /Mac|iPhone|iPad|iPod/i.test(navigator.platform ?? "")
+                      ? "⌘J"
+                      : "Ctrl+J"}
                   </span>
                 ) : null}
               </button>
