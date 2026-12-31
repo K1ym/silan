@@ -7,6 +7,7 @@ import {
   FloatingSidePanel,
   Icon,
   Input,
+  SegmentedControl,
   SelectField,
   Switch,
   Tabs,
@@ -19,7 +20,11 @@ import {
   type CanvasNodeCardData,
 } from "../lib/canvas-adapter.ts";
 import { silanApi } from "../transport/api.ts";
-import { RightRailPortal } from "./RightRailPortal.tsx";
+import {
+  RightRailPortal,
+  useIsRightRailPortaled,
+  useRegisterRightRailTabs,
+} from "./RightRailPortal.tsx";
 
 type CanvasInspectorTab = "add" | "nodes" | "style" | "info";
 
@@ -197,7 +202,7 @@ export function CanvasInspectorPanel({
   );
 
   const closeOnNarrowScreen = () => {
-    if (typeof window !== "undefined" && window.innerWidth < 1024) {
+    if (typeof window !== "undefined" && window.innerWidth < 768) {
       onOpenChange(false);
     }
   };
@@ -268,6 +273,20 @@ export function CanvasInspectorPanel({
     }
   };
 
+  const isPortaled = useIsRightRailPortaled();
+  const portalTabReg = useMemo(
+    () =>
+      isPortaled && open
+        ? {
+            items: [{ id: "nodes", label: "节点", count: infiniteNodes.length }] as const,
+            activeId: "nodes",
+            onSelect: () => {},
+          }
+        : null,
+    [infiniteNodes.length, isPortaled, open],
+  );
+  useRegisterRightRailTabs(portalTabReg);
+
   return (
     <RightRailPortal>
       <FloatingSidePanel
@@ -277,31 +296,39 @@ export function CanvasInspectorPanel({
         width="sm"
       >
         <div className="h-full flex flex-col px-4 pt-4 pb-6 select-none overflow-y-auto">
-          <div className="flex items-center justify-between gap-2 pb-1 shrink-0">
-            <Tabs
-              variant="underline"
-              size="sm"
-              ariaLabel="画布检查器"
-              value={inspectorTab}
-              onValueChange={(v) => setInspectorTab(v as CanvasInspectorTab)}
-              items={[
-                { value: "add", label: "添加" },
-                { value: "nodes", label: "节点", count: infiniteNodes.length },
-                { value: "style", label: "样式" },
-                { value: "info", label: "信息" },
-              ]}
-            />
-            <Button
-              variant="ghost"
-              size="icon"
-              aria-label="关闭画布右侧栏"
-              onClick={() => onOpenChange(false)}
-            >
-              <Icon name="x" size="sm" />
-            </Button>
-          </div>
+          {!isPortaled ? (
+            <div className="flex items-center justify-between gap-2 pb-1 shrink-0">
+              <Tabs
+                variant="underline"
+                size="sm"
+                ariaLabel="画布检查器"
+                value={inspectorTab}
+                onValueChange={(v) => setInspectorTab(v as CanvasInspectorTab)}
+                items={[
+                  { value: "add", label: "添加" },
+                  { value: "nodes", label: "节点", count: infiniteNodes.length },
+                  { value: "style", label: "样式" },
+                  { value: "info", label: "信息" },
+                ]}
+              />
+            </div>
+          ) : (
+            <div className="pb-2 shrink-0">
+              <SegmentedControl
+                ariaLabel="画布面板视图"
+                value={inspectorTab}
+                onValueChange={(v) => setInspectorTab(v as CanvasInspectorTab)}
+                options={[
+                  { value: "add", label: "添加" },
+                  { value: "nodes", label: `节点 (${infiniteNodes.length})` },
+                  { value: "style", label: "样式" },
+                  { value: "info", label: "信息" },
+                ]}
+              />
+            </div>
+          )}
 
-          <div className="pt-4 space-y-6">
+          <div className="pt-3 space-y-6">
             {inspectorTab === "add" ? (
               <>
                 <div className="space-y-3">
@@ -346,18 +373,18 @@ export function CanvasInspectorPanel({
 
                 <div className="space-y-3 pt-4 border-t border-hairline">
                   <div className="text-caption font-medium text-ink-secondary">
-                    引用动态笔记与实时段落
+                    引用笔记与实时段落
                   </div>
                   {notes.length === 0 ? (
                     <EmptyState
                       compact
                       icon="fileText"
-                      title="本空间暂无动态笔记"
+                      title="本空间暂无笔记"
                     />
                   ) : (
                     <div className="space-y-2">
                       <SelectField
-                        ariaLabel="选择要引用的动态笔记"
+                        ariaLabel="选择要引用的笔记"
                         value={selectedNoteId}
                         onValueChange={setSelectedNoteId}
                         options={noteSelectOptions}
@@ -534,7 +561,7 @@ export function CanvasInspectorPanel({
                   ) : (
                     <div className="rounded-control bg-danger-surface p-3 space-y-2">
                       <p className="text-micro text-danger font-medium">
-                        删除后将无法恢复此画布的排布与连线（引用的动态笔记不受影响）。
+                        删除后将无法恢复此画布的排布与连线（引用的笔记不受影响）。
                       </p>
                       <div className="flex items-center gap-2">
                         <Button

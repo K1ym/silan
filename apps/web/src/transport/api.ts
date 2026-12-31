@@ -102,7 +102,11 @@ export {
   type SilanEndpointTarget,
   type SilanHttpClient,
 };
-export { deriveSubAgentFromToolStep, isSubAgentToolName } from "./runtime-stream.ts";
+export {
+  deriveSubAgentFromToolStep,
+  isSubAgentToolName,
+  stripRawToolJsonFromProse,
+} from "./runtime-stream.ts";
 
 export type {
   AuthSessionStatus,
@@ -137,6 +141,7 @@ export type {
   TurnExecutionResult,
   TurnStreamEvent,
   TurnToolCallView,
+  TurnTouchedArtifactView,
   WikiPageItem,
   WsTicketResponse,
 } from "./types.ts";

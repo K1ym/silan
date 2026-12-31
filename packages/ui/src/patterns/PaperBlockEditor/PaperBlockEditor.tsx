@@ -14,13 +14,11 @@ import {
   type SlashBlockPresetId,
 } from "./markdown-inline.ts";
 import {
-  StructuredDataTable,
   TiptapRichBlock,
-  parseMarkdownTable,
-  parseSurfaceSummary,
   type ActiveSlashSession,
   type RichBlockCallbacks,
 } from "./PaperBlockContent.tsx";
+import { PaperSurfaceBlockView, PaperTableBlockView } from "./PaperSpecialBlocks.tsx";
 import {
   BlockActionMenu,
   GripSixDotsGlyph,
@@ -119,7 +117,7 @@ export function PaperBlockEditor({
   const [slashSession, setSlashSession] = useState<ActiveSlashSession | null>(null);
   const [slashActiveIdx, setSlashActiveIdx] = useState(0);
   const [selectionToolbar, setSelectionToolbar] = useState<SelectionToolbarState | null>(null);
-  const pendingFocusRef = useRef<{ blockId: string; edge: "start" | "end" } | null>(null);
+  const pendingFocusRef = useRef<{ blockId: string; edge: "start" | "end"; charOffset?: number } | null>(null);
 
   const slashSessionRef = useRef<ActiveSlashSession | null>(null);
   slashSessionRef.current = slashSession;
@@ -133,26 +131,51 @@ export function PaperBlockEditor({
   const filteredSlashRef = useRef(filteredSlashItems);
   filteredSlashRef.current = filteredSlashItems;
 
-  const focusBlock = useCallback((targetId: string, edge: "start" | "end" = "start") => {
-    const ed = editorsMapRef.current.get(targetId);
-    if (ed && !ed.isDestroyed) {
-      ed.commands.focus(edge);
-      return true;
-    }
-    const ta = rootRef.current?.querySelector<HTMLTextAreaElement>(`[data-block-id="${targetId}"] textarea`);
-    if (ta) {
-      ta.focus();
-      const pos = edge === "end" ? ta.value.length : 0;
-      ta.setSelectionRange(pos, pos);
-      return true;
-    }
-    return false;
-  }, []);
+  const focusBlock = useCallback(
+    (targetId: string, edge: "start" | "end" = "start", charOffset?: number) => {
+      const ed = editorsMapRef.current.get(targetId);
+      if (ed && !ed.isDestroyed) {
+        if (typeof charOffset === "number" && charOffset >= 0) {
+          const doc = ed.state.doc;
+          const maxPos = doc.content.size;
+          let targetPos = Math.max(1, maxPos - 1);
+          for (let pos = 1; pos <= maxPos; pos += 1) {
+            if (doc.textBetween(0, pos, "\n", "\0").length >= charOffset) {
+              targetPos = pos;
+              break;
+            }
+          }
+          ed.chain().focus().setTextSelection(targetPos).run();
+        } else {
+          ed.commands.focus(edge);
+        }
+        return true;
+      }
+      const ta = rootRef.current?.querySelector<HTMLTextAreaElement>(
+        `[data-block-id="${targetId}"] textarea`,
+      );
+      if (ta) {
+        ta.focus();
+        const pos =
+          typeof charOffset === "number"
+            ? Math.min(ta.value.length, Math.max(0, charOffset))
+            : edge === "end"
+              ? ta.value.length
+              : 0;
+        ta.setSelectionRange(pos, pos);
+        return true;
+      }
+      return false;
+    },
+    [],
+  );
 
   useEffect(() => {
     const pending = pendingFocusRef.current;
     if (!pending) return;
-    if (focusBlock(pending.blockId, pending.edge)) pendingFocusRef.current = null;
+    if (focusBlock(pending.blockId, pending.edge, pending.charOffset)) {
+      pendingFocusRef.current = null;
+    }
   }, [blocks, focusBlock]);
 
   useEffect(() => {
@@ -232,14 +255,26 @@ export function PaperBlockEditor({
       const target = curList[idx]!;
       const body = cleanedBody !== undefined ? cleanedBody : stripBlockBodyText(target);
 
-      if ((preset === "divider" || preset === "table") && body.trim().length > 0 && cleanedBody !== undefined) {
+      // Mid-sentence "/" slash command: keep prefix text untouched in current block and insert new target block right below
+      if (cleanedBody !== undefined && body.trim().length > 0) {
+        const trimmedPrefix = body.trimEnd();
         const parsed = target.kind === "list" ? parseListBlockContent(target.content) : null;
         const updatedCurrent: PaperBlockItem = parsed
-          ? { ...target, content: formatListBlockContent(parsed.variant, body.trimEnd(), parsed.checked) }
-          : { ...target, content: body.trimEnd() };
+          ? { ...target, content: formatListBlockContent(parsed.variant, trimmedPrefix, parsed.checked) }
+          : { ...target, content: trimmedPrefix };
+        const ed = editorsMapRef.current.get(blockId);
+        if (ed && !ed.isDestroyed) {
+          ed.commands.setContent(inlineMarkdownToHtml(trimmedPrefix), { emitUpdate: false });
+        }
         const inserted = buildBlockFromPreset(preset, "");
         const trailingPara = preset === "divider" ? [buildBlockFromPreset("paragraph", "")] : [];
-        const nextBlocks = [...curList.slice(0, idx), updatedCurrent, inserted, ...trailingPara, ...curList.slice(idx + 1)];
+        const nextBlocks = [
+          ...curList.slice(0, idx),
+          updatedCurrent,
+          inserted,
+          ...trailingPara,
+          ...curList.slice(idx + 1),
+        ];
         pendingFocusRef.current = { blockId: trailingPara[0]?.id ?? inserted.id, edge: "start" };
         commitStructuralBlocks(nextBlocks, { kind: "add", addKind: inserted.kind, afterId: blockId });
         return;
@@ -303,18 +338,25 @@ export function PaperBlockEditor({
 
       const host = rootRef.current;
       const hostRect = host?.getBoundingClientRect();
-      let offsetTop = 0;
+      const blockIdx = blocksRef.current.findIndex((b) => b.id === blockId);
+      let offsetTop = blockIdx === 0 ? 76 : 0;
       let offsetLeft = 0;
       try {
         const startCoords = ed.view.coordsAtPos(selection.from);
         const endCoords = ed.view.coordsAtPos(selection.to);
         if (hostRect && (startCoords.top !== 0 || endCoords.top !== 0)) {
-          offsetTop = Math.max(0, Math.round(Math.min(startCoords.top, endCoords.top) - hostRect.top - 42));
+          const selTop = Math.min(startCoords.top, endCoords.top);
+          const selBottom = Math.max(startCoords.bottom, endCoords.bottom);
+          // Auto-flip below selection when near top of editor / first block so Document Title is NEVER covered
+          const nearTop = selTop - hostRect.top < 56 || selTop < 120;
+          offsetTop = nearTop
+            ? Math.max(0, Math.round(selBottom - hostRect.top + 8))
+            : Math.max(0, Math.round(selTop - hostRect.top - 44));
           const midX = (startCoords.left + endCoords.right) / 2 - hostRect.left - 130;
           offsetLeft = Math.max(0, Math.min(Math.round(midX), Math.max(0, Math.round(hostRect.width - 280))));
         }
       } catch {
-        offsetTop = 0;
+        offsetTop = blockIdx === 0 ? 76 : 0;
       }
 
       const linkAttrs = ed.getAttributes("link");
@@ -441,6 +483,43 @@ export function PaperBlockEditor({
         commitStructuralBlocks(curList.filter((b) => b.id !== blockId), { kind: "delete", blockId });
         return true;
       }
+
+      // Backspace paragraph merge at offset 0 of block index > 0 into editable text block index - 1
+      if (cur.kind === "paragraph" && currentMd.length > 0 && idx > 0) {
+        const prev = curList[idx - 1]!;
+        if (
+          prev.kind === "paragraph" ||
+          prev.kind === "heading" ||
+          prev.kind === "list" ||
+          prev.kind === "quote"
+        ) {
+          const prevEd = editorsMapRef.current.get(prev.id);
+          const prevParsed = prev.kind === "list" ? parseListBlockContent(prev.content) : null;
+          const prevBody = prevParsed ? prevParsed.body : prev.content;
+          const boundaryCharOffset =
+            prevEd && !prevEd.isDestroyed
+              ? prevEd.state.doc.textBetween(0, prevEd.state.doc.content.size, "\n", "\0").length
+              : prevBody.replace(/[*_`~]/g, "").length;
+          const mergedBody = `${prevBody}${currentMd}`;
+          const mergedContent = prevParsed
+            ? formatListBlockContent(prevParsed.variant, mergedBody, prevParsed.checked)
+            : mergedBody;
+
+          if (prevEd && !prevEd.isDestroyed) {
+            prevEd.commands.setContent(inlineMarkdownToHtml(mergedBody), { emitUpdate: false });
+          }
+          const updatedPrev: PaperBlockItem = { ...prev, content: mergedContent };
+          const nextBlocks = [...curList.slice(0, idx - 1), updatedPrev, ...curList.slice(idx + 1)];
+          pendingFocusRef.current = {
+            blockId: prev.id,
+            edge: "end",
+            charOffset: boundaryCharOffset,
+          };
+          commitStructuralBlocks(nextBlocks);
+          return true;
+        }
+      }
+
       return false;
     },
     onFocusNeighbor(blockId, direction, edge) {
@@ -589,8 +668,36 @@ export function PaperBlockEditor({
     return map;
   }, [blocks]);
 
+  const handlePaperTailClick = () => {
+    if (readOnly) return;
+    const last = blocks[blocks.length - 1];
+    if (!last) {
+      const created = buildBlockFromPreset("paragraph", "");
+      pendingFocusRef.current = { blockId: created.id, edge: "start" };
+      commitStructuralBlocks([created], { kind: "add", addKind: "paragraph" });
+      return;
+    }
+    if (
+      last.kind === "paragraph" ||
+      last.kind === "heading" ||
+      last.kind === "list" ||
+      last.kind === "quote" ||
+      last.kind === "code"
+    ) {
+      focusBlock(last.id, "end");
+      return;
+    }
+    const trailing = buildBlockFromPreset("paragraph", "");
+    pendingFocusRef.current = { blockId: trailing.id, edge: "start" };
+    commitStructuralBlocks([...blocks, trailing], {
+      kind: "add",
+      addKind: "paragraph",
+      afterId: last.id,
+    });
+  };
+
   return (
-    <div ref={rootRef} className="relative space-y-4">
+    <div ref={rootRef} className="relative flex-1 flex flex-col space-y-4">
       <textarea
         rows={1}
         value={title}
@@ -683,7 +790,7 @@ export function PaperBlockEditor({
               {!readOnly ? (
                 <div
                   className={cn(
-                    "flex items-center gap-1 absolute right-0 -top-6 sm:right-auto sm:-left-12 sm:top-1 z-20 select-none transition-opacity",
+                    "hidden md:inline-flex items-center gap-1 absolute right-full mr-[8px] top-1 z-20 select-none transition-opacity",
                     isMenuActive ? "opacity-100" : "opacity-0 group-hover:opacity-100 focus-within:opacity-100",
                   )}
                 >
@@ -693,7 +800,7 @@ export function PaperBlockEditor({
                     aria-label="在下方插入块"
                     title="点击插入内容块"
                     onClick={() => handleGutterPlusClick(block, idx)}
-                    className="size-6 rounded-sm inline-flex items-center justify-center text-ink-muted hover:text-ink hover:bg-surface-hover transition-colors cursor-pointer"
+                    className="w-6 h-6 min-w-[24px] min-h-[24px] rounded-sm inline-flex items-center justify-center text-ink-muted hover:text-ink hover:bg-surface-hover transition-colors cursor-pointer"
                   >
                     <Icon name="plus" size="sm" />
                   </button>
@@ -707,7 +814,7 @@ export function PaperBlockEditor({
                       title="转换、复制或删除此块"
                       onClick={() => setActiveMenuBlockId((cur) => (cur === block.id ? null : block.id))}
                       className={cn(
-                        "size-6 rounded-sm inline-flex items-center justify-center transition-colors cursor-pointer",
+                        "w-6 h-6 min-w-[24px] min-h-[24px] rounded-sm inline-flex items-center justify-center transition-colors cursor-pointer",
                         isMenuActive ? "bg-accent-soft text-accent-text" : "text-ink-muted hover:text-ink hover:bg-surface-hover",
                       )}
                     >
@@ -725,82 +832,24 @@ export function PaperBlockEditor({
               {block.kind === "divider" ? (
                 <div className="py-3"><hr className="border-t border-hairline" /></div>
               ) : block.kind === "surface" ? (
-                (() => {
-                  const parsed = parseSurfaceSummary(block.content);
-                  const isEditing = editingSurfaceId === block.id;
-                  return (
-                    <div className="my-2 rounded-control bg-recessed p-4 space-y-3">
-                      <div className="flex items-center justify-between gap-2">
-                        <div className="flex items-center gap-2 min-w-0">
-                          <Icon name="wrench" size="sm" className="text-accent shrink-0" />
-                          <span className="text-ui font-semibold text-ink truncate">{parsed?.title ?? "个人工具"}</span>
-                          {renderAuthorBadge(block)}
-                        </div>
-                        {!readOnly ? (
-                          <Button variant="ghost" size="xs" onClick={() => setEditingSurfaceId(isEditing ? null : block.id)}>
-                            {isEditing ? "完成" : "编辑配置"}
-                          </Button>
-                        ) : null}
-                      </div>
-                      {!isEditing && parsed && parsed.rows.length > 0 ? (
-                        <div className="divide-y divide-hairline">
-                          {parsed.rows.map(([k, v]) => (
-                            <div key={k} className="py-2 flex items-baseline justify-between gap-4 text-caption">
-                              <span className="text-ink-muted shrink-0">{k}</span>
-                              <span className="text-ink font-medium text-right tabular-nums">{v}</span>
-                            </div>
-                          ))}
-                        </div>
-                      ) : (
-                        <textarea
-                          value={block.content}
-                          readOnly={readOnly}
-                          onChange={(e) => onChangeBlock(block.id, e.target.value)}
-                          rows={Math.min(10, Math.max(3, block.content.split("\n").length))}
-                          aria-label="交互工具块配置"
-                          className="w-full rounded-sm bg-code p-3 text-micro text-ink outline-none resize-y"
-                          style={{ fontFamily: "var(--font-mono)" }}
-                        />
-                      )}
-                    </div>
-                  );
-                })()
+                <PaperSurfaceBlockView
+                  content={block.content}
+                  readOnly={readOnly}
+                  isEditing={editingSurfaceId === block.id}
+                  authorBadge={renderAuthorBadge(block)}
+                  onToggleEdit={() => setEditingSurfaceId(editingSurfaceId === block.id ? null : block.id)}
+                  onChange={(next) => onChangeBlock(block.id, next)}
+                />
               ) : block.kind === "table" ? (
-                (() => {
-                  const rows = parseMarkdownTable(block.content);
-                  const isEditing = editingTableId === block.id || !rows;
-                  return (
-                    <div className="my-2 rounded-control bg-surface border border-hairline overflow-hidden">
-                      {!readOnly || isSilanBlock ? (
-                        <div className="px-3 py-1 flex items-center justify-between gap-2 text-micro text-ink-muted border-b border-hairline">
-                          <div className="flex items-center gap-2">{renderAuthorBadge(block)}</div>
-                          {!readOnly && rows ? (
-                            <button
-                              type="button"
-                              onClick={() => setEditingTableId(isEditing ? null : block.id)}
-                              className="text-accent-text hover:underline cursor-pointer whitespace-nowrap px-2 py-1 shrink-0"
-                            >
-                              {isEditing ? "预览" : "编辑"}
-                            </button>
-                          ) : null}
-                        </div>
-                      ) : null}
-                      {isEditing ? (
-                        <textarea
-                          value={block.content}
-                          readOnly={readOnly}
-                          onChange={(e) => onChangeBlock(block.id, e.target.value)}
-                          rows={Math.min(10, Math.max(3, block.content.split("\n").length))}
-                          aria-label="表格内容"
-                          className="w-full p-3 text-micro text-ink bg-surface outline-none resize-y"
-                          style={{ fontFamily: "var(--font-mono)" }}
-                        />
-                      ) : (
-                        <StructuredDataTable rows={rows} />
-                      )}
-                    </div>
-                  );
-                })()
+                <PaperTableBlockView
+                  content={block.content}
+                  readOnly={readOnly}
+                  isEditingExplicit={editingTableId === block.id}
+                  isSilanBlock={isSilanBlock}
+                  authorBadge={renderAuthorBadge(block)}
+                  onToggleEdit={() => setEditingTableId(editingTableId === block.id ? null : block.id)}
+                  onChange={(next) => onChangeBlock(block.id, next)}
+                />
               ) : block.kind === "heading" ? (
                 <TiptapRichBlock
                   blockId={block.id}
@@ -829,12 +878,18 @@ export function PaperBlockEditor({
                           aria-label={parsedList.checked ? "标为未完成" : "标为已完成"}
                           disabled={readOnly}
                           onClick={() => onChangeBlock(block.id, formatListBlockContent("todo", parsedList.body, !parsedList.checked))}
-                          className={cn(
-                            "mt-1 size-4 rounded-xs border inline-flex items-center justify-center shrink-0 transition-colors cursor-pointer disabled:cursor-default",
-                            parsedList.checked ? "bg-accent border-accent text-accent-fg" : "border-strong bg-surface hover:border-accent",
-                          )}
+                          className="w-6 h-6 min-w-[24px] min-h-[24px] -ml-1 inline-flex items-center justify-center shrink-0 cursor-pointer disabled:cursor-default group/todo"
                         >
-                          {parsedList.checked ? <Icon name="check" size={12} strokeWidth={2} /> : null}
+                          <span
+                            className={cn(
+                              "w-[16px] h-[16px] rounded-xs border inline-flex items-center justify-center transition-colors",
+                              parsedList.checked
+                                ? "bg-accent border-accent text-accent-fg"
+                                : "border-strong bg-surface group-hover/todo:border-accent",
+                            )}
+                          >
+                            {parsedList.checked ? <Icon name="check" size={12} strokeWidth={2} /> : null}
+                          </span>
                         </button>
                       ) : parsedList.variant === "numbered" ? (
                         <span className="w-5 pt-0 text-body text-ink-muted tabular-nums text-right shrink-0 select-none">{ordinal}.</span>
@@ -896,6 +951,15 @@ export function PaperBlockEditor({
           );
         })}
       </div>
+
+      {!readOnly ? (
+        <div
+          data-testid="paper-sheet-tail-zone"
+          aria-hidden="true"
+          onClick={handlePaperTailClick}
+          className="flex-1 min-h-[160px] w-full cursor-text"
+        />
+      ) : null}
     </div>
   );
 }

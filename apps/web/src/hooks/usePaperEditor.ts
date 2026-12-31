@@ -20,11 +20,12 @@ export type PaperToneId = "pure" | "warm" | "mist" | "cobalt";
 export const PAPER_TONE_OPTIONS: ReadonlyArray<{
   readonly id: PaperToneId;
   readonly label: string;
+  readonly darkLabel: string;
 }> = [
-  { id: "pure", label: "纯白纸张" },
-  { id: "warm", label: "暖米信笺" },
-  { id: "mist", label: "雾灰护眼" },
-  { id: "cobalt", label: "丝绒淡钴" },
+  { id: "pure", label: "纯白纸张", darkLabel: "纯净原纸" },
+  { id: "warm", label: "暖米信笺", darkLabel: "暖调羊皮" },
+  { id: "mist", label: "雾灰护眼", darkLabel: "静谧雾灰" },
+  { id: "cobalt", label: "丝绒淡钴", darkLabel: "丝绒夜钴" },
 ];
 
 export interface NoteViewPrefs {

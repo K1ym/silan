@@ -421,8 +421,8 @@ export function QuickCaptureModal({
 
             <div className="rounded-control bg-recessed p-4 space-y-3">
               <div className="flex items-center justify-between gap-3">
-                <span className="text-caption text-ink-secondary">自动沉淀为空间动态笔记</span>
-                <Switch ariaLabel="自动沉淀为空间动态笔记" checked={persistNote} onCheckedChange={setPersistNote} />
+                <span className="text-caption text-ink-secondary">自动沉淀为空间笔记</span>
+                <Switch ariaLabel="自动沉淀为空间笔记" checked={persistNote} onCheckedChange={setPersistNote} />
               </div>
               <div className="flex items-center justify-between gap-3">
                 <span className="text-caption text-ink-secondary">自动提取待跟进事项</span>

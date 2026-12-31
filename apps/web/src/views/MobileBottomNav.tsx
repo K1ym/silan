@@ -1,5 +1,5 @@
+import { BotAvatar } from "@silan/ui/ai";
 import { MobileGlassDock, type MobileGlassDockTab } from "@silan/ui/components";
-import { SilanLogo } from "@silan/ui/brand";
 import type { SilanLiveStatus } from "@silan/ui/foundation";
 import type { PrimaryDestination } from "./AppSidebar.tsx";
 
@@ -14,8 +14,8 @@ export interface MobileBottomNavProps {
 }
 
 /**
- * Craft iOS 26 × Konsta UI v5.6 real Liquid Glass split bottom dock:
- * Pending approval indicator attaches strictly to the Silan orb rather than "今天".
+ * Mobile bottom navigation dock with live BotAvatar companion orb.
+ * Pending approval indicator attaches strictly to the Silan companion orb rather than "今天".
  */
 export function MobileBottomNav({
   destination,
@@ -51,8 +51,15 @@ export function MobileBottomNav({
           onSelectDestination(next);
         }
       }}
-      actionAriaLabel={pendingCount > 0 ? `Silan 对话（${pendingCount} 项待确认）` : "Silan 对话"}
-      actionContent={<SilanLogo variant="cobalt" size={24} decorative />}
+      actionAriaLabel={pendingCount > 0 ? `思岚对话（${pendingCount} 项待确认）` : "思岚对话"}
+      actionContent={
+        <BotAvatar
+          role="core"
+          size={26}
+          status={actionStatus === "running" ? "running" : "idle"}
+          decorative
+        />
+      }
       actionStatus={actionStatus}
       onActionClick={onOpenSilan}
     />

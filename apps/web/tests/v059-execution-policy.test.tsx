@@ -210,7 +210,7 @@ describe("ExecutionPolicySettingsCard", () => {
     expect(container.querySelector('[data-capability="workspaceGrantsEnabled"]')?.getAttribute("data-enabled")).toBe("false");
 
     // 1. Hot-enable detached runs
-    fireEvent.click(screen.getByRole("switch", { name: "离页后台续跑" }));
+    fireEvent.click(screen.getByRole("switch", { name: "切换页面后在后台继续运行" }));
     await waitFor(() => {
       expect(calls.some((c) => c.method === "PUT" && c.url === "/api/settings/execution-policy")).toBe(true);
       expect(container.querySelector('[data-capability="detachedStorageEnabled"]')?.getAttribute("data-enabled")).toBe("true");
@@ -298,9 +298,9 @@ describe("ExecutionPolicySettingsCard", () => {
     expect(authSwitch.getAttribute("aria-disabled") === "true" || (authSwitch as HTMLButtonElement).disabled).toBe(true);
 
     // Trigger 409 on unlocked switch to verify honest state reconciliation + unified single lock note
-    fireEvent.click(screen.getByRole("switch", { name: "离页后台续跑" }));
+    fireEvent.click(screen.getByRole("switch", { name: "切换页面后在后台继续运行" }));
     await screen.findByText("该策略项已由启动配置固定");
-    await screen.findByText(/「离页后台续跑」与「持续托付模式」当前由本机启动配置固定/);
+    await screen.findByText(/「切换页面后在后台继续运行」与「持续托付模式」当前由本机启动配置固定/);
 
     cleanup();
     vi.restoreAllMocks();
@@ -348,8 +348,8 @@ describe("ExecutionPolicySettingsCard", () => {
     });
 
     render(<ExecutionPolicySettingsCard onToast={vi.fn()} />);
-    await screen.findByText("离页后台续跑");
-    fireEvent.click(screen.getByRole("switch", { name: "离页后台续跑" }));
+    await screen.findByText("切换页面后在后台继续运行");
+    fireEvent.click(screen.getByRole("switch", { name: "切换页面后在后台继续运行" }));
     await screen.findByText("当前会话无权访问或修改运行策略");
   });
 

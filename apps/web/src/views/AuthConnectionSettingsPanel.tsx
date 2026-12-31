@@ -195,7 +195,7 @@ export function AuthConnectionSettingsPanel({
     } catch (err) {
       const msg =
         err instanceof SilanApiError && err.status === 404
-          ? "当前守护进程暂未开放远端轮换接口，请在本机配置目录更新访问密钥。"
+          ? "当前本机服务暂未开放远端轮换接口，请在本机配置目录更新访问密钥。"
           : err instanceof Error
             ? err.message
             : "轮换本机访问密钥失败";
@@ -205,6 +205,42 @@ export function AuthConnectionSettingsPanel({
     } finally {
       setRotatingKey(false);
     }
+  };
+
+  const handleToggleRevealLocalKey = async () => {
+    if (localKey.token) {
+      setRevealLocalKey((v) => !v);
+      return;
+    }
+    try {
+      const fresh = parseLocalTokenPayload(await fetchJson<unknown>("/api/system/local-token"));
+      if (fresh?.token) {
+        setLocalKey(fresh);
+        setRevealLocalKey(true);
+        return;
+      }
+    } catch {
+      // Fall through to remote mask explanation
+    }
+    onToast("当前连接已对密钥做安全遮罩，请在本机直连或轮换密钥后查看完整内容");
+  };
+
+  const handleCopyLocalAccessKey = async () => {
+    if (localKey.token) {
+      await handleCopyText(localKey.token, "已复制本机访问密钥");
+      return;
+    }
+    try {
+      const fresh = parseLocalTokenPayload(await fetchJson<unknown>("/api/system/local-token"));
+      if (fresh?.token) {
+        setLocalKey(fresh);
+        await handleCopyText(fresh.token, "已复制本机访问密钥");
+        return;
+      }
+    } catch {
+      // Fall through to remote mask explanation
+    }
+    onToast("当前连接已对密钥做安全遮罩，请在本机直连或轮换密钥后复制");
   };
 
   const handleRevokeBoundDevice = async (entry: PrivacyDeviceEntry) => {
@@ -284,17 +320,22 @@ export function AuthConnectionSettingsPanel({
         ) : null}
       </div>
 
-      {/* 2. Local Access Key (daemon.token Status / Copy / Rotate for Web Pairing) */}
+      {/* 2. Local Access Key (Status / Copy / Rotate for Web Pairing) */}
       <section
         aria-label="本机访问密钥"
         className="pt-6 border-t border-hairline space-y-4"
       >
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <div className="flex flex-wrap items-center gap-2">
-            <h3 className="text-ui font-semibold text-ink">本机访问密钥</h3>
-            <Badge tone={localKey.configured ? "success" : "neutral"} size="xs" dot={localKey.configured}>
-              {localKey.configured ? "已启用保护" : "未生成"}
-            </Badge>
+        <div className="flex flex-wrap items-center gap-2">
+          <h3 className="text-ui font-semibold text-ink">本机访问密钥</h3>
+          <Badge tone={localKey.configured ? "success" : "neutral"} size="xs" dot={localKey.configured}>
+            {localKey.configured ? "已启用保护" : "未生成"}
+          </Badge>
+        </div>
+
+        <div className="rounded-control bg-recessed px-4 py-3 flex flex-wrap items-center justify-between gap-3">
+          <div className="min-w-0 flex flex-wrap items-center gap-2 text-micro">
+            <span className="text-ink-muted">本机网页访问地址：</span>
+            <span className="font-mono text-ink break-all">{webPairingOrigin}</span>
           </div>
           <Button
             variant="secondary"
@@ -330,26 +371,22 @@ export function AuthConnectionSettingsPanel({
             </div>
 
             <div className="flex flex-wrap items-center gap-2 shrink-0">
-              {localKey.token ? (
-                <>
-                  <Button
-                    variant="ghost"
-                    size="xs"
-                    onClick={() => setRevealLocalKey((v) => !v)}
-                  >
-                    <Icon name={revealLocalKey ? "eyeOff" : "eye"} size="sm" />
-                    {revealLocalKey ? "隐藏" : "查看"}
-                  </Button>
-                  <Button
-                    variant="secondary"
-                    size="xs"
-                    onClick={() => void handleCopyText(localKey.token!, "已复制本机访问密钥")}
-                  >
-                    <Icon name="copy" size="sm" />
-                    复制访问密钥
-                  </Button>
-                </>
-              ) : null}
+              <Button
+                variant="ghost"
+                size="xs"
+                onClick={() => void handleToggleRevealLocalKey()}
+              >
+                <Icon name={revealLocalKey && localKey.token ? "eyeOff" : "eye"} size="sm" />
+                {revealLocalKey && localKey.token ? "隐藏" : "查看"}
+              </Button>
+              <Button
+                variant="secondary"
+                size="xs"
+                onClick={() => void handleCopyLocalAccessKey()}
+              >
+                <Icon name="copy" size="sm" />
+                复制访问密钥
+              </Button>
 
               {!confirmRotateKey ? (
                 <Button

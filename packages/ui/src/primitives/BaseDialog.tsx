@@ -1,5 +1,38 @@
-import type { ReactNode } from "react";
+import { useEffect, useRef, type ReactNode } from "react";
 import { Dialog as BaseUiDialog } from "@base-ui/react/dialog";
+
+interface OpenDialogStackEntry {
+  readonly id: number;
+  readonly close: () => void;
+  closedByEscape: boolean;
+}
+
+let dialogStackSeq = 0;
+const openDialogStack: OpenDialogStackEntry[] = [];
+let windowEscapeListenerInstalled = false;
+
+function handleGlobalDialogEscape(e: KeyboardEvent): void {
+  if (e.key !== "Escape" || e.defaultPrevented) return;
+  const topmost = openDialogStack[openDialogStack.length - 1];
+  if (!topmost || topmost.closedByEscape) return;
+  topmost.closedByEscape = true;
+  e.preventDefault();
+  topmost.close();
+}
+
+function syncGlobalEscapeListener(): void {
+  if (typeof window === "undefined") return;
+  if (openDialogStack.length > 0 && !windowEscapeListenerInstalled) {
+    // Capture-phase fallback only acts when target didn't consume Escape in bubble phase:
+    // use bubble phase on window so inner popovers/menus/inputs get first chance to preventDefault(),
+    // while focus on document.body still bubbles cleanly to window.
+    window.addEventListener("keydown", handleGlobalDialogEscape);
+    windowEscapeListenerInstalled = true;
+  } else if (openDialogStack.length === 0 && windowEscapeListenerInstalled) {
+    window.removeEventListener("keydown", handleGlobalDialogEscape);
+    windowEscapeListenerInstalled = false;
+  }
+}
 
 export interface BaseDialogProps {
   readonly open: boolean;
@@ -20,8 +53,39 @@ export function BaseDialog({
   panelClassName,
   backdropClassName,
 }: BaseDialogProps) {
+  const onOpenChangeRef = useRef(onOpenChange);
+  onOpenChangeRef.current = onOpenChange;
+  const entryRef = useRef<OpenDialogStackEntry | null>(null);
+
+  useEffect(() => {
+    if (!open) return;
+    const entry: OpenDialogStackEntry = {
+      id: ++dialogStackSeq,
+      close: () => onOpenChangeRef.current(false),
+      closedByEscape: false,
+    };
+    entryRef.current = entry;
+    openDialogStack.push(entry);
+    syncGlobalEscapeListener();
+
+    return () => {
+      const idx = openDialogStack.findIndex((item) => item.id === entry.id);
+      if (idx !== -1) openDialogStack.splice(idx, 1);
+      if (entryRef.current?.id === entry.id) entryRef.current = null;
+      syncGlobalEscapeListener();
+    };
+  }, [open]);
+
   return (
-    <BaseUiDialog.Root open={open} onOpenChange={onOpenChange}>
+    <BaseUiDialog.Root
+      open={open}
+      onOpenChange={(nextOpen) => {
+        if (!nextOpen && entryRef.current) {
+          entryRef.current.closedByEscape = true;
+        }
+        onOpenChange(nextOpen);
+      }}
+    >
       <BaseUiDialog.Portal>
         <BaseUiDialog.Backdrop
           className={

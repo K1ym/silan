@@ -13,14 +13,14 @@ export interface CloudConnectCardProps {
 }
 
 function tunnelTone(status: CloudConnectStatusResponse["tunnelStatus"]): { label: string; tone: BadgeTone; dot: boolean } {
-  if (status === "running") return { label: "隧道在线", tone: "success", dot: true };
-  if (status === "starting") return { label: "正在建立隧道", tone: "accent", dot: true };
-  if (status === "error") return { label: "隧道异常", tone: "danger", dot: false };
-  return { label: "隧道未启动", tone: "neutral", dot: false };
+  if (status === "running") return { label: "远程连接在线", tone: "success", dot: true };
+  if (status === "starting") return { label: "正在建立远程连接", tone: "accent", dot: true };
+  if (status === "error") return { label: "远程连接异常", tone: "danger", dot: false };
+  return { label: "远程连接未开启", tone: "neutral", dot: false };
 }
 
 /**
- * Optional Ring-2 Silan Connect panel (Cloudflare Relay + Clerk + managed cloudflared tunnel).
+ * Optional Ring-2 Silan Connect panel for cloud account binding & encrypted remote access.
  * Local single-owner usage stays 100% functional without signing in.
  */
 export function CloudConnectCard({ open, onToast }: CloudConnectCardProps) {
@@ -30,6 +30,7 @@ export function CloudConnectCard({ open, onToast }: CloudConnectCardProps) {
   const [probing, setProbing] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [bindSectionOpen, setBindSectionOpen] = useState(false);
 
   const [clerkToken, setClerkToken] = useState("");
   const [envLabel, setEnvLabel] = useState("");
@@ -76,9 +77,9 @@ export function CloudConnectCard({ open, onToast }: CloudConnectCardProps) {
     try {
       const started = await cloudConnectApi.startDeviceAuth();
       setDeviceFlow(started);
-      setDevicePollMessage("请在浏览器完成 Clerk 登录并输入上方设备码，随后点击「确认授权状态」。");
+      setDevicePollMessage("请在浏览器完成账号登录并输入上方设备码，随后点击「确认授权状态」。");
     } catch (err) {
-      setError(err instanceof Error ? err.message : "发起 Clerk 设备授权失败");
+      setError(err instanceof Error ? err.message : "发起浏览器设备授权失败");
     } finally {
       setBusy(false);
     }
@@ -91,7 +92,7 @@ export function CloudConnectCard({ open, onToast }: CloudConnectCardProps) {
     try {
       const polled = await cloudConnectApi.pollDeviceAuth(deviceFlow.flowId);
       if (polled.status === "authorized") {
-        setDevicePollMessage("Clerk 账号已授权，现在可直接点击「绑定本机环境」。");
+        setDevicePollMessage("云端账号已授权，现在可直接点击「绑定本机环境」。");
         await refreshStatus();
       } else if (polled.status === "pending" || polled.status === "slow_down") {
         setDevicePollMessage("尚未完成浏览器授权，请完成登录后再试。");
@@ -121,9 +122,9 @@ export function CloudConnectCard({ open, onToast }: CloudConnectCardProps) {
       setClerkToken("");
       setDeviceFlow(null);
       setDevicePollMessage(null);
-      onToast("已接入 Silan Connect 云端中继");
+      onToast("已绑定云端账号并开启远程连接");
     } catch (err) {
-      setError(err instanceof Error ? err.message : "绑定云端中继失败");
+      setError(err instanceof Error ? err.message : "绑定云端远程连接失败");
     } finally {
       setBusy(false);
     }
@@ -135,9 +136,9 @@ export function CloudConnectCard({ open, onToast }: CloudConnectCardProps) {
     try {
       const next = action === "start" ? await cloudConnectApi.startTunnel() : await cloudConnectApi.stopTunnel();
       setStatus(next);
-      onToast(action === "start" ? "Cloudflare 托管隧道已启动" : "Cloudflare 托管隧道已停止");
+      onToast(action === "start" ? "加密远程通道已开启" : "加密远程通道已停止");
     } catch (err) {
-      setError(err instanceof Error ? err.message : "隧道控制失败");
+      setError(err instanceof Error ? err.message : "远程通道控制失败");
     } finally {
       setBusy(false);
     }
@@ -186,7 +187,7 @@ export function CloudConnectCard({ open, onToast }: CloudConnectCardProps) {
             ) : null}
           </div>
           <p className="text-micro text-ink-muted">
-            可选连接：不登录账号时，本机与局域网依然 100% 完整可用。绑定后通过 Clerk 与 Cloudflare Tunnel 实现公网跨设备直连。
+            可选连接：不登录账号时，本机与局域网依然 100% 完整可用。绑定账号后可通过加密通道跨设备远程连接本机。
           </p>
         </div>
         <Button
@@ -206,13 +207,13 @@ export function CloudConnectCard({ open, onToast }: CloudConnectCardProps) {
         <div className="rounded-control bg-recessed p-3 space-y-2">
           <div className="flex flex-wrap items-center gap-2 text-micro">
             <Badge tone={probe.relayHealthy ? "success" : "danger"} size="xs">
-              Relay {probe.relayHealthy ? "在线" : "不可达"}
+              中继服务 {probe.relayHealthy ? "在线" : "不可达"}
             </Badge>
             <Badge tone={probe.clerkJwksReachable && probe.clerkOidcReachable ? "success" : "danger"} size="xs">
-              Clerk {probe.clerkJwksReachable ? "在线" : "不可达"}
+              账号服务 {probe.clerkJwksReachable ? "在线" : "不可达"}
             </Badge>
             <Badge tone={probe.tunnelBinaryFound ? "success" : "confirm"} size="xs">
-              cloudflared {probe.tunnelBinaryFound ? "已就绪" : "未安装"}
+              远程通道组件 {probe.tunnelBinaryFound ? "已就绪" : "未安装"}
             </Badge>
             <span className="text-ink-muted tabular-nums">{probe.latencyMs}ms</span>
           </div>
@@ -226,7 +227,7 @@ export function CloudConnectCard({ open, onToast }: CloudConnectCardProps) {
         <div className="rounded-control bg-recessed p-3 space-y-3">
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-micro">
             <div>
-              <span className="text-ink-muted">环境编号：</span>
+              <span className="text-ink-muted">设备编号：</span>
               <span className="font-mono text-ink">{status.environmentId}</span>
             </div>
             <div>
@@ -234,7 +235,7 @@ export function CloudConnectCard({ open, onToast }: CloudConnectCardProps) {
               <span className="font-mono text-ink">{status.cloudUserId ?? "-"}</span>
             </div>
             <div className="sm:col-span-2">
-              <span className="text-ink-muted">公网访问地址：</span>
+              <span className="text-ink-muted">远程访问地址：</span>
               <span className="font-mono text-ink break-all">{status.endpoint?.httpBaseUrl ?? "-"}</span>
             </div>
           </div>
@@ -242,11 +243,11 @@ export function CloudConnectCard({ open, onToast }: CloudConnectCardProps) {
           <div className="flex flex-wrap items-center gap-2">
             {status.tunnelStatus === "running" ? (
               <Button variant="secondary" size="xs" disabled={busy} onClick={() => void handleTunnelAction("stop")}>
-                停止隧道
+                停止远程连接
               </Button>
             ) : (
               <Button variant="primary" size="xs" disabled={busy} onClick={() => void handleTunnelAction("start")}>
-                启动 Cloudflare 隧道
+                开启远程连接
               </Button>
             )}
             <Button variant="danger" size="xs" disabled={busy} onClick={() => void handleUnlink()}>
@@ -255,8 +256,26 @@ export function CloudConnectCard({ open, onToast }: CloudConnectCardProps) {
           </div>
         </div>
       ) : (
-        <CollapsibleSection trigger="连接 Clerk 账号并注册本机到 relay.silan.io" defaultOpen={false}>
-          <div className="space-y-3 pt-2">
+        <CollapsibleSection
+          open={bindSectionOpen}
+          onOpenChange={setBindSectionOpen}
+          triggerClassName="w-full px-3.5 py-2.5 rounded-control bg-surface border border-hairline hover:bg-surface-hover flex items-center justify-between gap-2 text-caption font-medium text-ink transition-colors cursor-pointer"
+          panelClassName="pt-3"
+          trigger={
+            <>
+              <span className="inline-flex items-center gap-2">
+                <Icon name="link" size="sm" className="text-accent shrink-0" />
+                <span>绑定云端账号并开启跨设备远程连接</span>
+              </span>
+              <Icon
+                name={bindSectionOpen ? "chevronUp" : "chevronDown"}
+                size="sm"
+                className="text-ink-muted shrink-0"
+              />
+            </>
+          }
+        >
+          <div className="space-y-3 pt-1">
             <Input
               label="本机显示名称"
               aria-label="本机显示名称"
@@ -269,7 +288,7 @@ export function CloudConnectCard({ open, onToast }: CloudConnectCardProps) {
             {status?.clerkClientIdConfigured ? (
               <div className="rounded-control bg-recessed p-3 space-y-2">
                 <div className="flex flex-wrap items-center justify-between gap-2">
-                  <span className="text-caption font-medium text-ink">方式一：Clerk 浏览器设备授权</span>
+                  <span className="text-caption font-medium text-ink">方式一：浏览器设备码登录授权</span>
                   <Button variant="secondary" size="xs" disabled={busy} onClick={() => void handleStartDeviceAuth()}>
                     获取授权码
                   </Button>
@@ -285,7 +304,7 @@ export function CloudConnectCard({ open, onToast }: CloudConnectCardProps) {
                         rel="noopener noreferrer"
                         className="text-accent-text underline"
                       >
-                        打开 Clerk 授权页
+                        打开浏览器授权页
                       </a>
                     </div>
                     <Button variant="secondary" size="xs" disabled={busy} onClick={() => void handlePollDeviceAuth()}>
@@ -298,14 +317,14 @@ export function CloudConnectCard({ open, onToast }: CloudConnectCardProps) {
             ) : null}
 
             <Input
-              label="Clerk 会话令牌（Bearer Token）"
-              aria-label="Clerk 会话令牌"
+              label="云端登录授权令牌"
+              aria-label="云端登录授权令牌"
               size="sm"
               type="password"
               revealable
               value={clerkToken}
               onValueChange={setClerkToken}
-              placeholder="粘贴 Clerk Bearer Token（仅用于完成本次中继签名绑定，不落明文日志）"
+              placeholder="粘贴一次性授权令牌（仅用于完成本次设备签名绑定）"
             />
 
             <div className="flex flex-wrap items-center gap-2">
@@ -315,7 +334,7 @@ export function CloudConnectCard({ open, onToast }: CloudConnectCardProps) {
                 disabled={busy || (!clerkToken.trim() && !status?.hasAuthorizedDeviceToken)}
                 onClick={() => void handleLink()}
               >
-                {busy ? "正在绑定…" : "绑定本机环境并配置隧道"}
+                {busy ? "正在绑定…" : "绑定本机并开启远程连接"}
               </Button>
             </div>
           </div>

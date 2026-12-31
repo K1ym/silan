@@ -20,15 +20,15 @@ const WIDTH_CLASSES: Readonly<Record<"sm" | "md" | "lg", string>> = {
   lg: "w-[368px]",
 };
 
-function useIsDesktopLg(): boolean {
+function useIsDesktopMd(): boolean {
   const [isDesktop, setIsDesktop] = useState(() => {
     if (typeof window === "undefined" || typeof window.matchMedia !== "function") return true;
-    return window.matchMedia("(min-width: 1024px)").matches;
+    return window.matchMedia("(min-width: 768px)").matches;
   });
 
   useEffect(() => {
     if (typeof window === "undefined" || typeof window.matchMedia !== "function") return;
-    const mq = window.matchMedia("(min-width: 1024px)");
+    const mq = window.matchMedia("(min-width: 768px)");
     const onChange = () => setIsDesktop(mq.matches);
     onChange();
     mq.addEventListener("change", onChange);
@@ -46,7 +46,7 @@ export function FloatingSidePanel({
   children,
   className,
 }: FloatingSidePanelProps) {
-  const isDesktop = useIsDesktopLg();
+  const isDesktop = useIsDesktopMd();
 
   if (!isDesktop) {
     return (

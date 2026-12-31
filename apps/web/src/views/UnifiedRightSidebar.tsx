@@ -12,6 +12,7 @@ import {
   type WorkQueueWaitingItem,
 } from "../transport/api.ts";
 import type { PrimaryDestination } from "./AppSidebar.tsx";
+import type { RightRailPortalRegistration } from "./RightRailPortal.tsx";
 import type { SpaceDrawerKind } from "./SpaceGovernanceDrawers.tsx";
 
 export type UnifiedRightUpperTab = "context" | "queue" | "space";
@@ -27,6 +28,8 @@ export interface UnifiedRightSidebarProps {
   readonly onMiniChatOpenChange: (open: boolean) => void;
   readonly destination: PrimaryDestination;
   readonly isStudioMode: boolean;
+  readonly authReady?: boolean;
+  readonly portalTabs?: RightRailPortalRegistration | null;
   readonly activeSpace: Space | null;
   readonly spaceActivity: SpaceActivityViewModel | null;
   readonly activeDrawer: SpaceDrawerKind | null;
@@ -70,6 +73,8 @@ export function UnifiedRightSidebar({
   onMiniChatOpenChange,
   destination,
   isStudioMode,
+  authReady = true,
+  portalTabs = null,
   activeSpace,
   spaceActivity,
   activeDrawer,
@@ -126,9 +131,9 @@ export function UnifiedRightSidebar({
   }, [activeSpace?.id]);
 
   useEffect(() => {
-    if (!open || !upperOpen || upperTab !== "queue") return;
+    if (!authReady || !open || !upperOpen || upperTab !== "queue") return;
     void fetchQueue();
-  }, [fetchQueue, open, upperOpen, upperTab, workQueueRefreshTick]);
+  }, [authReady, fetchQueue, open, upperOpen, upperTab, workQueueRefreshTick]);
 
   const mergedRunning = useMemo<readonly WorkQueueRunningItem[]>(() => {
     const map = new Map<string, WorkQueueRunningItem>();
@@ -226,7 +231,9 @@ export function UnifiedRightSidebar({
   }, [mergedRunning.length, open]);
 
   const liveBadgeCount = mergedRunning.length + mergedWaiting.length;
-  const effectiveOpen = open && (upperOpen || miniChatOpen || hasPortalChildren || activeDrawer !== null);
+  const hasPortalContext = hasPortalChildren || Boolean(portalTabs);
+  const effectiveOpen =
+    open && (upperOpen || miniChatOpen || hasPortalContext || activeDrawer !== null);
 
   const renderWorkQueueZone = () => {
     const isEmpty =
@@ -419,7 +426,7 @@ export function UnifiedRightSidebar({
                 <span>{activeSpace.spaceKind === "shared" ? "共享空间" : "个人文件夹"}</span>
               </div>
               <div className="flex items-center justify-between text-micro text-ink-muted">
-                <span>挂载本机目录</span>
+                <span>关联本地文件夹</span>
                 <span className="tabular-nums">{activeSpace.mountedFolders?.length ?? 0} 个</span>
               </div>
             </div>
@@ -445,11 +452,14 @@ export function UnifiedRightSidebar({
     );
   };
 
+  const contextSectionActive = upperOpen || (!miniChatOpen && hasPortalContext);
+  const showSpaceTab = Boolean(activeSpace && !portalTabs?.suppressSpaceTab);
+
   return (
     <>
-      {/* Subtle floating trigger when right sidebar is collapsed on desktop */}
+      {/* Subtle floating trigger inside workspace row (below h-[32px] DesktopWindowControls safe-zone) */}
       {!effectiveOpen ? (
-        <div className="hidden lg:flex fixed top-14 right-4 z-30">
+        <div className="hidden md:flex absolute top-3 right-4 z-30">
           <Tooltip content="展开右侧协作栏" side="left">
             <button
               type="button"
@@ -482,15 +492,41 @@ export function UnifiedRightSidebar({
         aria-label="全局右侧协作栏"
         className={
           effectiveOpen
-            ? "hidden lg:flex shrink-0 self-stretch w-[368px] my-3 mr-3 rounded-card bg-surface overflow-hidden flex-col"
+            ? "hidden md:flex shrink-0 self-stretch w-[300px] xl:w-[360px] my-3 mr-3 rounded-card bg-surface overflow-hidden flex-col"
             : "hidden"
         }
         style={{ boxShadow: "var(--shadow-paper)" }}
       >
-        {/* Unified Top Switcher Header */}
+        {/* Single-Tier Contextual Top Bar (eliminating the 2-row 7-tab stack) */}
         <header className="h-11 px-3 border-b border-hairline flex items-center justify-between gap-1.5 shrink-0 select-none">
-          <div className="flex items-center gap-1 min-w-0">
-            {(hasPortalChildren || isStudioMode) ? (
+          <div className="flex items-center gap-1 min-w-0 overflow-x-auto">
+            {portalTabs && portalTabs.items.length > 0 ? (
+              portalTabs.items.map((tab) => {
+                const isActive =
+                  contextSectionActive && upperTab === "context" && portalTabs.activeId === tab.id;
+                return (
+                  <button
+                    key={tab.id}
+                    type="button"
+                    onClick={() => {
+                      onUpperOpenChange(true);
+                      onUpperTabChange("context");
+                      portalTabs.onSelect(tab.id);
+                    }}
+                    className={`h-7 px-2.5 rounded-pill text-micro font-medium inline-flex items-center gap-1 transition-colors cursor-pointer shrink-0 ${
+                      isActive
+                        ? "bg-recessed text-ink"
+                        : "text-ink-muted hover:text-ink hover:bg-surface-hover"
+                    }`}
+                  >
+                    <span>{tab.label}</span>
+                    {typeof tab.count === "number" && tab.count > 0 ? (
+                      <span className="text-micro text-ink-muted tabular-nums">{tab.count}</span>
+                    ) : null}
+                  </button>
+                );
+              })
+            ) : hasPortalChildren || isStudioMode ? (
               <button
                 type="button"
                 onClick={() => {
@@ -498,12 +534,12 @@ export function UnifiedRightSidebar({
                   onUpperTabChange("context");
                 }}
                 className={`h-7 px-2.5 rounded-pill text-micro font-medium transition-colors cursor-pointer shrink-0 ${
-                  upperOpen && upperTab === "context"
+                  contextSectionActive && upperTab === "context"
                     ? "bg-recessed text-ink"
                     : "text-ink-muted hover:text-ink hover:bg-surface-hover"
                 }`}
               >
-                当前视图
+                {destination === "today" ? "日程" : "视图"}
               </button>
             ) : null}
 
@@ -514,18 +550,18 @@ export function UnifiedRightSidebar({
                 onUpperTabChange("queue");
               }}
               className={`h-7 px-2.5 rounded-pill text-micro font-medium inline-flex items-center gap-1 transition-colors cursor-pointer shrink-0 ${
-                upperOpen && upperTab === "queue"
+                contextSectionActive && upperTab === "queue"
                   ? "bg-recessed text-ink"
                   : "text-ink-muted hover:text-ink hover:bg-surface-hover"
               }`}
             >
-              <span>工作动态</span>
+              <span>动态</span>
               {liveBadgeCount > 0 ? (
                 <span className="text-micro text-accent-text tabular-nums">{liveBadgeCount}</span>
               ) : null}
             </button>
 
-            {activeSpace ? (
+            {showSpaceTab ? (
               <button
                 type="button"
                 onClick={() => {
@@ -533,12 +569,12 @@ export function UnifiedRightSidebar({
                   onUpperTabChange("space");
                 }}
                 className={`h-7 px-2.5 rounded-pill text-micro font-medium transition-colors cursor-pointer shrink-0 ${
-                  upperOpen && upperTab === "space"
+                  contextSectionActive && upperTab === "space"
                     ? "bg-recessed text-ink"
                     : "text-ink-muted hover:text-ink hover:bg-surface-hover"
                 }`}
               >
-                空间详情
+                空间
               </button>
             ) : null}
           </div>
@@ -546,14 +582,14 @@ export function UnifiedRightSidebar({
           <div className="flex items-center gap-1 shrink-0">
             {destination !== "chat" ? (
               <Tooltip
-                content={miniChatOpen ? "收起思岚小对话" : "分屏开启思岚小对话"}
+                content={miniChatOpen ? "收起分屏思岚" : "分屏开启思岚"}
                 side="bottom"
               >
                 <button
                   type="button"
-                  aria-label={miniChatOpen ? "收起思岚小对话" : "开启思岚小对话"}
+                  aria-label={miniChatOpen ? "收起思岚" : "开启思岚"}
                   onClick={() => onMiniChatOpenChange(!miniChatOpen)}
-                  className={`size-7 rounded-sm inline-flex items-center justify-center transition-colors cursor-pointer ${
+                  className={`size-7 min-w-[24px] min-h-[24px] rounded-sm inline-flex items-center justify-center transition-colors cursor-pointer ${
                     miniChatOpen
                       ? "bg-accent-soft text-accent-text"
                       : "text-ink-muted hover:text-ink hover:bg-surface-hover"
@@ -569,10 +605,9 @@ export function UnifiedRightSidebar({
                 aria-label="收起右侧协作栏"
                 onClick={() => {
                   onOpenChange(false);
-                  if (miniChatOpen) onMiniChatOpenChange(false);
                   if (activeDrawer) onSelectSpaceGovernance(null);
                 }}
-                className="size-7 rounded-sm text-ink-muted hover:text-ink hover:bg-surface-hover inline-flex items-center justify-center transition-colors cursor-pointer"
+                className="size-7 min-w-[24px] min-h-[24px] rounded-sm text-ink-muted hover:text-ink hover:bg-surface-hover inline-flex items-center justify-center transition-colors cursor-pointer"
               >
                 <Icon name="x" size="sm" />
               </button>
@@ -583,7 +618,7 @@ export function UnifiedRightSidebar({
         {/* Upper Context Zone */}
         <div
           className={
-            upperOpen || (!miniChatOpen && hasPortalChildren)
+            contextSectionActive
               ? "flex-1 min-h-0 flex flex-col overflow-hidden"
               : "hidden"
           }
@@ -602,12 +637,12 @@ export function UnifiedRightSidebar({
           {upperTab === "space" ? renderSpaceDetailsZone() : null}
         </div>
 
-        {/* Lower Docked Zone ("思岚小对话" — Clean Top / Bottom Vertical Split) */}
+        {/* Lower Docked Zone ("思岚" — Clean Top / Bottom Vertical Split) */}
         {miniChatOpen ? (
           <div
             className={
-              upperOpen
-                ? "h-[46%] min-h-[268px] border-t border-hairline flex flex-col overflow-hidden shrink-0"
+              contextSectionActive
+                ? "h-[52%] min-h-[268px] border-t border-hairline flex flex-col overflow-hidden shrink-0"
                 : "flex-1 min-h-0 flex flex-col overflow-hidden"
             }
           >

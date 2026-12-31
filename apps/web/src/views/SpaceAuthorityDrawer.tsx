@@ -513,7 +513,7 @@ export function SpaceAuthorityDrawer({
                   {isAuthModeLocked ? (
                     <div className="rounded-sm bg-confirm-surface px-3 py-2 flex items-start gap-2 text-micro text-confirm">
                       <Icon name="lock" size="sm" className="shrink-0 mt-1" />
-                      <span>授权模式当前由启动参数（CLI）或环境变量锁定，无法在界面一键开启。请移除相关覆盖配置并重启守护进程后再调整。</span>
+                      <span>授权模式当前由启动参数（CLI）或环境变量锁定，无法在界面一键开启。请移除相关覆盖配置并重启本机服务后再调整。</span>
                     </div>
                   ) : null}
                   <div className="flex flex-wrap items-center gap-2">

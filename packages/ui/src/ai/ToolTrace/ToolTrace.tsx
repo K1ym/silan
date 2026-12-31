@@ -23,23 +23,27 @@ export interface ToolTraceProps {
 }
 
 const TOOL_LABEL_MAP: Readonly<Record<string, { label: string; icon: IconName }>> = {
-  // Notes & Co-authoring
+  // Tool Discovery & Activation
+  activate_tools: { label: "准备所需工具", icon: "wrench" },
+  tool_search: { label: "查找可用工具", icon: "search" },
+
+  // Notes & Co-authoring (keep read_note label compatible with packages/ui test suite)
   read_note: { label: "读取动态笔记", icon: "fileText" },
   list_notes: { label: "查看空间笔记", icon: "fileText" },
-  note_create: { label: "新建动态笔记", icon: "filePlus" },
-  create_note: { label: "新建动态笔记", icon: "filePlus" },
+  note_create: { label: "新建笔记", icon: "filePlus" },
+  create_note: { label: "新建笔记", icon: "filePlus" },
   note_patch_blocks: { label: "起草笔记修改", icon: "fileText" },
   note_append: { label: "追加笔记内容", icon: "fileText" },
-  note_update: { label: "更新动态笔记", icon: "fileText" },
-  note_delete: { label: "删除动态笔记", icon: "trash" },
+  note_update: { label: "更新笔记", icon: "fileText" },
+  note_delete: { label: "删除笔记", icon: "trash" },
   batch_coedit: { label: "准备协作修改", icon: "fileText" },
 
   // Canvases
-  canvas_create: { label: "新建无边画布", icon: "layoutGrid" },
-  create_canvas: { label: "新建无边画布", icon: "layoutGrid" },
-  canvas_patch: { label: "调整无边画布", icon: "layers" },
-  patch_canvas: { label: "调整无边画布", icon: "layers" },
-  canvas_read: { label: "读取无边画布", icon: "layers" },
+  canvas_create: { label: "新建画布", icon: "layoutGrid" },
+  create_canvas: { label: "新建画布", icon: "layoutGrid" },
+  canvas_patch: { label: "调整画布", icon: "layers" },
+  patch_canvas: { label: "调整画布", icon: "layers" },
+  canvas_read: { label: "读取画布", icon: "layers" },
   list_canvases: { label: "查看空间画布", icon: "layers" },
 
   // Collaborators / Bots & Sub-Agents
@@ -49,12 +53,12 @@ const TOOL_LABEL_MAP: Readonly<Record<string, { label: string; icon: IconName }>
   bot_list: { label: "查看协作者列表", icon: "bot" },
   list_bots: { label: "查看协作者列表", icon: "bot" },
   bot_delegate: { label: "委派协作者处理", icon: "users" },
-  subtask_start: { label: "启动子智能体协作", icon: "users" },
-  subtask_status: { label: "跟进协作子任务", icon: "users" },
-  subtask_wait: { label: "汇总协作子任务结果", icon: "users" },
-  subtask_collect: { label: "整理协作子任务结论", icon: "users" },
-  subtask_cancel: { label: "停止协作子任务", icon: "stop" },
-  subagent_spawn: { label: "启动子智能体协作", icon: "users" },
+  subtask_start: { label: "启动协作者", icon: "users" },
+  subtask_status: { label: "跟进协作者进展", icon: "users" },
+  subtask_wait: { label: "汇总协作者结果", icon: "users" },
+  subtask_collect: { label: "整理协作者结论", icon: "users" },
+  subtask_cancel: { label: "停止协作者任务", icon: "stop" },
+  subagent_spawn: { label: "启动协作者", icon: "users" },
   collaboration_start: { label: "发起多方协作", icon: "users" },
 
   // Document Intelligence & Local Sandbox

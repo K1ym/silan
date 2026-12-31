@@ -184,8 +184,8 @@ export function MobileHomeView({
               </button>
             }
             items={[
-              { id: "new-note", label: "新建动态笔记", icon: "filePlus", onSelect: onCreateNote },
-              { id: "new-canvas", label: "新建无边画布", icon: "layers", onSelect: onCreateCanvas },
+              { id: "new-note", label: "新建笔记", icon: "filePlus", onSelect: onCreateNote },
+              { id: "new-canvas", label: "新建画布", icon: "layers", onSelect: onCreateCanvas },
               { id: "new-space", label: "新建空间", icon: "folder", onSelect: () => setCreatingSpace(true) },
               { id: "settings", label: "设置", icon: "settings", onSelect: onOpenSettings },
             ]}

@@ -89,8 +89,8 @@ export function AppStudioStage({
   if (noteStudio) {
     const { note } = noteStudio;
     return (
-      <StudioErrorBoundary label="动态笔记" resetKey={note.id} onBack={noteStudio.onBack}>
-        <Suspense fallback={<StageLoadingFallback label="正在加载动态笔记…" />}>
+      <StudioErrorBoundary label="笔记" resetKey={note.id} onBack={noteStudio.onBack}>
+        <Suspense fallback={<StageLoadingFallback label="正在加载笔记…" />}>
           <LazyPaperStudioView
             note={note}
             spaceName={spaces.find((s) => s.id === note.spaceId)?.name}
@@ -130,8 +130,8 @@ export function AppStudioStage({
 
   if (activeCanvas) {
     return (
-      <StudioErrorBoundary label="无边画布" resetKey={activeCanvas.id} onBack={onCloseCanvas}>
-        <Suspense fallback={<StageLoadingFallback label="正在加载无边画布…" />}>
+      <StudioErrorBoundary label="画布" resetKey={activeCanvas.id} onBack={onCloseCanvas}>
+        <Suspense fallback={<StageLoadingFallback label="正在加载画布…" />}>
           <LazyCanvasWorkspaceView
             spaceId={activeCanvas.spaceId}
             spaceName={spaces.find((s) => s.id === activeCanvas.spaceId)?.name}

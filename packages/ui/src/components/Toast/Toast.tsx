@@ -65,9 +65,9 @@ export interface ToasterProps {
 }
 
 export function Toaster({
-  position = "bottom-center",
-  timeout = 4200,
-  limit = 4,
+  position = "bottom-right",
+  timeout = 3000,
+  limit = 2,
   children,
 }: ToasterProps) {
   return (

@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import type { CanvasDocument, NoteDocument, Space } from "@silan/contracts";
 import { Badge, Button, CollapsibleSection, Icon, Input, Tooltip } from "@silan/ui/components";
 import type { PrimaryDestination } from "./AppSidebar.tsx";
@@ -72,7 +72,19 @@ export function SidebarSpacesSection({
   );
   const [creatingSpace, setCreatingSpace] = useState(false);
   const [newSpaceName, setNewSpaceName] = useState("");
+  const [spaceNameError, setSpaceNameError] = useState<string | null>(null);
   const [submittingSpace, setSubmittingSpace] = useState(false);
+
+  const visibleSpaces = useMemo(() => {
+    const presentIds = new Set(spaces.map((s) => s.id));
+    return spaces.filter((sp) => {
+      if (sp.spaceKind === "shared") return true;
+      const upgradedTag = sp.tags?.find((t) => t.startsWith("upgraded_to_shared:"));
+      if (!upgradedTag) return true;
+      const targetSharedId = upgradedTag.slice("upgraded_to_shared:".length).trim();
+      return !targetSharedId || !presentIds.has(targetSharedId);
+    });
+  }, [spaces]);
 
   const isSheet = variant === "sheet";
   const noteLimit = isSheet ? 6 : 8;
@@ -85,13 +97,26 @@ export function SidebarSpacesSection({
   const handleCreateSpace = async (e: React.FormEvent) => {
     e.preventDefault();
     const trimmed = newSpaceName.trim();
-    if (!trimmed) return;
+    if (!trimmed) {
+      setSpaceNameError("请输入空间名称");
+      return;
+    }
+    const isDuplicate = visibleSpaces.some(
+      (s) => s.name.trim().toLowerCase() === trimmed.toLowerCase(),
+    );
+    if (isDuplicate) {
+      setSpaceNameError("已存在同名空间，请换一个名称");
+      return;
+    }
+    setSpaceNameError(null);
     setSubmittingSpace(true);
     try {
       await onCreateSpace(trimmed);
       setNewSpaceName("");
       setCreatingSpace(false);
       onCloseSheet?.();
+    } catch (err) {
+      setSpaceNameError(err instanceof Error ? err.message : "创建空间失败");
     } finally {
       setSubmittingSpace(false);
     }
@@ -275,12 +300,16 @@ export function SidebarSpacesSection({
         </div>
 
         {creatingSpace ? (
-          <form onSubmit={(e) => void handleCreateSpace(e)} className="flex items-center gap-2">
+          <form onSubmit={(e) => void handleCreateSpace(e)} className="flex items-start gap-2">
             <div className="flex-1 min-w-0">
               <Input
                 aria-label="输入新空间名称"
                 value={newSpaceName}
-                onValueChange={setNewSpaceName}
+                onValueChange={(next) => {
+                  setNewSpaceName(next);
+                  if (spaceNameError) setSpaceNameError(null);
+                }}
+                error={spaceNameError ?? undefined}
                 placeholder="输入新空间名称…"
                 autoFocus
               />
@@ -298,7 +327,7 @@ export function SidebarSpacesSection({
         ) : null}
 
         <div className="space-y-1">
-          {spaces.map((space) => {
+          {visibleSpaces.map((space) => {
             const isActiveSpace =
               destination === "space" &&
               activeSpace?.id === space.id &&
@@ -329,6 +358,9 @@ export function SidebarSpacesSection({
                   >
                     <SpaceAvatarTile active={isActiveSpace} />
                     <span className="text-body truncate flex-1">{space.name}</span>
+                    {space.spaceKind === "shared" ? (
+                      <Badge tone="accent" size="xs">共享</Badge>
+                    ) : null}
                     {isActiveSpace ? (
                       <Icon name="check" size="md" strokeWidth={2} className="text-accent shrink-0" />
                     ) : artifactCount > 0 ? (
@@ -363,157 +395,161 @@ export function SidebarSpacesSection({
   }
 
   return (
-    <div className="pt-3 border-t border-hairline">
-      <CollapsibleSection
-        open={spacesExpanded}
-        onOpenChange={setSpacesExpanded}
-        triggerClassName="w-full px-2 py-1 flex items-center justify-between text-micro font-semibold text-ink-muted hover:text-ink transition-colors"
-        trigger={
-          <>
-            <span className="inline-flex items-center gap-1">
-              <Icon name={spacesExpanded ? "chevronDown" : "chevronRight"} size="sm" />
-              <span>空间</span>
-            </span>
-            <span
-              role="button"
-              tabIndex={0}
-              aria-label="新建空间"
-              onClick={(e) => {
-                e.stopPropagation();
-                setSpacesExpanded(true);
-                setCreatingSpace((v) => !v);
-              }}
-              onKeyDown={(e) => {
-                if (e.key === "Enter" || e.key === " ") {
-                  e.preventDefault();
-                  e.stopPropagation();
-                  setSpacesExpanded(true);
-                  setCreatingSpace((v) => !v);
-                }
-              }}
-              className="size-6 rounded-sm inline-flex items-center justify-center text-ink-muted hover:text-ink hover:bg-surface-hover"
-            >
-              <Icon name="plus" size="sm" />
-            </span>
-          </>
-        }
-        panelClassName="pt-1 space-y-1"
-      >
-        {creatingSpace ? (
-          <form
-            onSubmit={(e) => void handleCreateSpace(e)}
-            className="px-1 pb-2 flex items-center gap-1.5"
+    <div className="pt-3 border-t border-hairline space-y-1">
+      {/* Non-nested sibling buttons header (>= 24×24px hit targets, gap-1) */}
+      <div className="px-2 py-1 flex items-center justify-between gap-1">
+        <button
+          type="button"
+          aria-expanded={spacesExpanded}
+          onClick={() => setSpacesExpanded((v) => !v)}
+          className="min-h-[24px] flex-1 min-w-0 inline-flex items-center gap-1 text-left text-micro font-semibold text-ink-muted hover:text-ink transition-colors cursor-pointer"
+        >
+          <Icon name={spacesExpanded ? "chevronDown" : "chevronRight"} size="sm" />
+          <span>空间</span>
+        </button>
+        <Tooltip content="新建空间" side="right">
+          <button
+            type="button"
+            aria-label="新建空间"
+            onClick={() => {
+              setSpacesExpanded(true);
+              setSpaceNameError(null);
+              setCreatingSpace((v) => !v);
+            }}
+            className="w-6 h-6 min-w-[24px] min-h-[24px] rounded-sm inline-flex items-center justify-center text-ink-muted hover:text-ink hover:bg-surface-hover transition-colors cursor-pointer shrink-0"
           >
-            <div className="flex-1 min-w-0">
-              <Input
-                size="sm"
-                aria-label="新空间名称"
-                value={newSpaceName}
-                onValueChange={setNewSpaceName}
-                onKeyDown={(e) => {
-                  if (e.key === "Escape") {
-                    setCreatingSpace(false);
-                    setNewSpaceName("");
-                  }
-                }}
-                placeholder="输入名称回车…"
-                autoFocus
-              />
-            </div>
-            <Button
-              type="submit"
-              variant="primary"
-              size="xs"
-              disabled={submittingSpace}
-              className="shrink-0 whitespace-nowrap"
+            <Icon name="plus" size="sm" />
+          </button>
+        </Tooltip>
+      </div>
+
+      {spacesExpanded ? (
+        <div className="pt-1 space-y-1">
+          {creatingSpace ? (
+            <form
+              onSubmit={(e) => void handleCreateSpace(e)}
+              className="px-1 pb-2 flex items-start gap-1"
             >
-              创建
-            </Button>
-          </form>
-        ) : null}
-
-        {spaces.map((space) => {
-          const isActiveSpace =
-            destination === "space" &&
-            activeSpace?.id === space.id &&
-            !activeNoteId &&
-            !activeCanvasId;
-          const isExpanded = Boolean(expandedSpaceIds[space.id]);
-          const sNotes = allNotes.filter((n) => n.spaceId === space.id);
-          const sCanvases = allCanvases.filter((c) => c.spaceId === space.id);
-          const artifactCount = sNotes.length + sCanvases.length;
-
-          return (
-            <div key={space.id} className="space-y-1">
-              <div
-                className={`group flex items-center h-8 rounded-sm transition-colors ${
-                  isActiveSpace
-                    ? "bg-recessed text-ink font-semibold"
-                    : "text-ink-secondary hover:bg-surface-hover hover:text-ink"
-                }`}
-              >
-                {artifactCount > 0 ? (
-                  <button
-                    type="button"
-                    aria-label={`展开或收起 ${space.name}`}
-                    onClick={() => toggleSpaceTree(space.id)}
-                    className="size-6 inline-flex items-center justify-center text-ink-muted hover:text-ink shrink-0 cursor-pointer"
-                  >
-                    <Icon name={isExpanded ? "chevronDown" : "chevronRight"} size="sm" />
-                  </button>
-                ) : (
-                  <span className="w-2 shrink-0" aria-hidden="true" />
-                )}
-                <button
-                  type="button"
-                  onClick={() => {
-                    onSelectSpace(space.id);
-                    if (artifactCount > 0) {
-                      setExpandedSpaceIds((prev) => ({ ...prev, [space.id]: true }));
+              <div className="flex-1 min-w-0">
+                <Input
+                  size="sm"
+                  aria-label="新空间名称"
+                  value={newSpaceName}
+                  onValueChange={(next) => {
+                    setNewSpaceName(next);
+                    if (spaceNameError) setSpaceNameError(null);
+                  }}
+                  error={spaceNameError ?? undefined}
+                  onKeyDown={(e) => {
+                    if (e.key === "Escape") {
+                      e.preventDefault();
+                      setCreatingSpace(false);
+                      setNewSpaceName("");
+                      setSpaceNameError(null);
                     }
                   }}
-                  className="flex-1 min-w-0 h-8 pr-1 flex items-center gap-2 text-left text-caption cursor-pointer"
-                >
-                  <SpaceAvatarTile active={isActiveSpace || (isExpanded && artifactCount > 0)} />
-                  <span className="truncate flex-1">{space.name}</span>
-                </button>
-                <div className="pr-2 shrink-0 flex items-center">
-                  {onCreateNote ? (
-                    <Tooltip content={`在「${space.name}」新建笔记`} side="right">
-                      <button
-                        type="button"
-                        aria-label={`在 ${space.name} 新建笔记`}
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          onCreateNote(space.id);
-                        }}
-                        className="hidden group-hover:inline-flex size-6 rounded-sm items-center justify-center text-ink-muted hover:text-ink hover:bg-surface-active cursor-pointer"
-                      >
-                        <Icon name="plus" size="sm" />
-                      </button>
-                    </Tooltip>
-                  ) : null}
-                  {artifactCount > 0 ? (
-                    <span
-                      className={`text-micro text-ink-muted tabular-nums ${
-                        onCreateNote ? "group-hover:hidden" : ""
-                      }`}
-                    >
-                      {artifactCount}
-                    </span>
-                  ) : null}
-                </div>
+                  placeholder="输入名称回车…"
+                  autoFocus
+                />
               </div>
+              <Button
+                type="submit"
+                variant="primary"
+                size="xs"
+                disabled={submittingSpace}
+                className="shrink-0 whitespace-nowrap"
+              >
+                创建
+              </Button>
+            </form>
+          ) : null}
 
-              {isExpanded && artifactCount > 0
-                ? renderSpaceChildren(space, sNotes, sCanvases, artifactCount)
-                : null}
-            </div>
-          );
-        })}
+          {visibleSpaces.map((space) => {
+            const isActiveSpace =
+              destination === "space" &&
+              activeSpace?.id === space.id &&
+              !activeNoteId &&
+              !activeCanvasId;
+            const isExpanded = Boolean(expandedSpaceIds[space.id]);
+            const sNotes = allNotes.filter((n) => n.spaceId === space.id);
+            const sCanvases = allCanvases.filter((c) => c.spaceId === space.id);
+            const artifactCount = sNotes.length + sCanvases.length;
 
-        {renderArchivedSection()}
-      </CollapsibleSection>
+            return (
+              <div key={space.id} className="space-y-1">
+                <div
+                  className={`group flex items-center h-8 rounded-sm transition-colors ${
+                    isActiveSpace
+                      ? "bg-recessed text-ink font-semibold"
+                      : "text-ink-secondary hover:bg-surface-hover hover:text-ink"
+                  }`}
+                >
+                  {artifactCount > 0 ? (
+                    <button
+                      type="button"
+                      aria-label={`展开或收起 ${space.name}`}
+                      onClick={() => toggleSpaceTree(space.id)}
+                      className="w-6 h-6 min-w-[24px] min-h-[24px] inline-flex items-center justify-center text-ink-muted hover:text-ink shrink-0 cursor-pointer"
+                    >
+                      <Icon name={isExpanded ? "chevronDown" : "chevronRight"} size="sm" />
+                    </button>
+                  ) : (
+                    <span className="w-2 shrink-0" aria-hidden="true" />
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onSelectSpace(space.id);
+                      if (artifactCount > 0) {
+                        setExpandedSpaceIds((prev) => ({ ...prev, [space.id]: true }));
+                      }
+                    }}
+                    className="flex-1 min-w-0 h-8 pr-1 flex items-center gap-2 text-left text-caption cursor-pointer"
+                  >
+                    <SpaceAvatarTile active={isActiveSpace || (isExpanded && artifactCount > 0)} />
+                    <span className="truncate flex-1">{space.name}</span>
+                    {space.spaceKind === "shared" ? (
+                      <Badge tone="accent" size="xs" className="shrink-0">共享</Badge>
+                    ) : null}
+                  </button>
+                  <div className="pr-2 shrink-0 flex items-center">
+                    {onCreateNote ? (
+                      <Tooltip content={`在「${space.name}」新建笔记`} side="right">
+                        <button
+                          type="button"
+                          aria-label={`在 ${space.name} 新建笔记`}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            onCreateNote(space.id);
+                          }}
+                          className="hidden group-hover:inline-flex w-6 h-6 min-w-[24px] min-h-[24px] rounded-sm items-center justify-center text-ink-muted hover:text-ink hover:bg-surface-active cursor-pointer"
+                        >
+                          <Icon name="plus" size="sm" />
+                        </button>
+                      </Tooltip>
+                    ) : null}
+                    {artifactCount > 0 ? (
+                      <span
+                        className={`text-micro text-ink-muted tabular-nums ${
+                          onCreateNote ? "group-hover:hidden" : ""
+                        }`}
+                      >
+                        {artifactCount}
+                      </span>
+                    ) : null}
+                  </div>
+                </div>
+
+                {isExpanded && artifactCount > 0
+                  ? renderSpaceChildren(space, sNotes, sCanvases, artifactCount)
+                  : null}
+              </div>
+            );
+          })}
+
+          {renderArchivedSection()}
+        </div>
+      ) : null}
     </div>
   );
 }

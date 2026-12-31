@@ -34,7 +34,7 @@ export interface BuildCommandPaletteInput {
 }
 
 const SEARCH_KIND_LABEL: Readonly<Record<GlobalSearchEntityKind, string>> = {
-  note: "动态笔记",
+  note: "笔记",
   memory: "记忆",
   commitment: "跟进",
   deliberation: "决策推演",
@@ -83,7 +83,7 @@ export function buildCommandPaletteItems({
   const items: CommandPaletteItem[] = [
     {
       id: "cmd:new-note",
-      label: "新建动态笔记",
+      label: "新建笔记",
       subtitle: activeSpace ? `在「${activeSpace.name}」中创建` : undefined,
       group: "常用操作",
       icon: "filePlus",
@@ -91,7 +91,7 @@ export function buildCommandPaletteItems({
     },
     {
       id: "cmd:new-canvas",
-      label: "新建无边画布",
+      label: "新建画布",
       subtitle: activeSpace ? `在「${activeSpace.name}」中创建` : undefined,
       group: "常用操作",
       icon: "layers",
@@ -114,7 +114,7 @@ export function buildCommandPaletteItems({
           {
             id: "cmd:artifacts",
             label: "成果（全部作品）",
-            subtitle: "跨空间浏览全部笔记、无边画布与个人工具",
+            subtitle: "跨空间浏览全部笔记、画布与个人工具",
             group: "常用操作",
             icon: "layoutGrid" as IconName,
             onSelect: onOpenArtifacts,
@@ -283,7 +283,7 @@ export function buildCommandPaletteItems({
       id: `note:${n.id}`,
       label: n.title || "未命名笔记",
       subtitle: spaceNameMap.get(n.spaceId),
-      group: "动态笔记",
+      group: "笔记",
       icon: "fileText",
       onSelect: () => onOpenNote(n),
     });
@@ -304,7 +304,7 @@ export function buildCommandPaletteItems({
       id: `canvas:${c.id}`,
       label: c.title || "未命名画布",
       subtitle: spaceNameMap.get(c.spaceId),
-      group: "无边画布",
+      group: "画布",
       icon: "layers",
       onSelect: () => onOpenCanvas(c),
     });

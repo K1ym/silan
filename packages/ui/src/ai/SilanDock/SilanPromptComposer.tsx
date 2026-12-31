@@ -23,6 +23,13 @@ const EFFORT_SHORT_LABEL: Readonly<Record<SilanThinkingEffort, string>> = {
   high: "思考：高",
 };
 
+const EFFORT_COMPACT_LABEL: Readonly<Record<SilanThinkingEffort, string>> = {
+  off: "关闭",
+  low: "低",
+  medium: "中",
+  high: "高",
+};
+
 function attachmentIcon(kind: SilanDockAttachment["kind"]): IconName {
   if (kind === "image") return "image";
   if (kind === "table") return "table";
@@ -31,6 +38,8 @@ function attachmentIcon(kind: SilanDockAttachment["kind"]): IconName {
 
 export interface SilanPromptComposerProps {
   readonly isPage: boolean;
+  /** Narrow right-rail split mode: combines Provider + Model + Thinking into 1 single-line pill (<= 68px total height). */
+  readonly compact?: boolean;
   readonly draft: string;
   readonly onDraftChange: (value: string) => void;
   readonly status: SilanDockStatus;
@@ -56,6 +65,7 @@ export interface SilanPromptComposerProps {
 
 export function SilanPromptComposer({
   isPage,
+  compact = false,
   draft,
   onDraftChange,
   status,
@@ -127,6 +137,47 @@ export function SilanPromptComposer({
     onSelect: () => onThinkingEffortChange?.(opt.value),
   }));
 
+  const compactCombinedMenuItems: DropdownMenuItem[] = [
+    ...(providerOptions && providerOptions.length > 0
+      ? [
+          {
+            id: "cmp:__default__",
+            label:
+              selectedProviderId === ""
+                ? `✓ 默认自动${modelLabel ? `（${modelLabel}）` : ""}`
+                : `默认自动${modelLabel ? `（${modelLabel}）` : ""}`,
+            icon: "sparkles" as IconName,
+            onSelect: () => {
+              onSelectProvider?.("");
+              onSelectModel?.("");
+            },
+          },
+          ...providerOptions.flatMap((prov) =>
+            prov.models.slice(0, 6).map((mdl) => {
+              const isSelected =
+                selectedProviderId === prov.id &&
+                (selectedModelId === mdl.id || (!selectedModelId && activeModel?.id === mdl.id));
+              return {
+                id: `cmp:${prov.id}:${mdl.id}`,
+                label: `${isSelected ? "✓ " : ""}${prov.label} · ${mdl.label}`,
+                icon: (prov.isCustomGateway ? "globe" : "cpu") as IconName,
+                onSelect: () => {
+                  onSelectProvider?.(prov.id);
+                  onSelectModel?.(mdl.id);
+                },
+              };
+            }),
+          ),
+        ]
+      : []),
+    ...(thinkingEffort && onThinkingEffortChange ? effortMenuItems : []),
+  ];
+
+  const compactModelName = activeModel?.label ?? (modelLabel || "默认模型");
+  const compactPillLabel = thinkingEffort
+    ? `${compactModelName} · ${EFFORT_COMPACT_LABEL[thinkingEffort]}`
+    : compactModelName;
+
   const handleDragOver = (e: DragEvent<HTMLDivElement>) => {
     if (!onAttachFiles) return;
     if (e.dataTransfer.types.includes("Files")) {
@@ -160,13 +211,18 @@ export function SilanPromptComposer({
 
   return (
     <div
+      data-testid={compact ? "silan-compact-composer" : undefined}
       onDragOver={handleDragOver}
       onDragLeave={handleDragLeave}
       onDrop={handleDrop}
       className={cn(
-        "bg-surface rounded-card shadow-[var(--shadow-card)] transition-shadow focus-within:shadow-[var(--shadow-card-hover)]",
+        "bg-surface shadow-[var(--shadow-card)] transition-shadow focus-within:shadow-[var(--shadow-card-hover)]",
         dragActive && "ring-1 ring-accent",
-        isPage ? "p-4 space-y-3" : "p-3 space-y-2",
+        compact
+          ? "rounded-control px-3 py-1.5 space-y-1"
+          : isPage
+            ? "rounded-card p-4 space-y-3"
+            : "rounded-card p-3 space-y-2",
       )}
     >
       {/* Removable Attachment Chips */}
@@ -226,7 +282,11 @@ export function SilanPromptComposer({
         }
         className={cn(
           "w-full bg-transparent text-ink placeholder:text-ink-muted outline-none resize-none field-sizing-content",
-          isPage ? "text-body max-h-40 min-h-[28px]" : "text-ui max-h-28",
+          compact
+            ? "text-caption leading-5 min-h-[20px] max-h-20"
+            : isPage
+              ? "text-body max-h-40 min-h-[28px]"
+              : "text-ui max-h-28",
         )}
       />
 
@@ -248,130 +308,173 @@ export function SilanPromptComposer({
         />
       ) : null}
 
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        {/* Left Toolbar: Attachment Upload + Context Pill + 3-Tier Cascade */}
-        <div className="flex flex-wrap items-center gap-1.5 min-w-0">
+      <div
+        className={cn(
+          "flex items-center justify-between gap-1",
+          compact ? "flex-nowrap h-7" : "flex-wrap gap-2",
+        )}
+      >
+        {/* Left Toolbar: Attachment Upload + Context Pill + Compact Combined Pill OR 3-Tier Cascade */}
+        <div
+          className={cn(
+            "flex items-center min-w-0",
+            compact ? "flex-nowrap gap-1 flex-1" : "flex-wrap gap-1.5",
+          )}
+        >
           {onAttachFiles ? (
             <button
               type="button"
               aria-label="添加附件"
               title="上传文档、表格或图片（支持拖拽与粘贴）"
               onClick={() => fileInputRef.current?.click()}
-              className="size-7 rounded-pill text-ink-muted hover:text-ink hover:bg-surface-hover inline-flex items-center justify-center transition-colors cursor-pointer shrink-0"
-            >
-              <Icon name="paperclip" size="sm" />
-            </button>
-          ) : null}
-
-          {shortContextLabel ? (
-            <button
-              type="button"
-              onClick={onToggleContext}
               className={cn(
-                "inline-flex items-center gap-1 h-7 px-2.5 rounded-pill text-micro transition-colors cursor-pointer max-w-[168px]",
-                contextAttached
-                  ? "bg-recessed text-ink-secondary hover:text-ink"
-                  : "text-ink-muted hover:bg-surface-hover hover:text-ink-secondary",
+                "rounded-pill text-ink-muted hover:text-ink hover:bg-surface-hover inline-flex items-center justify-center transition-colors cursor-pointer shrink-0",
+                compact ? "w-6 h-6 min-w-[24px] min-h-[24px]" : "size-7",
               )}
             >
-              <Icon name="fileText" size="sm" className="shrink-0 opacity-75" />
-              <span className="truncate">{shortContextLabel}</span>
-              {contextAttached ? <Icon name="x" size="sm" className="shrink-0 opacity-65" /> : null}
+              <Icon name={compact ? "plus" : "paperclip"} size="sm" />
             </button>
           ) : null}
 
-          {/* Tier 1: Provider Selector */}
-          {providerOptions && providerOptions.length > 0 && onSelectProvider ? (
-            <DropdownMenu
-              side="top"
-              align="start"
-              items={providerMenuItems}
-              trigger={
-                <button
-                  type="button"
-                  aria-label="选择模型供应商"
-                  className="inline-flex items-center gap-1 h-7 px-2.5 rounded-pill bg-recessed hover:bg-surface-hover text-micro text-ink-secondary hover:text-ink transition-colors cursor-pointer max-w-[136px]"
-                >
-                  <span className="truncate">
-                    {activeProvider ? activeProvider.label : "默认自动"}
-                  </span>
-                  <Icon name="chevronDown" size="sm" className="shrink-0 opacity-65" />
-                </button>
-              }
-            />
-          ) : null}
-
-          {/* Tier 2: Cascading Model Selector */}
-          {providerOptions && providerOptions.length > 0 && onSelectModel ? (
-            activeProvider && modelMenuItems.length > 0 ? (
+          {compact ? (
+            compactCombinedMenuItems.length > 0 ? (
               <DropdownMenu
                 side="top"
                 align="start"
-                items={modelMenuItems}
+                items={compactCombinedMenuItems}
                 trigger={
                   <button
                     type="button"
-                    aria-label="选择模型"
-                    className="inline-flex items-center gap-1 h-7 px-2.5 rounded-pill bg-recessed hover:bg-surface-hover text-micro text-ink-secondary hover:text-ink transition-colors cursor-pointer max-w-[168px]"
+                    aria-label="选择模型与思考度"
+                    title={compactPillLabel}
+                    className="inline-flex items-center gap-1 h-6 px-2 rounded-pill bg-recessed hover:bg-surface-hover text-micro text-ink-secondary hover:text-ink transition-colors cursor-pointer min-w-0 max-w-[196px]"
                   >
-                    <span className="truncate">{activeModel?.label ?? selectedModelId}</span>
+                    <span className="truncate">{compactPillLabel}</span>
                     <Icon name="chevronDown" size="sm" className="shrink-0 opacity-65" />
                   </button>
                 }
               />
-            ) : modelLabel ? (
-              <span className="inline-flex items-center h-7 px-2 text-micro text-ink-muted truncate max-w-[144px]">
-                {modelLabel}
+            ) : (
+              <span className="text-micro text-ink-muted truncate max-w-[180px]">
+                {compactPillLabel}
               </span>
-            ) : null
-          ) : modelLabel ? (
-            <span
-              className={cn(
-                "text-micro text-ink-muted truncate max-w-[136px]",
-                isPage && "hidden sm:inline",
-              )}
-            >
-              {modelLabel}
-            </span>
-          ) : null}
-
-          {/* Tier 3: Thinking Effort Selector */}
-          {thinkingEffort && onThinkingEffortChange ? (
-            <DropdownMenu
-              side="top"
-              align="start"
-              items={effortMenuItems}
-              trigger={
+            )
+          ) : (
+            <>
+              {shortContextLabel ? (
                 <button
                   type="button"
-                  aria-label="选择思考度"
-                  title="选择思考深度"
+                  onClick={onToggleContext}
                   className={cn(
-                    "inline-flex items-center gap-1 h-7 px-2.5 rounded-pill text-micro transition-colors cursor-pointer",
-                    thinkingEffort === "high"
-                      ? "bg-accent-soft text-accent-text font-medium"
-                      : thinkingEffort === "off"
-                        ? "text-ink-muted hover:bg-surface-hover hover:text-ink-secondary"
-                        : "bg-recessed text-ink-secondary hover:text-ink",
+                    "inline-flex items-center gap-1 h-7 px-2.5 rounded-pill text-micro transition-colors cursor-pointer max-w-[168px]",
+                    contextAttached
+                      ? "bg-recessed text-ink-secondary hover:text-ink"
+                      : "text-ink-muted hover:bg-surface-hover hover:text-ink-secondary",
                   )}
                 >
-                  <Icon name="sparkles" size="sm" className="shrink-0" />
-                  <span>{EFFORT_SHORT_LABEL[thinkingEffort]}</span>
-                  <Icon name="chevronDown" size="sm" className="shrink-0 opacity-65" />
+                  <Icon name="fileText" size="sm" className="shrink-0 opacity-75" />
+                  <span className="truncate">{shortContextLabel}</span>
+                  {contextAttached ? <Icon name="x" size="sm" className="shrink-0 opacity-65" /> : null}
                 </button>
-              }
-            />
-          ) : null}
+              ) : null}
+
+              {/* Tier 1: Provider Selector */}
+              {providerOptions && providerOptions.length > 0 && onSelectProvider ? (
+                <DropdownMenu
+                  side="top"
+                  align="start"
+                  items={providerMenuItems}
+                  trigger={
+                    <button
+                      type="button"
+                      aria-label="选择模型供应商"
+                      className="inline-flex items-center gap-1 h-7 px-2.5 rounded-pill bg-recessed hover:bg-surface-hover text-micro text-ink-secondary hover:text-ink transition-colors cursor-pointer max-w-[136px]"
+                    >
+                      <span className="truncate">
+                        {activeProvider ? activeProvider.label : "默认自动"}
+                      </span>
+                      <Icon name="chevronDown" size="sm" className="shrink-0 opacity-65" />
+                    </button>
+                  }
+                />
+              ) : null}
+
+              {/* Tier 2: Cascading Model Selector */}
+              {providerOptions && providerOptions.length > 0 && onSelectModel ? (
+                activeProvider && modelMenuItems.length > 0 ? (
+                  <DropdownMenu
+                    side="top"
+                    align="start"
+                    items={modelMenuItems}
+                    trigger={
+                      <button
+                        type="button"
+                        aria-label="选择模型"
+                        className="inline-flex items-center gap-1 h-7 px-2.5 rounded-pill bg-recessed hover:bg-surface-hover text-micro text-ink-secondary hover:text-ink transition-colors cursor-pointer max-w-[168px]"
+                      >
+                        <span className="truncate">{activeModel?.label ?? selectedModelId}</span>
+                        <Icon name="chevronDown" size="sm" className="shrink-0 opacity-65" />
+                      </button>
+                    }
+                  />
+                ) : modelLabel ? (
+                  <span className="inline-flex items-center h-7 px-2 text-micro text-ink-muted truncate max-w-[144px]">
+                    {modelLabel}
+                  </span>
+                ) : null
+              ) : modelLabel ? (
+                <span
+                  className={cn(
+                    "text-micro text-ink-muted truncate max-w-[136px]",
+                    isPage && "hidden sm:inline",
+                  )}
+                >
+                  {modelLabel}
+                </span>
+              ) : null}
+
+              {/* Tier 3: Thinking Effort Selector */}
+              {thinkingEffort && onThinkingEffortChange ? (
+                <DropdownMenu
+                  side="top"
+                  align="start"
+                  items={effortMenuItems}
+                  trigger={
+                    <button
+                      type="button"
+                      aria-label="选择思考度"
+                      title="选择思考深度"
+                      className={cn(
+                        "inline-flex items-center gap-1 h-7 px-2.5 rounded-pill text-micro transition-colors cursor-pointer",
+                        thinkingEffort === "high"
+                          ? "bg-accent-soft text-accent-text font-medium"
+                          : thinkingEffort === "off"
+                            ? "text-ink-muted hover:bg-surface-hover hover:text-ink-secondary"
+                            : "bg-recessed text-ink-secondary hover:text-ink",
+                      )}
+                    >
+                      <Icon name="sparkles" size="sm" className="shrink-0" />
+                      <span>{EFFORT_SHORT_LABEL[thinkingEffort]}</span>
+                      <Icon name="chevronDown" size="sm" className="shrink-0 opacity-65" />
+                    </button>
+                  }
+                />
+              ) : null}
+            </>
+          )}
         </div>
 
         {/* Right Toolbar: Stop & Send */}
-        <div className="flex items-center gap-2 shrink-0 ml-auto">
+        <div className="flex items-center gap-1.5 shrink-0 ml-auto">
           {status === "running" && onStop ? (
             <button
               type="button"
               aria-label="停止任务"
               onClick={onStop}
-              className="h-8 w-8 rounded-pill bg-solid text-solid-fg hover:bg-solid-hover inline-flex items-center justify-center shrink-0 transition-colors cursor-pointer"
+              className={cn(
+                "rounded-pill bg-solid text-solid-fg hover:bg-solid-hover inline-flex items-center justify-center shrink-0 transition-colors cursor-pointer",
+                compact ? "w-7 h-7 min-w-[28px] min-h-[28px]" : "h-8 w-8",
+              )}
             >
               <Icon name="stop" size="sm" />
             </button>
@@ -383,13 +486,14 @@ export function SilanPromptComposer({
               disabled={!canSend}
               onClick={onSend}
               className={cn(
-                "h-8 w-8 rounded-pill inline-flex items-center justify-center shrink-0 transition-colors cursor-pointer disabled:cursor-default",
+                "rounded-pill inline-flex items-center justify-center shrink-0 transition-colors cursor-pointer disabled:cursor-default",
+                compact ? "w-7 h-7 min-w-[28px] min-h-[28px]" : "h-8 w-8",
                 canSend
                   ? "bg-accent text-accent-fg hover:bg-accent-hover"
                   : "bg-recessed text-ink-muted",
               )}
             >
-              <Icon name="arrowUp" size="md" strokeWidth={2} />
+              <Icon name="arrowUp" size={compact ? "sm" : "md"} strokeWidth={2} />
             </button>
           ) : null}
         </div>

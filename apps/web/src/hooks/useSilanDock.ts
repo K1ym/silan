@@ -51,6 +51,8 @@ export interface DecideApprovalOptions {
 export interface UseSilanDockOptions {
   readonly activeSpaceId: string | null;
   readonly usePersonalGlobalChat?: boolean;
+  /** Gate initial `/conversations` fetch until desktop bootstrap auth exchange completes (`0` startup 401s). */
+  readonly authReady?: boolean;
   readonly contextLabel: string | null;
   readonly contextPromptPrefix?: string | null;
   readonly resolveModelLabel?: (raw?: string) => string | undefined;
@@ -61,6 +63,7 @@ export interface UseSilanDockOptions {
 export function useSilanDock({
   activeSpaceId,
   usePersonalGlobalChat = false,
+  authReady = true,
   contextLabel,
   contextPromptPrefix,
   resolveModelLabel,
@@ -180,7 +183,7 @@ export function useSilanDock({
     setStatusSummary(undefined);
     setError(null);
 
-    if (!primarySpaceKey) {
+    if (!authReady || !primarySpaceKey) {
       setLoadingHistory(false);
       return;
     }
@@ -215,7 +218,7 @@ export function useSilanDock({
         if (loadSeqRef.current === seq) setLoadingHistory(false);
       }
     })();
-  }, [hydrateConversation, primarySpaceKey]);
+  }, [authReady, hydrateConversation, primarySpaceKey]);
 
   const selectConversation = useCallback(
     async (convId: string) => {
@@ -464,6 +467,7 @@ export function useSilanDock({
             ...t,
             subAgents: upsertDockSubAgent(t.subAgents, {
               id: ev.id,
+              runId: ev.runId,
               agentName: ev.agentName,
               role: ev.role,
               objective: ev.objective,
@@ -516,7 +520,9 @@ export function useSilanDock({
         setActiveConversationId(res.conversationId);
         activeRunIdRef.current = res.runId ?? null;
         if (res.batchId) latestBatchIdRef.current = res.batchId;
-        if (res.modifiedNoteIds.length > 0) await onArtifactsChanged(res.modifiedNoteIds);
+        if (res.modifiedNoteIds.length > 0 || (res.touchedArtifacts?.length ?? 0) > 0) {
+          await onArtifactsChanged(res.modifiedNoteIds);
+        }
 
         let approval: SilanDockApprovalDetail | undefined;
         if (res.suspendedFiberId) {
@@ -524,7 +530,10 @@ export function useSilanDock({
           if (resolvedSpaceIdRef.current !== turnSpaceId) return;
         }
 
-        const receipt = buildTurnExecutionReceipt(res);
+        const receipt = buildTurnExecutionReceipt(
+          res,
+          turnSpaceId !== "personal" ? turnSpaceId : undefined,
+        );
         const displayCostLabel =
           res.costKnown && res.costUsd !== null && !res.isLocalFallback
             ? res.costLabel
@@ -543,6 +552,7 @@ export function useSilanDock({
           for (const sub of derivedSubAgents) {
             mergedSubAgents = upsertDockSubAgent(mergedSubAgents, {
               id: sub.id,
+              runId: sub.runId,
               agentName: sub.agentName,
               role: sub.role,
               objective: sub.objective,
@@ -565,19 +575,22 @@ export function useSilanDock({
             modelLabel: resolveModelLabel?.(res.modelLabel) ?? res.modelLabel,
             costLabel: displayCostLabel,
             approval,
-            receipt: approval ? undefined : receipt,
+            receipt: approval ? undefined : (receipt ?? undefined),
             isLocalFallback: res.isLocalFallback,
           };
         });
+
+        const settledStatus = receipt ? receipt.status : "done";
+        const settledHeadline = receipt?.headline;
 
         setTasks((prev) =>
           prev.map((t) =>
             t.id === taskId
               ? {
                   ...t,
-                  status: approval ? "waiting" : receipt.status === "done" ? "done" : receipt.status,
+                  status: approval ? "waiting" : settledStatus === "done" ? "done" : settledStatus,
                   costLabel: res.costLabel,
-                  detail: approval ? approval.summary : receipt.headline,
+                  detail: approval ? approval.summary : (settledHeadline ?? "已完成"),
                 }
               : t,
           ),
@@ -589,8 +602,8 @@ export function useSilanDock({
           setStatusSummary("有操作待确认");
         } else {
           setLatestReceipt(receipt);
-          setStatus(receipt.status);
-          setStatusSummary(receipt.headline);
+          setStatus(settledStatus);
+          setStatusSummary(settledHeadline);
         }
 
         void refreshConversations();
@@ -707,7 +720,11 @@ export function useSilanDock({
         if (res.batchId) latestBatchIdRef.current = res.batchId;
         if (res.resumedRunId) activeRunIdRef.current = res.resumedRunId;
 
-        const { receipt, approvalStatus } = buildFiberResumeOutcome(approve, res);
+        const { receipt, approvalStatus } = buildFiberResumeOutcome(
+          approve,
+          res,
+          spaceId !== "personal" ? spaceId : undefined,
+        );
 
         setTurns((prev) =>
           prev.map((t) =>
@@ -754,7 +771,12 @@ export function useSilanDock({
   turnsRef.current = turns;
 
   const approveWithGrant = useCallback(
-    async (approvalId: string, reason?: string, grantDecision?: ApprovalGrantDecision) => {
+    async (
+      approvalId: string,
+      reason?: string,
+      grantDecision?: ApprovalGrantDecision,
+      continueRun = true,
+    ) => {
       const targetDetail =
         (activeApprovalRef.current?.id === approvalId
           ? activeApprovalRef.current
@@ -763,6 +785,7 @@ export function useSilanDock({
               | undefined)) ?? null;
       await decideApproval(approvalId, true, {
         reason,
+        continueRun,
         grantDecision: buildWorkspaceGrantDecision(targetDetail, grantDecision),
       });
     },

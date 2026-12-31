@@ -3,8 +3,8 @@ import {
   SurfaceSpecV1Schema, type MarginNote, type NoteDocument, type Space, type SurfaceSpecV1,
 } from "@silan/contracts";
 import {
-  Badge, Button, EmptyState, ErrorBanner, FloatingSidePanel, Icon, Input,
-  MobileGlassButton, Switch, Tabs,
+  Badge, Button, DropdownMenu, EmptyState, ErrorBanner, FloatingSidePanel, Icon, Input,
+  MobileGlassButton, Switch, Tabs, type DropdownMenuItem,
 } from "@silan/ui/components";
 import {
   PaperBlockEditor, type PaperBlockItem, type PaperBlockKind, type PaperConflictItem,
@@ -19,7 +19,11 @@ import {
 } from "../lib/covers.ts";
 import { noteToMarkdown } from "../lib/note-ops.ts";
 import { listMarginNotes } from "../transport/surface-today-api.ts";
-import { RightRailPortal } from "./RightRailPortal.tsx";
+import {
+  RightRailPortal,
+  useIsRightRailPortaled,
+  useRegisterRightRailTabs,
+} from "./RightRailPortal.tsx";
 import { SurfaceSpecRunner } from "./SurfaceSpecRunner.tsx";
 
 const LazyNoteCollabPanel = lazy(() =>
@@ -105,16 +109,22 @@ export function PaperStudioView({
   onBack, onDeleteNote, onToast,
 }: PaperStudioViewProps) {
   const [rightOpen, setRightOpen] = useState(() =>
-    typeof window !== "undefined" ? window.innerWidth >= 1280 : true,
+    typeof window !== "undefined" ? window.innerWidth >= 768 : true,
   );
   const [inspectorTab, setInspectorTab] = useState<InspectorTab>("outline");
   const [viewPrefs, setViewPrefs] = useState<NoteViewPrefs>(() => loadNoteViewPrefs(note.id));
+  const [isDarkTheme, setIsDarkTheme] = useState(() =>
+    typeof document !== "undefined"
+      ? document.documentElement.getAttribute("data-theme") === "dark"
+      : false,
+  );
 
   const [galleryOptions, setGalleryOptions] = useState<readonly DocumentCoverOption[]>(DOCUMENT_COVER_OPTIONS);
   const [coverPickerOpen, setCoverPickerOpen] = useState(false);
   const [coverPickerTab, setCoverPickerTab] = useState<CoverPickerTab>("gallery");
   const [customCoverInput, setCustomCoverInput] = useState("");
   const [customCoverError, setCustomCoverError] = useState<string | null>(null);
+  const [loadedCoverSrc, setLoadedCoverSrc] = useState<string | null>(null);
   const [failedCoverSrc, setFailedCoverSrc] = useState<string | null>(null);
 
   const [marginNotes, setMarginNotes] = useState<MarginNote[]>([]);
@@ -128,8 +138,19 @@ export function PaperStudioView({
     setViewPrefs(loadNoteViewPrefs(note.id));
     setCoverPickerOpen(false);
     setCustomCoverError(null);
+    setLoadedCoverSrc(null);
     setFailedCoverSrc(null);
   }, [note.id]);
+
+  useEffect(() => {
+    if (typeof document === "undefined" || typeof MutationObserver !== "function") return;
+    const root = document.documentElement;
+    const sync = () => setIsDarkTheme(root.getAttribute("data-theme") === "dark");
+    sync();
+    const obs = new MutationObserver(sync);
+    obs.observe(root, { attributes: true, attributeFilter: ["data-theme"] });
+    return () => obs.disconnect();
+  }, []);
 
   useEffect(() => {
     if (typeof window === "undefined") return;
@@ -149,9 +170,9 @@ export function PaperStudioView({
 
   useEffect(() => {
     if (typeof window === "undefined" || typeof window.matchMedia !== "function") return;
-    const mq = window.matchMedia("(min-width: 1024px)");
+    const mq = window.matchMedia("(min-width: 768px)");
     const onChange = () => { if (!mq.matches) setRightOpen(false); };
-    if (!mq.matches && window.innerWidth < 1024) setRightOpen(false);
+    if (!mq.matches && window.innerWidth < 768) setRightOpen(false);
     mq.addEventListener("change", onChange);
     return () => mq.removeEventListener("change", onChange);
   }, []);
@@ -198,6 +219,7 @@ export function PaperStudioView({
       return;
     }
     setCustomCoverError(null);
+    setLoadedCoverSrc(null);
     setFailedCoverSrc(null);
     onChangeCover(normalized);
     setCustomCoverInput("");
@@ -246,8 +268,6 @@ export function PaperStudioView({
   const hasCover = resolvedCover.kind !== "none";
   const remoteGalleryItems = useMemo(() => galleryOptions.filter((opt) => opt.kind === "remote"), [galleryOptions]);
   const headings = useMemo(() => blocks.filter((b) => b.kind === "heading" && b.content.trim().length > 0), [blocks]);
-  const charCount = useMemo(() => blocks.reduce((acc, b) => acc + b.content.length, title.length), [blocks, title]);
-  const silanBlockCount = useMemo(() => blocks.filter((b) => b.author === "silan").length, [blocks]);
   const visibleMarginNotes = useMemo(
     () => marginNotes.filter((mn) => showDismissedMargins || !dismissedMarginIds.has(mn.id)),
     [dismissedMarginIds, marginNotes, showDismissedMargins],
@@ -260,10 +280,90 @@ export function PaperStudioView({
 
   const scrollToBlock = (blockId: string) => {
     document.querySelector(`[data-block-id="${blockId}"]`)?.scrollIntoView({ behavior: "smooth", block: "center" });
-    if (typeof window !== "undefined" && window.innerWidth < 1024) setRightOpen(false);
+    if (typeof window !== "undefined" && window.innerWidth < 768) setRightOpen(false);
   };
 
-  const showRight = rightOpen && !hideRightRail;
+  const isPortaled = useIsRightRailPortaled();
+  const showRight = (isPortaled || rightOpen) && !hideRightRail;
+  const portalTabReg = useMemo(
+    () =>
+      isPortaled && showRight
+        ? {
+            items: [
+              { id: "outline", label: "大纲" },
+              { id: "page", label: "页面" },
+            ] as const,
+            activeId: inspectorTab,
+            onSelect: (id: string) => setInspectorTab(id as InspectorTab),
+            suppressSpaceTab: true,
+          }
+        : null,
+    [inspectorTab, isPortaled, showRight],
+  );
+  useRegisterRightRailTabs(portalTabReg);
+
+  const renderCoverPreviewChip = (opt: DocumentCoverOption) => {
+    const bgStyle = opt.previewGradient
+      ? { backgroundImage: opt.previewGradient }
+      : opt.tonalCssVar
+        ? { background: `var(${opt.tonalCssVar})` }
+        : undefined;
+    return (
+      <span
+        aria-hidden="true"
+        className="w-8 h-5 min-w-[32px] min-h-[20px] rounded-sm border border-hairline bg-recessed shrink-0 overflow-hidden inline-block"
+        style={bgStyle}
+      />
+    );
+  };
+
+  const moreMenuItems: DropdownMenuItem[] = [
+    ...(onTogglePin
+      ? [
+          {
+            id: "pin-note",
+            label: pinned ? "取消置顶" : "置顶笔记",
+            icon: "pin" as const,
+            onSelect: onTogglePin,
+          },
+        ]
+      : []),
+    {
+      id: "copy-md",
+      label: "复制 Markdown",
+      icon: "copy",
+      onSelect: handleCopyMarkdown,
+    },
+    ...(!hideRightRail
+      ? [
+          {
+            id: "open-history",
+            label: "版本历史",
+            icon: "history" as const,
+            onSelect: () => {
+              setInspectorTab("history");
+              setRightOpen(true);
+            },
+          },
+          {
+            id: "open-collab",
+            label: "协作与关联",
+            icon: "users" as const,
+            onSelect: () => {
+              setInspectorTab("collab");
+              setRightOpen(true);
+            },
+          },
+        ]
+      : []),
+    {
+      id: "delete-note",
+      label: "删除笔记",
+      icon: "trash",
+      danger: true,
+      onSelect: onDeleteNote,
+    },
+  ];
 
   const renderCoverPickerPopover = () => (
     <div data-testid="note-cover-picker" className="rounded-control bg-surface border border-hairline p-4 space-y-3 select-none">
@@ -293,26 +393,34 @@ export function PaperStudioView({
       </div>
 
       {coverPickerTab === "gallery" ? (
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 max-h-[208px] overflow-y-auto">
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 py-3 pr-1 max-h-[224px] overflow-y-auto">
           {remoteGalleryItems.map((opt) => {
             const active = opt.id === coverId;
             return (
               <button
                 key={opt.id}
                 type="button"
-                onClick={() => { setFailedCoverSrc(null); onChangeCover(opt.id); setCoverPickerOpen(false); }}
+                onClick={() => {
+                  setLoadedCoverSrc(null);
+                  setFailedCoverSrc(null);
+                  onChangeCover(opt.id);
+                  setCoverPickerOpen(false);
+                }}
                 className={`px-3 py-2 rounded-sm text-left transition-colors flex items-center justify-between gap-2 cursor-pointer ${
                   active ? "bg-accent-soft text-accent-text font-medium" : "bg-recessed text-ink-secondary hover:bg-surface-hover hover:text-ink"
                 }`}
               >
-                <span className="text-caption truncate">{opt.label}</span>
+                <span className="inline-flex items-center gap-2 min-w-0">
+                  {renderCoverPreviewChip(opt)}
+                  <span className="text-caption truncate">{opt.label}</span>
+                </span>
                 <span className="text-micro text-ink-muted shrink-0">{opt.credit}</span>
               </button>
             );
           })}
         </div>
       ) : coverPickerTab === "tonal" ? (
-        <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+        <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 py-2">
           {TONAL_COVER_OPTIONS.map((opt) => {
             const active = opt.id === coverId;
             return (
@@ -326,7 +434,7 @@ export function PaperStudioView({
               >
                 <span
                   className="block w-full h-8 rounded-sm border border-hairline"
-                  style={opt.tonalCssVar ? { background: `var(${opt.tonalCssVar})` } : undefined}
+                  style={opt.previewGradient ? { backgroundImage: opt.previewGradient } : undefined}
                 />
                 <span className="block text-micro truncate">{opt.label}</span>
               </button>
@@ -382,8 +490,8 @@ export function PaperStudioView({
             {onTogglePin ? (
               <button
                 type="button"
-                aria-label={pinned ? "取消置顶" : "置顶文档"}
-                title={pinned ? "取消置顶" : "置顶文档"}
+                aria-label={pinned ? "取消置顶" : "置顶笔记"}
+                title={pinned ? "取消置顶" : "置顶笔记"}
                 onClick={onTogglePin}
                 className={`size-8 rounded-sm inline-flex items-center justify-center transition-colors cursor-pointer ${
                   pinned ? "bg-accent-soft text-accent-text" : "text-ink-muted hover:text-ink hover:bg-surface-hover"
@@ -392,16 +500,21 @@ export function PaperStudioView({
                 <Icon name="pin" size="sm" />
               </button>
             ) : null}
-            <button
-              type="button"
-              aria-label="复制 Markdown"
-              title="复制 Markdown 原文"
-              onClick={handleCopyMarkdown}
-              className="size-8 rounded-sm inline-flex items-center justify-center text-ink-muted hover:text-ink hover:bg-surface-hover transition-colors cursor-pointer"
-            >
-              <Icon name="copy" size="sm" />
-            </button>
-            {!hideRightRail ? (
+            <DropdownMenu
+              align="end"
+              items={moreMenuItems}
+              trigger={
+                <button
+                  type="button"
+                  aria-label="更多笔记操作"
+                  title="更多笔记操作"
+                  className="size-8 rounded-sm inline-flex items-center justify-center text-ink-muted hover:text-ink hover:bg-surface-hover transition-colors cursor-pointer"
+                >
+                  <Icon name="more" size="sm" />
+                </button>
+              }
+            />
+            {!hideRightRail && !isPortaled ? (
               <button
                 type="button"
                 aria-label="页面大纲与设置"
@@ -423,40 +536,71 @@ export function PaperStudioView({
               <Icon name="arrowLeft" size="md" />
             </MobileGlassButton>
           </div>
-          {!hideRightRail ? (
-            <div className="pointer-events-auto">
+          <div className="pointer-events-auto flex items-center gap-2">
+            <DropdownMenu
+              align="end"
+              items={moreMenuItems}
+              trigger={
+                <button
+                  type="button"
+                  aria-label="更多笔记操作"
+                  className="w-10 h-10 min-w-[40px] min-h-[40px] rounded-pill bg-surface text-ink hover:bg-surface-hover inline-flex items-center justify-center transition-colors cursor-pointer"
+                  style={{ boxShadow: "var(--shadow-island-dock)" }}
+                >
+                  <Icon name="more" size="md" />
+                </button>
+              }
+            />
+            {!hideRightRail ? (
               <MobileGlassButton ariaLabel="页面大纲与设置" onClick={() => setRightOpen((v) => !v)}>
-                <Icon name="more" size="md" />
+                <Icon name="panelRight" size="md" />
               </MobileGlassButton>
-            </div>
-          ) : null}
+            ) : null}
+          </div>
         </div>
 
-        <div className="flex-1 min-h-0 overflow-y-auto px-0 md:px-4 pt-0 md:pt-1 pb-24 md:pb-32">
-          <div id="silan-paper-top" className="w-full flex justify-center">
+        <div className="flex-1 min-h-0 overflow-y-auto px-0 md:px-4 pt-0 md:pt-1 pb-20 md:pb-6">
+          <div id="silan-paper-top" className="w-full min-h-full flex justify-center">
             <article
               data-testid="paper-studio-sheet"
               data-paper-tone={viewPrefs.paperTone}
-              className={`silan-paper-sheet w-full rounded-none md:rounded-card bg-surface transition-all duration-200 md:shadow-[var(--shadow-paper)] ${
+              className={`silan-paper-sheet w-full min-h-[calc(100%-16px)] flex flex-col rounded-none md:rounded-card bg-surface transition-all duration-200 md:shadow-[var(--shadow-paper)] ${
                 viewPrefs.widePage ? "max-w-[960px]" : "max-w-[820px]"
               }`}
             >
               {hasCover ? (
                 <div
                   data-testid="paper-cover-banner"
-                  className="group/cover w-full h-[156px] sm:h-[196px] overflow-hidden md:rounded-t-card bg-recessed relative"
+                  className="group/cover w-full h-[156px] sm:h-[196px] overflow-hidden md:rounded-t-card bg-recessed relative shrink-0"
                   style={
-                    resolvedCover.tonalCssVar || (resolvedCover.src && failedCoverSrc === resolvedCover.src)
-                      ? { background: `var(${resolvedCover.tonalCssVar ?? "--color-backdrop-sky"})` }
-                      : undefined
+                    resolvedCover.previewGradient
+                      ? { backgroundImage: resolvedCover.previewGradient }
+                      : resolvedCover.tonalCssVar
+                        ? { background: `var(${resolvedCover.tonalCssVar})` }
+                        : undefined
                   }
                 >
-                  {resolvedCover.src && failedCoverSrc !== resolvedCover.src ? (
+                  {resolvedCover.src ? (
                     <img
+                      ref={(el) => {
+                        if (
+                          el &&
+                          el.complete &&
+                          el.naturalWidth > 0 &&
+                          loadedCoverSrc !== resolvedCover.src
+                        ) {
+                          setLoadedCoverSrc(resolvedCover.src);
+                        }
+                      }}
                       src={resolvedCover.src}
                       alt={`${resolvedCover.credit} · ${resolvedCover.label}`}
+                      onLoad={() => setLoadedCoverSrc(resolvedCover.src)}
                       onError={() => setFailedCoverSrc(resolvedCover.src)}
-                      className="w-full h-full object-cover object-center"
+                      className={`w-full h-full object-cover object-center transition-opacity duration-200 ${
+                        loadedCoverSrc === resolvedCover.src && failedCoverSrc !== resolvedCover.src
+                          ? "opacity-100"
+                          : "opacity-0"
+                      }`}
                     />
                   ) : null}
                   <div className="opacity-0 group-hover/cover:opacity-100 focus-within:opacity-100 transition-opacity absolute right-3 bottom-3 flex items-center gap-2">
@@ -472,7 +616,7 @@ export function PaperStudioView({
 
               <div
                 onFocusCapture={() => onEditorFocus?.()}
-                className={`group/paper max-w-[660px] md:max-w-none mx-auto px-4 sm:px-12 md:px-16 pb-16 space-y-4 ${
+                className={`group/paper flex-1 flex flex-col w-full max-w-[660px] md:max-w-none mx-auto px-4 sm:px-12 md:px-20 pb-24 space-y-4 ${
                   hasCover ? "pt-6 sm:pt-8" : "pt-16 md:pt-8"
                 }`}
               >
@@ -533,28 +677,27 @@ export function PaperStudioView({
       <RightRailPortal>
         <FloatingSidePanel open={showRight} onOpenChange={setRightOpen} title="文档大纲与页面" width="md">
           <div className="h-full flex flex-col px-4 pt-4 pb-6 select-none overflow-y-auto">
-            <div className="flex items-center justify-between gap-2 pb-1 shrink-0">
-              <div className="min-w-0 overflow-x-auto">
-                <Tabs
-                  variant="underline"
-                  size="sm"
-                  ariaLabel="文档检查器"
-                  value={inspectorTab}
-                  onValueChange={(v) => setInspectorTab(v as InspectorTab)}
-                  items={[
-                    { value: "outline", label: "大纲" },
-                    { value: "page", label: "页面" },
-                    { value: "collab", label: "协作" },
-                    { value: "history", label: "历史" },
-                  ]}
-                />
+            {!isPortaled ? (
+              <div className="flex items-center justify-between gap-2 pb-1 shrink-0">
+                <div className="min-w-0 overflow-x-auto">
+                  <Tabs
+                    variant="underline"
+                    size="sm"
+                    ariaLabel="文档检查器"
+                    value={inspectorTab}
+                    onValueChange={(v) => setInspectorTab(v as InspectorTab)}
+                    items={[
+                      { value: "outline", label: "大纲" },
+                      { value: "page", label: "页面" },
+                      { value: "collab", label: "协作" },
+                      { value: "history", label: "历史" },
+                    ]}
+                  />
+                </div>
               </div>
-              <Button variant="ghost" size="icon" aria-label="关闭右侧面板" onClick={() => setRightOpen(false)}>
-                <Icon name="x" size="sm" />
-              </Button>
-            </div>
+            ) : null}
 
-            <div className="pt-4 space-y-6">
+            <div className={isPortaled ? "space-y-6" : "pt-4 space-y-6"}>
               {inspectorTab === "outline" ? (
                 <>
                   <section aria-label="文档大纲" className="space-y-1">
@@ -562,7 +705,7 @@ export function PaperStudioView({
                       type="button"
                       onClick={() => {
                         document.getElementById("silan-paper-top")?.scrollIntoView({ behavior: "smooth" });
-                        if (typeof window !== "undefined" && window.innerWidth < 1024) setRightOpen(false);
+                        if (typeof window !== "undefined" && window.innerWidth < 768) setRightOpen(false);
                       }}
                       className="w-full px-3 py-2 rounded-sm bg-recessed text-left text-caption font-medium text-ink truncate cursor-pointer"
                     >
@@ -664,28 +807,6 @@ export function PaperStudioView({
                       </div>
                     )}
                   </section>
-
-                  <section aria-label="基础信息" className="pt-4 border-t border-hairline space-y-4">
-                    <div className="rounded-control bg-recessed p-4 space-y-3 text-caption">
-                      <div className="flex justify-between"><span className="text-ink-muted">当前版本</span><span className="text-ink font-medium tabular-nums">第 {note.revision} 版</span></div>
-                      <div className="flex justify-between"><span className="text-ink-muted">总字数</span><span className="text-ink font-medium tabular-nums">{charCount} 字</span></div>
-                      <div className="flex justify-between"><span className="text-ink-muted">Silan 共写块</span><span className="text-ink font-medium tabular-nums">{silanBlockCount} 处</span></div>
-                      <div className="flex justify-between">
-                        <span className="text-ink-muted">保存状态</span>
-                        <span className="text-ink font-medium">{saveState === "saving" ? "保存中…" : saveState === "error" ? "保存未完成" : "已存于本机"}</span>
-                      </div>
-                    </div>
-                    <div className="space-y-2">
-                      {onTogglePin ? (
-                        <Button variant="secondary" size="sm" className="w-full justify-center" onClick={onTogglePin}>
-                          <Icon name="pin" size="sm" />{pinned ? "取消置顶" : "置顶文档"}
-                        </Button>
-                      ) : null}
-                      {onSaveNow ? <Button variant="secondary" size="sm" className="w-full justify-center" onClick={onSaveNow}>立即保存</Button> : null}
-                      <Button variant="secondary" size="sm" className="w-full justify-center" onClick={handleCopyMarkdown}>复制 Markdown</Button>
-                      <Button variant="danger" size="sm" className="w-full justify-center" onClick={onDeleteNote}>删除此篇文档</Button>
-                    </div>
-                  </section>
                 </>
               ) : inspectorTab === "page" ? (
                 <div className="space-y-6">
@@ -694,6 +815,7 @@ export function PaperStudioView({
                     <div className="grid grid-cols-2 gap-2">
                       {PAPER_TONE_OPTIONS.map((opt) => {
                         const active = opt.id === viewPrefs.paperTone;
+                        const displayLabel = isDarkTheme ? opt.darkLabel : opt.label;
                         return (
                           <button
                             key={opt.id}
@@ -703,8 +825,11 @@ export function PaperStudioView({
                               active ? "bg-accent-soft text-accent-text font-medium" : "bg-recessed text-ink-secondary hover:bg-surface-hover hover:text-ink"
                             }`}
                           >
-                            <span data-paper-tone={opt.id} className="silan-paper-swatch size-6 rounded-sm border border-hairline shrink-0" />
-                            <span className="text-caption truncate">{opt.label}</span>
+                            <span
+                              data-paper-tone={opt.id}
+                              className="silan-paper-swatch w-5 h-5 min-w-[20px] min-h-[20px] rounded-pill border border-subtle shrink-0"
+                            />
+                            <span className="text-caption truncate">{displayLabel}</span>
                           </button>
                         );
                       })}
@@ -716,19 +841,26 @@ export function PaperStudioView({
                       <span className="text-caption font-medium text-ink-secondary">页面封面</span>
                       {hasCover ? <Button variant="ghost" size="xs" onClick={() => onChangeCover("none")}>移除封面</Button> : null}
                     </div>
-                    <div className="space-y-1 max-h-[224px] overflow-y-auto">
+                    <div className="space-y-1 py-3 pr-1 max-h-[224px] overflow-y-auto">
                       {galleryOptions.map((opt) => {
                         const active = opt.id === coverId;
                         return (
                           <button
                             key={opt.id}
                             type="button"
-                            onClick={() => { setFailedCoverSrc(null); onChangeCover(opt.id); }}
+                            onClick={() => {
+                              setLoadedCoverSrc(null);
+                              setFailedCoverSrc(null);
+                              onChangeCover(opt.id);
+                            }}
                             className={`w-full px-3 py-2 rounded-sm text-left text-caption transition-colors flex items-center justify-between gap-2 cursor-pointer ${
                               active ? "bg-accent-soft text-accent-text font-medium" : "text-ink-secondary hover:bg-surface-hover hover:text-ink"
                             }`}
                           >
-                            <span className="truncate">{opt.label}</span>
+                            <span className="inline-flex items-center gap-2 min-w-0">
+                              {opt.kind !== "none" ? renderCoverPreviewChip(opt) : null}
+                              <span className="truncate">{opt.label}</span>
+                            </span>
                             <span className="inline-flex items-center gap-2 text-micro text-ink-muted shrink-0">
                               {opt.credit ? <span>{opt.credit}</span> : null}
                               {active ? <Icon name="check" size="sm" strokeWidth={2} className="text-accent" /> : null}

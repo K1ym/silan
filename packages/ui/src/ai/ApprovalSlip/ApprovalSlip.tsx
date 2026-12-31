@@ -36,7 +36,7 @@ export interface ApprovalSlipProps {
   readonly grantProposal?: ApprovalGrantProposal;
   readonly onApprove: (note?: string) => void;
   readonly onApproveWithGrant?: (reason?: string, grantDecision?: ApprovalGrantDecision) => void;
-  readonly onApproveAndContinue?: (note?: string) => void;
+  readonly onApproveAndContinue?: (note?: string, grantDecision?: ApprovalGrantDecision) => void;
   readonly onReject: (note?: string) => void;
 }
 
@@ -103,15 +103,17 @@ export function ApprovalSlip({
     ? standingHorizon
     : initialStandingHorizon;
 
+  const resolveCurrentGrantDecision = (): ApprovalGrantDecision | undefined =>
+    grantProposal
+      ? effectiveGrantMode === "standing"
+        ? { mode: "standing", horizon: effectiveStandingHorizon }
+        : { mode: "once" }
+      : undefined;
+
   const handleApproveClick = () => {
     const trimmed = note.trim() || undefined;
     if (onApproveWithGrant) {
-      const decision: ApprovalGrantDecision | undefined = grantProposal
-        ? effectiveGrantMode === "standing"
-          ? { mode: "standing", horizon: effectiveStandingHorizon }
-          : { mode: "once" }
-        : undefined;
-      onApproveWithGrant(trimmed, decision);
+      onApproveWithGrant(trimmed, resolveCurrentGrantDecision());
       return;
     }
     onApprove(trimmed);
@@ -356,7 +358,15 @@ export function ApprovalSlip({
                     size="xs"
                     className="rounded-pill px-3"
                     disabled={busy}
-                    onClick={() => onApproveAndContinue(note.trim() || undefined)}
+                    onClick={() => {
+                      const trimmed = note.trim() || undefined;
+                      const decision = resolveCurrentGrantDecision();
+                      if (decision) {
+                        onApproveAndContinue(trimmed, decision);
+                      } else {
+                        onApproveAndContinue(trimmed);
+                      }
+                    }}
                   >
                     允许并继续
                   </Button>

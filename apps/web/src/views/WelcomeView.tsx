@@ -1,10 +1,9 @@
 import { useEffect, useState, type FormEvent } from "react";
-import type { AuthMethodsResponse, Space, SpaceRecipePackage } from "@silan/contracts";
-import { Badge, Button, ErrorBanner, Icon, Input } from "@silan/ui/components";
+import type { AuthMethodsResponse, Space } from "@silan/contracts";
+import { Button, ErrorBanner, Icon, Input } from "@silan/ui/components";
 import { SilanLogo } from "@silan/ui/brand";
 import { COVER_WELCOME_VELVET } from "../lib/welcome-cover.ts";
 import { SilanApiError, automationApi, silanApi } from "../transport/api.ts";
-import type { SpaceRecipeTemplateView } from "../transport/automation-api.ts";
 import type { HostedConnectionController } from "../hooks/useHostedConnection.ts";
 import { HostedConnectPanel } from "./HostedConnectPanel.tsx";
 
@@ -337,49 +336,38 @@ export function WelcomeView({ onSignedIn, hosted }: WelcomeViewProps) {
   );
 }
 
-function buildStarterRecipePackage(tpl: SpaceRecipeTemplateView, spaceName: string): SpaceRecipePackage {
-  const worktree = tpl.capabilities.worktreeIsolation;
-  return {
-    schemaVersion: 1,
-    name: spaceName,
-    description: tpl.summary,
-    tags: [tpl.id],
-    guidance: {
-      purpose: tpl.summary,
-      instructionFiles: [],
-      starterChecklist: [],
-    },
-    capabilities: {
-      verificationRecipes: tpl.capabilities.verificationRecipes,
-      reviewRecipes: tpl.capabilities.reviewRecipes,
-      ...(worktree
-        ? {
-            worktreeIsolation: {
-              enabled: worktree.enabled,
-              allowNativeCliWorktreeWrite: false,
-              strategy: worktree.strategy,
-              requireCleanDiffBeforeMerge: true,
-              requireOutboundLeakFirewall: true,
-            },
-          }
-        : {}),
-      ...(tpl.capabilities.customInstructions
-        ? { customInstructions: tpl.capabilities.customInstructions }
-        : {}),
-    },
-    playbooks: [],
-    surfaceTemplates: [],
-    proactiveDefaults: {
-      enabled: false,
-      emailReplyEnabled: false,
-      calendarChangeEnabled: false,
-      allowDraftReplies: false,
-      allowMarginNotes: true,
-      routineIntervalMs: 30 * 60_000,
-      externalConnectorsEnabled: false,
-      mountedFoldersCount: 0,
-    },
-  };
+interface HumanFirstSpacePreset {
+  readonly id: string;
+  readonly label: string;
+  readonly summary: string;
+  readonly recipeTemplateId?: string;
+}
+
+const HUMAN_FIRST_SPACE_PRESETS: readonly HumanFirstSpacePreset[] = [
+  {
+    id: "personal-notes",
+    label: "个人日常与随笔",
+    summary: "随手记录灵感、读书摘录与日常备忘",
+  },
+  {
+    id: "research-writing",
+    label: "选题研究与写作",
+    summary: "收集资料、梳理提纲并沉淀长文稿件",
+  },
+  {
+    id: "travel-life-plan",
+    label: "旅行与生活企划",
+    summary: "整理行程清单、预算对比与同行安排",
+  },
+  {
+    id: "project-shop-ops",
+    label: "项目与小店经营",
+    summary: "跟进待办进展、客户记录与复盘笔记",
+  },
+];
+
+function hasChineseText(text: string): boolean {
+  return /[\u4e00-\u9fff]/.test(text);
 }
 
 export interface FirstSpaceOnboardingProps {
@@ -395,55 +383,72 @@ export function FirstSpaceOnboarding({
 }: FirstSpaceOnboardingProps) {
   const [name, setName] = useState("");
   const [creating, setCreating] = useState(false);
-  const [templates, setTemplates] = useState<SpaceRecipeTemplateView[]>([]);
   const [importingId, setImportingId] = useState<string | null>(null);
-  const [importedNotice, setImportedNotice] = useState<string | null>(null);
+  const [nameError, setNameError] = useState<string | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const [presets, setPresets] = useState<readonly HumanFirstSpacePreset[]>(
+    HUMAN_FIRST_SPACE_PRESETS,
+  );
 
   useEffect(() => {
+    if (!onSpaceImported) {
+      setPresets(HUMAN_FIRST_SPACE_PRESETS);
+      return;
+    }
     let cancelled = false;
     void automationApi
       .listRecipeTemplates()
       .then((res) => {
-        if (!cancelled && Array.isArray(res.templates)) {
-          setTemplates(res.templates);
+        if (cancelled) return;
+        const localized = (res.templates ?? []).filter(
+          (tpl) => hasChineseText(tpl.label) && hasChineseText(tpl.summary),
+        );
+        if (localized.length > 0) {
+          const mapped: HumanFirstSpacePreset[] = localized.slice(0, 4).map((tpl) => ({
+            id: tpl.id,
+            label: tpl.label,
+            summary: tpl.summary,
+            recipeTemplateId: tpl.id,
+          }));
+          for (const fallback of HUMAN_FIRST_SPACE_PRESETS) {
+            if (mapped.length >= 4) break;
+            if (!mapped.some((m) => m.label === fallback.label)) {
+              mapped.push(fallback);
+            }
+          }
+          setPresets(mapped);
+        } else {
+          setPresets(HUMAN_FIRST_SPACE_PRESETS);
         }
       })
       .catch(() => {
-        // Gracefully remain on blank space creation with zero fabricated templates.
+        if (!cancelled) setPresets(HUMAN_FIRST_SPACE_PRESETS);
       });
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [onSpaceImported]);
 
-  const handleImportTemplate = async (tpl: SpaceRecipeTemplateView) => {
+  const handleSelectPreset = async (preset: HumanFirstSpacePreset) => {
     if (creating || importingId) return;
-    const chosenName = name.trim() || tpl.label;
-    setImportingId(tpl.id);
+    const chosenName = name.trim() || preset.label;
+    setImportingId(preset.id);
+    setNameError(null);
     setErrorMessage(null);
-    setImportedNotice(null);
     try {
-      const recipe = buildStarterRecipePackage(tpl, chosenName);
-      const res = await automationApi.importSpaceRecipe({
-        recipe,
-        spaceName: chosenName,
-      });
-      setName("");
-      onToast?.(`已从场景模板创建空间「${res.space.name}」`);
-      if (onSpaceImported) {
-        onSpaceImported(res.space);
+      if (preset.recipeTemplateId && onSpaceImported) {
+        const imported = await automationApi.importSpaceRecipe({
+          templateId: preset.recipeTemplateId,
+          spaceName: chosenName,
+        } as never);
+        onSpaceImported(imported.space);
+        onToast?.(`已创建空间「${imported.space.name}」`);
       } else {
-        setImportedNotice(`已从场景模板创建空间「${res.space.name}」，刷新工作区即可进入。`);
-      }
-    } catch {
-      // Fallback cleanly to blank space creation with the chosen template title.
-      try {
         await onCreateSpace(chosenName);
-        setName("");
-      } catch (err) {
-        setErrorMessage(err instanceof Error ? err.message : "创建空间失败，请重试");
       }
+      setName("");
+    } catch (err) {
+      setErrorMessage(err instanceof Error ? err.message : "创建空间失败，请重试");
     } finally {
       setImportingId(null);
     }
@@ -451,19 +456,10 @@ export function FirstSpaceOnboarding({
 
   return (
     <div className="h-full overflow-y-auto bg-surface md:bg-studio flex items-center justify-center p-6">
-      <div className="w-full max-w-[480px] rounded-card bg-surface p-8 space-y-6 md:shadow-[var(--shadow-paper)]">
+      <div className="w-full max-w-[520px] rounded-card bg-surface p-8 space-y-6 md:shadow-[var(--shadow-paper)]">
         <h1 className="font-editorial text-display font-semibold tracking-tight text-ink">
           创建你的第一个空间
         </h1>
-
-        {importedNotice ? (
-          <div className="rounded-control bg-success-surface px-4 py-3 text-caption text-success flex items-center justify-between gap-2">
-            <span>{importedNotice}</span>
-            <Button variant="secondary" size="xs" onClick={() => window.location.reload()}>
-              立即进入
-            </Button>
-          </div>
-        ) : null}
 
         {errorMessage ? (
           <ErrorBanner message={errorMessage} onDismiss={() => setErrorMessage(null)} />
@@ -472,9 +468,14 @@ export function FirstSpaceOnboarding({
         <form
           onSubmit={(e) => {
             e.preventDefault();
+            if (creating || importingId) return;
             const clean = name.trim();
-            if (!clean || creating || importingId) return;
+            if (!clean) {
+              setNameError("请输入空间名称，或直接点选下方场景起步");
+              return;
+            }
             setCreating(true);
+            setNameError(null);
             setErrorMessage(null);
             void onCreateSpace(clean)
               .then(() => setName(""))
@@ -489,7 +490,11 @@ export function FirstSpaceOnboarding({
             aria-label="空间名称"
             size="lg"
             value={name}
-            onValueChange={setName}
+            onValueChange={(next) => {
+              setName(next);
+              if (nameError) setNameError(null);
+            }}
+            error={nameError ?? undefined}
             placeholder="例如：个人日常、秋季旅行、新书策划"
             autoFocus
           />
@@ -497,49 +502,42 @@ export function FirstSpaceOnboarding({
             type="submit"
             variant="primary"
             size="md"
-            disabled={creating || importingId !== null || !name.trim()}
-            className="w-full"
+            disabled={creating || importingId !== null}
+            className="w-full rounded-control"
           >
             {creating ? "正在创建…" : "创建空间"}
           </Button>
         </form>
 
-        {templates.length > 0 ? (
-          <section aria-label="场景起步模板" className="pt-4 border-t border-hairline space-y-3">
-            <div className="flex items-center justify-between gap-2">
-              <h2 className="text-caption font-semibold text-ink-secondary">或从场景起步</h2>
-              <Badge tone="neutral" size="xs" className="tabular-nums">
-                {templates.length} 个预设
-              </Badge>
-            </div>
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-              {templates.map((tpl) => {
-                const busy = importingId === tpl.id;
-                return (
-                  <button
-                    key={tpl.id}
-                    type="button"
-                    disabled={creating || importingId !== null}
-                    onClick={() => void handleImportTemplate(tpl)}
-                    className="rounded-control bg-recessed hover:bg-surface-hover p-3 text-left space-y-1 transition-colors cursor-pointer disabled:opacity-50"
-                  >
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="text-caption font-semibold text-ink truncate">
-                        {tpl.label}
-                      </span>
-                      <Icon
-                        name={busy ? "loader" : "arrowRight"}
-                        size="sm"
-                        className={busy ? "animate-spin text-accent-text shrink-0" : "text-ink-muted shrink-0"}
-                      />
-                    </div>
-                    <p className="text-micro text-ink-muted line-clamp-2">{tpl.summary}</p>
-                  </button>
-                );
-              })}
-            </div>
-          </section>
-        ) : null}
+        <section aria-label="场景起步模板" className="pt-4 border-t border-hairline space-y-3">
+          <h2 className="text-caption font-semibold text-ink-secondary">或从场景起步</h2>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            {presets.map((preset) => {
+              const busy = importingId === preset.id;
+              return (
+                <button
+                  key={preset.id}
+                  type="button"
+                  disabled={creating || importingId !== null}
+                  onClick={() => void handleSelectPreset(preset)}
+                  className="rounded-control bg-recessed hover:bg-surface-hover p-3 text-left space-y-1 transition-colors cursor-pointer disabled:opacity-50"
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-caption font-semibold text-ink">
+                      {preset.label}
+                    </span>
+                    <Icon
+                      name={busy ? "loader" : "arrowRight"}
+                      size="sm"
+                      className={busy ? "animate-spin text-accent-text shrink-0" : "text-ink-muted shrink-0"}
+                    />
+                  </div>
+                  <p className="text-micro text-ink-secondary leading-relaxed">{preset.summary}</p>
+                </button>
+              );
+            })}
+          </div>
+        </section>
       </div>
     </div>
   );

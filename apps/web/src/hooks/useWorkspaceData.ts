@@ -173,9 +173,15 @@ export interface UseWorkspaceDataOptions {
   readonly onToast: (msg: string) => void;
   /** When true (hosted portal with no active bound device yet), skip probing same-origin daemon APIs. */
   readonly deferAuthProbe?: boolean;
+  /** Optional preferred space ID restored from URL / session route on initial bootstrap. */
+  readonly initialPreferredSpaceId?: string | null;
 }
 
-export function useWorkspaceData({ onToast, deferAuthProbe = false }: UseWorkspaceDataOptions) {
+export function useWorkspaceData({
+  onToast,
+  deferAuthProbe = false,
+  initialPreferredSpaceId,
+}: UseWorkspaceDataOptions) {
   const [booting, setBooting] = useState(true);
   const [needsAuth, setNeedsAuth] = useState(false);
   const [sessionAuthenticated, setSessionAuthenticated] = useState(false);
@@ -442,7 +448,7 @@ export function useWorkspaceData({ onToast, deferAuthProbe = false }: UseWorkspa
         const msg =
           err instanceof Error && err.message
             ? err.message
-            : "暂时无法连接到 Silan 本地服务，请确认守护进程在线后重试。";
+            : "暂时无法连接到 Silan 本地服务，请确认本机服务已开启后重试。";
         setStartupError(msg);
       }
     },
@@ -459,6 +465,7 @@ export function useWorkspaceData({ onToast, deferAuthProbe = false }: UseWorkspa
       setBooting(false);
       return;
     }
+    const preferred = initialPreferredSpaceId ?? undefined;
     let cancelled = false;
     void (async () => {
       try {
@@ -469,7 +476,7 @@ export function useWorkspaceData({ onToast, deferAuthProbe = false }: UseWorkspa
           if (loginRes?.authenticated) {
             setSessionAuthenticated(true);
             setNeedsAuth(false);
-            await bootstrapWorkspace();
+            await bootstrapWorkspace(preferred);
             return;
           }
         }
@@ -486,7 +493,7 @@ export function useWorkspaceData({ onToast, deferAuthProbe = false }: UseWorkspa
           setSessionPrincipal(typeof session.principal === "string" ? session.principal : null);
           setNeedsAuth(false);
         }
-        await bootstrapWorkspace();
+        await bootstrapWorkspace(preferred);
       } finally {
         if (!cancelled) setBooting(false);
       }
@@ -494,7 +501,7 @@ export function useWorkspaceData({ onToast, deferAuthProbe = false }: UseWorkspa
     return () => {
       cancelled = true;
     };
-  }, [bootstrapWorkspace, deferAuthProbe]);
+  }, [bootstrapWorkspace, deferAuthProbe, initialPreferredSpaceId]);
 
   const activeSpace = useMemo(
     () => spaces.find((s) => s.id === activeSpaceId) ?? null,
@@ -587,7 +594,7 @@ export function useWorkspaceData({ onToast, deferAuthProbe = false }: UseWorkspa
       }
       try {
         const res = await silanApi.createNote(targetSpaceId, {
-          title: preset?.title ?? "未命名动态笔记",
+          title: preset?.title ?? "未命名笔记",
           ...(preset?.tags && preset.tags.length > 0 ? { tags: preset.tags } : {}),
           blocks: preset?.blocks ?? [{ kind: "paragraph", content: "" }],
         });
@@ -613,7 +620,7 @@ export function useWorkspaceData({ onToast, deferAuthProbe = false }: UseWorkspa
       }
       try {
         const res = await silanApi.createCanvas(targetSpaceId, {
-          title: "未命名无边画布",
+          title: "未命名画布",
           kind: "freeform",
         });
         if (targetSpaceId === activeSpace?.id) {
@@ -686,7 +693,7 @@ export function useWorkspaceData({ onToast, deferAuthProbe = false }: UseWorkspa
       const res = await silanApi.patchSpace(spaceId, { mountedFolders: nextFolders });
       setSpaces((prev) => prev.map((s) => (s.id === spaceId ? res.space : s)));
       await loadSpaceData(res.space);
-      onToast("已零拷贝挂载本机目录");
+      onToast("已关联本地文件夹");
     },
     [loadSpaceData, onToast, spaces],
   );
@@ -786,9 +793,12 @@ export function useWorkspaceData({ onToast, deferAuthProbe = false }: UseWorkspa
     void bootstrapWorkspace().finally(() => setBooting(false));
   }, [bootstrapWorkspace]);
 
+  const authReady = !booting && !needsAuth && !deferAuthProbe;
+
   return {
     booting,
     needsAuth,
+    authReady,
     sessionAuthenticated,
     sessionPrincipal,
     startupError,

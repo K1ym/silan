@@ -280,22 +280,28 @@ export function UserAvatarProfileMenu({
 
         <div className="space-y-2">
           <div className="text-micro font-medium text-ink-secondary">徽章配色</div>
-          <div className="flex flex-wrap items-center gap-2">
-            {TONE_OPTIONS.map((opt) => (
-              <button
-                key={opt.id}
-                type="button"
-                onClick={() => {
-                  setDraftTone(opt.id);
-                  setDraftAvatarUrl(null);
-                }}
-                className={`h-8 px-3 rounded-pill text-micro font-medium inline-flex items-center gap-1.5 transition-opacity cursor-pointer ${
-                  opt.className
-                } ${draftTone === opt.id && !draftAvatarUrl ? "ring-2 ring-accent ring-offset-2" : "opacity-85 hover:opacity-100"}`}
-              >
-                <span>{opt.label}</span>
-              </button>
-            ))}
+          <div className="flex flex-wrap items-center gap-3">
+            {TONE_OPTIONS.map((opt) => {
+              const selected = draftTone === opt.id && !draftAvatarUrl;
+              return (
+                <Tooltip key={opt.id} content={opt.label} side="top">
+                  <button
+                    type="button"
+                    aria-label={opt.label}
+                    aria-pressed={selected}
+                    onClick={() => {
+                      setDraftTone(opt.id);
+                      setDraftAvatarUrl(null);
+                    }}
+                    className={`w-[28px] h-[28px] min-w-[28px] min-h-[28px] rounded-pill border border-subtle inline-flex items-center justify-center transition-transform cursor-pointer ${
+                      opt.className
+                    } ${selected ? "ring-2 ring-accent ring-offset-2 ring-offset-surface" : "opacity-85 hover:opacity-100"}`}
+                  >
+                    {selected ? <Icon name="check" size="sm" strokeWidth={2} /> : null}
+                  </button>
+                </Tooltip>
+              );
+            })}
           </div>
         </div>
 
@@ -316,7 +322,7 @@ export function UserAvatarProfileMenu({
       <>
         <div
           aria-label="个人资料与设置"
-          className="w-12 py-2 rounded-card bg-surface flex flex-col items-center gap-1.5"
+          className="w-[44px] py-2 rounded-pill bg-surface flex flex-col items-center gap-1"
           style={{ boxShadow: "var(--shadow-paper)" }}
         >
           <DropdownMenu
@@ -328,7 +334,7 @@ export function UserAvatarProfileMenu({
                 type="button"
                 aria-label="个人菜单与内测反馈"
                 title={`${effectiveDisplayName} · 个人菜单与内测反馈`}
-                className="size-8 rounded-pill inline-flex items-center justify-center hover:opacity-90 transition-opacity cursor-pointer"
+                className="w-8 h-8 min-w-[32px] min-h-[32px] rounded-pill inline-flex items-center justify-center hover:opacity-90 transition-opacity cursor-pointer"
               >
                 <UserAvatarBadge profile={profile} fallbackName={principalName} size={28} />
               </button>
@@ -339,7 +345,7 @@ export function UserAvatarProfileMenu({
               type="button"
               aria-label="设置"
               onClick={onOpenSettings}
-              className="size-8 rounded-sm text-ink-muted hover:text-ink hover:bg-surface-hover inline-flex items-center justify-center transition-colors cursor-pointer"
+              className="w-8 h-8 min-w-[32px] min-h-[32px] rounded-pill text-ink-muted hover:text-ink hover:bg-surface-hover inline-flex items-center justify-center transition-colors cursor-pointer"
             >
               <Icon name="settings" size="sm" />
             </button>

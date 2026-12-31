@@ -354,15 +354,15 @@ describe("v2.0.0-alpha.3 Track 4 — Shell, 3-Part Sidebar, Decoupled Chat, Unif
         ]}
       />,
     );
-    expect(screen.getByText("新建动态笔记")).toBeTruthy();
-    expect(screen.getByText("新建无边画布")).toBeTruthy();
+    expect(screen.getByText("新建笔记")).toBeTruthy();
+    expect(screen.getByText("新建画布")).toBeTruthy();
     expect(screen.getByText("创建协作者")).toBeTruthy();
     expect(screen.getByText("梳理文档目录结构")).toBeTruthy();
     expect(screen.getByText("检索文档关键段落")).toBeTruthy();
     expect(screen.getByText("精读文档上下文")).toBeTruthy();
     expect(screen.getByText("运行本地计算核验")).toBeTruthy();
     expect(screen.getByText("批量修改挂载文件")).toBeTruthy();
-    expect(screen.getByText("启动子智能体协作")).toBeTruthy();
+    expect(screen.getByText("启动协作者")).toBeTruthy();
     cleanup();
 
     // 5. Verify useSilanDock personal space decoupling, attachment upload, 3-tier cascade, SSE sub-agent & stable renderKey
@@ -681,9 +681,9 @@ describe("v2.0.0-alpha.3 Track 4 — Shell, 3-Part Sidebar, Decoupled Chat, Unif
       expect(screen.queryByText("切换空间")).toBeNull();
       expect(screen.queryByText("对话历史")).toBeNull();
 
-      // Expand UnifiedRightSidebar on 思岚对话 view -> inspect Muse-style "思岚正在做什么"
+      // Expand UnifiedRightSidebar on 思岚对话 view -> inspect single-tier "动态" ("思岚正在做什么")
       fireEvent.click(screen.getByRole("button", { name: "展开右侧协作栏" }));
-      fireEvent.click(screen.getByRole("button", { name: /^工作动态/ }));
+      fireEvent.click(screen.getByRole("button", { name: /^动态/ }));
       await waitFor(() => {
         expect(screen.getByText("思岚正在做什么")).toBeTruthy();
         expect(screen.getByText("后台核对印厂纸张规格")).toBeTruthy();
@@ -691,15 +691,15 @@ describe("v2.0.0-alpha.3 Track 4 — Shell, 3-Part Sidebar, Decoupled Chat, Unif
         expect(screen.getByText("已整理 3 份供应商清单")).toBeTruthy();
       });
 
-      // Navigate back to Space Folder and split open "思岚小对话" simultaneously alongside Upper Context Zone
+      // Navigate back to Space Folder and split open "思岚" simultaneously alongside Upper Context Zone
       fireEvent.click(within(sidebar).getByText("秋季出版企划"));
       await waitFor(() => {
         expect(screen.getByText("这个文件夹还是空的")).toBeTruthy();
       });
-      fireEvent.click(screen.getByRole("button", { name: "开启思岚小对话" }));
+      fireEvent.click(screen.getByRole("button", { name: "开启思岚" }));
       const rightRail = screen.getByLabelText("全局右侧协作栏");
       expect(within(rightRail).getByText("思岚正在做什么")).toBeTruthy();
-      expect(within(rightRail).getByLabelText("思岚小对话")).toBeTruthy();
+      expect(within(rightRail).getByLabelText("思岚")).toBeTruthy();
 
       // Trigger BetaFeedbackDialog via Ctrl+Shift+F
       fireEvent.keyDown(window, { key: "F", ctrlKey: true, shiftKey: true });
@@ -711,9 +711,10 @@ describe("v2.0.0-alpha.3 Track 4 — Shell, 3-Part Sidebar, Decoupled Chat, Unif
       fireEvent.click(screen.getByRole("button", { name: "提交反馈" }));
 
       await waitFor(() => {
+        expect(screen.getAllByText("反馈与诊断信息已保存到本地").length).toBeGreaterThan(0);
         expect(screen.getByText("/home/ubuntu/.silan-data/feedback/fb_2026_01")).toBeTruthy();
       });
-      expect(screen.getByRole("button", { name: "复制诊断包路径" })).toBeTruthy();
+      expect(screen.getByRole("button", { name: "复制路径" })).toBeTruthy();
       expect(feedbackPayload).toMatchObject({
         kind: "bug",
         title: "右侧分屏体验反馈",

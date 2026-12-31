@@ -277,6 +277,22 @@ export function parseRevisionConflicts(body: unknown): NoteBlockConflictDiff[] {
   return out;
 }
 
+function stripInlineMarkdownSyntax(raw: string): string {
+  return raw
+    .replace(/!\[([^\]]*)\]\([^)]*\)/g, "$1")
+    .replace(/\[([^\]]+)\]\([^)]*\)/g, "$1")
+    .replace(/`+([^`]*)`+/g, "$1")
+    .replace(/\*\*\*([^*]+)\*\*\*/g, "$1")
+    .replace(/\*\*([^*]+)\*\*/g, "$1")
+    .replace(/\*([^*]+)\*/g, "$1")
+    .replace(/___([^_]+)___/g, "$1")
+    .replace(/__([^_]+)__/g, "$1")
+    .replace(/~~([^~]+)~~/g, "$1")
+    .replace(/[*`#]/g, "")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
 function sanitizeSnippetBlockContent(raw: string, kind: NoteBlock["kind"]): string {
   const lines = raw
     .split(/\r?\n/)
@@ -298,15 +314,16 @@ function sanitizeSnippetBlockContent(raw: string, kind: NoteBlock["kind"]): stri
         .replace(/^\|/, "")
         .replace(/\|$/, "")
         .split("|")
-        .map((cell) => cell.trim())
+        .map((cell) => stripInlineMarkdownSyntax(cell))
         .filter((cell) => cell.length > 0 && !/^:?-{2,}:?$/.test(cell));
       if (cells.length > 0) cleanedLines.push(cells.join(" · "));
     } else {
-      const prose = line
-        .replace(/^#{1,6}\s+/, "")
-        .replace(/^>\s?/, "")
-        .replace(/\s+/g, " ")
-        .trim();
+      const prose = stripInlineMarkdownSyntax(
+        line
+          .replace(/^#{1,6}\s+/, "")
+          .replace(/^>\s?/, "")
+          .replace(/^(?:[-*+]\s+\[[ xX]\]\s+|[-*+]\s+|\d+\.\s+)/, ""),
+      );
       if (prose.length > 0) cleanedLines.push(prose);
     }
   }
@@ -327,7 +344,7 @@ export function extractNoteSnippet(note: NoteDocument): string {
     const text = sanitizeSnippetBlockContent(blk.content, blk.kind);
     if (text.length > 0) return text.slice(0, 110);
   }
-  return "空白动态笔记";
+  return "空白笔记";
 }
 
 export function noteToMarkdown(title: string, blocks: readonly PaperBlockItem[]): string {
