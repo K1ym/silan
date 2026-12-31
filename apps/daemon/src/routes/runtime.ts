@@ -4,14 +4,21 @@ import { buildResumeContext, buildSituationFrame, detectPreferredLocale, renderS
 import { hasExplicitTurnSpendCap, PERSONAL_INBOX_COMPARTMENT_ID, PERSONAL_INBOX_SPACE_ID } from "../../../../packages/contracts/src/index.ts";
 import { BudgetExceededError, classifyOperationAvailability, mapModelErrorToPlainInfo } from "../../../../packages/ports/src/model/index.ts";
 import { registerSupervisedInteractiveSubtaskContext } from "../s2/interactive-subtask-session.ts";
-import { composeSafeDeliveredTurnUserPrompt, resolveConfiguredStandaloneTurnHarness, selectStandaloneTurnTools, startStandaloneExecutorTurn } from "../runtime/executor-turn-bridge.ts";
+import { resolveConfiguredStandaloneTurnHarness, selectStandaloneTurnTools, startStandaloneExecutorTurn } from "../runtime/executor-turn-bridge.ts";
+import { commitSpaceRuntimeTurnIfBasisValid } from "./conversations.ts";
 import { deriveActorId, parseJsonBody, readRawJsonBody, resolveAuthorizedSpaceId } from "./helpers.ts";
 import { redactCrossSpaceTensionHits } from "./cognition.ts";
+import { resolveAutoFallbackTurnModel } from "./model-catalog.ts";
+import {
+  buildDetachedRuntimeTurnHooks,
+  buildRuntimeTurnSseResponse,
+  resolveExplicitTurnProviderOrGateway,
+} from "./s2-runs.ts";
 import { parseRuntimeAttachments } from "../runtime/attachments.ts";
 import type { DaemonVariables, RouteSafeDaemonDeps } from "../types.ts";
 import { buildStaleRunBasisPayload, captureRunBasis, isSpaceCompartmentShredded, ReflectBodySchema, RuntimeTurnBodySchema, SignalBodySchema, validateRunBasis } from "../runtime/basis.ts";
 import { buildTurnRedactor, canCallProviderModel, formatSseFrame, getCallerSpaceScanner, resolveProviderApiKey, scrubSecretPatterns, SILAN_TURN_TOOLS, STATIC_SILAN_SYSTEM_PREFIX } from "../runtime/tools.ts";
-import { collectDisclosedCompartmentIds, collectExcludedTensionCompartmentIds, createGuardedTurnSseResponse, createLinkedTurnAbort, prepareSpaceTurnSpeaker } from "../runtime/bot-turn.ts";
+import { collectDisclosedCompartmentIds, collectExcludedTensionCompartmentIds, createLinkedTurnAbort, prepareSpaceTurnSpeaker } from "../runtime/bot-turn.ts";
 import { buildLocalSpaceContextReply, ensureNonEmptySingleTurnResult } from "../runtime/single-turn-fallback.ts";
 import { buildRuntimeS2RunConfig, isPersonalChatSpaceAlias, resolveOrProvisionPersonalInboxSpace } from "../s2/space-instructions.ts";
 import { discoverSpaceMcpS2Tools } from "../s2/mcp-plugin.ts";
@@ -22,13 +29,11 @@ import { resolveTurnContextBudgets } from "../s2/turn-context-budget.ts";
 import { buildTurnExternalActiveConstraints, collectLiveSpaceActiveBlockers } from "../s2/active-blockers.ts";
 import { buildDeduplicatedDetachedSseResponse, buildDetachedRunStatus } from "../s2/run-status.ts";
 import {
-  DetachedEffectSummaryCollector, flushConversationOutboxAtTurnBoundary, isDetachedTurnRequested,
-  publishDetachedRunSettlement, publishDetachedRunStarted, publishDetachedRunUpdated,
-  resolveDetachedStopReason, trackDetachedRunPromise, validateDetachedTurnAdmission,
+  DetachedEffectSummaryCollector, isDetachedTurnRequested,
+  publishDetachedRunSettlement, publishDetachedRunStarted,
+  trackDetachedRunPromise, validateDetachedTurnAdmission,
 } from "../runtime/detached-runs.ts";
-import { schedulePostTurnMemoryDistill } from "../services/memory-wiki.ts";
 import { prepareSpaceActivityHandoff } from "../services/space-activity-handoff.ts";
-import { inspectExecutorOutputPayload, resolveSensitiveWriteFirewall } from "../security/sensitive-write-guard.ts";
 import { markSharedSpaceResponse } from "../security/shared-space-policy.ts";
 import { buildCompartmentShredded410Body } from "../stores/cursor-monotonic.ts";
 
@@ -155,81 +160,15 @@ export function registerRuntimeRoutes(app: Hono<{ Variables: DaemonVariables }>,
     delete rawObj.providerId;
     delete rawObj.gatewayId;
 
-    if (rawProviderId !== undefined && (typeof rawProviderId !== "string" || rawProviderId.trim().length === 0 || rawProviderId.trim().length > 64)) {
-      return c.json({ error: "ValidationError: providerId must be a 1..64 char string" }, 400);
-    }
-    if (rawGatewayId !== undefined && (typeof rawGatewayId !== "string" || rawGatewayId.trim().length === 0 || rawGatewayId.trim().length > 64)) {
-      return c.json({ error: "ValidationError: gatewayId must be a 1..64 char string" }, 400);
-    }
-    const explicitProviderId = typeof rawProviderId === "string" ? rawProviderId.trim() : undefined;
-    const explicitGatewayId = typeof rawGatewayId === "string" ? rawGatewayId.trim() : undefined;
-
-    if (explicitGatewayId !== undefined || explicitProviderId !== undefined) {
-      const settings = deps.getRuntimeModelSettings();
-      const requestedModelOnRaw = typeof rawObj.modelId === "string" ? rawObj.modelId.trim() : undefined;
-
-      if (explicitGatewayId !== undefined) {
-        const gw = settings.customGateways.find(
-          (g) => g.enabled !== false && (g.id === explicitGatewayId || g.providerId === explicitGatewayId),
-        );
-        if (!gw) {
-          return c.json(
-            { error: `GatewayNotConfigured: gateway '${explicitGatewayId}' is not configured or is disabled` },
-            400,
-          );
-        }
-        if (
-          (explicitProviderId !== undefined && explicitProviderId !== gw.providerId && explicitProviderId !== gw.id) ||
-          (typeof rawObj.provider === "string" && rawObj.provider.trim() !== gw.providerId)
-        ) {
-          return c.json(
-            { error: `ProviderGatewayMismatch: gateway '${explicitGatewayId}' belongs to provider '${gw.providerId}'` },
-            400,
-          );
-        }
-        if (requestedModelOnRaw && !gw.models.some((m) => m.id === requestedModelOnRaw)) {
-          return c.json(
-            { error: `ModelNotConfiguredOnGateway: model '${requestedModelOnRaw}' is not configured on gateway '${explicitGatewayId}'` },
-            400,
-          );
-        }
-        rawObj.provider = gw.providerId;
-        if (!requestedModelOnRaw && gw.models[0]?.id) {
-          rawObj.modelId = gw.models[0].id;
-        }
-      } else if (explicitProviderId !== undefined) {
-        if (typeof rawObj.provider === "string" && rawObj.provider.trim() !== explicitProviderId) {
-          return c.json({ error: "ValidationError: conflicting 'provider' and 'providerId' supplied" }, 400);
-        }
-        const matchingGw = settings.customGateways.find(
-          (g) => g.enabled !== false && (g.providerId === explicitProviderId || g.id === explicitProviderId),
-        );
-        const resolvedProv = matchingGw ? matchingGw.providerId : explicitProviderId;
-        const targetSpId = typeof rawObj.spaceId === "string" ? rawObj.spaceId : null;
-        const hasVaultKey = Boolean(await resolveProviderApiKey(deps, resolvedProv, targetSpId, auth));
-        const isConfiguredProvider =
-          Boolean(matchingGw) ||
-          deps.modelPort.hasRegisteredProvider(resolvedProv) ||
-          hasVaultKey ||
-          settings.defaultProvider === resolvedProv ||
-          deps.defaultModel?.provider === resolvedProv;
-        if (!isConfiguredProvider) {
-          return c.json(
-            { error: `ProviderNotConfigured: provider '${explicitProviderId}' is not configured` },
-            400,
-          );
-        }
-        if (matchingGw && requestedModelOnRaw && !matchingGw.models.some((m) => m.id === requestedModelOnRaw)) {
-          return c.json(
-            { error: `ModelNotConfiguredOnGateway: model '${requestedModelOnRaw}' is not configured on gateway '${matchingGw.id}'` },
-            400,
-          );
-        }
-        rawObj.provider = resolvedProv;
-        if (matchingGw && !requestedModelOnRaw && matchingGw.models[0]?.id) {
-          rawObj.modelId = matchingGw.models[0].id;
-        }
-      }
+    const explicitResolved = await resolveExplicitTurnProviderOrGateway({
+      deps,
+      auth,
+      rawObj,
+      rawProviderId,
+      rawGatewayId,
+    });
+    if (!explicitResolved.ok) {
+      return c.json({ error: explicitResolved.error }, 400);
     }
 
     const parsedTurn = RuntimeTurnBodySchema.safeParse(rawObj);
@@ -422,8 +361,34 @@ export function registerRuntimeRoutes(app: Hono<{ Variables: DaemonVariables }>,
       runBasis.botId = prepared.bot.id;
       runBasis.botCompartmentId = prepared.bot.compartmentId;
     }
-    const { effectiveProvider: provider, effectiveModelId: modelId } = prepared;
-    const apiKey = provider ? await resolveProviderApiKey(deps, provider, space.id, auth) : undefined;
+    let provider = prepared.effectiveProvider;
+    let modelId = prepared.effectiveModelId;
+    let apiKey = provider ? await resolveProviderApiKey(deps, provider, space.id, auth) : undefined;
+    if (
+      !body.provider &&
+      !body.modelId &&
+      !canCallProviderModel(deps, provider, modelId, apiKey) &&
+      (!prepared.bot || (!prepared.spaceBot?.providerOverride && !prepared.bot.defaultProvider))
+    ) {
+      const autoFallback = await resolveAutoFallbackTurnModel({
+        deps,
+        spaceId: space.id,
+        auth,
+        currentProvider: provider,
+        currentModelId: modelId,
+        currentApiKey: apiKey,
+      });
+      if (
+        autoFallback.provider &&
+        autoFallback.modelId &&
+        canCallProviderModel(deps, autoFallback.provider, autoFallback.modelId, autoFallback.apiKey)
+      ) {
+        provider = autoFallback.provider;
+        modelId = autoFallback.modelId;
+        apiKey = autoFallback.apiKey;
+        prepared.speaker = { ...prepared.speaker, provider, model: modelId };
+      }
+    }
     const harnessRes = await resolveConfiguredStandaloneTurnHarness(deps, {
       requestedHarness: body.harness,
       configuredHarness: prepared.bot
@@ -593,124 +558,16 @@ export function registerRuntimeRoutes(app: Hono<{ Variables: DaemonVariables }>,
       turnUsage?: { readonly inputTokens?: number; readonly outputTokens?: number } | null,
       effectiveTurnConfig?: typeof s2RunConfig,
       settledModel?: { readonly provider?: string | null; readonly modelId?: string | null },
-    ) => {
-      const check = validateRunBasis(deps, runBasis);
-      if (!check.ok) {
-        return { ok: false as const, stalePayload: buildStaleRunBasisPayload(runBasis, check) };
-      }
-      const committedProvider = canCallModel ? (settledModel?.provider ?? provider ?? null) : null;
-      const committedModelId = canCallModel ? (settledModel?.modelId ?? modelId ?? null) : null;
-      const activeSeamsCfg = effectiveTurnConfig ?? s2RunConfig;
-      const safePrompt = turnRedactor.redactText(body.prompt);
-      const writeFirewall = resolveSensitiveWriteFirewall(deps, auth, space);
-      const composedUserTurn = composeSafeDeliveredTurnUserPrompt({
-        initialPrompt: safePrompt,
-        deliveredMessages: deliveredQueuedMessages,
-        expectedActorId: actorId,
-        authorizedRedactor: turnRedactor.executorRedactor,
-        outboundRedactor: deps.redactor,
-        firewall: writeFirewall,
-        scanner: scannerToUse,
+    ) =>
+      commitSpaceRuntimeTurnIfBasisValid({
+        deps, auth, actorId, space, runBasis, turnId, conversationId, turnWeight,
+        prompt: body.prompt, canCallModel, provider, modelId, prepared, turnRedactor,
+        scannerToUse, memoryCitations, mountedToolCount: toolSelection.tools.length,
+        estimatedToolSchemaTokens: toolSelection.estimatedTokens, reflection,
+        spaceHandoffCommit: () => spaceHandoff.commit(), s2RunConfig, acceptedAttemptId,
+        mode, replyText, deliveredQueuedMessages, suspendedFiberId, turnUsage,
+        effectiveTurnConfig, settledModel,
       });
-      const recordedUserPrompt = composedUserTurn.userPrompt;
-      let safeReply = turnRedactor.redactText(replyText);
-      const replyGuard = inspectExecutorOutputPayload({
-        firewall: writeFirewall,
-        scanner: scannerToUse,
-        texts: [safeReply],
-      });
-      if (replyGuard.action !== "allow") {
-        safeReply = replyGuard.scrubbedText;
-        try {
-          deps.store.emitEvent({
-            type: "secret.scan_blocked",
-            spaceId: space.id,
-            authorityEpoch: runBasis.authorityEpoch,
-            payload: {
-              source: "executor_output",
-              harness: mode,
-              findingCount: replyGuard.findings.length,
-              kinds: replyGuard.findings.map((f) => f.kind),
-            },
-          });
-        } catch { /* best-effort audit */ }
-      }
-      const safeCitations = turnRedactor.redactUnknown(memoryCitations);
-      deps.store.recordChatTurn({
-        id: turnId,
-        spaceId: space.id,
-        compartmentId: space.compartmentId,
-        conversationId,
-        turnWeight,
-        userPrompt: recordedUserPrompt,
-        assistantReply: safeReply,
-        provider: committedProvider,
-        modelId: committedModelId,
-        speaker: prepared.speaker,
-        mode,
-        citations: safeCitations,
-      });
-      deps.store.emitEvent({
-        type: "runtime.turn",
-        spaceId: space.id,
-        entityId: turnId,
-        authorityEpoch: runBasis.authorityEpoch,
-        payload: {
-          turnWeight,
-          mode,
-          speaker: prepared.speaker,
-          autoAttachedBot: prepared.autoAttached,
-          mountedToolCount: toolSelection.tools.length,
-          estimatedToolSchemaTokens: toolSelection.estimatedTokens,
-          flipCount: reflection?.triggeredFlips.length ?? 0,
-          ...(reflection?.budgetExhausted ? { budgetExhausted: true } : {}),
-        },
-      });
-      spaceHandoff.commit();
-      if (mode === "model" && !suspendedFiberId && auth.isHuman === true && prepared.bot === null && deps.seamsStore) {
-        try {
-          deps.seamsStore.recordTurnTelemetry({
-            spaceId: space.id,
-            compartmentId: space.compartmentId,
-            appliedRevisions: activeSeamsCfg.appliedSeamsRevisions ?? [],
-            excludedDegradedTargetIds: activeSeamsCfg.excludedDegradedSeamsTargetIds ?? [],
-            inputTokens: turnUsage?.inputTokens ?? 0,
-            outputTokens: turnUsage?.outputTokens ?? 0,
-          });
-        } catch { /* non-fatal SEAMS utility telemetry */ }
-      }
-      if (!suspendedFiberId) {
-        schedulePostTurnMemoryDistill(deps, {
-          spaceId: space.id,
-          compartmentId: space.compartmentId,
-          conversationId,
-          turnId,
-          userPrompt: safePrompt,
-          ...(composedUserTurn.deliveredMessages.length > 0
-            ? { deliveredQueuedMessages: composedUserTurn.deliveredMessages }
-            : {}),
-          assistantReply: safeReply,
-          auth,
-          speakerKind: prepared.kind,
-          allowBackgroundModelDistill: mode === "model",
-          ...(mode === "model" && committedProvider && committedModelId
-            ? { turnProvider: committedProvider, turnModelId: committedModelId }
-            : {}),
-          ...(prepared.memoryCtx.targetRef ? { trustedTargetRefs: [prepared.memoryCtx.targetRef] } : {}),
-          ...(prepared.memoryCtx.timeZone ? { timeZone: prepared.memoryCtx.timeZone } : {}),
-          runBasis,
-        });
-      }
-      if (acceptedAttemptId === null) {
-        flushConversationOutboxAtTurnBoundary({
-          deps,
-          outbox: deps.outboxDeliveryStore,
-          spaceId: space.id,
-          conversationId,
-        });
-      }
-      return { ok: true as const, safeReply };
-    };
 
     const meta = {
       turnId, spaceId: space.id, conversationId, turnWeight, speaker: prepared.speaker,
@@ -857,19 +714,9 @@ export function registerRuntimeRoutes(app: Hono<{ Variables: DaemonVariables }>,
     };
 
     try {
-      const settleStaleOrAbortedBeforeCommit = (attemptId: string, basisReason: string) => {
-        const isRevoked = basisReason === "authority_epoch_advanced";
-        const isDirty = deps.store.attempts.hasDispatchedEffects(attemptId);
-        const settled = deps.store.attempts.settleDetachedAttempt(attemptId, {
-          status: isRevoked ? "aborted" : isDirty ? "failed_dirty" : "failed_clean",
-          stopReason: isRevoked ? "authority_flipped" : null,
-          ...(effectCollector ? { effectSummary: effectCollector.snapshot() } : {}),
-        });
-        if (settled) publishDetachedRunSettlement(deps, { space, attemptId });
-      };
-
       const turnDeps = usingLegacyToolSet ? deps : withSpaceNodeToolsDeps(deps);
-      const bridged = startStandaloneExecutorTurn({
+      let bridged!: ReturnType<typeof startStandaloneExecutorTurn>;
+      bridged = startStandaloneExecutorTurn({
         deps: turnDeps, auth, executedHarness: harnessRes.executedHarness, explicitHarnessRequested: body.harness !== undefined, turnKind: "space_runtime",
         turnId, space, bot: prepared.bot, spaceBot: prepared.spaceBot, actorId, conversationId,
         taskId: body.taskId, provider: provider ?? harnessRes.executedHarness, modelId: modelId ?? harnessRes.executedHarness,
@@ -887,138 +734,16 @@ export function registerRuntimeRoutes(app: Hono<{ Variables: DaemonVariables }>,
           return check.ok ? { ok: true } : { ok: false, reason: check.reason };
         },
         ...(acceptedAttemptId
-          ? {
-              initialAttemptId: acceptedAttemptId,
-              deferCompletedSettlement: true,
-              onExecutorEvent: (ev) => {
-                effectCollector?.observeExecutorEvent(ev);
-                if (ev.type === "tool_start" || ev.type === "tool_end") {
-                  publishDetachedRunUpdated(deps, {
-                    spaceId: space.id,
-                    runId: candidateRunId,
-                    attemptId: acceptedAttemptId!,
-                    conversationId,
-                    turnId,
-                    runStatus: "running",
-                    phase: ev.type,
-                    toolName: ev.toolName,
-                    ...(ev.type === "tool_start" && ev.stepIndex !== undefined ? { stepIndex: ev.stepIndex } : {}),
-                  });
-                }
-              },
-              onBeforeDispatchedEffect: (ref) => effectCollector?.observeDispatchedEffect(ref),
-              getEffectSummary: () => effectCollector!.snapshot(),
-              onDetachedCleanup: () => {
+          ? buildDetachedRuntimeTurnHooks({
+              deps, auth, space, runBasis, acceptedAttemptId, candidateRunId, conversationId, turnId,
+              turnAbort, effectCollector: effectCollector!, turnRedactor, allowedToolNames, turnReq, effectiveLocale,
+              checkSpaceBasis, getBridged: () => bridged,
+              onCleanupRequested: () => {
                 if (backgroundOwnsRedactor) releaseTurnResources();
                 else cleanupPending = true;
               },
-              onDetachedFinalize: async ({ stepResult, modelTurnResult, attemptId, persistDefaultOutcome }) => {
-                if (turnAbort.controller.signal.aborted) {
-                  const settledAborted = deps.store.attempts.settleDetachedAttempt(attemptId, {
-                    status: "aborted",
-                    stopReason: resolveDetachedStopReason(deps.activeS2RunAborts.get(candidateRunId), turnAbort.controller.signal),
-                    effectSummary: effectCollector!.snapshot(),
-                  });
-                  if (settledAborted) publishDetachedRunSettlement(deps, { space, attemptId });
-                  throw new Error("S2Aborted: run aborted before commit");
-                }
-                const preBasis = validateRunBasis(deps, runBasis);
-                if (!preBasis.ok) {
-                  settleStaleOrAbortedBeforeCommit(attemptId, preBasis.reason);
-                  throw new Error(`StaleRunBasis: ${preBasis.reason}`);
-                }
-                persistDefaultOutcome();
-                const rawSafeResult = turnRedactor.redactUnknown(modelTurnResult);
-                const filteredResult = {
-                  ...rawSafeResult,
-                  toolCalls: rawSafeResult.toolCalls.filter((tc) => allowedToolNames.has(tc.name)),
-                };
-                let contDispatched = false;
-                let contSettled = false;
-                const liveDetachedCfg = bridged.getEffectiveS2RunConfig();
-                const detachedContApiKey =
-                  filteredResult.text.trim().length === 0 &&
-                  Boolean(stepResult.provider) &&
-                  stepResult.provider.toLowerCase() !== (turnReq.provider ?? "").toLowerCase()
-                    ? await resolveProviderApiKey(deps, stepResult.provider, space.id, auth)
-                    : turnReq.apiKey;
-                const contBaseReq = {
-                  ...turnReq,
-                  provider: stepResult.provider || turnReq.provider,
-                  modelId: stepResult.modelId || turnReq.modelId,
-                  staticSystemPrefix: liveDetachedCfg.promptBundle.systemPreamble || turnReq.staticSystemPrefix,
-                  apiKey: detachedContApiKey,
-                  runId: candidateRunId,
-                  turnId,
-                  onBeforeProviderDispatch: () => {
-                    contDispatched = true;
-                    try { deps.store.attempts.markAttemptCostDispatchStarted(attemptId); } catch { /* ignore */ }
-                  },
-                  onSpendSettled: (rec: { usageOrigin?: "reported" | "estimated" | "unavailable" }) => {
-                    contSettled = true;
-                    try { deps.store.attempts.recordAttemptStepCostSettled(attemptId, rec.usageOrigin ?? "reported"); } catch { /* ignore */ }
-                  },
-                } as typeof turnReq;
-                const ensured = await ensureNonEmptySingleTurnResult({
-                  primaryResult: filteredResult,
-                  modelPort: deps.modelPort,
-                  baseReq: contBaseReq,
-                  turnRedactor,
-                  outboundRedactor: deps.redactor,
-                  locale: effectiveLocale,
-                  noToolContinuationTemplate: liveDetachedCfg.promptBundle.templates.noToolContinuation,
-                  checkBasis: checkSpaceBasis,
-                  signal: turnAbort.controller.signal,
-                });
-                if (contDispatched && !contSettled) {
-                  try { deps.store.attempts.latchAttemptCostUnsettled(attemptId); } catch { /* ignore */ }
-                }
-                if (!ensured.ok) {
-                  const basisNow = validateRunBasis(deps, runBasis);
-                  settleStaleOrAbortedBeforeCommit(attemptId, !basisNow.ok ? basisNow.reason : "basis_invalid");
-                  throw new Error(`StaleRunBasis: ${!basisNow.ok ? basisNow.reason : "basis_invalid"}`);
-                }
-                if (turnAbort.controller.signal.aborted) {
-                  const settledAborted2 = deps.store.attempts.settleDetachedAttempt(attemptId, {
-                    status: "aborted",
-                    stopReason: resolveDetachedStopReason(deps.activeS2RunAborts.get(candidateRunId), turnAbort.controller.signal),
-                    effectSummary: effectCollector!.snapshot(),
-                  });
-                  if (settledAborted2) publishDetachedRunSettlement(deps, { space, attemptId });
-                  throw new Error("S2Aborted: run aborted before commit");
-                }
-                const committed = commitTurnIfBasisValid(
-                  "model",
-                  ensured.result.text,
-                  stepResult.s2DeliveredQueuedMessages,
-                  stepResult.suspendedFiberId,
-                  ensured.result.usage,
-                  liveDetachedCfg,
-                  { provider: stepResult.provider, modelId: stepResult.modelId },
-                );
-                if (!committed.ok) {
-                  const basisNow = validateRunBasis(deps, runBasis);
-                  settleStaleOrAbortedBeforeCommit(attemptId, !basisNow.ok ? basisNow.reason : "basis_invalid");
-                  throw new Error(`StaleRunBasis: ${!basisNow.ok ? basisNow.reason : "basis_invalid"}`);
-                }
-                effectCollector!.recordFinalMeta({
-                  batchIds: stepResult.batchIds,
-                  suspendedFiberId: stepResult.suspendedFiberId ?? null,
-                });
-                const settledCompleted = deps.store.attempts.settleDetachedAttempt(attemptId, {
-                  status: "completed",
-                  suspendedFiberId: stepResult.suspendedFiberId ?? null,
-                  effectSummary: effectCollector!.snapshot(),
-                });
-                if (settledCompleted) publishDetachedRunSettlement(deps, { space, attemptId });
-                return {
-                  finalResult:
-                    committed.safeReply === ensured.result.text
-                      ? ensured.result
-                      : { ...ensured.result, text: committed.safeReply },
-                };
-              },
-            }
+              commitTurnIfBasisValid,
+            })
           : {}),
       });
       const handle = bridged.handle;
@@ -1079,74 +804,11 @@ export function registerRuntimeRoutes(app: Hono<{ Variables: DaemonVariables }>,
           backgroundOwnsRedactor = true;
           if (cleanupPending) releaseTurnResources();
         }
-        return createGuardedTurnSseResponse({
-          handle,
-          safeMeta,
-          turnRedactor,
-          allowedToolNames,
-          subscribeExecutorEvents: bridged.subscribeExecutorEvents,
-          checkBasis: checkSpaceBasis,
-          commit: (replyText, sseSafeResult) => {
-            const sr = bridged.getStepResult();
-            const liveSseCfg = bridged.getEffectiveS2RunConfig();
-            const committed = commitTurnIfBasisValid(
-              "model",
-              replyText,
-              sr?.s2DeliveredQueuedMessages,
-              sr?.suspendedFiberId,
-              sseSafeResult?.usage ?? sr?.usage,
-              liveSseCfg,
-              { provider: sr?.provider, modelId: sr?.modelId },
-            );
-            return committed.ok ? { ok: true } : { ok: false, status: 409, payload: committed.stalePayload };
-          },
-          onInvalidate: () => turnAbort.controller.abort(),
-          onFinally: () => { unregisterPreDiscoveredMcp?.(); unregisterPreDiscoveredMcp = null; turnAbort.cleanup(); },
-          detachedMode: detachOnDisconnect,
-          onObserverDetach: detachOnDisconnect ? () => bridged.detachObserver() : undefined,
-          skipCommitInSse: acceptedAttemptId !== null,
-          formatError: formatTurnError,
-          onEmptyResult: async (sr, emit) => {
-            const liveSseCfg = bridged.getEffectiveS2RunConfig();
-            const sseStep = bridged.getStepResult();
-            const contProv = sseStep?.provider || turnReq.provider;
-            const contMod = sseStep?.modelId || turnReq.modelId;
-            const contApiKey =
-              Boolean(contProv) && contProv.toLowerCase() !== (turnReq.provider ?? "").toLowerCase()
-                ? await resolveProviderApiKey(deps, contProv, space.id, auth)
-                : turnReq.apiKey;
-            return await ensureNonEmptySingleTurnResult({
-              primaryResult: sr,
-              modelPort: deps.modelPort,
-              baseReq: {
-                ...turnReq,
-                provider: contProv,
-                modelId: contMod,
-                staticSystemPrefix: liveSseCfg.promptBundle.systemPreamble || turnReq.staticSystemPrefix,
-                apiKey: contApiKey,
-              },
-              turnRedactor,
-              outboundRedactor: deps.redactor,
-              locale: effectiveLocale,
-              noToolContinuationTemplate: liveSseCfg.promptBundle.templates.noToolContinuation,
-              checkBasis: checkSpaceBasis,
-              signal: turnAbort.controller.signal,
-              emitTextDelta: emit.textDelta,
-              emitThinkingDelta: emit.thinkingDelta,
-            });
-          },
-          buildDonePayload: (safeResult) => {
-            const liveDoneCfg = bridged.getEffectiveS2RunConfig();
-            return {
-              ...safeMeta,
-              promptBundleHash: liveDoneCfg.promptBundleHash,
-              policyHash: liveDoneCfg.policyHash,
-              ...attachS2Meta(),
-              mode: "model",
-              modelResult: safeResult,
-              replyText: safeResult.text,
-            };
-          },
+        return buildRuntimeTurnSseResponse({
+          deps, auth, space, bridged, safeMeta, turnRedactor, allowedToolNames, turnReq, effectiveLocale,
+          turnAbort, detachOnDisconnect, acceptedAttemptId, checkSpaceBasis, formatTurnError, attachS2Meta,
+          onFinallyCleanup: () => { unregisterPreDiscoveredMcp?.(); unregisterPreDiscoveredMcp = null; turnAbort.cleanup(); },
+          commitTurnIfBasisValid,
         });
       }
 

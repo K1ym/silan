@@ -2,15 +2,34 @@ import crypto from "node:crypto";
 import path from "node:path";
 import type { Context, Hono } from "hono";
 import { z } from "zod";
-import { IdSchema, PERSONAL_CHAT_SPACE_ALIAS, PERSONAL_INBOX_SPACE_ID, type Space } from "../../../../packages/contracts/src/index.ts";
-import { isBotCompartmentShredded, isSpaceCompartmentShredded } from "../runtime/basis.ts";
-import { isIdentifiedHumanOwner } from "../runtime/detached-runs.ts";
+import type { S2DeliveredQueuedMessage } from "../../../../packages/cognition/src/index.ts";
+import {
+  IdSchema,
+  PERSONAL_CHAT_SPACE_ALIAS,
+  PERSONAL_INBOX_SPACE_ID,
+  type Space,
+  type TurnWeight,
+} from "../../../../packages/contracts/src/index.ts";
+import type { PreSendSecretScanner } from "../../../../packages/secrets/src/index.ts";
+import {
+  buildStaleRunBasisPayload,
+  type captureRunBasis,
+  isBotCompartmentShredded,
+  isSpaceCompartmentShredded,
+  validateRunBasis,
+} from "../runtime/basis.ts";
+import type { prepareSpaceTurnSpeaker } from "../runtime/bot-turn.ts";
+import { flushConversationOutboxAtTurnBoundary, isIdentifiedHumanOwner } from "../runtime/detached-runs.ts";
+import { composeSafeDeliveredTurnUserPrompt } from "../runtime/executor-turn-bridge.ts";
+import type { buildTurnRedactor } from "../runtime/tools.ts";
 import { buildDetachedRunStatus } from "../s2/run-status.ts";
-import { resolveOrProvisionPersonalInboxSpace } from "../s2/space-instructions.ts";
+import { resolveOrProvisionPersonalInboxSpace, type RuntimeS2RunConfig } from "../s2/space-instructions.ts";
 import { purgeConversationS2Artifacts } from "../s2/trajectory-store.ts";
+import { inspectExecutorOutputPayload, resolveSensitiveWriteFirewall } from "../security/sensitive-write-guard.ts";
+import { schedulePostTurnMemoryDistill } from "../services/memory-wiki.ts";
 import { mergeDetachedConversationSummaries } from "../stores/attempts.ts";
 import { buildCompartmentShredded410Body } from "../stores/cursor-monotonic.ts";
-import type { DaemonVariables, RouteMemoryWikiDeps, RouteSafeDaemonDeps } from "../types.ts";
+import type { DaemonAuthContext, DaemonVariables, RouteMemoryWikiDeps, RouteSafeDaemonDeps } from "../types.ts";
 import { withTurnRecovery, type RecoveryDeps } from "../s2/turn-recovery.ts";
 import { deriveActorId, isUnrestrictedHuman, resolveAuthorizedSpaceId } from "./helpers.ts";
 
@@ -104,6 +123,79 @@ function collectSpaceHistoryExclusions(deps: ConversationRouteDeps): {
   return { excludedBotIds, excludedCompartmentIds };
 }
 
+export type PersonalSpaceResolveDeps = Pick<ConversationRouteDeps, "kernel" | "store" | "memoryStore" | "kekManager">;
+
+/**
+ * Maps `"personal"` (when no explicit user Space with id `"personal"` exists) or `"spc_personal_inbox"`
+ * to the lazily-provisioned hidden personal inbox Space (`spc_personal_inbox`).
+ */
+export function resolvePersonalOrExplicitSpaceId(
+  deps: PersonalSpaceResolveDeps,
+  auth: DaemonVariables["auth"],
+  rawSpaceId: string,
+): { ok: true; spaceId: string; provisionedSpace?: Space } | { ok: false; status: 403 | 410; error: string } {
+  const explicitUserNamedPersonalSpace =
+    rawSpaceId === PERSONAL_CHAT_SPACE_ALIAS && deps.store.getSpace(PERSONAL_CHAT_SPACE_ALIAS) !== undefined;
+  if (
+    !explicitUserNamedPersonalSpace &&
+    (rawSpaceId === PERSONAL_CHAT_SPACE_ALIAS || rawSpaceId === PERSONAL_INBOX_SPACE_ID)
+  ) {
+    const personalRes = resolveOrProvisionPersonalInboxSpace(deps, auth);
+    if (!personalRes.ok) return personalRes;
+    return { ok: true, spaceId: personalRes.space.id, provisionedSpace: personalRes.space };
+  }
+  return { ok: true, spaceId: rawSpaceId };
+}
+
+export function resolvePersonalOrAuthorizedSpace(
+  c: {
+    get: (name: "auth") => DaemonVariables["auth"];
+    json: (body: unknown, status?: 403 | 404 | 410) => Response;
+  },
+  deps: PersonalSpaceResolveDeps,
+  rawSpaceId: string,
+): { ok: true; space: Space } | { ok: false; res: Response } {
+  const auth = c.get("auth");
+  const resolvedId = resolvePersonalOrExplicitSpaceId(deps, auth, rawSpaceId);
+  if (!resolvedId.ok) {
+    if (resolvedId.status === 410) {
+      return {
+        ok: false,
+        res: c.json(
+          buildCompartmentShredded410Body({
+            compartmentId: "cmp_personal_spc_personal_inbox",
+            shreddedSpaceId: PERSONAL_INBOX_SPACE_ID,
+            snapshotCursor: deps.store.getLatestCursor(),
+          }),
+          410,
+        ),
+      };
+    }
+    return { ok: false, res: c.json({ error: resolvedId.error }, resolvedId.status) };
+  }
+  if (resolvedId.provisionedSpace) {
+    return { ok: true, space: resolvedId.provisionedSpace };
+  }
+  const scope = resolveAuthorizedSpaceId(auth, resolvedId.spaceId);
+  if (!scope.ok) return { ok: false, res: c.json({ error: scope.error }, scope.status) };
+  const space = deps.store.getSpace(resolvedId.spaceId);
+  if (!space) return { ok: false, res: c.json({ error: "SpaceNotFound" }, 404) };
+  if (isSpaceCompartmentShredded(deps, space)) {
+    return {
+      ok: false,
+      res: c.json(
+        buildCompartmentShredded410Body({
+          compartmentId: space.compartmentId,
+          shreddedSpaceId: space.id,
+          snapshotCursor: deps.store.getLatestCursor(),
+        }),
+        410,
+      ),
+    };
+  }
+  return { ok: true, space };
+}
+
 /**
  * Registers persisted chat history & conversation management routes for both Spaces and Bot 1v1 chats.
  */
@@ -114,52 +206,7 @@ export function registerConversationRoutes(
   const resolveTargetSpace = (
     c: Context<{ Variables: DaemonVariables }>,
     rawSpaceId: string,
-  ): { ok: true; space: Space } | { ok: false; res: Response } => {
-    const auth = c.get("auth");
-    const explicitUserNamedPersonalSpace =
-      rawSpaceId === PERSONAL_CHAT_SPACE_ALIAS && deps.store.getSpace(PERSONAL_CHAT_SPACE_ALIAS) !== undefined;
-    if (
-      !explicitUserNamedPersonalSpace &&
-      (rawSpaceId === PERSONAL_CHAT_SPACE_ALIAS || rawSpaceId === PERSONAL_INBOX_SPACE_ID)
-    ) {
-      const personalRes = resolveOrProvisionPersonalInboxSpace(deps, auth);
-      if (!personalRes.ok) {
-        if (personalRes.status === 410) {
-          return {
-            ok: false,
-            res: c.json(
-              buildCompartmentShredded410Body({
-                compartmentId: "cmp_personal_spc_personal_inbox",
-                shreddedSpaceId: PERSONAL_INBOX_SPACE_ID,
-                snapshotCursor: deps.store.getLatestCursor(),
-              }),
-              410,
-            ),
-          };
-        }
-        return { ok: false, res: c.json({ error: personalRes.error }, personalRes.status) };
-      }
-      return { ok: true, space: personalRes.space };
-    }
-    const scope = resolveAuthorizedSpaceId(auth, rawSpaceId);
-    if (!scope.ok) return { ok: false, res: c.json({ error: scope.error }, scope.status) };
-    const space = deps.store.getSpace(rawSpaceId);
-    if (!space) return { ok: false, res: c.json({ error: "SpaceNotFound" }, 404) };
-    if (isSpaceCompartmentShredded(deps, space)) {
-      return {
-        ok: false,
-        res: c.json(
-          buildCompartmentShredded410Body({
-            compartmentId: space.compartmentId,
-            shreddedSpaceId: space.id,
-            snapshotCursor: deps.store.getLatestCursor(),
-          }),
-          410,
-        ),
-      };
-    }
-    return { ok: true, space };
-  };
+  ): { ok: true; space: Space } | { ok: false; res: Response } => resolvePersonalOrAuthorizedSpace(c, deps, rawSpaceId);
 
   // --- Space Conversations & Turns ---
   app.get("/api/spaces/:id/conversations", (c) => {
@@ -431,4 +478,161 @@ export function registerConversationRoutes(
     });
     return c.json({ deleted: true, botId: bot.id, conversationId: convId, deletedTurns });
   });
+}
+
+type PreparedTurnSpeaker = Extract<ReturnType<typeof prepareSpaceTurnSpeaker>, { ok: true }>["prepared"];
+
+export function commitSpaceRuntimeTurnIfBasisValid(params: {
+  deps: RouteSafeDaemonDeps;
+  auth: DaemonAuthContext;
+  actorId: string;
+  space: Space;
+  runBasis: ReturnType<typeof captureRunBasis>;
+  turnId: string;
+  conversationId: string;
+  turnWeight: TurnWeight;
+  prompt: string;
+  canCallModel: boolean;
+  provider?: string;
+  modelId?: string;
+  prepared: PreparedTurnSpeaker;
+  turnRedactor: ReturnType<typeof buildTurnRedactor>;
+  scannerToUse: PreSendSecretScanner;
+  memoryCitations: Parameters<RouteSafeDaemonDeps["store"]["recordChatTurn"]>[0]["citations"];
+  mountedToolCount: number;
+  estimatedToolSchemaTokens: number;
+  reflection: { triggeredFlips: readonly unknown[]; budgetExhausted?: boolean } | null;
+  spaceHandoffCommit: () => void;
+  s2RunConfig: RuntimeS2RunConfig;
+  acceptedAttemptId: string | null;
+  mode: "model" | "local_context_only";
+  replyText: string;
+  deliveredQueuedMessages?: readonly S2DeliveredQueuedMessage[];
+  suspendedFiberId?: string | null;
+  turnUsage?: { readonly inputTokens?: number; readonly outputTokens?: number } | null;
+  effectiveTurnConfig?: RuntimeS2RunConfig;
+  settledModel?: { readonly provider?: string | null; readonly modelId?: string | null };
+}): { ok: true; safeReply: string } | { ok: false; stalePayload: Record<string, unknown> } {
+  const {
+    deps, auth, actorId, space, runBasis, turnId, conversationId, turnWeight, prompt, canCallModel,
+    provider, modelId, prepared, turnRedactor, scannerToUse, memoryCitations, mountedToolCount,
+    estimatedToolSchemaTokens, reflection, spaceHandoffCommit, s2RunConfig, acceptedAttemptId,
+    mode, replyText, deliveredQueuedMessages, suspendedFiberId, turnUsage, effectiveTurnConfig, settledModel,
+  } = params;
+  const check = validateRunBasis(deps, runBasis);
+  if (!check.ok) {
+    return { ok: false, stalePayload: buildStaleRunBasisPayload(runBasis, check) };
+  }
+  const committedProvider = canCallModel ? (settledModel?.provider ?? provider ?? null) : null;
+  const committedModelId = canCallModel ? (settledModel?.modelId ?? modelId ?? null) : null;
+  const activeSeamsCfg = effectiveTurnConfig ?? s2RunConfig;
+  const safePrompt = turnRedactor.redactText(prompt);
+  const writeFirewall = resolveSensitiveWriteFirewall(deps, auth, space);
+  const composedUserTurn = composeSafeDeliveredTurnUserPrompt({
+    initialPrompt: safePrompt,
+    deliveredMessages: deliveredQueuedMessages,
+    expectedActorId: actorId,
+    authorizedRedactor: turnRedactor.executorRedactor,
+    outboundRedactor: deps.redactor,
+    firewall: writeFirewall,
+    scanner: scannerToUse,
+  });
+  const recordedUserPrompt = composedUserTurn.userPrompt;
+  let safeReply = turnRedactor.redactText(replyText);
+  const replyGuard = inspectExecutorOutputPayload({
+    firewall: writeFirewall,
+    scanner: scannerToUse,
+    texts: [safeReply],
+  });
+  if (replyGuard.action !== "allow") {
+    safeReply = replyGuard.scrubbedText;
+    try {
+      deps.store.emitEvent({
+        type: "secret.scan_blocked",
+        spaceId: space.id,
+        authorityEpoch: runBasis.authorityEpoch,
+        payload: {
+          source: "executor_output",
+          harness: mode,
+          findingCount: replyGuard.findings.length,
+          kinds: replyGuard.findings.map((f) => f.kind),
+        },
+      });
+    } catch { /* best-effort audit */ }
+  }
+  const safeCitations = turnRedactor.redactUnknown(memoryCitations);
+  deps.store.recordChatTurn({
+    id: turnId,
+    spaceId: space.id,
+    compartmentId: space.compartmentId,
+    conversationId,
+    turnWeight,
+    userPrompt: recordedUserPrompt,
+    assistantReply: safeReply,
+    provider: committedProvider,
+    modelId: committedModelId,
+    speaker: prepared.speaker,
+    mode,
+    citations: safeCitations,
+  });
+  deps.store.emitEvent({
+    type: "runtime.turn",
+    spaceId: space.id,
+    entityId: turnId,
+    authorityEpoch: runBasis.authorityEpoch,
+    payload: {
+      turnWeight,
+      mode,
+      speaker: prepared.speaker,
+      autoAttachedBot: prepared.autoAttached,
+      mountedToolCount,
+      estimatedToolSchemaTokens,
+      flipCount: reflection?.triggeredFlips.length ?? 0,
+      ...(reflection?.budgetExhausted ? { budgetExhausted: true } : {}),
+    },
+  });
+  spaceHandoffCommit();
+  if (mode === "model" && !suspendedFiberId && auth.isHuman === true && prepared.bot === null && deps.seamsStore) {
+    try {
+      deps.seamsStore.recordTurnTelemetry({
+        spaceId: space.id,
+        compartmentId: space.compartmentId,
+        appliedRevisions: activeSeamsCfg.appliedSeamsRevisions ?? [],
+        excludedDegradedTargetIds: activeSeamsCfg.excludedDegradedSeamsTargetIds ?? [],
+        inputTokens: turnUsage?.inputTokens ?? 0,
+        outputTokens: turnUsage?.outputTokens ?? 0,
+      });
+    } catch { /* non-fatal SEAMS utility telemetry */ }
+  }
+  if (!suspendedFiberId) {
+    schedulePostTurnMemoryDistill(deps, {
+      spaceId: space.id,
+      compartmentId: space.compartmentId,
+      conversationId,
+      turnId,
+      userPrompt: safePrompt,
+      ...(composedUserTurn.deliveredMessages.length > 0
+        ? { deliveredQueuedMessages: composedUserTurn.deliveredMessages }
+        : {}),
+      assistantReply: safeReply,
+      auth,
+      speakerKind: prepared.kind,
+      allowBackgroundModelDistill: mode === "model",
+      ...(mode === "model" && committedProvider && committedModelId
+        ? { turnProvider: committedProvider, turnModelId: committedModelId }
+        : {}),
+      ...(prepared.memoryCtx.targetRef ? { trustedTargetRefs: [prepared.memoryCtx.targetRef] } : {}),
+      ...(prepared.memoryCtx.timeZone ? { timeZone: prepared.memoryCtx.timeZone } : {}),
+      runBasis,
+    });
+  }
+  if (acceptedAttemptId === null) {
+    flushConversationOutboxAtTurnBoundary({
+      deps,
+      outbox: deps.outboxDeliveryStore,
+      spaceId: space.id,
+      conversationId,
+    });
+  }
+  return { ok: true, safeReply };
 }

@@ -1,9 +1,15 @@
+import crypto from "node:crypto";
 import type { Context, Hono } from "hono";
 import {
+  isSystemPersonalInboxSpace,
+  PERSONAL_CHAT_SPACE_ALIAS,
+  PERSONAL_INBOX_SPACE_ID,
   SpaceIdSchema,
   SpaceSnapshotResponseSchema,
   WorkspaceBootstrapResponseSchema,
   type Bot,
+  type CanvasEdgeInput,
+  type CanvasNodeInput,
   type Space,
   type WorkspaceBootstrapResponse,
   type WorkspaceThreadSummary,
@@ -14,6 +20,7 @@ import {
   isSpaceCompartmentShredded,
 } from "../runtime/basis.ts";
 import { isIdentifiedHumanOwner } from "../runtime/detached-runs.ts";
+import { resolveOrProvisionPersonalInboxSpace } from "../s2/space-instructions.ts";
 import {
   markSharedSpaceResponse,
   PRE_REDACTED_SENTINEL_SPACE_ID,
@@ -35,7 +42,10 @@ import {
   derivePersonalSpaceCompartmentId,
   type DaemonAuthContext,
   type DaemonVariables,
+  type RouteMemoryWikiDeps,
+  type RouteNotesDeps,
   type RouteSafeDaemonDeps,
+  type RouteStorageCoreDeps,
 } from "../types.ts";
 import {
   deriveActorId,
@@ -47,6 +57,172 @@ import { DAEMON_VERSION } from "./index.ts";
 
 const DUE_SOON_WINDOW_MS = 48 * 60 * 60 * 1000;
 const PENDING_APPROVAL_STATES = new Set(["Prepared", "Authorized"]);
+
+export function copyPersonalNotesAndCanvasesToSharedSpace(params: {
+  deps: Pick<RouteStorageCoreDeps, "kernel" | "store"> &
+    Pick<RouteMemoryWikiDeps, "memoryStore"> &
+    Partial<Pick<RouteNotesDeps, "noteStore">>;
+  sourceSpace: Space;
+  sharedSpaceRow: Space;
+  actorId: string;
+  authorityEpoch: number;
+}): void {
+  const { deps, sourceSpace, sharedSpaceRow, actorId, authorityEpoch } = params;
+  const noteStore = deps.noteStore;
+  if (!noteStore) return;
+
+  const noteIdMap = new Map<string, string>();
+  const blockIdMap = new Map<string, string>();
+  const existingNotes = noteStore
+    .listNotes({ spaceId: sourceSpace.id })
+    .filter((n) => n.wikiStatus !== "archived" && !isCompartmentShreddedAnywhere(deps, n.compartmentId));
+
+  for (const srcNote of existingNotes) {
+    const blockDrafts = srcNote.blocks.map((blk) => {
+      const newBlkId = `blk_${crypto.randomUUID().slice(0, 12)}`;
+      blockIdMap.set(blk.id, newBlkId);
+      return {
+        id: newBlkId,
+        kind: blk.kind,
+        headingLevel: blk.headingLevel,
+        content: blk.content,
+        author: blk.attribution.author,
+        actorId: blk.attribution.actorId || actorId,
+        ...(blk.attribution.sourceRef ? { sourceRef: blk.attribution.sourceRef } : {}),
+      };
+    });
+    const copiedNote = noteStore.createNote({
+      spaceId: sharedSpaceRow.id,
+      compartmentId: sharedSpaceRow.compartmentId,
+      title: srcNote.title,
+      author: "user",
+      actorId,
+      blocks: blockDrafts,
+      tags: srcNote.tags,
+    });
+    noteIdMap.set(srcNote.id, copiedNote.id);
+    deps.store.emitEvent({
+      type: "note.created",
+      spaceId: sharedSpaceRow.id,
+      entityId: copiedNote.id,
+      authorityEpoch,
+      payload: {
+        title: copiedNote.title,
+        revision: copiedNote.revision,
+        blockCount: copiedNote.blocks.length,
+        author: "user",
+        actorId,
+        migratedFromNoteId: srcNote.id,
+        migratedFromSpaceId: sourceSpace.id,
+      },
+    });
+  }
+
+  for (const cs of noteStore.listCanvases({ spaceId: sourceSpace.id })) {
+    const srcCanvas = noteStore.getCanvas(cs.id, { spaceId: sourceSpace.id });
+    if (!srcCanvas) continue;
+    const mappedNodes: CanvasNodeInput[] = srcCanvas.nodes.map((node) => {
+      const srcSilan = node.silan;
+      let cleanSilan: CanvasNodeInput["silan"] | undefined;
+      if (srcSilan) {
+        const mappedNoteId = srcSilan.refNoteId ? noteIdMap.get(srcSilan.refNoteId) : undefined;
+        const mappedBlockId =
+          mappedNoteId && srcSilan.refBlockId ? blockIdMap.get(srcSilan.refBlockId) : undefined;
+        const mappedSpec = srcSilan.surfaceSpec
+          ? {
+              ...srcSilan.surfaceSpec,
+              ...(srcSilan.surfaceSpec.binding
+                ? {
+                    binding: {
+                      ...srcSilan.surfaceSpec.binding,
+                      spaceId: sharedSpaceRow.id,
+                      ...("noteId" in srcSilan.surfaceSpec.binding &&
+                      typeof srcSilan.surfaceSpec.binding.noteId === "string"
+                        ? { noteId: noteIdMap.get(srcSilan.surfaceSpec.binding.noteId) ?? srcSilan.surfaceSpec.binding.noteId }
+                        : {}),
+                    },
+                  }
+                : {}),
+              ...(srcSilan.surfaceSpec.provenance
+                ? { provenance: { ...srcSilan.surfaceSpec.provenance, spaceId: sharedSpaceRow.id } }
+                : {}),
+            }
+          : undefined;
+        const candidate = {
+          ...(mappedNoteId ? { refNoteId: mappedNoteId } : {}),
+          ...(mappedBlockId ? { refBlockId: mappedBlockId } : {}),
+          ...(srcSilan.refSurfaceId ? { refSurfaceId: srcSilan.refSurfaceId } : {}),
+          ...(srcSilan.refSpaceId ? { refSpaceId: sharedSpaceRow.id } : {}),
+          ...(srcSilan.sourceRef ? { sourceRef: srcSilan.sourceRef } : {}),
+          ...(mappedSpec ? { surfaceSpec: mappedSpec } : {}),
+        };
+        if (Object.keys(candidate).length > 0) cleanSilan = candidate;
+      }
+      const base = {
+        id: node.id,
+        x: node.x,
+        y: node.y,
+        width: node.width,
+        height: node.height,
+        ...(node.color ? { color: node.color } : {}),
+        ...(cleanSilan ? { silan: cleanSilan } : {}),
+      };
+      if (node.type === "text") return { ...base, type: "text" as const, text: node.text };
+      if (node.type === "file") {
+        return { ...base, type: "file" as const, file: node.file, ...(node.subpath ? { subpath: node.subpath } : {}) };
+      }
+      if (node.type === "link") return { ...base, type: "link" as const, url: node.url };
+      return {
+        ...base,
+        type: "group" as const,
+        ...(node.label !== undefined ? { label: node.label } : {}),
+        ...(node.background ? { background: node.background } : {}),
+        ...(node.backgroundStyle ? { backgroundStyle: node.backgroundStyle } : {}),
+      };
+    });
+    const mappedEdges: CanvasEdgeInput[] = srcCanvas.edges.map((edge) => ({
+      id: edge.id,
+      fromNode: edge.fromNode,
+      toNode: edge.toNode,
+      ...(edge.fromSide ? { fromSide: edge.fromSide } : {}),
+      ...(edge.toSide ? { toSide: edge.toSide } : {}),
+      ...(edge.fromEnd ? { fromEnd: edge.fromEnd } : {}),
+      ...(edge.toEnd ? { toEnd: edge.toEnd } : {}),
+      ...(edge.color ? { color: edge.color } : {}),
+      ...(edge.label ? { label: edge.label } : {}),
+      ...(edge.silan?.relationKind ? { silan: { relationKind: edge.silan.relationKind } } : {}),
+    }));
+    const copiedCanvas = noteStore.createCanvas({
+      spaceId: sharedSpaceRow.id,
+      compartmentId: sharedSpaceRow.compartmentId,
+      title: srcCanvas.title,
+      kind: srcCanvas.kind,
+      tags: srcCanvas.tags,
+      nodes: mappedNodes,
+      edges: mappedEdges,
+      author: "user",
+      actorId,
+      strictCompartmentId: sharedSpaceRow.compartmentId,
+    });
+    deps.store.emitEvent({
+      type: "canvas.created",
+      spaceId: sharedSpaceRow.id,
+      entityId: copiedCanvas.id,
+      authorityEpoch,
+      payload: {
+        title: copiedCanvas.title,
+        kind: copiedCanvas.kind,
+        revision: copiedCanvas.revision,
+        nodeCount: copiedCanvas.nodes.length,
+        edgeCount: copiedCanvas.edges.length,
+        author: "user",
+        actorId,
+        migratedFromCanvasId: srcCanvas.id,
+        migratedFromSpaceId: sourceSpace.id,
+      },
+    });
+  }
+}
 
 function isDetachedConversationListEligible(
   deps: RouteSafeDaemonDeps,
@@ -272,20 +448,32 @@ export function registerWorkspaceBootstrapRoutes(
       if (!SpaceIdSchema.safeParse(rawActiveSpaceId).success) {
         return c.json({ error: "InvalidActiveSpaceId" }, 400);
       }
-      const activeScope = resolveAuthorizedSpaceId(auth, rawActiveSpaceId);
-      if (!activeScope.ok) return c.json({ error: activeScope.error }, activeScope.status);
-      const found = deps.store.getSpace(rawActiveSpaceId);
-      if (!found) return c.json({ error: "SpaceNotFound" }, 404);
-      if (isReservedCompartmentId(found.compartmentId)) {
-        return c.json({ error: "ReservedCompartmentId" }, 403);
+      const isPersonalAlias =
+        (rawActiveSpaceId === PERSONAL_CHAT_SPACE_ALIAS &&
+          deps.store.getSpace(PERSONAL_CHAT_SPACE_ALIAS) === undefined) ||
+        rawActiveSpaceId === PERSONAL_INBOX_SPACE_ID;
+      if (isPersonalAlias) {
+        const personalRes = resolveOrProvisionPersonalInboxSpace(deps, auth);
+        if (!personalRes.ok) {
+          return c.json({ error: personalRes.error }, personalRes.status);
+        }
+        activeSpace = personalRes.space;
+      } else {
+        const activeScope = resolveAuthorizedSpaceId(auth, rawActiveSpaceId);
+        if (!activeScope.ok) return c.json({ error: activeScope.error }, activeScope.status);
+        const found = deps.store.getSpace(rawActiveSpaceId);
+        if (!found) return c.json({ error: "SpaceNotFound" }, 404);
+        if (isReservedCompartmentId(found.compartmentId)) {
+          return c.json({ error: "ReservedCompartmentId" }, 403);
+        }
+        if (isSpaceCompartmentShredded(deps, found)) {
+          return c.json(
+            { error: `CompartmentShredded: space '${found.id}' was crypto-shredded` },
+            410,
+          );
+        }
+        activeSpace = found;
       }
-      if (isSpaceCompartmentShredded(deps, found)) {
-        return c.json(
-          { error: `CompartmentShredded: space '${found.id}' was crypto-shredded` },
-          410,
-        );
-      }
-      activeSpace = found;
     }
 
     const nowMs = deps.nowMs();
@@ -294,18 +482,53 @@ export function registerWorkspaceBootstrapRoutes(
     const exclCmps = historyExcl.excludedCompartmentIds;
     const exclBots = historyExcl.excludedBotIds;
 
-    // 1. Live non-shredded spaces visible to caller (never includes shredded/pending-shred/isolated compartments)
-    const allLiveSpaces: Space[] = unrestricted
+    // 1. Live non-shredded spaces visible to caller (excludes hidden system personal inbox and superseded upgraded personal duplicates)
+    const rawVisibleSpaces: Space[] = unrestricted
       ? deps.store
           .listSpaces({ includeArchived: true })
-          .filter((s) => !isSpaceCompartmentShredded(deps, s) && !isReservedCompartmentId(s.compartmentId))
+          .filter(
+            (s) =>
+              !isSystemPersonalInboxSpace(s) &&
+              !isSpaceCompartmentShredded(deps, s) &&
+              !isReservedCompartmentId(s.compartmentId),
+          )
       : (() => {
           const owned = deps.store.getSpace(auth.spaceId!);
-          if (!owned || isSpaceCompartmentShredded(deps, owned) || isReservedCompartmentId(owned.compartmentId)) {
+          if (
+            !owned ||
+            isSystemPersonalInboxSpace(owned) ||
+            isSpaceCompartmentShredded(deps, owned) ||
+            isReservedCompartmentId(owned.compartmentId)
+          ) {
             return [];
           }
           return [owned];
         })();
+    const liveActiveSharedIds = new Set(
+      rawVisibleSpaces
+        .filter(
+          (s) =>
+            s.spaceKind === "shared" &&
+            s.status === "active" &&
+            s.lifecycleState === "active" &&
+            deps.sharedSpaces.getSharedSpace(s.id)?.status !== "tombstoned",
+        )
+        .map((s) => s.id),
+    );
+    const allLiveSpaces: Space[] = rawVisibleSpaces.filter((s) => {
+      if (s.spaceKind !== "personal") return true;
+      for (const tag of s.tags) {
+        const targetId = tag.startsWith("upgraded_to_shared:")
+          ? tag.slice("upgraded_to_shared:".length)
+          : tag.startsWith("upgraded_shared:")
+            ? tag.slice("upgraded_shared:".length)
+            : null;
+        if (targetId && liveActiveSharedIds.has(targetId)) {
+          return false;
+        }
+      }
+      return true;
+    });
 
     const allLiveSpaceIds = new Set(allLiveSpaces.map((s) => s.id));
     const activeSpaces = allLiveSpaces.filter((s) => s.lifecycleState !== "archived");

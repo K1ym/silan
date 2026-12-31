@@ -4,8 +4,10 @@ import {
   DetectEmbeddingsResultSchema,
   ModelCapabilityTypeSchema,
   type ModelCatalogRoutePort,
+  type ModelGatewayConfig,
 } from "../../../../packages/contracts/src/index.ts";
 import {
+  findCatalogModelEntry,
   GatewayUrlBlockedError,
   ModelCatalogFetchError,
   resolveBestEmbeddingModelForGateway,
@@ -18,7 +20,7 @@ import {
   type RuntimeCredentialLease,
 } from "../../../../packages/secrets/src/index.ts";
 import { isUnrestrictedHuman, parseJsonBody } from "./helpers.ts";
-import { acquireProviderCredentialLease } from "../runtime/tools.ts";
+import { acquireProviderCredentialLease, canCallProviderModel, resolveProviderApiKey } from "../runtime/tools.ts";
 import type {
   AuthSecurityDeps,
   CognitionRuntimeDeps,
@@ -30,7 +32,169 @@ import type {
 type ModelCatalogRouteDeps = Pick<RouteStorageCoreDeps, "daemonHost" | "getDaemonPort" | "kernel"> &
   Pick<AuthSecurityDeps, "vault" | "getRedactorForAuth"> &
   Pick<CognitionRuntimeDeps, "modelPort" | "getRuntimeModelSettings"> &
-  Partial<Pick<CognitionRuntimeDeps, "defaultModel">>;
+  Partial<Pick<CognitionRuntimeDeps, "defaultModel" | "hasInjectedModels">>;
+
+interface BuiltinProviderStatusSpec {
+  readonly providerId: string;
+  readonly label: string;
+  readonly vaultNames: readonly string[];
+  readonly envVars: readonly string[];
+  readonly defaultModels: ReadonlyArray<{ readonly id: string; readonly label: string; readonly reasoning: boolean }>;
+}
+
+const BUILTIN_STATUS_PROVIDERS: readonly BuiltinProviderStatusSpec[] = [
+  {
+    providerId: "openai",
+    label: "OpenAI",
+    vaultNames: ["openai_api_key", "OPENAI_API_KEY", "openai"],
+    envVars: ["OPENAI_API_KEY"],
+    defaultModels: [
+      { id: "gpt-4.1", label: "GPT-4.1", reasoning: false },
+      { id: "gpt-4.1-mini", label: "GPT-4.1 Mini", reasoning: false },
+    ],
+  },
+  {
+    providerId: "anthropic",
+    label: "Anthropic",
+    vaultNames: ["anthropic_api_key", "ANTHROPIC_API_KEY", "anthropic"],
+    envVars: ["ANTHROPIC_API_KEY"],
+    defaultModels: [{ id: "claude-sonnet-4", label: "Claude Sonnet 4", reasoning: true }],
+  },
+  {
+    providerId: "google",
+    label: "Google Gemini",
+    vaultNames: ["gemini_api_key", "google_api_key", "GEMINI_API_KEY", "GOOGLE_API_KEY", "google", "gemini"],
+    envVars: ["GEMINI_API_KEY", "GOOGLE_API_KEY"],
+    defaultModels: [
+      { id: "gemini-2.5-pro", label: "Gemini 2.5 Pro", reasoning: true },
+      { id: "gemini-2.5-flash", label: "Gemini 2.5 Flash", reasoning: true },
+    ],
+  },
+  {
+    providerId: "deepseek",
+    label: "DeepSeek",
+    vaultNames: ["deepseek_api_key", "DEEPSEEK_API_KEY", "deepseek"],
+    envVars: ["DEEPSEEK_API_KEY"],
+    defaultModels: [
+      { id: "deepseek-chat", label: "DeepSeek Chat", reasoning: false },
+      { id: "deepseek-reasoner", label: "DeepSeek Reasoner", reasoning: true },
+    ],
+  },
+  {
+    providerId: "qwen",
+    label: "Qwen (DashScope)",
+    vaultNames: ["dashscope_api_key", "qwen_api_key", "DASHSCOPE_API_KEY", "QWEN_API_KEY", "qwen", "dashscope"],
+    envVars: ["DASHSCOPE_API_KEY", "QWEN_API_KEY"],
+    defaultModels: [{ id: "qwen3-32b", label: "Qwen3 32B", reasoning: true }],
+  },
+  {
+    providerId: "ollama",
+    label: "Ollama (Local)",
+    vaultNames: ["ollama_api_key", "OLLAMA_API_KEY", "ollama"],
+    envVars: ["OLLAMA_HOST", "OLLAMA_API_KEY"],
+    defaultModels: [{ id: "llama3.2", label: "Llama 3.2 (Ollama)", reasoning: false }],
+  },
+];
+
+const NON_CHAT_MODEL_TOKEN_RX = /(?:embed|rerank|whisper|tts|asr|transcribe|moderation|dall-e)/i;
+
+export function pickFirstGatewayChatModel(gateway: ModelGatewayConfig): { id: string; label: string; reasoning: boolean } | null {
+  if (gateway.models.length === 0) return null;
+  const chatEntry =
+    gateway.models.find((m) => {
+      const cat = findCatalogModelEntry(m.id);
+      if (cat && cat.modelType !== "chat") return false;
+      return !NON_CHAT_MODEL_TOKEN_RX.test(m.id);
+    }) ?? gateway.models[0]!;
+  return {
+    id: chatEntry.id,
+    label: chatEntry.name?.trim() || chatEntry.id,
+    reasoning: Boolean(chatEntry.reasoning || chatEntry.thinkingEfforts?.some((e) => e !== "off")),
+  };
+}
+
+function hasEnvVarConfigured(envVars: readonly string[]): boolean {
+  for (const name of envVars) {
+    const val = process.env[name]?.trim() || process.env[name.toUpperCase()]?.trim();
+    if (val) return true;
+  }
+  return false;
+}
+
+/**
+ * Resolves the effective turn `(provider, modelId, apiKey)` for `"默认自动"` (when neither explicit per-turn
+ * `provider`/`modelId` nor `settings.defaultProvider` resolved to a callable model), routing automatically
+ * to the first enabled & credentialed (or keyless) Custom Gateway's first chat model, or a Vault-configured built-in provider.
+ */
+export async function resolveAutoFallbackTurnModel(params: {
+  readonly deps: Pick<AuthSecurityDeps, "vault"> &
+    Pick<CognitionRuntimeDeps, "modelPort" | "getRuntimeModelSettings" | "hasInjectedModels">;
+  readonly spaceId: string | null;
+  readonly auth: DaemonAuthContext;
+  readonly currentProvider?: string;
+  readonly currentModelId?: string;
+  readonly currentApiKey?: string;
+}): Promise<{ provider?: string; modelId?: string; apiKey?: string }> {
+  const { deps, spaceId, auth, currentProvider, currentModelId, currentApiKey } = params;
+  if (canCallProviderModel(deps, currentProvider, currentModelId, currentApiKey)) {
+    return { provider: currentProvider, modelId: currentModelId, apiKey: currentApiKey };
+  }
+  const settings = deps.getRuntimeModelSettings();
+  if (settings.defaultProvider && settings.defaultModelId) {
+    const defKey = await resolveProviderApiKey(deps, settings.defaultProvider, spaceId, auth);
+    if (canCallProviderModel(deps, settings.defaultProvider, settings.defaultModelId, defKey)) {
+      return { provider: settings.defaultProvider, modelId: settings.defaultModelId, apiKey: defKey };
+    }
+  }
+  for (const gw of settings.customGateways) {
+    if (!gw.enabled || gw.models.length === 0) continue;
+    const firstChat = pickFirstGatewayChatModel(gw);
+    if (!firstChat) continue;
+    if (gw.secretName === null) {
+      return { provider: gw.providerId, modelId: firstChat.id, apiKey: undefined };
+    }
+    const gwKey = await resolveProviderApiKey(deps, gw.providerId, spaceId, auth);
+    if (gwKey) {
+      return { provider: gw.providerId, modelId: firstChat.id, apiKey: gwKey };
+    }
+  }
+  // Check explicitly stored Vault credentials (never ambient host process.env) so hermetic offline tests stay local_context_only.
+  const vaultMeta = deps.vault.listMetadata({
+    spaceId,
+    includeGlobal: auth.isHuman === true,
+    includeRevoked: false,
+  });
+  if (vaultMeta.length > 0) {
+    const vaultLower = new Set(vaultMeta.filter((m) => !m.revoked).map((m) => m.name.toLowerCase()));
+    for (const spec of BUILTIN_STATUS_PROVIDERS) {
+      if (!spec.vaultNames.some((n) => vaultLower.has(n.toLowerCase()))) continue;
+      if (!deps.modelPort.hasRegisteredProvider(spec.providerId)) continue;
+      let key = await resolveProviderApiKey(deps, spec.providerId, spaceId, auth);
+      if (!key && spec.providerId === "qwen") {
+        for (const alias of spec.vaultNames) {
+          if (!vaultLower.has(alias.toLowerCase())) continue;
+          try {
+            const res = await deps.vault.resolveSecretValue({
+              name: alias,
+              callerSpaceId: spaceId,
+              allowGlobal: auth.isHuman === true,
+              caseInsensitive: true,
+            });
+            if (res.value) {
+              key = res.value;
+              break;
+            }
+          } catch { /* try next alias */ }
+        }
+      }
+      const firstModel = spec.defaultModels[0]?.id;
+      if (firstModel && canCallProviderModel(deps, spec.providerId, firstModel, key)) {
+        return { provider: spec.providerId, modelId: firstModel, apiKey: key };
+      }
+    }
+  }
+  return { provider: currentProvider, modelId: currentModelId, apiKey: currentApiKey };
+}
 
 function scrubCatalogError(
   deps: Pick<AuthSecurityDeps, "getRedactorForAuth">,
@@ -60,6 +224,102 @@ export function registerModelCatalogRoutes(
   deps: ModelCatalogRouteDeps,
   ports: { catalogPort: ModelCatalogRoutePort },
 ): void {
+  app.get("/api/models/status", (c) => {
+    const auth = c.get("auth");
+    if (!auth?.ok) return c.json({ error: "Unauthorized" }, 401);
+    const unrestricted = isUnrestrictedHuman(auth);
+    const settings = deps.getRuntimeModelSettings();
+    const vaultEntries = deps.vault.listMetadata({
+      spaceId: unrestricted ? null : (auth.spaceId ?? null),
+      includeGlobal: auth.isHuman === true,
+      includeRevoked: false,
+    });
+    const vaultLower = new Set(vaultEntries.filter((e) => !e.revoked).map((e) => e.name.toLowerCase()));
+    const hasSecretNamed = (name: string): boolean =>
+      vaultLower.has(name.toLowerCase()) || (unrestricted && hasEnvVarConfigured([name]));
+
+    const providers: Array<{
+      providerId: string;
+      label: string;
+      kind: "builtin" | "custom_gateway";
+      isCustomGateway: boolean;
+      configured: boolean;
+      models: Array<{ id: string; label: string; reasoning: boolean }>;
+    }> = [];
+
+    for (const spec of BUILTIN_STATUS_PROVIDERS) {
+      const configured =
+        spec.vaultNames.some((n) => vaultLower.has(n.toLowerCase())) ||
+        (unrestricted && hasEnvVarConfigured(spec.envVars));
+      providers.push({
+        providerId: spec.providerId,
+        label: spec.label,
+        kind: "builtin",
+        isCustomGateway: false,
+        configured,
+        models: spec.defaultModels.map((m) => ({ ...m })),
+      });
+    }
+
+    for (const gw of settings.customGateways) {
+      const configured = gw.enabled && (gw.secretName === null || hasSecretNamed(gw.secretName));
+      providers.push({
+        providerId: gw.providerId,
+        label: gw.label || gw.providerId,
+        kind: "custom_gateway",
+        isCustomGateway: true,
+        configured,
+        models: gw.models.map((m) => ({
+          id: m.id,
+          label: m.name?.trim() || m.id,
+          reasoning: Boolean(m.reasoning || m.thinkingEfforts?.some((e) => e !== "off")),
+        })),
+      });
+    }
+
+    const isProviderConfigured = (provId: string | null | undefined): boolean => {
+      if (!provId) return false;
+      const hit = providers.find((p) => p.providerId.toLowerCase() === provId.toLowerCase());
+      if (hit) return hit.configured && hit.models.length > 0;
+      return Boolean(deps.hasInjectedModels && deps.modelPort.hasRegisteredProvider(provId));
+    };
+
+    let effectiveProvider: string | null = null;
+    let effectiveModelId: string | null = null;
+    if (settings.defaultProvider && settings.defaultModelId && isProviderConfigured(settings.defaultProvider)) {
+      effectiveProvider = settings.defaultProvider;
+      effectiveModelId = settings.defaultModelId;
+    } else if (deps.defaultModel && isProviderConfigured(deps.defaultModel.provider)) {
+      effectiveProvider = deps.defaultModel.provider;
+      effectiveModelId = deps.defaultModel.modelId;
+    } else {
+      const firstGw = settings.customGateways.find(
+        (g) => g.enabled && g.models.length > 0 && (g.secretName === null || hasSecretNamed(g.secretName)),
+      );
+      const gwModel = firstGw ? pickFirstGatewayChatModel(firstGw) : null;
+      if (firstGw && gwModel) {
+        effectiveProvider = firstGw.providerId;
+        effectiveModelId = gwModel.id;
+      } else {
+        const firstBuiltin = providers.find((p) => !p.isCustomGateway && p.configured && p.models.length > 0);
+        if (firstBuiltin) {
+          effectiveProvider = firstBuiltin.providerId;
+          effectiveModelId = firstBuiltin.models[0]!.id;
+        }
+      }
+    }
+
+    return c.json({
+      ok: true,
+      defaultProvider: settings.defaultProvider,
+      defaultModelId: settings.defaultModelId,
+      effectiveProvider,
+      effectiveModelId,
+      hasConfiguredModel: Boolean(effectiveProvider && effectiveModelId),
+      providers,
+    });
+  });
+
   app.get("/api/settings/model/profile", (c) => {
     if (!isUnrestrictedHuman(c.get("auth"))) {
       return c.json(

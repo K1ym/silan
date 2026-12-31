@@ -6,6 +6,7 @@ import type {
   Model,
   SystemMessage,
   TextContent,
+  ThinkingContent,
   Tool,
   ToolCall,
 } from "@earendil-works/pi-ai";
@@ -138,7 +139,25 @@ export function buildTranscriptPiContext(params: {
               .filter((b): b is TextContent => b.type === "text")
               .map((b) => b.text)
               .join("");
-      const contentBlocks: Array<TextContent | ToolCall> = [];
+      const contentBlocks: Array<ThinkingContent | TextContent | ToolCall> = [];
+      if (h.thinking !== undefined) {
+        const rawSig =
+          typeof h.thinkingSignature === "string" && h.thinkingSignature.length > 0
+            ? h.thinkingSignature
+            : undefined;
+        const effectiveSig = rawSig
+          ? model.api === "openai-responses" && !rawSig.trim().startsWith("{")
+            ? undefined
+            : rawSig
+          : model.api === "openai-completions"
+            ? "reasoning_content"
+            : undefined;
+        contentBlocks.push({
+          type: "thinking",
+          thinking: h.thinking,
+          ...(effectiveSig ? { thinkingSignature: effectiveSig } : {}),
+        });
+      }
       if (text.length > 0 || !h.toolCalls || h.toolCalls.length === 0) {
         contentBlocks.push({ type: "text", text });
       }
@@ -234,8 +253,9 @@ export function estimateModelTurnInputTokens(params: {
   const historyTokens = (params.history ?? []).reduce((sum, h) => {
     if (h.role === "system") return sum;
     const tcTok = h.role === "assistant" && h.toolCalls?.length ? estimateTokens(JSON.stringify(h.toolCalls)) : 0;
-    if (typeof h.content === "string") return sum + estimateTokens(h.content) + tcTok;
-    return sum + tcTok + h.content.reduce((s, b) => s + (b.type === "text" ? estimateTokens(b.text) : 1000), 0);
+    const thinkTok = h.role === "assistant" && h.thinking ? estimateTokens(h.thinking) : 0;
+    if (typeof h.content === "string") return sum + estimateTokens(h.content) + tcTok + thinkTok;
+    return sum + tcTok + thinkTok + h.content.reduce((s, b) => s + (b.type === "text" ? estimateTokens(b.text) : 1000), 0);
   }, 0);
 
   return (
@@ -246,4 +266,71 @@ export function estimateModelTurnInputTokens(params: {
     historyTokens +
     params.imagesCount * 1000
   );
+}
+
+export interface CachedToolCallReasoning {
+  readonly api: Api;
+  readonly thinking: string;
+  readonly thinkingSignature?: string;
+}
+
+const MAX_CACHED_TOOL_CALL_REASONING = 512;
+
+/**
+ * Bounded in-memory cache that rehydrates assistant `thinking` (`reasoning_content`) across
+ * multi-step tool turns even when intermediate executor adapters omit `thinking` from history.
+ */
+export class ToolCallReasoningCache {
+  private readonly entries = new Map<string, CachedToolCallReasoning>();
+
+  remember(
+    scopeKey: string,
+    provider: string,
+    modelId: string,
+    toolCallIds: readonly string[],
+    entry: CachedToolCallReasoning,
+  ): void {
+    const setBounded = (k: string) => {
+      if (this.entries.has(k)) this.entries.delete(k);
+      else if (this.entries.size >= MAX_CACHED_TOOL_CALL_REASONING) {
+        const oldest = this.entries.keys().next().value;
+        if (oldest !== undefined) this.entries.delete(oldest);
+      }
+      this.entries.set(k, entry);
+    };
+    for (const id of toolCallIds) {
+      if (!id) continue;
+      if (scopeKey) setBounded(`${provider}\0${modelId}\0${scopeKey}\0${id}`);
+      setBounded(`${provider}\0${modelId}\0\0${id}`);
+    }
+  }
+
+  rehydrateHistory(
+    history: readonly ModelTurnMessage[] | undefined,
+    provider: string,
+    modelId: string,
+    api: Api,
+    scopeKey: string,
+  ): readonly ModelTurnMessage[] | undefined {
+    if (!history || history.length === 0 || this.entries.size === 0) return history;
+    let changed = false;
+    const out = history.map((m) => {
+      if (m.role !== "assistant" || m.thinking !== undefined || !m.toolCalls || m.toolCalls.length === 0) return m;
+      for (const tc of m.toolCalls) {
+        const hit =
+          (scopeKey ? this.entries.get(`${provider}\0${modelId}\0${scopeKey}\0${tc.id}`) : undefined) ??
+          this.entries.get(`${provider}\0${modelId}\0\0${tc.id}`);
+        if (hit && hit.api === api) {
+          changed = true;
+          return {
+            ...m,
+            thinking: hit.thinking,
+            ...(hit.thinkingSignature ? { thinkingSignature: hit.thinkingSignature } : {}),
+          };
+        }
+      }
+      return m;
+    });
+    return changed ? out : history;
+  }
 }

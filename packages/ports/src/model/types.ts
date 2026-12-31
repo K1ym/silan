@@ -46,6 +46,8 @@ export type ModelTurnMessage = (
   | {
       role: "assistant";
       content: string | Array<TextContent | ImageContent>;
+      thinking?: string;
+      thinkingSignature?: string;
       toolCalls?: readonly ToolCall[];
       timestampMs?: number;
     }
@@ -59,6 +61,8 @@ export type ModelTurnMessage = (
     }
 ) &
   ModelTurnMessageProvenance;
+
+export type ModelTranscriptMessage = ModelTurnMessage;
 
 export interface ModelTurnRequest {
   provider: string;
@@ -280,6 +284,7 @@ export interface ModelTurnResult {
   modelId: string;
   text: string;
   thinking: string;
+  thinkingSignature?: string;
   toolCalls: ToolCall[];
   stopReason: AssistantMessage["stopReason"];
   terminalAssistantMeta?: ModelTerminalAssistantMeta;

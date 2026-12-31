@@ -7,6 +7,7 @@ import type {
   Model,
   Models,
   SimpleStreamOptions,
+  ThinkingContent,
   ThinkingLevel,
 } from "@earendil-works/pi-ai";
 import { clampThinkingLevel } from "@earendil-works/pi-ai";
@@ -27,9 +28,14 @@ import {
 } from "./context-window.ts";
 import { OpenAiCompatibleGatewayRegistry } from "./model-gateways.ts";
 import {
+  attachCanonicalBuiltinOpenAiCompatModels,
+  synthesizeBuiltinOpenAiCompatModel,
+} from "./openai-compatible.ts";
+import {
   buildTranscriptPiContext,
   estimateModelTurnInputTokens,
   prepareCacheSafePromptSlots,
+  ToolCallReasoningCache,
 } from "./model-transcript.ts";
 import {
   ModelProfileCalibrator,
@@ -61,6 +67,8 @@ import {
   type ModelProviderRateLimitEvent,
   type ModelStreamEvent,
   type ModelStreamHandle,
+  type ModelTranscriptMessage,
+  type ModelTurnMessage,
   type ModelTurnRequest,
   type ModelTurnResult,
 } from "./types.ts";
@@ -71,6 +79,7 @@ export type {
   ModelProviderRateLimitEvent,
   ModelStreamEvent,
   ModelStreamHandle,
+  ModelTranscriptMessage,
   ModelTurnMessage,
   ModelTurnRequest,
   ModelTurnResult,
@@ -93,10 +102,13 @@ export class ModelPort {
   private readonly redactor?: OutputRedactor;
   private readonly nowMs: () => number;
   private readonly defaultCacheRetention: CacheRetention;
+  private readonly hasCustomModels: boolean;
   private readonly rateLimitListeners = new Set<(event: ModelProviderRateLimitEvent) => void>();
+  private readonly recentToolCallReasoning = new ToolCallReasoningCache();
 
   constructor(opts?: ModelPortOptions) {
     this.modelsInstance = opts?.models ?? null;
+    this.hasCustomModels = Boolean(opts?.models);
     this.gatewayRegistry = new OpenAiCompatibleGatewayRegistry(opts?.openAiCompatible);
     this.contextWindowOverrides = opts?.contextWindowOverrides;
     this.workingContextWindowOverrides = opts?.workingContextWindowOverrides;
@@ -125,9 +137,11 @@ export class ModelPort {
   private getModels(): Models {
     if (!this.modelsInstance) {
       const built = builtinModels();
+      attachCanonicalBuiltinOpenAiCompatModels(built, true);
       this.gatewayRegistry.attachToModels(built, true);
       this.modelsInstance = built;
     } else {
+      attachCanonicalBuiltinOpenAiCompatModels(this.modelsInstance, !this.hasCustomModels);
       this.gatewayRegistry.attachToModels(this.modelsInstance, false);
     }
     return this.modelsInstance;
@@ -183,7 +197,10 @@ export class ModelPort {
   private lookupOrSynthesizeModel(models: Models, provider: string, modelId: string): Model<Api> | undefined {
     const existing = models.getModel(provider, modelId);
     if (existing) return existing;
-    return this.gatewayRegistry.ensureModel(provider, modelId);
+    return (
+      this.gatewayRegistry.ensureModel(provider, modelId) ??
+      synthesizeBuiltinOpenAiCompatModel(models, provider, modelId)
+    );
   }
 
   /**
@@ -340,6 +357,19 @@ export class ModelPort {
     const modelProfile = this.resolveModelProfile(bounds.provider, bounds.modelId);
     const model = applyModelProfileOverridesToPiModel(foundModel, modelProfile);
     const contextWindow: ResolvedContextWindow = modelProfile;
+    const clampedMaxTokens =
+      req.maxTokens !== undefined && Number.isFinite(model.maxTokens) && model.maxTokens > 0
+        ? Math.min(req.maxTokens, Math.floor(model.maxTokens))
+        : req.maxTokens;
+    const effectiveReq = clampedMaxTokens !== req.maxTokens ? { ...req, maxTokens: clampedMaxTokens } : req;
+    const reasoningScopeKey = bounds.runId ?? req.sessionId ?? bounds.taskId ?? "";
+    const effectiveHistory = this.recentToolCallReasoning.rehydrateHistory(
+      req.history,
+      bounds.provider,
+      bounds.modelId,
+      model.api,
+      reasoningScopeKey,
+    );
 
     // 4. Compute effective thinking level, build transcript context, & reserve conservative spend pre-flight
     let effectiveReasoning: ThinkingLevel | undefined;
@@ -355,7 +385,7 @@ export class ModelPort {
       promptSlots,
       userText: req.userText,
       images: req.images,
-      history: req.history,
+      history: effectiveHistory,
       toolSelection,
       nowMs: this.nowMs(),
     });
@@ -364,7 +394,7 @@ export class ModelPort {
       promptSlots,
       userText: req.userText,
       imagesCount: req.images?.length ?? 0,
-      history: req.history,
+      history: effectiveHistory,
       toolSelection,
     });
     const estInputTokens = this.calibrator.scaleEstimatedTokens(
@@ -374,7 +404,7 @@ export class ModelPort {
     const conservativeCost = estimateConservativeTurnCostUsd({
       model,
       estimatedInputTokens: estInputTokens,
-      maxOutputTokens: req.maxTokens,
+      maxOutputTokens: clampedMaxTokens,
       reasoning: effectiveReasoning,
       cacheRetention: bounds.cacheRetention,
     });
@@ -390,7 +420,7 @@ export class ModelPort {
     });
 
     try {
-      return this.dispatchStreamTurn(req, {
+      return this.dispatchStreamTurn(effectiveReq, {
         models,
         model,
         bounds,
@@ -402,6 +432,7 @@ export class ModelPort {
         rawEstInputTokens,
         estInputTokens,
         effectiveReasoning,
+        reasoningScopeKey,
         releaseReservation,
       });
     } catch (err) {
@@ -424,6 +455,7 @@ export class ModelPort {
       rawEstInputTokens: number;
       estInputTokens: number;
       effectiveReasoning?: ThinkingLevel;
+      reasoningScopeKey: string;
       releaseReservation: () => void;
     },
   ): ModelStreamHandle {
@@ -439,6 +471,7 @@ export class ModelPort {
       rawEstInputTokens,
       estInputTokens,
       effectiveReasoning,
+      reasoningScopeKey,
       releaseReservation,
     } = prepared;
 
@@ -782,13 +815,34 @@ export class ModelPort {
         ...baseUsage,
         ...(spendRecord.usageOrigin ? { usageOrigin: spendRecord.usageOrigin } : {}),
       };
+      const safeText = self.redactor ? self.redactor.redactText(parts.text) : parts.text;
+      const safeThinking = self.redactor ? self.redactor.redactText(parts.thinking) : parts.thinking;
+      const safeToolCalls = self.redactor
+        ? parts.toolCalls.map((tc) => self.redactor!.redactUnknown(tc))
+        : parts.toolCalls;
+      const thinkingBlocks = msg.content.filter((b): b is ThinkingContent => b.type === "thinking");
+      const rawSig = thinkingBlocks.find(
+        (b) => typeof b.thinkingSignature === "string" && b.thinkingSignature.length > 0,
+      )?.thinkingSignature;
+      const safeSig =
+        rawSig && (!self.redactor || self.redactor.redactText(rawSig) === rawSig) ? rawSig : undefined;
+      if (thinkingBlocks.length > 0 && safeToolCalls.length > 0) {
+        self.recentToolCallReasoning.remember(
+          reasoningScopeKey,
+          bounds.provider,
+          bounds.modelId,
+          safeToolCalls.map((tc) => tc.id),
+          { api: model.api, thinking: safeThinking, ...(safeSig ? { thinkingSignature: safeSig } : {}) },
+        );
+      }
 
       return {
         provider: bounds.provider,
         modelId: bounds.modelId,
-        text: self.redactor ? self.redactor.redactText(parts.text) : parts.text,
-        thinking: self.redactor ? self.redactor.redactText(parts.thinking) : parts.thinking,
-        toolCalls: self.redactor ? parts.toolCalls.map((tc) => self.redactor!.redactUnknown(tc)) : parts.toolCalls,
+        text: safeText,
+        thinking: safeThinking,
+        ...(safeSig ? { thinkingSignature: safeSig } : {}),
+        toolCalls: safeToolCalls,
         stopReason: msg.stopReason,
         terminalAssistantMeta: buildTerminalAssistantMeta({ msg, provider: bounds.provider, modelId: bounds.modelId }),
         turnWeight,

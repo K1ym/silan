@@ -1,4 +1,4 @@
-import type { Api, Model, Provider, ProviderStreams } from "@earendil-works/pi-ai";
+import type { Api, Model, Models, Provider, ProviderStreams } from "@earendil-works/pi-ai";
 import { anthropicMessagesApi } from "@earendil-works/pi-ai/api/anthropic-messages.lazy";
 import { googleGenerativeAIApi } from "@earendil-works/pi-ai/api/google-generative-ai.lazy";
 import { openAICompletionsApi } from "@earendil-works/pi-ai/api/openai-completions.lazy";
@@ -12,6 +12,63 @@ import type {
 } from "../../../contracts/src/index.ts";
 
 export const DEFAULT_OPENAI_COMPATIBLE_PROVIDER = "openai-compatible";
+export const DEFAULT_MAX_TOKENS = 8_192;
+
+function stripModelRelayPrefix(rawModelId: string): string {
+  const clean = rawModelId.trim().toLowerCase();
+  const slash = clean.lastIndexOf("/");
+  return slash >= 0 && slash + 1 < clean.length ? clean.slice(slash + 1) : clean;
+}
+
+/**
+ * Resolves a safe default `maxTokens` ceiling for OpenAI-compatible models:
+ * - Explicit caller/descriptor `maxTokens` always wins.
+ * - `deepseek-reasoner` / `deepseek-r1` -> `65_536`.
+ * - Known high-output families (`o1` / `o3` / `o4` / `claude-` / `gpt-4.1` / `gpt-5`) -> `16_384`.
+ * - `deepseek-chat` and all other OpenAI-compatible relay models -> `8_192` (never exceeds 8k hard limits).
+ */
+export function resolveDefaultOpenAiCompatMaxTokens(modelId: string, explicitMaxTokens?: number): number {
+  if (explicitMaxTokens !== undefined && Number.isFinite(explicitMaxTokens)) {
+    return Math.max(16, Math.floor(explicitMaxTokens));
+  }
+  const base = stripModelRelayPrefix(modelId);
+  if (base.startsWith("deepseek-reasoner") || base === "deepseek-r1" || base.startsWith("deepseek-r1-")) {
+    return 65_536;
+  }
+  if (
+    /^o[134](?:$|[-_])/.test(base) ||
+    base.startsWith("claude-") ||
+    base.startsWith("gpt-4.1") ||
+    base.startsWith("gpt-5")
+  ) {
+    return 16_384;
+  }
+  return DEFAULT_MAX_TOKENS;
+}
+
+function isReasoningModelIdHint(modelId: string): boolean {
+  const base = stripModelRelayPrefix(modelId);
+  return (
+    base.includes("reasoner") ||
+    base === "deepseek-r1" ||
+    base.startsWith("deepseek-r1-") ||
+    base.includes("thinking") ||
+    base.startsWith("qwq") ||
+    /^o[134](?:$|[-_])/.test(base)
+  );
+}
+
+function disablesOpenAiReasoningEffortParam(modelId: string, baseUrl: string): boolean {
+  const base = stripModelRelayPrefix(modelId);
+  const urlLower = baseUrl.toLowerCase();
+  return (
+    urlLower.includes("deepseek.com") ||
+    urlLower.includes("moonshot.") ||
+    base.startsWith("deepseek-") ||
+    base.startsWith("kimi-") ||
+    base.startsWith("moonshot-")
+  );
+}
 
 export interface GatewayModelMetadataRecord {
   readonly providerId: string;
@@ -133,7 +190,8 @@ export function buildOpenAiCompatibleModel(params: {
     throw new Error("InvalidModelId: modelId must be non-empty");
   }
   const apiFormat: GatewayApiFormat = params.apiFormat ?? "openai-completions";
-  const supportsReasoning = params.reasoning === true;
+  const supportsReasoning = params.reasoning === true || (params.reasoning === undefined && isReasoningModelIdHint(modelId));
+  const normalizedBaseUrl = normalizeGatewayBaseUrl(params.baseUrl, apiFormat);
   const tiers = params.cost?.tiers?.length
     ? params.cost.tiers
         .filter(
@@ -169,23 +227,25 @@ export function buildOpenAiCompatibleModel(params: {
     name: params.name?.trim() || modelId,
     api: apiFormat,
     provider: params.providerId,
-    baseUrl: normalizeGatewayBaseUrl(params.baseUrl, apiFormat),
+    baseUrl: normalizedBaseUrl,
     reasoning: supportsReasoning,
     input: ["text", "image"] as Array<"text" | "image">,
     cost,
     contextWindow: Math.max(1_000, Math.floor(params.contextWindow ?? 128_000)),
-    maxTokens: Math.max(16, Math.floor(params.maxTokens ?? 16_384)),
+    maxTokens: resolveDefaultOpenAiCompatMaxTokens(modelId, params.maxTokens),
     ...(params.headers ? { headers: { ...params.headers } } : {}),
   };
   if (apiFormat === "openai-completions") {
+    const noEffortParam = disablesOpenAiReasoningEffortParam(modelId, normalizedBaseUrl);
     return {
       ...base,
       api: "openai-completions",
       compat: {
         supportsStore: false,
         supportsDeveloperRole: false,
-        supportsReasoningEffort: supportsReasoning,
+        supportsReasoningEffort: supportsReasoning && !noEffortParam,
         maxTokensField: "max_tokens",
+        ...(supportsReasoning ? { requiresReasoningContentOnAssistantMessages: true } : {}),
       },
     };
   }
@@ -415,4 +475,257 @@ export function resolveOpenAiCompatibleEnvConfig(
     ...(defaultWorkingContextWindow !== undefined ? { defaultWorkingContextWindow } : {}),
     ...(defaultMaxTokens !== undefined ? { defaultMaxTokens } : {}),
   };
+}
+
+function isMutableModelsCollection(models: Models): models is MutableModels {
+  return (
+    typeof (models as Partial<MutableModels>).setProvider === "function" &&
+    typeof (models as Partial<MutableModels>).deleteProvider === "function"
+  );
+}
+
+const CANONICAL_DEEPSEEK_BASE_URL = "https://api.deepseek.com/v1";
+
+function buildCanonicalDeepSeekModels(baseUrl = CANONICAL_DEEPSEEK_BASE_URL): Model<"openai-completions">[] {
+  return [
+    {
+      id: "deepseek-chat",
+      name: "DeepSeek Chat",
+      api: "openai-completions",
+      provider: "deepseek",
+      baseUrl,
+      reasoning: false,
+      input: ["text"],
+      cost: { input: 0.27, output: 1.1, cacheRead: 0.07, cacheWrite: 0 },
+      contextWindow: 128_000,
+      maxTokens: 8_192,
+      compat: {
+        supportsStore: false,
+        supportsDeveloperRole: false,
+        supportsReasoningEffort: false,
+        maxTokensField: "max_tokens",
+      },
+    },
+    {
+      id: "deepseek-reasoner",
+      name: "DeepSeek Reasoner",
+      api: "openai-completions",
+      provider: "deepseek",
+      baseUrl,
+      reasoning: true,
+      input: ["text"],
+      cost: { input: 0.55, output: 2.19, cacheRead: 0.14, cacheWrite: 0 },
+      contextWindow: 128_000,
+      maxTokens: 65_536,
+      compat: {
+        supportsStore: false,
+        supportsDeveloperRole: false,
+        supportsReasoningEffort: false,
+        maxTokensField: "max_tokens",
+        requiresReasoningContentOnAssistantMessages: true,
+        thinkingFormat: "openai",
+      },
+    },
+  ];
+}
+
+const augmentedProviders = new WeakMap<Models, Map<string, Map<string, Model<Api>>>>();
+
+function getDynamicCatalogForBuiltin(models: Models, providerId: string): Map<string, Model<Api>> | undefined {
+  return augmentedProviders.get(models)?.get(providerId);
+}
+
+function wrapBuiltinProviderWithCatalog(
+  models: MutableModels,
+  baseProvider: Provider<Api>,
+  seedModels: readonly Model<Api>[],
+): Map<string, Model<Api>> {
+  let byProvider = augmentedProviders.get(models);
+  if (!byProvider) {
+    byProvider = new Map();
+    augmentedProviders.set(models, byProvider);
+  }
+  const existingMap = byProvider.get(baseProvider.id);
+  if (existingMap) return existingMap;
+
+  const extraMap = new Map<string, Model<Api>>();
+  const baseIds = new Set(baseProvider.getModels().map((m) => m.id));
+  for (const m of seedModels) {
+    if (!baseIds.has(m.id)) extraMap.set(m.id, m);
+  }
+  const mergeList = (orig: readonly Model<Api>[]): Model<Api>[] => {
+    const seen = new Set(orig.map((m) => m.id));
+    const out = [...orig];
+    for (const [id, m] of extraMap.entries()) {
+      if (!seen.has(id)) {
+        seen.add(id);
+        out.push(m);
+      }
+    }
+    return out;
+  };
+  const wrapped: Provider<Api> = {
+    ...baseProvider,
+    getModels: () => mergeList(baseProvider.getModels()),
+    getAllModels: () => mergeList((baseProvider.getAllModels?.() ?? baseProvider.getModels()) as Model<Api>[]),
+  };
+  models.setProvider(wrapped);
+  byProvider.set(baseProvider.id, extraMap);
+  return extraMap;
+}
+
+/**
+ * Pre-registers canonical `deepseek-chat` and `deepseek-reasoner` onto `deepseek` (while preserving
+ * `deepseek-flash` / `deepseek-v4-pro`) and ensures `qwen` and `ollama` providers exist on default `builtinModels()`.
+ */
+export function attachCanonicalBuiltinOpenAiCompatModels(models: Models, isDefaultBuiltin: boolean): void {
+  if (!isMutableModelsCollection(models)) return;
+  const ds = models.getProvider("deepseek");
+  if (ds) {
+    const dsUrl = ds.baseUrl ? normalizeOpenAiCompatibleBaseUrl(ds.baseUrl) : CANONICAL_DEEPSEEK_BASE_URL;
+    wrapBuiltinProviderWithCatalog(models, ds, buildCanonicalDeepSeekModels(dsUrl));
+  }
+  const oa = models.getProvider("openai");
+  if (oa) {
+    wrapBuiltinProviderWithCatalog(models, oa, []);
+  }
+  if (!isDefaultBuiltin) return;
+
+  if (!models.getProvider("qwen")) {
+    const qwenBaseUrl = "https://dashscope.aliyuncs.com/compatible-mode/v1";
+    const qwenProvider = createProvider<Api>({
+      id: "qwen",
+      name: "Qwen (DashScope)",
+      baseUrl: qwenBaseUrl,
+      auth: {
+        apiKey: {
+          name: "Qwen DashScope API key",
+          resolve: async ({ credential }) => {
+            const key =
+              (credential?.type === "api_key" && typeof credential.key === "string" ? credential.key.trim() : "") ||
+              process.env.DASHSCOPE_API_KEY?.trim() ||
+              process.env.QWEN_API_KEY?.trim() ||
+              "";
+            return key ? { auth: { apiKey: key }, source: credential?.key ? "override" : "env" } : undefined;
+          },
+        },
+      },
+      models: [
+        buildOpenAiCompatibleModel({
+          providerId: "qwen",
+          modelId: "qwen3-32b",
+          name: "Qwen3 32B",
+          baseUrl: qwenBaseUrl,
+          contextWindow: 131_072,
+          maxTokens: 8_192,
+          cost: { input: 0.08, output: 0.24, cacheRead: 0, cacheWrite: 0 },
+        }),
+      ],
+      api: openAICompletionsApi(),
+    });
+    wrapBuiltinProviderWithCatalog(models, qwenProvider, []);
+  }
+
+  if (!models.getProvider("ollama")) {
+    const ollamaBaseUrl = normalizeOpenAiCompatibleBaseUrl(process.env.OLLAMA_HOST?.trim() || "http://127.0.0.1:11434/v1");
+    const ollamaProvider = createProvider<Api>({
+      id: "ollama",
+      name: "Ollama (Local)",
+      baseUrl: ollamaBaseUrl,
+      auth: {
+        apiKey: {
+          name: "Ollama local endpoint",
+          resolve: async ({ credential }) => {
+            const key =
+              (credential?.type === "api_key" && typeof credential.key === "string" ? credential.key.trim() : "") ||
+              process.env.OLLAMA_API_KEY?.trim() ||
+              "ollama-local";
+            return { auth: { apiKey: key }, source: credential?.key ? "override" : "env" };
+          },
+        },
+      },
+      models: [
+        buildOpenAiCompatibleModel({
+          providerId: "ollama",
+          modelId: "llama3.2",
+          name: "Llama 3.2 (Ollama)",
+          baseUrl: ollamaBaseUrl,
+          contextWindow: 131_072,
+          maxTokens: 8_192,
+          cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+        }),
+      ],
+      api: openAICompletionsApi(),
+    });
+    wrapBuiltinProviderWithCatalog(models, ollamaProvider, []);
+  }
+}
+
+const NEGATIVE_SENTINEL_MODEL_RX = /^(?:does-not-exist|missing-model|nonexistent[-_])/i;
+const OPENAI_SYNTHESIZABLE_FAMILY_RX = /^(?:gpt-|chatgpt-|o[1-9](?:$|[-_])|ft:(?:gpt-|o[1-9])|codex-)/i;
+
+/**
+ * Synthesizes a safe fallback `Model<Api>` descriptor when a caller requests an unlisted `modelId`
+ * on a built-in OpenAI-compatible provider (`deepseek`, `openai`, `qwen`, `ollama`).
+ */
+export function synthesizeBuiltinOpenAiCompatModel(
+  models: Models,
+  provider: string,
+  modelId: string,
+): Model<Api> | undefined {
+  const cleanProvider = provider.trim().toLowerCase();
+  const cleanModelId = modelId.trim();
+  if (!cleanModelId || NEGATIVE_SENTINEL_MODEL_RX.test(cleanModelId)) return undefined;
+  if (cleanProvider !== "deepseek" && cleanProvider !== "openai" && cleanProvider !== "qwen" && cleanProvider !== "ollama") {
+    return undefined;
+  }
+  if (cleanProvider === "openai" && !OPENAI_SYNTHESIZABLE_FAMILY_RX.test(cleanModelId)) {
+    return undefined;
+  }
+  const prov = models.getProvider(cleanProvider);
+  if (!prov) return undefined;
+  const extraMap = getDynamicCatalogForBuiltin(models, cleanProvider);
+  const existing = extraMap?.get(cleanModelId);
+  if (existing) return existing;
+
+  const defaultBase =
+    cleanProvider === "deepseek"
+      ? CANONICAL_DEEPSEEK_BASE_URL
+      : cleanProvider === "qwen"
+        ? "https://dashscope.aliyuncs.com/compatible-mode/v1"
+        : cleanProvider === "ollama"
+          ? "http://127.0.0.1:11434/v1"
+          : "https://api.openai.com/v1";
+  const baseUrl = prov.baseUrl ? normalizeOpenAiCompatibleBaseUrl(prov.baseUrl) : defaultBase;
+  const isReasoning = isReasoningModelIdHint(cleanModelId);
+  const created: Model<Api> =
+    cleanProvider === "deepseek"
+      ? {
+          id: cleanModelId,
+          name: cleanModelId,
+          api: "openai-completions",
+          provider: "deepseek",
+          baseUrl,
+          reasoning: isReasoning,
+          input: ["text"],
+          cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+          contextWindow: 128_000,
+          maxTokens: resolveDefaultOpenAiCompatMaxTokens(cleanModelId),
+          compat: {
+            supportsStore: false,
+            supportsDeveloperRole: false,
+            supportsReasoningEffort: false,
+            maxTokensField: "max_tokens",
+            ...(isReasoning ? { requiresReasoningContentOnAssistantMessages: true, thinkingFormat: "openai" as const } : {}),
+          },
+        }
+      : buildOpenAiCompatibleModel({
+          providerId: cleanProvider,
+          modelId: cleanModelId,
+          baseUrl,
+          apiFormat: "openai-completions",
+          reasoning: isReasoning,
+        });
+  extraMap?.set(cleanModelId, created);
+  return created;
 }
