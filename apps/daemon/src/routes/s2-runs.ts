@@ -1,5 +1,6 @@
 import type { Hono } from "hono";
 import { z } from "zod";
+import type { S2DeliveredQueuedMessage } from "../../../../packages/cognition/src/index.ts";
 import {
   DetachedRunStatusViewSchema,
   IdSchema,
@@ -10,18 +11,30 @@ import {
   type Space,
 } from "../../../../packages/contracts/src/index.ts";
 import { assertArtifactsDirIntegrity } from "../../../../packages/ports/src/effects/index.ts";
-import { isSpaceCompartmentShredded } from "../runtime/basis.ts";
+import type { ModelTurnRequest, ModelTurnResult } from "../../../../packages/ports/src/model/index.ts";
+import { type captureRunBasis, validateRunBasis } from "../runtime/basis.ts";
+import { createGuardedTurnSseResponse } from "../runtime/bot-turn.ts";
+import {
+  type DetachedEffectSummaryCollector,
+  publishDetachedRunSettlement,
+  publishDetachedRunUpdated,
+  resolveDetachedStopReason,
+} from "../runtime/detached-runs.ts";
+import type { startStandaloneExecutorTurn } from "../runtime/executor-turn-bridge.ts";
+import { ensureNonEmptySingleTurnResult } from "../runtime/single-turn-fallback.ts";
+import { type buildTurnRedactor, resolveProviderApiKey } from "../runtime/tools.ts";
 import { buildDetachedRunStatus } from "../s2/run-status.ts";
+import type { RuntimeS2RunConfig } from "../s2/space-instructions.ts";
 import { buildTraceArtifactId } from "../s2/trajectory-store.ts";
 import { markSharedSpaceResponse } from "../security/shared-space-policy.ts";
 import type { AttemptRunRuntimeMeta, DetachedAttemptRecord, ObservedAttemptAbortReason } from "../stores/attempts.ts";
-import { buildCompartmentShredded410Body, buildStructured409Body } from "../stores/cursor-monotonic.ts";
-import type { ActiveS2RunAbort, DaemonVariables, RouteSafeDaemonDeps } from "../types.ts";
+import { buildStructured409Body } from "../stores/cursor-monotonic.ts";
+import type { ActiveS2RunAbort, DaemonAuthContext, DaemonVariables, RouteSafeDaemonDeps } from "../types.ts";
+import { resolvePersonalOrAuthorizedSpace } from "./conversations.ts";
 import {
   containsForbiddenClientAuthField,
   deriveActorId,
   isUnrestrictedHuman,
-  resolveAuthorizedSpaceId,
 } from "./helpers.ts";
 
 const StopS2RunBodySchema = z.object({}).strict();
@@ -161,6 +174,49 @@ export function registerS2RunRoutes(
   app: Hono<{ Variables: DaemonVariables }>,
   deps: RouteSafeDaemonDeps,
 ): void {
+  app.get("/api/spaces/:id/s2/runs", (c) => {
+    const auth = c.get("auth");
+    const spaceId = c.req.param("id");
+    if (spaceId.trim() !== spaceId || !IdSchema.safeParse(spaceId).success) {
+      return c.json({ error: "InvalidSpaceId" }, 400);
+    }
+    const resolvedSpace = resolvePersonalOrAuthorizedSpace(c, deps, spaceId);
+    if (!resolvedSpace.ok) return resolvedSpace.res;
+    const { space } = resolvedSpace;
+    markSharedSpaceResponse(c, deps, space.id);
+
+    const actorId = deriveActorId(auth);
+    const runs: Array<{
+      runId: string;
+      spaceId: string;
+      state: "running";
+      botId: string | null;
+      abortRequested: boolean;
+    }> = [];
+    if (isIdentifiedHumanActor(actorId)) {
+      for (const [runId, entry] of deps.activeS2RunAborts.entries()) {
+        if (entry.spaceId === space.id && entry.ownerActorId === actorId) {
+          runs.push({
+            runId,
+            spaceId: space.id,
+            state: "running",
+            botId: entry.botId,
+            abortRequested: entry.controller.signal.aborted,
+          });
+        }
+      }
+    }
+    return c.json(
+      {
+        ok: true,
+        spaceId: space.id,
+        runs,
+        ...(readSnapshotCursor(deps) !== undefined ? { snapshotCursor: readSnapshotCursor(deps) } : {}),
+      },
+      200,
+    );
+  });
+
   app.get("/api/spaces/:id/s2/runs/:runId", (c) => {
     if (deps.enableDetachedRuns !== true || !deps.store.attempts.isDetachedStorageEnabled()) {
       return c.json({ error: "DetachedExecutionDisabled: enableDetachedRuns is disabled" }, 501);
@@ -187,22 +243,10 @@ export function registerS2RunRoutes(
     if (runId.trim() !== runId || !IdSchema.safeParse(runId).success) {
       return c.json({ error: "InvalidRunId" }, 400);
     }
-    const scope = resolveAuthorizedSpaceId(auth, spaceId);
-    if (!scope.ok) return c.json({ error: scope.error }, scope.status);
-
-    const space = deps.store.getSpace(spaceId);
-    if (!space) return c.json({ error: "SpaceNotFound" }, 404);
+    const resolvedSpace = resolvePersonalOrAuthorizedSpace(c, deps, spaceId);
+    if (!resolvedSpace.ok) return resolvedSpace.res;
+    const { space } = resolvedSpace;
     markSharedSpaceResponse(c, deps, space.id);
-    if (isSpaceCompartmentShredded(deps, space)) {
-      return c.json(
-        buildCompartmentShredded410Body({
-          compartmentId: space.compartmentId,
-          shreddedSpaceId: space.id,
-          snapshotCursor: readSnapshotCursor(deps),
-        }),
-        410,
-      );
-    }
     if (space.spaceKind !== "personal") {
       return c.json(
         { error: "SpaceScopeUnsupported: detached run observation is only supported in personal spaces" },
@@ -272,8 +316,6 @@ export function registerS2RunRoutes(
     if (runId.trim() !== runId || !IdSchema.safeParse(runId).success) {
       return c.json({ error: "InvalidRunId" }, 400);
     }
-    const scope = resolveAuthorizedSpaceId(auth, spaceId);
-    if (!scope.ok) return c.json({ error: scope.error }, scope.status);
 
     let rawBody = "";
     try {
@@ -305,19 +347,10 @@ export function registerS2RunRoutes(
       }
     }
 
-    const space = deps.store.getSpace(spaceId);
-    if (!space) return c.json({ error: "SpaceNotFound" }, 404);
+    const resolvedSpace = resolvePersonalOrAuthorizedSpace(c, deps, spaceId);
+    if (!resolvedSpace.ok) return resolvedSpace.res;
+    const { space } = resolvedSpace;
     markSharedSpaceResponse(c, deps, space.id);
-    if (isSpaceCompartmentShredded(deps, space)) {
-      return c.json(
-        buildCompartmentShredded410Body({
-          compartmentId: space.compartmentId,
-          shreddedSpaceId: space.id,
-          snapshotCursor: readSnapshotCursor(deps),
-        }),
-        410,
-      );
-    }
     if (space.spaceKind !== "personal") {
       return c.json(
         { error: "SpaceScopeUnsupported: explicit stop is only supported in personal spaces" },
@@ -533,5 +566,366 @@ export function registerS2RunRoutes(
       }),
       200,
     );
+  });
+}
+
+export async function resolveExplicitTurnProviderOrGateway(params: {
+  deps: RouteSafeDaemonDeps;
+  auth: DaemonAuthContext;
+  rawObj: Record<string, unknown>;
+  rawProviderId: unknown;
+  rawGatewayId: unknown;
+}): Promise<{ ok: true } | { ok: false; error: string }> {
+  const { deps, auth, rawObj, rawProviderId, rawGatewayId } = params;
+  if (rawProviderId !== undefined && (typeof rawProviderId !== "string" || rawProviderId.trim().length === 0 || rawProviderId.trim().length > 64)) {
+    return { ok: false, error: "ValidationError: providerId must be a 1..64 char string" };
+  }
+  if (rawGatewayId !== undefined && (typeof rawGatewayId !== "string" || rawGatewayId.trim().length === 0 || rawGatewayId.trim().length > 64)) {
+    return { ok: false, error: "ValidationError: gatewayId must be a 1..64 char string" };
+  }
+  const explicitProviderId = typeof rawProviderId === "string" ? rawProviderId.trim() : undefined;
+  const explicitGatewayId = typeof rawGatewayId === "string" ? rawGatewayId.trim() : undefined;
+  if (explicitGatewayId === undefined && explicitProviderId === undefined) return { ok: true };
+
+  const settings = deps.getRuntimeModelSettings();
+  const requestedModelOnRaw = typeof rawObj.modelId === "string" ? rawObj.modelId.trim() : undefined;
+  if (explicitGatewayId !== undefined) {
+    const gw = settings.customGateways.find(
+      (g) => g.enabled !== false && (g.id === explicitGatewayId || g.providerId === explicitGatewayId),
+    );
+    if (!gw) {
+      return { ok: false, error: `GatewayNotConfigured: gateway '${explicitGatewayId}' is not configured or is disabled` };
+    }
+    if (
+      (explicitProviderId !== undefined && explicitProviderId !== gw.providerId && explicitProviderId !== gw.id) ||
+      (typeof rawObj.provider === "string" && rawObj.provider.trim() !== gw.providerId)
+    ) {
+      return { ok: false, error: `ProviderGatewayMismatch: gateway '${explicitGatewayId}' belongs to provider '${gw.providerId}'` };
+    }
+    if (requestedModelOnRaw && !gw.models.some((m) => m.id === requestedModelOnRaw)) {
+      return { ok: false, error: `ModelNotConfiguredOnGateway: model '${requestedModelOnRaw}' is not configured on gateway '${explicitGatewayId}'` };
+    }
+    rawObj.provider = gw.providerId;
+    if (!requestedModelOnRaw && gw.models[0]?.id) rawObj.modelId = gw.models[0].id;
+    return { ok: true };
+  }
+
+  if (typeof rawObj.provider === "string" && rawObj.provider.trim() !== explicitProviderId) {
+    return { ok: false, error: "ValidationError: conflicting 'provider' and 'providerId' supplied" };
+  }
+  const matchingGw = settings.customGateways.find(
+    (g) => g.enabled !== false && (g.providerId === explicitProviderId || g.id === explicitProviderId),
+  );
+  const resolvedProv = matchingGw ? matchingGw.providerId : explicitProviderId!;
+  const targetSpId = typeof rawObj.spaceId === "string" ? rawObj.spaceId : null;
+  const hasVaultKey = Boolean(await resolveProviderApiKey(deps, resolvedProv, targetSpId, auth));
+  const isConfiguredProvider =
+    Boolean(matchingGw) ||
+    deps.modelPort.hasRegisteredProvider(resolvedProv) ||
+    hasVaultKey ||
+    settings.defaultProvider === resolvedProv ||
+    deps.defaultModel?.provider === resolvedProv;
+  if (!isConfiguredProvider) {
+    return { ok: false, error: `ProviderNotConfigured: provider '${explicitProviderId}' is not configured` };
+  }
+  if (matchingGw && requestedModelOnRaw && !matchingGw.models.some((m) => m.id === requestedModelOnRaw)) {
+    return { ok: false, error: `ModelNotConfiguredOnGateway: model '${requestedModelOnRaw}' is not configured on gateway '${matchingGw.id}'` };
+  }
+  rawObj.provider = resolvedProv;
+  if (matchingGw && !requestedModelOnRaw && matchingGw.models[0]?.id) {
+    rawObj.modelId = matchingGw.models[0].id;
+  }
+  return { ok: true };
+}
+
+type BridgedTurnHandle = ReturnType<typeof startStandaloneExecutorTurn>;
+type TurnRedactorBundle = ReturnType<typeof buildTurnRedactor>;
+
+export function buildDetachedRuntimeTurnHooks(params: {
+  deps: RouteSafeDaemonDeps;
+  auth: DaemonAuthContext;
+  space: Space;
+  runBasis: ReturnType<typeof captureRunBasis>;
+  acceptedAttemptId: string;
+  candidateRunId: string;
+  conversationId: string;
+  turnId: string;
+  turnAbort: { controller: AbortController };
+  effectCollector: DetachedEffectSummaryCollector;
+  turnRedactor: TurnRedactorBundle;
+  allowedToolNames: ReadonlySet<string>;
+  turnReq: ModelTurnRequest;
+  effectiveLocale: "zh" | "en";
+  checkSpaceBasis: () => { ok: true } | { ok: false; status: 409; payload: Record<string, unknown> };
+  getBridged: () => BridgedTurnHandle;
+  onCleanupRequested: () => void;
+  commitTurnIfBasisValid: (
+    mode: "model" | "local_context_only",
+    replyText: string,
+    deliveredQueuedMessages?: readonly S2DeliveredQueuedMessage[],
+    suspendedFiberId?: string | null,
+    turnUsage?: { readonly inputTokens?: number; readonly outputTokens?: number } | null,
+    effectiveTurnConfig?: RuntimeS2RunConfig,
+    settledModel?: { readonly provider?: string | null; readonly modelId?: string | null },
+  ) => { ok: true; safeReply: string } | { ok: false; stalePayload: Record<string, unknown> };
+}): Pick<
+  Parameters<typeof startStandaloneExecutorTurn>[0],
+  | "initialAttemptId"
+  | "deferCompletedSettlement"
+  | "onExecutorEvent"
+  | "onBeforeDispatchedEffect"
+  | "getEffectSummary"
+  | "onDetachedCleanup"
+  | "onDetachedFinalize"
+> {
+  const {
+    deps, auth, space, runBasis, acceptedAttemptId, candidateRunId, conversationId, turnId,
+    turnAbort, effectCollector, turnRedactor, allowedToolNames, turnReq, effectiveLocale,
+    checkSpaceBasis, getBridged, onCleanupRequested, commitTurnIfBasisValid,
+  } = params;
+
+  const settleStaleOrAbortedBeforeCommit = (attemptId: string, basisReason: string) => {
+    const isRevoked = basisReason === "authority_epoch_advanced";
+    const isDirty = deps.store.attempts.hasDispatchedEffects(attemptId);
+    const settled = deps.store.attempts.settleDetachedAttempt(attemptId, {
+      status: isRevoked ? "aborted" : isDirty ? "failed_dirty" : "failed_clean",
+      stopReason: isRevoked ? "authority_flipped" : null,
+      effectSummary: effectCollector.snapshot(),
+    });
+    if (settled) publishDetachedRunSettlement(deps, { space, attemptId });
+  };
+
+  return {
+    initialAttemptId: acceptedAttemptId,
+    deferCompletedSettlement: true,
+    onExecutorEvent: (ev) => {
+      effectCollector.observeExecutorEvent(ev);
+      if (ev.type === "tool_start" || ev.type === "tool_end") {
+        publishDetachedRunUpdated(deps, {
+          spaceId: space.id,
+          runId: candidateRunId,
+          attemptId: acceptedAttemptId,
+          conversationId,
+          turnId,
+          runStatus: "running",
+          phase: ev.type,
+          toolName: ev.toolName,
+          ...(ev.type === "tool_start" && ev.stepIndex !== undefined ? { stepIndex: ev.stepIndex } : {}),
+        });
+      }
+    },
+    onBeforeDispatchedEffect: (ref) => effectCollector.observeDispatchedEffect(ref),
+    getEffectSummary: () => effectCollector.snapshot(),
+    onDetachedCleanup: onCleanupRequested,
+    onDetachedFinalize: async ({ stepResult, modelTurnResult, attemptId, persistDefaultOutcome }) => {
+      if (turnAbort.controller.signal.aborted) {
+        const settledAborted = deps.store.attempts.settleDetachedAttempt(attemptId, {
+          status: "aborted",
+          stopReason: resolveDetachedStopReason(deps.activeS2RunAborts.get(candidateRunId), turnAbort.controller.signal),
+          effectSummary: effectCollector.snapshot(),
+        });
+        if (settledAborted) publishDetachedRunSettlement(deps, { space, attemptId });
+        throw new Error("S2Aborted: run aborted before commit");
+      }
+      const preBasis = validateRunBasis(deps, runBasis);
+      if (!preBasis.ok) {
+        settleStaleOrAbortedBeforeCommit(attemptId, preBasis.reason);
+        throw new Error(`StaleRunBasis: ${preBasis.reason}`);
+      }
+      persistDefaultOutcome();
+      const rawSafeResult = turnRedactor.redactUnknown(modelTurnResult);
+      const filteredResult = {
+        ...rawSafeResult,
+        toolCalls: rawSafeResult.toolCalls.filter((tc) => allowedToolNames.has(tc.name)),
+      };
+      let contDispatched = false;
+      let contSettled = false;
+      const liveDetachedCfg = getBridged().getEffectiveS2RunConfig();
+      const detachedContApiKey =
+        filteredResult.text.trim().length === 0 &&
+        Boolean(stepResult.provider) &&
+        stepResult.provider.toLowerCase() !== (turnReq.provider ?? "").toLowerCase()
+          ? await resolveProviderApiKey(deps, stepResult.provider, space.id, auth)
+          : turnReq.apiKey;
+      const contBaseReq: ModelTurnRequest = {
+        ...turnReq,
+        provider: stepResult.provider || turnReq.provider,
+        modelId: stepResult.modelId || turnReq.modelId,
+        staticSystemPrefix: liveDetachedCfg.promptBundle.systemPreamble || turnReq.staticSystemPrefix,
+        apiKey: detachedContApiKey,
+        runId: candidateRunId,
+        turnId,
+        onBeforeProviderDispatch: () => {
+          contDispatched = true;
+          try { deps.store.attempts.markAttemptCostDispatchStarted(attemptId); } catch { /* ignore */ }
+        },
+        onSpendSettled: (rec: { usageOrigin?: "reported" | "estimated" | "unavailable" }) => {
+          contSettled = true;
+          try { deps.store.attempts.recordAttemptStepCostSettled(attemptId, rec.usageOrigin ?? "reported"); } catch { /* ignore */ }
+        },
+      };
+      const ensured = await ensureNonEmptySingleTurnResult({
+        primaryResult: filteredResult,
+        modelPort: deps.modelPort,
+        baseReq: contBaseReq,
+        turnRedactor,
+        outboundRedactor: deps.redactor,
+        locale: effectiveLocale,
+        noToolContinuationTemplate: liveDetachedCfg.promptBundle.templates.noToolContinuation,
+        checkBasis: checkSpaceBasis,
+        signal: turnAbort.controller.signal,
+      });
+      if (contDispatched && !contSettled) {
+        try { deps.store.attempts.latchAttemptCostUnsettled(attemptId); } catch { /* ignore */ }
+      }
+      if (!ensured.ok) {
+        const basisNow = validateRunBasis(deps, runBasis);
+        settleStaleOrAbortedBeforeCommit(attemptId, !basisNow.ok ? basisNow.reason : "basis_invalid");
+        throw new Error(`StaleRunBasis: ${!basisNow.ok ? basisNow.reason : "basis_invalid"}`);
+      }
+      if (turnAbort.controller.signal.aborted) {
+        const settledAborted2 = deps.store.attempts.settleDetachedAttempt(attemptId, {
+          status: "aborted",
+          stopReason: resolveDetachedStopReason(deps.activeS2RunAborts.get(candidateRunId), turnAbort.controller.signal),
+          effectSummary: effectCollector.snapshot(),
+        });
+        if (settledAborted2) publishDetachedRunSettlement(deps, { space, attemptId });
+        throw new Error("S2Aborted: run aborted before commit");
+      }
+      const committed = commitTurnIfBasisValid(
+        "model",
+        ensured.result.text,
+        stepResult.s2DeliveredQueuedMessages,
+        stepResult.suspendedFiberId,
+        ensured.result.usage,
+        liveDetachedCfg,
+        { provider: stepResult.provider, modelId: stepResult.modelId },
+      );
+      if (!committed.ok) {
+        const basisNow = validateRunBasis(deps, runBasis);
+        settleStaleOrAbortedBeforeCommit(attemptId, !basisNow.ok ? basisNow.reason : "basis_invalid");
+        throw new Error(`StaleRunBasis: ${!basisNow.ok ? basisNow.reason : "basis_invalid"}`);
+      }
+      effectCollector.recordFinalMeta({
+        batchIds: stepResult.batchIds,
+        suspendedFiberId: stepResult.suspendedFiberId ?? null,
+      });
+      const settledCompleted = deps.store.attempts.settleDetachedAttempt(attemptId, {
+        status: "completed",
+        suspendedFiberId: stepResult.suspendedFiberId ?? null,
+        effectSummary: effectCollector.snapshot(),
+      });
+      if (settledCompleted) publishDetachedRunSettlement(deps, { space, attemptId });
+      return {
+        finalResult:
+          committed.safeReply === ensured.result.text
+            ? ensured.result
+            : { ...ensured.result, text: committed.safeReply },
+      };
+    },
+  };
+}
+
+export function buildRuntimeTurnSseResponse(params: {
+  deps: RouteSafeDaemonDeps;
+  auth: DaemonAuthContext;
+  space: Space;
+  bridged: BridgedTurnHandle;
+  safeMeta: Record<string, unknown>;
+  turnRedactor: TurnRedactorBundle;
+  allowedToolNames: Set<string>;
+  turnReq: ModelTurnRequest;
+  effectiveLocale: "zh" | "en";
+  turnAbort: { controller: AbortController; cleanup: () => void };
+  detachOnDisconnect: boolean;
+  acceptedAttemptId: string | null;
+  checkSpaceBasis: () => { ok: true } | { ok: false; status: 409; payload: Record<string, unknown> };
+  formatTurnError: (err: unknown, rawMsg: string) => Record<string, unknown>;
+  attachS2Meta: () => Record<string, unknown>;
+  onFinallyCleanup: () => void;
+  commitTurnIfBasisValid: (
+    mode: "model" | "local_context_only",
+    replyText: string,
+    deliveredQueuedMessages?: readonly S2DeliveredQueuedMessage[],
+    suspendedFiberId?: string | null,
+    turnUsage?: { readonly inputTokens?: number; readonly outputTokens?: number } | null,
+    effectiveTurnConfig?: RuntimeS2RunConfig,
+    settledModel?: { readonly provider?: string | null; readonly modelId?: string | null },
+  ) => { ok: true; safeReply: string } | { ok: false; stalePayload: Record<string, unknown> };
+}): Response {
+  const {
+    deps, auth, space, bridged, safeMeta, turnRedactor, allowedToolNames, turnReq, effectiveLocale,
+    turnAbort, detachOnDisconnect, acceptedAttemptId, checkSpaceBasis, formatTurnError,
+    attachS2Meta, onFinallyCleanup, commitTurnIfBasisValid,
+  } = params;
+
+  return createGuardedTurnSseResponse({
+    handle: bridged.handle,
+    safeMeta,
+    turnRedactor,
+    allowedToolNames,
+    subscribeExecutorEvents: bridged.subscribeExecutorEvents,
+    checkBasis: checkSpaceBasis,
+    commit: (replyText, sseSafeResult) => {
+      const sr = bridged.getStepResult();
+      const liveSseCfg = bridged.getEffectiveS2RunConfig();
+      const committed = commitTurnIfBasisValid(
+        "model",
+        replyText,
+        sr?.s2DeliveredQueuedMessages,
+        sr?.suspendedFiberId,
+        sseSafeResult?.usage ?? sr?.usage,
+        liveSseCfg,
+        { provider: sr?.provider, modelId: sr?.modelId },
+      );
+      return committed.ok ? { ok: true } : { ok: false, status: 409, payload: committed.stalePayload };
+    },
+    onInvalidate: () => turnAbort.controller.abort(),
+    onFinally: onFinallyCleanup,
+    detachedMode: detachOnDisconnect,
+    onObserverDetach: detachOnDisconnect ? () => bridged.detachObserver() : undefined,
+    skipCommitInSse: acceptedAttemptId !== null,
+    formatError: formatTurnError,
+    onEmptyResult: async (sr: ModelTurnResult, emit) => {
+      const liveSseCfg = bridged.getEffectiveS2RunConfig();
+      const sseStep = bridged.getStepResult();
+      const contProv = sseStep?.provider || turnReq.provider;
+      const contMod = sseStep?.modelId || turnReq.modelId;
+      const contApiKey =
+        Boolean(contProv) && contProv.toLowerCase() !== (turnReq.provider ?? "").toLowerCase()
+          ? await resolveProviderApiKey(deps, contProv, space.id, auth)
+          : turnReq.apiKey;
+      return await ensureNonEmptySingleTurnResult({
+        primaryResult: sr,
+        modelPort: deps.modelPort,
+        baseReq: {
+          ...turnReq,
+          provider: contProv,
+          modelId: contMod,
+          staticSystemPrefix: liveSseCfg.promptBundle.systemPreamble || turnReq.staticSystemPrefix,
+          apiKey: contApiKey,
+        },
+        turnRedactor,
+        outboundRedactor: deps.redactor,
+        locale: effectiveLocale,
+        noToolContinuationTemplate: liveSseCfg.promptBundle.templates.noToolContinuation,
+        checkBasis: checkSpaceBasis,
+        signal: turnAbort.controller.signal,
+        emitTextDelta: emit.textDelta,
+        emitThinkingDelta: emit.thinkingDelta,
+      });
+    },
+    buildDonePayload: (safeResult) => {
+      const liveDoneCfg = bridged.getEffectiveS2RunConfig();
+      return {
+        ...safeMeta,
+        promptBundleHash: liveDoneCfg.promptBundleHash,
+        policyHash: liveDoneCfg.policyHash,
+        ...attachS2Meta(),
+        mode: "model",
+        modelResult: safeResult,
+        replyText: safeResult.text,
+      };
+    },
   });
 }

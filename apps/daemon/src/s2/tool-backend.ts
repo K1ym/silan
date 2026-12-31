@@ -67,6 +67,7 @@ import {
   withSpaceBatchMutex,
   type CreateS2BackendParams,
 } from "./saga-backend.ts";
+import { saveSandboxResumeProposal } from "./sandbox-resume.ts";
 import type { RouteSafeDaemonDeps } from "../types.ts";
 
 export {
@@ -141,7 +142,8 @@ export function createS2ToolBackend(params: CreateS2BackendParams): S2ToolBacken
     : null;
   const noteAuthor: "silan" | "persona" =
     bot ? "persona" : effectiveAuth.isHuman || actorId === "silan:brain" || params.actorScope === "silan:brain" ? "silan" : "persona";
-  const effectivePlatform: NodeJS.Platform = params.platform ?? process.platform;
+  const effectivePlatform: NodeJS.Platform =
+    params.platform ?? (process.env.SILAN_SANDBOX_PLATFORM_OVERRIDE === "win32" ? "win32" : process.platform);
   const effectiveActorScope =
     params.actorScope ?? (bot ? `bot:${bot.id}` : effectiveAuth.isHuman ? "silan:brain" : `agent:${effectiveAuth.principal?.trim() || "unknown"}`);
   const verifiedInitiatedBy =
@@ -492,7 +494,20 @@ export function createS2ToolBackend(params: CreateS2BackendParams): S2ToolBacken
           sagaBackend,
           onBeforeMutatingEffect: params.onBeforeMutatingEffect,
         });
-        if (gated) return gated;
+        if (gated) {
+          if (space && typeof gated.fiberId === "string" && gated.suspended === true) {
+            saveSandboxResumeProposal(deps.envelopeStore, {
+              version: 1,
+              fiberId: gated.fiberId,
+              spaceId: space.id,
+              compartmentId: space.compartmentId,
+              callId: ctx.callId,
+              args: args as unknown as Record<string, unknown>,
+              createdAtMs: deps.nowMs(),
+            });
+          }
+          return gated;
+        }
       }
 
       const tmpDir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "silan-s2-sbx-")));

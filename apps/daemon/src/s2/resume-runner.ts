@@ -6,16 +6,10 @@ import type { ModelStreamEvent } from "../../../../packages/ports/src/model/inde
 import type { OutputRedactor } from "../../../../packages/secrets/src/index.ts";
 import { deriveActorId, isUnrestrictedHuman } from "../routes/helpers.ts";
 import { computeSpaceMandateFingerprint } from "../services/trust-cells.ts";
-import { isBotCompartmentShredded, isSpaceCompartmentShredded } from "../runtime/basis.ts";
+import { isBotCompartmentShredded } from "../runtime/basis.ts";
 import { createLinkedTurnAbort } from "../runtime/bot-turn.ts";
-import {
-  DetachedEffectSummaryCollector,
-  publishDetachedRunSettlement,
-  publishDetachedRunStarted,
-  resolveDetachedStopReason,
-  trackDetachedRunPromise,
-} from "../runtime/detached-runs.ts";
-import type { DetachedAttemptStatus, DetachedAttemptStopReason } from "../stores/attempts.ts";
+import { resolveDetachedStopReason } from "../runtime/detached-runs.ts";
+import type { DetachedAttemptStopReason } from "../stores/attempts.ts";
 import { buildTurnRedactor, getCallerSpaceScanner, resolveProviderApiKey } from "../runtime/tools.ts";
 import { buildSpaceAsyncSubtaskS2Tools } from "./delegation-plugin.ts";
 import { discoverSpaceMcpS2Tools, executeMcpEffectFiberResume } from "./mcp-plugin.ts";
@@ -33,9 +27,13 @@ import {
   readPriorTurnDeliveredInterventionState, resolveResumeDeliveredUserTurn, retainDeliveredCorrectionsOnPhase2Failure,
   syncResumeDeliveredSidecar, SyncResumeDispatchedObserver, TrackedResumeSteerQueue,
 } from "./resume-live-context.ts";
+import { runDetachedS2ResumeContinuation, settleSandboxComputeInResumePhase1 } from "./sandbox-resume.ts";
 import { buildExplicitDirectoryGrantGuidelines, buildRuntimeS2RunConfig } from "./space-instructions.ts";
 import { createS2BatchSagaBackend, createS2ToolBackend, mintSpaceS2Cap } from "./tool-backend.ts";
-import { deleteS2ResumeSnapshot, isPersistedOriginExcluded, loadAndVerifyS2ResumePrivateMeta, reconstructResumedHistory, scrubAndRepairPersistedHistory } from "./trajectory-store.ts";
+import {
+  deleteS2ResumeSnapshot, isPersistedOriginExcluded, loadAndVerifyS2ResumePrivateMeta,
+  loadS2ResumeSnapshot, reconstructResumedHistory, scrubAndRepairPersistedHistory,
+} from "./trajectory-store.ts";
 import { collectShreddedExclusions, persistS2TurnOutcome } from "./turn-persistence.ts";
 import type { DaemonAuthContext, RouteSafeDaemonDeps } from "../types.ts";
 
@@ -249,7 +247,18 @@ export async function executeS2FiberResume(params: RunS2FiberResumeParams): Prom
       }
       const nodePhase1 = await settleNodeProposalInResumePhase1({ deps, auth, space, fiberId, approved, baseOutcome: safeOutcome, activeRedactor });
       if (nodePhase1.haltContinuationReason) haltContinuationReason = nodePhase1.haltContinuationReason;
-      resumeOutcome = nodePhase1.outcome;
+      const sandboxPhase1 = await settleSandboxComputeInResumePhase1({
+        deps,
+        space,
+        fiber: peekCheck.fiber,
+        approved,
+        safeReason,
+        baseOutcome: nodePhase1.outcome,
+        activeRedactor,
+        signal,
+      });
+      if (sandboxPhase1.haltContinuationReason) haltContinuationReason = sandboxPhase1.haltContinuationReason;
+      resumeOutcome = sandboxPhase1.outcome;
     } else {
       if (grantDecision !== undefined) {
         return {
@@ -315,7 +324,19 @@ export async function executeS2FiberResume(params: RunS2FiberResumeParams): Prom
       suspendedFiberId: extra.suspendedFiberId, redactor: activeRedactor,
       runStatusOverride: extra.runStatusOverride, replayForbidden: extra.replayForbidden,
     });
-  if (continueRun !== true) {
+  const shouldContinueRun =
+    continueRun === true ||
+    (continueRun !== false &&
+      loadedFiberForDelta.kind === "confirmation" &&
+      loadedFiberForDelta.toolName === "sandbox_compute" &&
+      approved &&
+      loadS2ResumeSnapshot({
+        dataDir: deps.dataDir,
+        kernel: deps.kernel,
+        compartmentId: space.compartmentId,
+        fiberId,
+      }) !== null);
+  if (!shouldContinueRun) {
     safeDeleteSnapshot(deps.dataDir, space.compartmentId, fiberId);
     return {
       httpStatus: 200,
@@ -502,7 +523,12 @@ export async function executeS2FiberResume(params: RunS2FiberResumeParams): Prom
     const phase2ApprovalNote = prepareApprovalNoteForContinuation({
       approved, continueRun: true, reason: safeReason, redact: scrubOutbound, nowMs: now(),
     });
-    const settledPayload = approved ? (resumeOutcome.nodeOutcome ?? resumeOutcome) : { ok: false, rejectedByHuman: true, reason: safeReason ?? "rejected_by_human" };
+    const settledPayload = approved
+      ? (resumeOutcome.nodeOutcome ??
+        (resumeOutcome.toolName === "sandbox_compute" && resumeOutcome.result !== undefined
+          ? resumeOutcome.result
+          : resumeOutcome))
+      : { ok: false, rejectedByHuman: true, reason: safeReason ?? "rejected_by_human" };
     const settledContent = scrubOutbound(JSON.stringify(settledPayload));
     const toolResultIsError = !approved || resumeOutcome.status === "rolled_back" || resumeOutcome.status === "action_failed" || revokeOutcomeStatus === "failed";
     const baseResumedHistory = reconstructResumedHistory(safeSnapshot, registry, settledContent, toolResultIsError, toolsRemoved, now());
@@ -601,259 +627,23 @@ export async function executeS2FiberResume(params: RunS2FiberResumeParams): Prom
     };
 
     if (detachRequested && deps.enableDetachedRuns === true && deps.store.attempts.isDetachedStorageEnabled()) {
-      const detachedAttempt = deps.store.attempts.createFailoverAttempt({
-        runId: snapshot.runId, turnId: snapshot.turnId, conversationId: snapshot.conversationId,
-        spaceId: space.id, ownerActorId: actorId, botId: null, sourceCompartmentIds: [space.compartmentId],
-      });
-      const attemptId = detachedAttempt.attemptId;
-      const runAbort = new AbortController();
-      const detachedSteerQueue = new TrackedResumeSteerQueue({
-        steeringMode: s2RunConfig.policy.loop.steeringMode,
-        followUpMode: s2RunConfig.policy.loop.followUpMode,
-        nowMs: deps.nowMs,
-      });
-      const detachedRedactor = turnRedactor;
-      const effectCollector = new DetachedEffectSummaryCollector();
-      let observerDetached = false;
-      let streamStarted = false;
-      let stepDispatched = false;
-      let anyUsageObserved = false;
-      let unsettledDispatchPending = false;
-      let readySettled = false;
-      let resolveReady!: () => void;
-      const readyPromise = new Promise<void>((res) => {
-        resolveReady = () => {
-          if (readySettled) return;
-          readySettled = true;
-          res();
-        };
-      });
-      let earlySettledOutcome: RunS2FiberResumeOutcome | null = null;
-
-      deps.store.attempts.bindSignalAttempt(runAbort.signal, attemptId);
-      deps.store.attempts.recordRunRuntimeMeta(
-        { spaceId: space.id, runId: snapshot.runId, botId: null, ownerActorId: actorId },
-        { clearAbortReason: true },
-      );
-      publishDetachedRunStarted(deps, {
-        spaceId: space.id, runId: snapshot.runId, attemptId, conversationId: snapshot.conversationId, turnId: snapshot.turnId, resumedFromFiberId: fiberId,
-      });
-      deps.activeS2RunAborts.set(snapshot.runId, {
-        spaceId: space.id, botId: null, ownerActorId: actorId, controller: runAbort, steerQueue: detachedSteerQueue,
-        ...(createdGrantRef ? { activeGrantIds: new Set([createdGrantRef.grantId]) } : {}),
-        ...(createdMountRoot ? { activeMountRoots: new Set([createdMountRoot]) } : {}),
-      });
-
-      const recordDispatched = (effectRef: string) => {
-        try { deps.store.attempts.recordDispatchedEffect(attemptId, effectRef); } catch { /* ignore */ }
-        effectCollector.observeDispatchedEffect(effectRef);
-      };
-      onBeforeMutationRef = recordDispatched;
-      const markProviderDispatch = () => {
-        stepDispatched = true;
-        unsettledDispatchPending = true;
-        try { deps.store.attempts.markAttemptCostDispatchStarted(attemptId); } catch { /* ignore */ }
-      };
-
-      const detachedStepReq: ExecutorStepRequest = {
-        runId: snapshot.runId, turnId: snapshot.turnId, ...(snapshot.taskId ? { taskId: snapshot.taskId } : {}), spaceId: liveSpace.id, compartmentId: liveSpace.compartmentId, botId: null,
-        provider: snapshot.provider, modelId: snapshot.modelId, staticSystemPrefix: snapshot.staticSystemPrefix,
-        staticSystemSections: rulesUpdate.staticSystemSections,
-        dynamicContext: liveCtx.liveDynamicContext,
-        ...(liveCtx.externalActiveConstraintsBlock ? { externalActiveConstraintsBlock: liveCtx.externalActiveConstraintsBlock } : {}),
-        prompt: "", turnKind: "space_runtime", conversationId: snapshot.conversationId, thinkingEffort: snapshot.thinkingEffort,
-        explicitWeight: snapshot.turnWeight, allowedTools: liveMountedNames, authorizedTools: liveAuthorizedNames, initialMountedTools: liveMountedNames,
-        capCeiling: liveCap, mountedFolders: liveSpace.mountedFolders, maxTokens: snapshot.maxTokens, ...(liveCtx.effectiveS2ContextWindowOverride !== undefined ? { s2ContextWindowOverride: liveCtx.effectiveS2ContextWindowOverride } : {}), maxToolSteps: remainingSteps,
-        maxCostUsd: remainingCostUsd, apiKey, redactor: detachedRedactor.executorRedactor, outboundRedactor: deps.redactor,
-        scanner: callerScanner, s2ToolRegistry: registry, s2InitialHistory: resumedHistory, s2InitialVaultEntries: safeInitialVault,
-        s2SteerQueue: detachedSteerQueue,
-        ...(continuationOwnerGrantEligible ? { s2ExtraGuidelines: buildExplicitDirectoryGrantGuidelines() } : {}),
-        s2Backend: createS2ToolBackend({
-          deps, auth: spaceScopedAuth, ownerGrantEligible: continuationOwnerGrantEligible, space: liveSpace, bot: null,
-          actorId: snapshot.actorId, actorScope: snapshot.actorScope, runId: snapshot.runId,
-          memoryCtx: liveCtx.memoryCtx, redactor: detachedRedactor.executorRedactor,
-          leakFirewall: spaceLeakFirewall, validateRunBasis: validateResumeBasis,
-          onBeforeMutatingEffect: recordDispatched,
-        }),
-        s2Kernel: deps.kernel,
-        s2Cap: mintSpaceS2Cap({ deps, spaceId: liveSpace.id, compartmentId: liveSpace.compartmentId, subject: snapshot.actorScope, allowedRights: liveCap.allowedRights as Right[], allowFileWrite: liveCap.allowFileWrite }),
-        s2Policy: s2RunConfig.policy, s2PromptBundle: s2RunConfig.promptBundle, s2PromptBundleHash: s2RunConfig.promptBundleHash, s2PolicyHash: s2RunConfig.policyHash,
-        s2WorkspaceSummary: rulesUpdate.workspaceSummary, s2SpaceInstructions: rulesUpdate.spaceInstructions, validateRunBasis: validateResumeBasis,
-        onDispatchedEffect: recordDispatched,
-        onBeforeProviderDispatch: markProviderDispatch,
-        onUsageObserved: (usage) => {
-          anyUsageObserved = true;
-          unsettledDispatchPending = usage.usageOrigin === "unavailable";
-          try { deps.store.attempts.recordAttemptStepCostSettled(attemptId, usage.usageOrigin); } catch { /* ignore */ }
-        },
-        onEvent: (ev) => {
-          effectCollector.observeExecutorEvent(ev);
-          if (!observerDetached) params.onExecutorEvent?.(ev);
-        },
-        onModelStreamEvent: (ev) => {
-          if (!observerDetached) params.onModelStreamEvent?.(ev);
-        },
-        onStreamReady: () => {
-          streamStarted = true;
-          resolveReady();
-        },
-        signal: runAbort.signal,
-      };
-
-      const emitDetachedResumeTerminalEvent = (info: {
-        continuationCompleted: boolean;
-        runStatus: "completed" | "suspended" | "stopped" | "revoked" | "interrupted" | "failed_clean" | "failed_dirty";
-        stopReason?: DetachedAttemptStopReason | null;
-        suspendedFiberId?: string | null;
-        replayForbidden?: boolean;
-      }): void => {
-        try {
-          const liveSpace = deps.store.getSpace(space.id);
-          if (!liveSpace || isSpaceCompartmentShredded(deps, liveSpace)) return;
-          deps.store.emitEvent({
-            type: "s2.fiber_resumed",
-            spaceId: space.id,
-            entityId: fiberId,
-            authorityEpoch: deps.kernel.getAuthorityEpoch(),
-            payload: {
-              spaceId: space.id,
-              fiberId,
-              runId: snapshot.runId,
-              attemptId,
-              approved,
-              continuationCompleted: info.continuationCompleted,
-              runStatus: info.runStatus,
-              ...(info.suspendedFiberId !== undefined ? { suspendedFiberId: info.suspendedFiberId } : {}),
-              ...(info.stopReason ? { stopReason: info.stopReason } : {}),
-              ...(info.replayForbidden ? { replayForbidden: true } : {}),
-            },
-          });
-        } catch {
-          // Best-effort non-sensitive wakeup; never trigger replay or alter already-settled attempt/effects
-        }
-      };
-
-      const detachedSnapHandle = snapshotHandle;
-      const completionPromise: Promise<RunS2FiberResumeOutcome> = (async () => {
-        try {
-          const stepRes = await s2Executor.executeStep(detachedStepReq);
-          if (runAbort.signal.aborted) {
-            const stopReason = resolveDetachedStopReason(deps.activeS2RunAborts.get(snapshot.runId), runAbort.signal);
-            if (stepDispatched && (!anyUsageObserved || unsettledDispatchPending)) deps.store.attempts.latchAttemptCostUnsettled(attemptId);
-            const replayForbidden = deps.store.attempts.hasDispatchedEffects(attemptId) || phase1HasEffects;
-            const runStatus = mapDetachedTerminalRunStatus("aborted", stopReason);
-            const settledAborted = deps.store.attempts.settleDetachedAttempt(attemptId, { status: "aborted", stopReason, effectSummary: effectCollector.snapshot({ settleRunningAsError: true }) });
-            detachedSnapHandle.commitCleanup({ kind: "terminal", reason: "aborted" });
-            retainDeliveredCorrectionsOnPhase2Failure({
-              deps, auth, space, snapshot, actorId, trackedQueue: detachedSteerQueue,
-              basisValid: validateResumeBasis().ok, authorizedRedactor: detachedRedactor.executorRedactor, scanner: callerScanner, nowMs: now(),
-            });
-            if (settledAborted) publishDetachedRunSettlement(deps, { space, attemptId });
-            emitDetachedResumeTerminalEvent({ continuationCompleted: false, runStatus, stopReason, replayForbidden });
-            return failContinuation("S2Aborted: run aborted before commit", { runStatus, replayForbidden });
-          }
-          const finalBasis = validateResumeBasis();
-          if (!finalBasis.ok) {
-            const isRevoked = /^workspace_grant_invalid:|authority_epoch_advanced|mandate_changed/i.test(finalBasis.reason);
-            if (stepDispatched && (!anyUsageObserved || unsettledDispatchPending)) deps.store.attempts.latchAttemptCostUnsettled(attemptId);
-            const isDirty = deps.store.attempts.hasDispatchedEffects(attemptId);
-            const replayForbidden = isDirty || phase1HasEffects;
-            const terminalStatus: DetachedAttemptStatus = isRevoked ? "aborted" : isDirty ? "failed_dirty" : "failed_clean";
-            const stopReason: DetachedAttemptStopReason | null = isRevoked ? "authority_revoked" : null;
-            const runStatus = mapDetachedTerminalRunStatus(terminalStatus, stopReason);
-            const settledBasis = deps.store.attempts.settleDetachedAttempt(attemptId, { status: terminalStatus, stopReason, effectSummary: effectCollector.snapshot({ settleRunningAsError: true }) });
-            detachedSnapHandle.commitCleanup({ kind: "terminal", reason: isRevoked ? "revoked" : "stale_resume_basis" });
-            syncResumeDeliveredSidecar({ deps, space, turnId: snapshot.turnId, isChainedSuspension: false, nowMs: now() });
-            if (settledBasis) publishDetachedRunSettlement(deps, { space, attemptId });
-            emitDetachedResumeTerminalEvent({ continuationCompleted: false, runStatus, stopReason, replayForbidden });
-            return failContinuation(`StaleResumeBasis: ${finalBasis.reason}`, { runStatus, replayForbidden });
-          }
-          const safeReply = commitResumedStepOutcome(stepRes, null, detachedRedactor.executorRedactor, detachedSteerQueue);
-          detachedSnapHandle.commitCleanup(
-            stepRes.suspendedFiberId
-              ? { kind: "new_suspension", newSuspendedFiberId: stepRes.suspendedFiberId }
-              : { kind: "terminal", reason: "continuation_completed" },
-          );
-          effectCollector.recordFinalMeta({ batchIds: stepRes.batchIds, suspendedFiberId: stepRes.suspendedFiberId ?? null });
-          const settledDone = deps.store.attempts.settleDetachedAttempt(attemptId, {
-            status: "completed", suspendedFiberId: stepRes.suspendedFiberId ?? null, effectSummary: effectCollector.snapshot(),
-          });
-          if (settledDone) publishDetachedRunSettlement(deps, { space, attemptId });
-          emitDetachedResumeTerminalEvent({
-            continuationCompleted: true,
-            runStatus: mapDetachedTerminalRunStatus("completed", null, stepRes.suspendedFiberId ?? null),
-            suspendedFiberId: stepRes.suspendedFiberId ?? null,
-          });
-          return {
-            httpStatus: 200 as const,
-            body: {
-              ...resumeOutcome,
-              continuationCompleted: true, continuationDetached: true,
-              continuationRunId: snapshot.runId, continuationAttemptId: attemptId,
-              replyText: safeReply, toolsRemoved, s2Trace: stepRes.s2Trace,
-              batchIds: stepRes.batchIds ?? [], suspendedFiberId: stepRes.suspendedFiberId ?? null,
-              ...enrichBody({
-                continuationRequested: true, continuationCompleted: true, approvalNoteApplied,
-                s2Trace: stepRes.s2Trace, batchIds: stepRes.batchIds ?? [], suspendedFiberId: stepRes.suspendedFiberId ?? null,
-              }),
-            },
-          };
-        } catch (err) {
-          const classified = classifyResumePhase2Error({ err, signal: runAbort.signal, activeRun: deps.activeS2RunAborts.get(snapshot.runId) });
-          let settledTerminalStatus: DetachedAttemptStatus = classified.attemptStatus;
-          let settledStopReason: DetachedAttemptStopReason | null = classified.stopReason;
-          let settledReplayForbidden = classified.isOutcomeUnknown || phase1HasEffects;
-          try {
-            if (stepDispatched && (!anyUsageObserved || unsettledDispatchPending)) deps.store.attempts.latchAttemptCostUnsettled(attemptId);
-            const isDirty = classified.isOutcomeUnknown || deps.store.attempts.hasDispatchedEffects(attemptId);
-            settledReplayForbidden = isDirty || phase1HasEffects;
-            settledTerminalStatus = !classified.isOutcomeUnknown && classified.isAbortErr ? "aborted" : isDirty ? "failed_dirty" : "failed_clean";
-            settledStopReason = settledTerminalStatus === "aborted" ? classified.stopReason : null;
-            const settledErr = deps.store.attempts.settleDetachedAttempt(attemptId, {
-              status: settledTerminalStatus, stopReason: settledStopReason,
-              effectSummary: effectCollector.snapshot({ settleRunningAsError: true }),
-            });
-            detachedSnapHandle.commitCleanup({ kind: "terminal", reason: settledTerminalStatus });
-            retainDeliveredCorrectionsOnPhase2Failure({
-              deps, auth, space, snapshot, actorId, trackedQueue: detachedSteerQueue,
-              basisValid: validateResumeBasis().ok, authorizedRedactor: detachedRedactor.executorRedactor, scanner: callerScanner, nowMs: now(),
-            });
-            if (settledErr) publishDetachedRunSettlement(deps, { space, attemptId });
-          } catch { /* Safe exit if DB already closed after bounded shutdown drain timeout */ }
-          const runStatus = mapDetachedTerminalRunStatus(settledTerminalStatus, settledStopReason);
-          emitDetachedResumeTerminalEvent({ continuationCompleted: false, runStatus, stopReason: settledStopReason, replayForbidden: settledReplayForbidden });
-          const failRes = failContinuation(classified.errMsg, { runStatus, replayForbidden: settledReplayForbidden });
-          if (!streamStarted) earlySettledOutcome = failRes;
-          return failRes;
-        } finally {
-          cleanupSettledResumeSnapshotFallback({
-            dataDir: deps.dataDir, compartmentId: space.compartmentId, fiberId,
-            snapshotHandle: detachedSnapHandle, loadFiber: (id) => peekBackend.loadSuspendedFiber(id),
-          });
-          detachedSteerQueue.close();
-          if (deps.activeS2RunAborts.get(snapshot.runId)?.controller === runAbort) deps.activeS2RunAborts.delete(snapshot.runId);
-          detachedRedactor.clear();
-          resolveReady();
-        }
-      })();
-      trackDetachedRunPromise(deps.activeS2RunAborts, completionPromise);
       detachedHandedOff = true;
-
-      await readyPromise;
-      if (!streamStarted && earlySettledOutcome && !params.stream) {
-        return earlySettledOutcome;
-      }
-      const settledPayload: Record<string, unknown> = {
-        ...resumeOutcome, continuationDetached: true, continuationRunId: snapshot.runId, continuationAttemptId: attemptId,
-        continuationStatus: "running", runId: snapshot.runId, attemptId, turnId: snapshot.turnId, conversationId: snapshot.conversationId,
-        streamCursor: deps.store.getLatestCursor(), approvalNoteApplied, snapshotCursor: deps.store.getLatestCursor(),
-      };
-      params.onDetachedReady?.({
-        runId: snapshot.runId, attemptId, turnId: snapshot.turnId, conversationId: snapshot.conversationId,
-        detachObserver: () => { observerDetached = true; }, completion: completionPromise,
+      return await runDetachedS2ResumeContinuation({
+        deps, auth, spaceScopedAuth, space, liveSpace, fiberId, approved, actorId,
+        snapshot, snapshotHandle, s2RunConfig, rulesUpdate, liveCtx, resumedHistory,
+        safeInitialVault, liveMountedNames, liveAuthorizedNames, toolsRemoved, liveCap,
+        remainingSteps, remainingCostUsd, apiKey, turnRedactor, callerScanner,
+        spaceLeakFirewall, registry, continuationOwnerGrantEligible, createdGrantRef,
+        createdMountRoot, validateResumeBasis, s2Executor, resumeOutcome, phase1HasEffects,
+        approvalNoteApplied,
+        setOnBeforeMutationRef: (fn) => { onBeforeMutationRef = fn; },
+        loadSuspendedFiber: (id) => peekBackend.loadSuspendedFiber(id),
+        commitResumedStepOutcome,
+        failContinuation,
+        enrichBody,
+        resumeParams: params,
+        now,
       });
-      params.onPhase1Settled?.(settledPayload);
-      return { httpStatus: 202, body: settledPayload };
     }
 
     linkedAbort = createLinkedTurnAbort(signal);

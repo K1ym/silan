@@ -44,9 +44,19 @@ import {
   foldS2TaintToVmLevel,
   toKernelTaintLabels,
 } from "./s2-taint-lattice.ts";
+import type {
+  S2AssistantThinkingFields,
+  S2ReasoningStepResult,
+  S2TranscriptMessage,
+} from "./types.ts";
 
 export * from "./s2-hysteresis.ts";
 export * from "./s2-taint-lattice.ts";
+export type {
+  S2AssistantThinkingFields,
+  S2ReasoningStepResult,
+  S2TranscriptMessage,
+} from "./types.ts";
 export {
   S2ExecutionAbortError, S2_DEFAULT_MAX_TOOL_STEPS, S2_HARD_MAX_TOOL_STEPS,
   type RunS2KernelParams, type RunS2KernelResult, type S2HistoryMessage, type S2LifecycleEvent,
@@ -68,7 +78,7 @@ export interface RunS2ExecutionLoopResult extends RunS2KernelResult {
 }
 
 interface LoopState {
-  readonly history: S2HistoryMessage[];
+  readonly history: S2TranscriptMessage[];
   finalText: string;
   finalThinking: string;
   stopReason: string;
@@ -83,6 +93,20 @@ interface LoopState {
   s2TaintState: S2TaintState;
   readonly batchIds: string[];
   readonly toolTraces: S2ToolCallTrace[];
+}
+
+function extractStepThinkingFields(out: S2ModelStepResult): S2AssistantThinkingFields {
+  const ext = out as S2ReasoningStepResult;
+  const sig =
+    typeof ext.thinkingSignature === "string" && ext.thinkingSignature.length > 0
+      ? ext.thinkingSignature
+      : undefined;
+  const hasThinking = (typeof out.thinking === "string" && out.thinking.length > 0) || sig !== undefined;
+  if (!hasThinking) return {};
+  return {
+    thinking: out.thinking ?? "",
+    ...(sig ? { thinkingSignature: sig } : {}),
+  };
 }
 
 /**
@@ -368,6 +392,7 @@ export async function runS2ExecutionLoop(params: RunS2ExecutionLoopParams): Prom
       // Never execute potentially half-baked tool calls; return structured error toolResults so the model recovers.
       if (modelOutVal.stopReason === "length" && rawCalls.length > 0) {
         state.consecutiveLengthTruncations += 1;
+        const assistantIdx = state.history.length;
         recordTruncatedToolStep({
           stepIndex: iter,
           modelOut: modelOutVal,
@@ -378,6 +403,10 @@ export async function runS2ExecutionLoop(params: RunS2ExecutionLoopParams): Prom
           onLifecycleEvent: params.onLifecycleEvent,
           nowMs: now,
         });
+        const truncThinking = extractStepThinkingFields(modelOutVal);
+        if (truncThinking.thinking !== undefined && state.history[assistantIdx]?.role === "assistant") {
+          state.history[assistantIdx] = { ...state.history[assistantIdx]!, ...truncThinking };
+        }
         state.stepsExecuted += 1;
         params.onLifecycleEvent?.({ type: "step_end", stepIndex: iter, toolCallCount: rawCalls.length });
         if (state.consecutiveLengthTruncations >= maxConsecutiveTruncations) {
@@ -444,6 +473,7 @@ export async function runS2ExecutionLoop(params: RunS2ExecutionLoopParams): Prom
           state.history.push({
             role: "assistant",
             content: modelOutVal.text,
+            ...extractStepThinkingFields(modelOutVal),
             toolCalls: calls,
             timestampMs: now(),
           });

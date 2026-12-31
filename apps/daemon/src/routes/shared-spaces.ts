@@ -34,7 +34,8 @@ function isValidSharedEndpointUrl(raw: string | null | undefined): boolean {
   }
 }
 import { zeroBuffer } from "../../../../packages/secrets/src/index.ts";
-import { isUnrestrictedHuman, parseJsonBody } from "./helpers.ts";
+import { deriveActorId, isUnrestrictedHuman, parseJsonBody } from "./helpers.ts";
+import { copyPersonalNotesAndCanvasesToSharedSpace } from "./workspace-bootstrap.ts";
 import { isCompartmentShreddedAnywhere, isSpaceCompartmentShredded } from "../runtime/basis.ts";
 import { markSharedSpaceResponse, PRE_REDACTED_SENTINEL_SPACE_ID, redactBySpaceScope } from "../security/shared-space-policy.ts";
 import { buildCompartmentShredded410Body, buildCompartmentShreddedEventDraft } from "../stores/cursor-monotonic.ts";
@@ -42,6 +43,7 @@ import type {
   AuthSecurityDeps,
   DaemonVariables,
   RouteMemoryWikiDeps,
+  RouteNotesDeps,
   RouteStorageCoreDeps,
   SpaceConversationDeps,
 } from "../types.ts";
@@ -49,7 +51,8 @@ import type {
 type SharedSpaceRouteDeps = Pick<RouteStorageCoreDeps, "kernel" | "store" | "envelopeStore" | "nowMs"> &
   Pick<AuthSecurityDeps, "kekManager" | "getRedactorForAuth" | "getRedactorForSpace"> &
   Pick<SpaceConversationDeps, "sharedSpaces" | "sharedSpaceHub" | "shredCompartment"> &
-  Pick<RouteMemoryWikiDeps, "memoryStore">;
+  Pick<RouteMemoryWikiDeps, "memoryStore"> &
+  Partial<Pick<RouteNotesDeps, "noteStore">>;
 
 function shareWithdrawnBody(spaceId: string, code: "share_withdrawn" | "share_already_withdrawn" = "share_withdrawn") {
   return {
@@ -693,12 +696,17 @@ export function registerSharedSpaceRoutes(
 
     // Check if `:id` is already a Shared Space or already bound to an active upgraded Shared Space
     const UPGRADE_TAG_PREFIX = "upgraded_shared:";
-    const existingBoundTag = space.tags.find((t) => t.startsWith(UPGRADE_TAG_PREFIX));
+    const UPGRADE_TO_TAG_PREFIX = "upgraded_to_shared:";
+    const existingBoundTag = space.tags.find(
+      (t) => t.startsWith(UPGRADE_TO_TAG_PREFIX) || t.startsWith(UPGRADE_TAG_PREFIX),
+    );
     const boundCandidateId =
       space.spaceKind === "shared"
         ? space.id
         : existingBoundTag
-          ? existingBoundTag.slice(UPGRADE_TAG_PREFIX.length)
+          ? existingBoundTag.startsWith(UPGRADE_TO_TAG_PREFIX)
+            ? existingBoundTag.slice(UPGRADE_TO_TAG_PREFIX.length)
+            : existingBoundTag.slice(UPGRADE_TAG_PREFIX.length)
           : null;
     const existingShared = boundCandidateId ? deps.sharedSpaces.getSharedSpace(boundCandidateId) : undefined;
 
@@ -753,6 +761,13 @@ export function registerSharedSpaceRoutes(
       { spaceKind: "shared" },
     );
     deps.kekManager.ensureCompartmentKek(deps.kernel, sharedSpaceRow.compartmentId);
+    copyPersonalNotesAndCanvasesToSharedSpace({
+      deps,
+      sourceSpace: space,
+      sharedSpaceRow,
+      actorId: deriveActorId(auth),
+      authorityEpoch,
+    });
 
     const spaceKey = generateSharedSpaceKey();
     try {
@@ -790,8 +805,9 @@ export function registerSharedSpaceRoutes(
     await deps.sharedSpaceHub.ensureRelaySubscription(sharedMeta);
 
     const nextPersonalTags = [
-      ...space.tags.filter((t) => !t.startsWith(UPGRADE_TAG_PREFIX)),
+      ...space.tags.filter((t) => !t.startsWith(UPGRADE_TAG_PREFIX) && !t.startsWith(UPGRADE_TO_TAG_PREFIX)),
       `${UPGRADE_TAG_PREFIX}${sharedSpaceRow.id}`,
+      `${UPGRADE_TO_TAG_PREFIX}${sharedSpaceRow.id}`,
     ].slice(0, 32);
     deps.store.updateSpace(space.id, { tags: nextPersonalTags }, authorityEpoch);
 
