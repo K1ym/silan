@@ -38,7 +38,7 @@ import {
 
 export { mapRing0StateToOutcome, type ProjectionContext };
 
-/** Strictly excluded private, credential, isolated, keyboard telemetry, and host-global events. */
+/** Strictly excluded private, credential, isolated, keyboard telemetry, micro-turn spam, and host-global events. */
 export const HARD_EXCLUDED_EVENT_TYPES: ReadonlySet<DaemonEventType> = new Set([
   "daemon.started", "system.locked", "secret.stored", "secret.rotated", "secret.revoked",
   "secret.scan_blocked", "secret.accident_scrubbed", "spend.recorded",
@@ -48,6 +48,7 @@ export const HARD_EXCLUDED_EVENT_TYPES: ReadonlySet<DaemonEventType> = new Set([
   "isolated_run.created", "isolated_run.executed", "isolated_run.revealed", "isolated_run.shredded",
   "settings.model_updated", "conversation.deleted", "outbox.item_enqueued", "outbox.batch_delivered",
   "mcp_memory.client_created", "mcp_memory.client_revoked", "node.paired", "node.revoked", "compartment.shredded",
+  "runtime.turn", "runtime.reflected", "tension.extracted", "collaboration.step_progress",
 ]);
 
 const bool = (p: Record<string, unknown>, k: string): boolean | null =>

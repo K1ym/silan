@@ -257,6 +257,8 @@ export interface CreateS2BackendParams {
   onBeforeMutatingEffect?: (effectRef: string) => void;
   onNotePatchCommitted?: (committed: { readonly noteId: string; readonly revision: number }) => void;
   onNotePatchFailed?: (noteId: string) => void;
+  /** Optional platform override for deterministic cross-platform sandbox verification. */
+  platform?: NodeJS.Platform;
 }
 
 /**

@@ -27,7 +27,10 @@ const SPACE_PRIVATE_BUILTIN_TOOLS = new Set([
   "write_mounted_file",
   "get_situation",
   "retrieve_structural_tensions",
+  "note_create",
   "note_patch_blocks",
+  "canvas_create",
+  "bot_create",
   "files_patch_batch",
   "spreadsheet_write",
   "sandbox_compute",
@@ -43,7 +46,15 @@ const EXTERNAL_UNTRUSTED_TOOL_RX =
 const EXTERNAL_EGRESS_OR_WRITE_TOOL_RX =
   /(?:^|[_:-])(?:send|post|publish|upload|export|webhook|email|mail|smtp|slack|discord|telegram|http|fetch|transfer|pay|dispatch)(?:$|[_:-])/i;
 
-const CROSS_BOUNDARY_WRITE_TOOLS = new Set(["files_patch_batch", "spreadsheet_write", "write_mounted_file", "note_patch_blocks"]);
+const CROSS_BOUNDARY_WRITE_TOOLS = new Set([
+  "files_patch_batch",
+  "spreadsheet_write",
+  "write_mounted_file",
+  "note_create",
+  "note_patch_blocks",
+  "canvas_create",
+  "bot_create",
+]);
 
 export interface S2ToolTaintMeta {
   readonly descriptor?: Pick<

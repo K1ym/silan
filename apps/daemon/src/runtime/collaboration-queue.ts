@@ -49,6 +49,7 @@ import {
   type QueuedSubtaskRecord,
 } from "./collaboration-receipts.ts";
 import { executeCollaborationStep } from "./collaboration-runner.ts";
+import { isSupervisedInteractiveSubtaskAllowed } from "./collaboration-async.ts";
 import { trackDetachedRunPromise } from "./detached-runs.ts";
 import { scrubSecretPatterns } from "./tools.ts";
 
@@ -485,6 +486,9 @@ export function dispatchRunningAsyncSubtask(params: DispatchRunningSubtaskParams
     abortController,
   });
 
+  const redactProgress = buildRedactForSpace(deps, space);
+  let lastProgressEmitMs = 0;
+
   const childPromise = Promise.resolve()
     .then(async () => {
       if (abortController.signal.aborted) return null;
@@ -525,6 +529,45 @@ export function dispatchRunningAsyncSubtask(params: DispatchRunningSubtaskParams
         markFailedOnError: true,
         abortController,
         ...(ephemeralVerbatimUserWords !== undefined ? { userWordsOverride: ephemeralVerbatimUserWords } : {}),
+        onEvent: (ev) => {
+          if (state.closed || abortController.signal.aborted || isCompartmentShreddedAnywhere(deps, space.compartmentId)) {
+            return;
+          }
+          if (ev.type === "tool_update" || ev.type === "delta" || ev.type === "thinking") {
+            const nowEv = deps.nowMs();
+            if (nowEv - lastProgressEmitMs < 250) return;
+            lastProgressEmitMs = nowEv;
+          }
+          try {
+            const stepIndex = "stepIndex" in ev && typeof ev.stepIndex === "number" ? ev.stepIndex : undefined;
+            const toolName = "toolName" in ev && typeof ev.toolName === "string" ? ev.toolName : undefined;
+            const toolStatus = "status" in ev && typeof ev.status === "string" ? ev.status : undefined;
+            const phase =
+              ev.type === "s2_status"
+                ? ev.kind
+                : ev.type === "status"
+                  ? ev.state
+                  : undefined;
+            deps.store.emitEvent({
+              type: "collaboration.step_progress",
+              spaceId: space.id,
+              entityId: record.runId,
+              authorityEpoch: deps.kernel.getAuthorityEpoch(),
+              payload: {
+                runId: record.runId,
+                parentRunId: record.parentRunId,
+                executor: record.harness,
+                eventKind: ev.type,
+                ...(stepIndex !== undefined ? { stepIndex } : {}),
+                ...(toolName ? { toolName: redactProgress(toolName).slice(0, 128) } : {}),
+                ...(toolStatus ? { toolStatus } : {}),
+                ...(phase ? { phase } : {}),
+              },
+            });
+          } catch {
+            // progress broadcast failure must never crash subtask execution
+          }
+        },
         subtaskExecutionOverride: {
           allowWorkspaceRead: record.allowWorkspaceRead,
           allowedReadTools: record.allowedReadTools,
@@ -571,6 +614,14 @@ export function dispatchRunningAsyncSubtask(params: DispatchRunningSubtaskParams
             expectedStatuses: ["running"],
             nextStatus: "planned",
             authorityEpoch: deps.kernel.getAuthorityEpoch(),
+            eventType: "collaboration.queued",
+            eventPayload: {
+              queueReason: "provider_rate_limited",
+              notBeforeMs: Math.max(deps.nowMs(), cooldownUntilMs),
+              rateLimitRequeueCount: record.rateLimitRequeueCount + 1,
+              executor: record.harness,
+              parentRunId: record.parentRunId,
+            },
           });
           if (requeuedRun) {
             enqueuePlannedAsyncSubtask({
@@ -592,7 +643,7 @@ export function dispatchRunningAsyncSubtask(params: DispatchRunningSubtaskParams
           expectedStatuses: ["running"],
           nextStatus: "failed",
           authorityEpoch: deps.kernel.getAuthorityEpoch(),
-          eventType: "collaboration.stalled",
+          eventType: "collaboration.failed",
           eventPayload: { reason: "provider_rate_limited", rateLimited: true, ...(retryAfterMs !== null ? { retryAfterMs } : {}) },
         });
       }
@@ -602,6 +653,56 @@ export function dispatchRunningAsyncSubtask(params: DispatchRunningSubtaskParams
         outcome && !outcome.ok
           ? (typeof body?.reason === "string" ? body.reason : typeof body?.error === "string" ? body.error : rateLimited ? "provider_rate_limited" : null)
           : null;
+      if (!isCompartmentShreddedAnywhere(deps, space.compartmentId)) {
+        try {
+          const settledBundle = deps.store.collaborations.getRun(record.runId);
+          if (settledBundle) {
+            if (settledBundle.run.status === "running") {
+              deps.store.collaborations.transitionStatus({
+                runId: record.runId,
+                expectedStatuses: ["running"],
+                nextStatus: "failed",
+                authorityEpoch: deps.kernel.getAuthorityEpoch(),
+                eventType: "collaboration.failed",
+                eventPayload: { reason: terminalReason ?? "subtask_execution_failed" },
+              });
+            } else if (
+              settledBundle.run.status === "failed" &&
+              deps.store.getLatestEventForEntity(space.id, "collaboration.failed", record.runId) === null
+            ) {
+              deps.store.emitEvent({
+                type: "collaboration.failed",
+                spaceId: space.id,
+                entityId: record.runId,
+                authorityEpoch: deps.kernel.getAuthorityEpoch(),
+                payload: {
+                  runId: record.runId,
+                  status: "failed",
+                  reason: terminalReason ?? "subtask_execution_failed",
+                },
+              });
+            } else if (
+              settledBundle.run.status === "converged" &&
+              deps.store.getLatestEventForEntity(space.id, "collaboration.completed", record.runId) === null
+            ) {
+              deps.store.emitEvent({
+                type: "collaboration.completed",
+                spaceId: space.id,
+                entityId: record.runId,
+                authorityEpoch: deps.kernel.getAuthorityEpoch(),
+                payload: {
+                  runId: record.runId,
+                  status: "converged",
+                  rounds: settledBundle.rounds.length,
+                  spentUsd: settledBundle.run.spentUsd,
+                },
+              });
+            }
+          }
+        } catch {
+          // best-effort terminal event reconciliation
+        }
+      }
       recordAsyncSubtaskCompletionReceipt({ deps, space: liveSpace, runId: record.runId, terminalReason, rateLimited, retryAfterMs });
       scheduleSubtaskQueueDrain(deps, 0);
     });
@@ -676,7 +777,7 @@ async function tryDispatchQueuedEntry(
       expectedStatuses: ["planned"],
       nextStatus: "failed",
       authorityEpoch: deps.kernel.getAuthorityEpoch(),
-      eventType: "collaboration.stalled",
+      eventType: "collaboration.failed",
       eventPayload: { reason: "queue_wait_expired" },
     });
     recordAsyncSubtaskCompletionReceipt({ deps, space, runId: record.runId, terminalReason: "queue_wait_expired" });
@@ -702,7 +803,7 @@ async function tryDispatchQueuedEntry(
       expectedStatuses: ["planned"],
       nextStatus: "failed",
       authorityEpoch: deps.kernel.getAuthorityEpoch(),
-      eventType: "collaboration.stalled",
+      eventType: "collaboration.failed",
       eventPayload: { reason: `executor_unavailable_at_dispatch:${execRes.code}` },
     });
     recordAsyncSubtaskCompletionReceipt({ deps, space, runId: record.runId, terminalReason: execRes.error });
@@ -754,6 +855,12 @@ async function tryDispatchQueuedEntry(
       expectedStatuses: ["planned"],
       nextStatus: "running",
       authorityEpoch: deps.kernel.getAuthorityEpoch(),
+      eventType: "collaboration.running",
+      eventPayload: {
+        executor: record.harness,
+        parentRunId: record.parentRunId,
+        drainedFromQueue: true,
+      },
     });
     if (!runningRun) {
       removeQueueEntryInMemory(state, record.runId);
@@ -777,8 +884,27 @@ async function tryDispatchQueuedEntry(
   }
 }
 
+function canDrainQueueEntry(deps: RouteSafeDaemonDeps, record: QueuedSubtaskRecord): boolean {
+  return (
+    deps.enableDetachedRuns === true ||
+    isSupervisedInteractiveSubtaskAllowed(deps, {
+      spaceId: record.spaceId,
+      parentRunId: record.parentRunId,
+    })
+  );
+}
+
+function hasDrainableEntries(deps: RouteSafeDaemonDeps, state: DaemonSubtaskQueueState): boolean {
+  if (state.closed || state.entries.size === 0) return false;
+  if (deps.enableDetachedRuns === true) return true;
+  for (const entry of state.entries.values()) {
+    if (canDrainQueueEntry(deps, entry.record)) return true;
+  }
+  return false;
+}
+
 async function runDrainPass(deps: RouteSafeDaemonDeps, state: DaemonSubtaskQueueState): Promise<void> {
-  if (state.closed || deps.enableDetachedRuns !== true) return;
+  if (!hasDrainableEntries(deps, state)) return;
   if (state.draining) {
     state.drainRequested = true;
     return;
@@ -787,18 +913,17 @@ async function runDrainPass(deps: RouteSafeDaemonDeps, state: DaemonSubtaskQueue
   try {
     do {
       state.drainRequested = false;
-      if (state.closed || deps.enableDetachedRuns !== true || state.entries.size === 0) break;
+      if (!hasDrainableEntries(deps, state)) break;
       const { policy } = resolveSubtaskAdmissionPolicy(deps.dataDir);
       let dispatchedCount = 0;
 
       while (
         dispatchedCount < policy.queue.maxDrainPerTick &&
-        !state.closed &&
-        deps.enableDetachedRuns === true &&
-        state.entries.size > 0
+        hasDrainableEntries(deps, state)
       ) {
         const bySpace = new Map<string, PendingQueueEntry[]>();
         for (const entry of state.entries.values()) {
+          if (!canDrainQueueEntry(deps, entry.record)) continue;
           const list = bySpace.get(entry.record.spaceId);
           if (list) list.push(entry);
           else bySpace.set(entry.record.spaceId, [entry]);
@@ -810,12 +935,12 @@ async function runDrainPass(deps: RouteSafeDaemonDeps, state: DaemonSubtaskQueue
 
         for (
           let offset = 0;
-          offset < spaceIds.length && dispatchedCount < policy.queue.maxDrainPerTick && deps.enableDetachedRuns === true;
+          offset < spaceIds.length && dispatchedCount < policy.queue.maxDrainPerTick && hasDrainableEntries(deps, state);
           offset += 1
         ) {
           const spId = spaceIds[(startIdx + offset) % spaceIds.length]!;
           for (const candidate of bySpace.get(spId) ?? []) {
-            if (deps.enableDetachedRuns !== true) break;
+            if (!canDrainQueueEntry(deps, candidate.record)) continue;
             const outcome = await tryDispatchQueuedEntry(deps, state, candidate, policy);
             if (outcome === "dispatched") {
               dispatchedCount += 1;
@@ -831,10 +956,10 @@ async function runDrainPass(deps: RouteSafeDaemonDeps, state: DaemonSubtaskQueue
         }
         if (!madeProgressInRound) break;
       }
-    } while (state.drainRequested && !state.closed && deps.enableDetachedRuns === true && state.entries.size > 0);
+    } while (state.drainRequested && hasDrainableEntries(deps, state));
   } finally {
     state.draining = false;
-    if (!state.closed && deps.enableDetachedRuns === true && state.entries.size > 0) {
+    if (hasDrainableEntries(deps, state)) {
       scheduleSubtaskQueueDrain(deps);
     }
   }
@@ -842,7 +967,7 @@ async function runDrainPass(deps: RouteSafeDaemonDeps, state: DaemonSubtaskQueue
 
 export function scheduleSubtaskQueueDrain(deps: RouteSafeDaemonDeps, explicitDelayMs?: number): void {
   const state = daemonQueueStates.get(deps.activeCollaborationAborts);
-  if (!state || state.closed || deps.enableDetachedRuns !== true || state.entries.size === 0) return;
+  if (!state || !hasDrainableEntries(deps, state)) return;
   const { policy } = resolveSubtaskAdmissionPolicy(deps.dataDir);
   const now = deps.nowMs();
   let delayMs = explicitDelayMs;

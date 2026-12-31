@@ -15,12 +15,19 @@ import {
   type S2PromptFragments,
   type S2PromptWorkspaceSummary,
 } from "../../../../packages/cognition/src/index.ts";
-import type {
-  S2PromptBundle,
-  S2SoftHarnessPolicy,
-  S2SoftHarnessPolicyOverride,
-  Space,
+import {
+  PERSONAL_CHAT_SPACE_ALIAS,
+  PERSONAL_INBOX_COMPARTMENT_ID,
+  PERSONAL_INBOX_SPACE_ID,
+  PERSONAL_INBOX_SPACE_NAME,
+  PERSONAL_INBOX_SYSTEM_TAG,
+  type S2PromptBundle,
+  type S2SoftHarnessPolicy,
+  type S2SoftHarnessPolicyOverride,
+  type Space,
 } from "../../../../packages/contracts/src/index.ts";
+import { isCompartmentShreddedAnywhere, isSpaceCompartmentShredded } from "../runtime/basis.ts";
+import type { DaemonAuthContext, RouteMemoryWikiDeps, RouteStorageCoreDeps } from "../types.ts";
 import { PathGuard } from "../../../../packages/ports/src/fs/index.ts";
 import { assertStaticPrefixCacheSafe } from "../../../../packages/ports/src/model/index.ts";
 import {
@@ -432,4 +439,81 @@ export function createS2AssetAuditLogger(kernel: Microkernel, nowMs: () => numbe
       indexInFts: false,
     });
   };
+}
+
+export function isPersonalChatSpaceAlias(rawSpaceId: string | null | undefined): boolean {
+  if (rawSpaceId === undefined || rawSpaceId === null) return true;
+  const trimmed = rawSpaceId.trim();
+  return trimmed === "" || trimmed === PERSONAL_CHAT_SPACE_ALIAS || trimmed === PERSONAL_INBOX_SPACE_ID;
+}
+
+export type ResolvePersonalInboxResult =
+  | { readonly ok: true; readonly space: Space }
+  | { readonly ok: false; readonly status: 403 | 410; readonly error: string };
+
+/**
+ * Lazily auto-provisions the hidden system personal inbox Space (`spc_personal_inbox`, name `"思岚对话"`)
+ * for global Space-less Silan conversations without polluting default `GET /api/spaces` folder listings.
+ */
+export function resolveOrProvisionPersonalInboxSpace(
+  deps: Pick<RouteStorageCoreDeps, "kernel" | "store"> &
+    Pick<RouteMemoryWikiDeps, "memoryStore"> & {
+      kekManager?: { ensureCompartmentKek(kernel: Microkernel, compartmentId: string): unknown };
+    },
+  auth: DaemonAuthContext,
+): ResolvePersonalInboxResult {
+  if (!auth.ok || !auth.isHuman) {
+    return {
+      ok: false,
+      status: 403,
+      error: "SovereignGateDenied: personal global Silan chat requires human authority",
+    };
+  }
+  if (
+    auth.spaceId !== undefined &&
+    auth.spaceId !== PERSONAL_INBOX_SPACE_ID &&
+    auth.spaceId !== PERSONAL_CHAT_SPACE_ALIAS
+  ) {
+    return {
+      ok: false,
+      status: 403,
+      error: "CrossSpaceAccessDenied: session bound to a different space",
+    };
+  }
+
+  const existing = deps.store.getSpace(PERSONAL_INBOX_SPACE_ID);
+  if (existing) {
+    if (isSpaceCompartmentShredded(deps, existing)) {
+      return {
+        ok: false,
+        status: 410,
+        error: `CompartmentShredded: compartment '${existing.compartmentId}' was crypto-shredded`,
+      };
+    }
+    deps.kekManager?.ensureCompartmentKek(deps.kernel, existing.compartmentId);
+    return { ok: true, space: existing };
+  }
+
+  if (isCompartmentShreddedAnywhere(deps, PERSONAL_INBOX_COMPARTMENT_ID)) {
+    return {
+      ok: false,
+      status: 410,
+      error: `CompartmentShredded: compartment '${PERSONAL_INBOX_COMPARTMENT_ID}' was crypto-shredded`,
+    };
+  }
+
+  const created = deps.store.createSpace(
+    {
+      id: PERSONAL_INBOX_SPACE_ID,
+      name: PERSONAL_INBOX_SPACE_NAME,
+      description: "思岚全局个人对话收件箱",
+      status: "active",
+      compartmentId: PERSONAL_INBOX_COMPARTMENT_ID,
+      mountedFolders: [],
+      tags: [PERSONAL_INBOX_SYSTEM_TAG],
+    },
+    deps.kernel.getAuthorityEpoch(),
+  );
+  deps.kekManager?.ensureCompartmentKek(deps.kernel, created.compartmentId);
+  return { ok: true, space: created };
 }

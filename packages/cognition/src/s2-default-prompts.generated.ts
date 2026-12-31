@@ -7,7 +7,7 @@ import type { S2PromptBundle } from "../../contracts/src/index.ts";
 
 export const GENERATED_DEFAULT_S2_PROMPT_BUNDLE: S2PromptBundle = {
   "schemaVersion": 1,
-  "systemPreamble": "You are Silan, a local-first personal Agent OS governing context and execution.\nFollow verified Living Synthesis constraints, honor human-stated rules and negations verbatim, and cite memory evidence quotes.\nNever echo raw credentials or secrets. Surface invalidated assumptions when counter-evidence triggers a deliberation flip.",
+  "systemPreamble": "You are Silan, a local-first personal Agent OS governing context and execution.\nFollow verified Living Synthesis constraints, honor human-stated rules and negations verbatim, and cite memory evidence quotes.\nNever echo raw credentials or secrets. Surface invalidated assumptions when counter-evidence triggers a deliberation flip.\nSpeak in calm, natural human language: describe Notes, Canvases, collaborators, and Spaces in plain words rather than exposing internal tool names or opaque system identifiers unless the user explicitly asks for technical diagnostics.",
   "toolPrompts": {
     "doc_catalog": {
       "snippet": "List workspace files, Dynamic Notes, connectors, and Space memory index (includeMemoryIndex: true).",
@@ -47,10 +47,28 @@ export const GENERATED_DEFAULT_S2_PROMPT_BUNDLE: S2PromptBundle = {
         "Use sandbox_compute for non-trivial arithmetic, totals, percentages, or data transforms instead of mental math."
       ]
     },
+    "note_create": {
+      "snippet": "Create a new Dynamic Note in the active Space with structured blocks and optional tags (no mounted folders required).",
+      "guidelines": [
+        "Activate and call note_create when the user asks for a new Note; refer to the created Note by its human title rather than raw internal IDs."
+      ]
+    },
     "note_patch_blocks": {
       "snippet": "Apply structured block edits to a Dynamic Note with baseRevision and human-block safeguards.",
       "guidelines": [
-        "Pass the exact baseRevision from doc_read_window when updating a Dynamic Note."
+        "Pass the exact baseRevision from doc_read_window when updating an existing Dynamic Note; use note_create for brand-new Notes."
+      ]
+    },
+    "canvas_create": {
+      "snippet": "Create a new Infinite Canvas in the active Space with optional nodes and edges (auto-grid coordinates when x/y are omitted).",
+      "guidelines": [
+        "Activate and call canvas_create when the user asks for a new board, map, or Canvas; omit x/y to use clean automatic grid layout."
+      ]
+    },
+    "bot_create": {
+      "snippet": "Create a new Silan Collaborator (Bot) with least-privilege defaults and optional attachment to the current Space.",
+      "guidelines": [
+        "Activate and call bot_create when the user asks to create a specialized collaborator; pass bindCurrentSpace: true when it should be available in the active Space."
       ]
     },
     "files_patch_batch": {

@@ -1,10 +1,11 @@
 import crypto from "node:crypto";
 import type { Hono } from "hono";
 import { buildResumeContext, buildSituationFrame, detectPreferredLocale, renderSituationFrameDynamicSlot, type S2DeliveredQueuedMessage } from "../../../../packages/cognition/src/index.ts";
-import { hasExplicitTurnSpendCap } from "../../../../packages/contracts/src/index.ts";
+import { hasExplicitTurnSpendCap, PERSONAL_INBOX_COMPARTMENT_ID, PERSONAL_INBOX_SPACE_ID } from "../../../../packages/contracts/src/index.ts";
 import { BudgetExceededError, classifyOperationAvailability, mapModelErrorToPlainInfo } from "../../../../packages/ports/src/model/index.ts";
+import { registerSupervisedInteractiveSubtaskContext } from "../runtime/collaboration-async.ts";
 import { composeSafeDeliveredTurnUserPrompt, resolveConfiguredStandaloneTurnHarness, selectStandaloneTurnTools, startStandaloneExecutorTurn } from "../runtime/executor-turn-bridge.ts";
-import { deriveActorId, parseJsonBody, resolveAuthorizedSpaceId } from "./helpers.ts";
+import { deriveActorId, parseJsonBody, readRawJsonBody, resolveAuthorizedSpaceId } from "./helpers.ts";
 import { redactCrossSpaceTensionHits } from "./cognition.ts";
 import { parseRuntimeAttachments } from "../runtime/attachments.ts";
 import type { DaemonVariables, RouteSafeDaemonDeps } from "../types.ts";
@@ -12,7 +13,7 @@ import { buildStaleRunBasisPayload, captureRunBasis, isSpaceCompartmentShredded,
 import { buildTurnRedactor, canCallProviderModel, formatSseFrame, getCallerSpaceScanner, resolveProviderApiKey, scrubSecretPatterns, SILAN_TURN_TOOLS, STATIC_SILAN_SYSTEM_PREFIX } from "../runtime/tools.ts";
 import { collectDisclosedCompartmentIds, collectExcludedTensionCompartmentIds, createGuardedTurnSseResponse, createLinkedTurnAbort, prepareSpaceTurnSpeaker } from "../runtime/bot-turn.ts";
 import { buildLocalSpaceContextReply, ensureNonEmptySingleTurnResult } from "../runtime/single-turn-fallback.ts";
-import { buildRuntimeS2RunConfig } from "../s2/space-instructions.ts";
+import { buildRuntimeS2RunConfig, isPersonalChatSpaceAlias, resolveOrProvisionPersonalInboxSpace } from "../s2/space-instructions.ts";
 import { discoverSpaceMcpS2Tools } from "../s2/mcp-plugin.ts";
 import { getAuthorizedSpaceNodeTurnTools, registerPreDiscoveredRunExtraTools, withSpaceNodeToolsDeps } from "../s2/node-tools-plugin.ts";
 import { appendTrustedDynamicContextSegment } from "../s2/trajectory-store.ts";
@@ -114,9 +115,127 @@ export function registerRuntimeRoutes(app: Hono<{ Variables: DaemonVariables }>,
   // --- Unified Turn Route (/api/runtime/turn -> powers `silan chat`) ---
   app.post("/api/runtime/turn", async (c) => {
     const auth = c.get("auth");
-    const parsed = await parseJsonBody(c.req.raw, RuntimeTurnBodySchema);
-    if (!parsed.ok) return c.json({ error: parsed.error }, 400);
-    const body = parsed.data;
+    const rawBodyRes = await readRawJsonBody(c.req.raw);
+    if (!rawBodyRes.ok) return c.json({ error: rawBodyRes.error }, 400);
+    if (!rawBodyRes.raw || typeof rawBodyRes.raw !== "object" || Array.isArray(rawBodyRes.raw)) {
+      return c.json({ error: "ValidationError: body expected object" }, 400);
+    }
+
+    const rawObj = { ...(rawBodyRes.raw as Record<string, unknown>) };
+    const rawSpaceIdVal = rawObj.spaceId;
+    if (
+      rawSpaceIdVal === undefined ||
+      rawSpaceIdVal === null ||
+      (typeof rawSpaceIdVal === "string" && isPersonalChatSpaceAlias(rawSpaceIdVal))
+    ) {
+      const personalRes = resolveOrProvisionPersonalInboxSpace(deps, auth);
+      if (!personalRes.ok) {
+        if (personalRes.status === 410) {
+          return c.json(
+            buildCompartmentShredded410Body({
+              compartmentId: PERSONAL_INBOX_COMPARTMENT_ID,
+              shreddedSpaceId: PERSONAL_INBOX_SPACE_ID,
+              snapshotCursor: deps.store.getLatestCursor(),
+            }),
+            410,
+          );
+        }
+        return c.json({ error: personalRes.error }, personalRes.status);
+      }
+      rawObj.spaceId = personalRes.space.id;
+    }
+
+    const rawProviderId = rawObj.providerId;
+    const rawGatewayId = rawObj.gatewayId;
+    delete rawObj.providerId;
+    delete rawObj.gatewayId;
+
+    if (rawProviderId !== undefined && (typeof rawProviderId !== "string" || rawProviderId.trim().length === 0 || rawProviderId.trim().length > 64)) {
+      return c.json({ error: "ValidationError: providerId must be a 1..64 char string" }, 400);
+    }
+    if (rawGatewayId !== undefined && (typeof rawGatewayId !== "string" || rawGatewayId.trim().length === 0 || rawGatewayId.trim().length > 64)) {
+      return c.json({ error: "ValidationError: gatewayId must be a 1..64 char string" }, 400);
+    }
+    const explicitProviderId = typeof rawProviderId === "string" ? rawProviderId.trim() : undefined;
+    const explicitGatewayId = typeof rawGatewayId === "string" ? rawGatewayId.trim() : undefined;
+
+    if (explicitGatewayId !== undefined || explicitProviderId !== undefined) {
+      const settings = deps.getRuntimeModelSettings();
+      const requestedModelOnRaw = typeof rawObj.modelId === "string" ? rawObj.modelId.trim() : undefined;
+
+      if (explicitGatewayId !== undefined) {
+        const gw = settings.customGateways.find(
+          (g) => g.enabled !== false && (g.id === explicitGatewayId || g.providerId === explicitGatewayId),
+        );
+        if (!gw) {
+          return c.json(
+            { error: `GatewayNotConfigured: gateway '${explicitGatewayId}' is not configured or is disabled` },
+            400,
+          );
+        }
+        if (
+          (explicitProviderId !== undefined && explicitProviderId !== gw.providerId && explicitProviderId !== gw.id) ||
+          (typeof rawObj.provider === "string" && rawObj.provider.trim() !== gw.providerId)
+        ) {
+          return c.json(
+            { error: `ProviderGatewayMismatch: gateway '${explicitGatewayId}' belongs to provider '${gw.providerId}'` },
+            400,
+          );
+        }
+        if (requestedModelOnRaw && !gw.models.some((m) => m.id === requestedModelOnRaw)) {
+          return c.json(
+            { error: `ModelNotConfiguredOnGateway: model '${requestedModelOnRaw}' is not configured on gateway '${explicitGatewayId}'` },
+            400,
+          );
+        }
+        rawObj.provider = gw.providerId;
+        if (!requestedModelOnRaw && gw.models[0]?.id) {
+          rawObj.modelId = gw.models[0].id;
+        }
+      } else if (explicitProviderId !== undefined) {
+        if (typeof rawObj.provider === "string" && rawObj.provider.trim() !== explicitProviderId) {
+          return c.json({ error: "ValidationError: conflicting 'provider' and 'providerId' supplied" }, 400);
+        }
+        const matchingGw = settings.customGateways.find(
+          (g) => g.enabled !== false && (g.providerId === explicitProviderId || g.id === explicitProviderId),
+        );
+        const resolvedProv = matchingGw ? matchingGw.providerId : explicitProviderId;
+        const targetSpId = typeof rawObj.spaceId === "string" ? rawObj.spaceId : null;
+        const hasVaultKey = Boolean(await resolveProviderApiKey(deps, resolvedProv, targetSpId, auth));
+        const isConfiguredProvider =
+          Boolean(matchingGw) ||
+          deps.modelPort.hasRegisteredProvider(resolvedProv) ||
+          hasVaultKey ||
+          settings.defaultProvider === resolvedProv ||
+          deps.defaultModel?.provider === resolvedProv;
+        if (!isConfiguredProvider) {
+          return c.json(
+            { error: `ProviderNotConfigured: provider '${explicitProviderId}' is not configured` },
+            400,
+          );
+        }
+        if (matchingGw && requestedModelOnRaw && !matchingGw.models.some((m) => m.id === requestedModelOnRaw)) {
+          return c.json(
+            { error: `ModelNotConfiguredOnGateway: model '${requestedModelOnRaw}' is not configured on gateway '${matchingGw.id}'` },
+            400,
+          );
+        }
+        rawObj.provider = resolvedProv;
+        if (matchingGw && !requestedModelOnRaw && matchingGw.models[0]?.id) {
+          rawObj.modelId = matchingGw.models[0].id;
+        }
+      }
+    }
+
+    const parsedTurn = RuntimeTurnBodySchema.safeParse(rawObj);
+    if (!parsedTurn.success) {
+      const issue = parsedTurn.error.issues[0];
+      return c.json(
+        { error: `ValidationError: ${issue?.path.join(".") || "body"} ${issue?.message ?? "invalid"}` },
+        400,
+      );
+    }
+    const body = parsedTurn.data;
 
     const scope = resolveAuthorizedSpaceId(auth, body.spaceId);
     if (!scope.ok) return c.json({ error: scope.error }, scope.status);
@@ -170,6 +289,12 @@ export function registerRuntimeRoutes(app: Hono<{ Variables: DaemonVariables }>,
     const conversationId = body.conversationId ?? `conv_${crypto.randomUUID()}`;
     const turnId = `turn_${crypto.randomUUID()}`;
     const candidateRunId = `run_${turnId}`;
+    if (body.stream === true || auth.authMethod === "cookie" || Boolean(deps.webDistDir)) {
+      registerSupervisedInteractiveSubtaskContext(deps, {
+        spaceId: space.id,
+        runId: candidateRunId,
+      });
+    }
     let acceptedAttemptId: string | null = null;
     if (detachedRequested) {
       const admission = validateDetachedTurnAdmission({ deps, auth, actorId, space, body });

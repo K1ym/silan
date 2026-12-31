@@ -9,6 +9,22 @@ export type SpaceStatus = z.infer<typeof SpaceStatusSchema>;
 export const SpaceKindSchema = z.enum(["personal", "shared"]);
 export type SpaceKind = z.infer<typeof SpaceKindSchema>;
 
+export const PERSONAL_CHAT_SPACE_ALIAS = "personal" as const;
+export const PERSONAL_INBOX_SPACE_ID = "spc_personal_inbox" as const;
+export const PERSONAL_INBOX_COMPARTMENT_ID = "cmp_personal_spc_personal_inbox" as const;
+export const PERSONAL_INBOX_SPACE_NAME = "思岚对话" as const;
+export const PERSONAL_INBOX_SYSTEM_TAG = "system:personal_inbox" as const;
+
+export function isSystemPersonalInboxSpace(space: {
+  readonly id: string;
+  readonly tags?: readonly string[];
+}): boolean {
+  return (
+    space.id === PERSONAL_INBOX_SPACE_ID ||
+    Boolean(space.tags && space.tags.includes(PERSONAL_INBOX_SYSTEM_TAG))
+  );
+}
+
 export const MountedFolderPathSchema = z
   .string()
   .trim()

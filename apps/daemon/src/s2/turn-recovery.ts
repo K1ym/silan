@@ -234,8 +234,13 @@ export function collectDetachedRunTouchedNotes(params: {
         ) {
           verifiedTrajTurnId = traj.turnId;
           for (const call of traj.trace.toolCalls) {
-            if (call.toolName === "note_patch_blocks" && call.status === "ok" && call.noteId) {
-              recordTouchedCandidate(candidates, call.noteId, call.noteRevision, "note_patch_blocks");
+            if ((call.toolName === "note_patch_blocks" || call.toolName === "note_create") && call.status === "ok" && call.noteId) {
+              recordTouchedCandidate(
+                candidates,
+                call.noteId,
+                call.noteRevision,
+                call.toolName === "note_create" ? "note_create" : "note_patch_blocks",
+              );
             } else if (
               call.toolName === "files_patch_batch" &&
               call.batchId &&
@@ -495,8 +500,12 @@ export function withTurnRecovery(
     };
 
     for (const call of trace.toolCalls) {
-      if (call.toolName === "note_patch_blocks" && call.status === "ok" && call.noteId) {
-        recordCandidate(call.noteId, call.noteRevision, "note_patch_blocks");
+      if ((call.toolName === "note_patch_blocks" || call.toolName === "note_create") && call.status === "ok" && call.noteId) {
+        recordCandidate(
+          call.noteId,
+          call.noteRevision,
+          call.toolName === "note_create" ? "note_create" : "note_patch_blocks",
+        );
       } else if (
         call.toolName === "files_patch_batch" &&
         call.batchId &&

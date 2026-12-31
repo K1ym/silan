@@ -1,3 +1,4 @@
+import crypto from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -10,7 +11,9 @@ import {
   type ExecutorIsolationLaunchResult,
 } from "../../../../packages/ports/src/index.ts";
 import {
+  assertWorkspaceNotSensitive,
   buildCliIsolationBwrapSpec,
+  buildWindowsRestrictedCleanEnv,
   probeBwrapAvailableAsync,
 } from "../../../../packages/sandbox/src/index.ts";
 
@@ -32,6 +35,11 @@ export interface DaemonExecutorIsolationLauncherOptions {
   readonly getDaemonPort?: () => number;
   readonly repoRoot?: string;
   readonly onEgressBlocked?: (ev: { harness: string; target: string; reason: string }) => void;
+  /** User-confirmed Windows restricted isolation opt-in (`Plan A`: clean env + isolated temp workspace). */
+  readonly allowWindowsRestricted?: boolean;
+  readonly isWindowsRestrictedConfirmed?: (params: ExecutorIsolationLaunchParams) => boolean;
+  /** Optional platform override for deterministic cross-platform tests. */
+  readonly platform?: NodeJS.Platform;
 }
 
 const DEFAULT_REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../../..");
@@ -51,6 +59,9 @@ export class DaemonExecutorIsolationLauncher implements ExecutorIsolationLaunche
   private readonly getDaemonPort?: () => number;
   private readonly repoRoot: string;
   private readonly onEgressBlocked?: (ev: { harness: string; target: string; reason: string }) => void;
+  private readonly allowWindowsRestricted: boolean;
+  private readonly isWindowsRestrictedConfirmed?: (params: ExecutorIsolationLaunchParams) => boolean;
+  private readonly platform: NodeJS.Platform;
 
   constructor(opts: DaemonExecutorIsolationLauncherOptions = {}) {
     this.requireHardIsolation = opts.requireHardIsolation ?? true;
@@ -61,22 +72,46 @@ export class DaemonExecutorIsolationLauncher implements ExecutorIsolationLaunche
     this.getDaemonPort = opts.getDaemonPort;
     this.repoRoot = opts.repoRoot ?? DEFAULT_REPO_ROOT;
     this.onEgressBlocked = opts.onEgressBlocked;
+    this.allowWindowsRestricted = opts.allowWindowsRestricted === true;
+    this.isWindowsRestrictedConfirmed = opts.isWindowsRestrictedConfirmed;
+    this.platform = opts.platform ?? process.platform;
   }
 
   async prepareLaunch(params: ExecutorIsolationLaunchParams): Promise<ExecutorIsolationLaunchResult> {
     if (params.signal.aborted) {
       throw new Error("ExecutorAborted: signal already aborted before launcher preparation");
     }
-    const hasBwrap = await probeBwrapAvailableAsync(this.bwrapBinary);
-    if (!hasBwrap && this.requireHardIsolation) {
-      throw new HardSandboxUnavailableError();
+    const isWin32 = this.platform === "win32";
+    const winRestrictedConfirmed =
+      isWin32 &&
+      (this.allowWindowsRestricted ||
+        this.isWindowsRestrictedConfirmed?.(params) === true ||
+        (params as { allowWindowsRestricted?: boolean }).allowWindowsRestricted === true);
+    const hasBwrap = isWin32 ? false : await probeBwrapAvailableAsync(this.bwrapBinary);
+    if (!hasBwrap && this.requireHardIsolation && !winRestrictedConfirmed) {
+      throw new HardSandboxUnavailableError(
+        isWin32
+          ? "HardSandboxUnavailable: Windows restricted CLI delegation requires explicit user confirmation"
+          : undefined,
+      );
+    }
+
+    if (isWin32) {
+      assertWorkspaceNotSensitive(params.scratchCwd, this.silanDataDir);
     }
 
     const stepDir = fs.mkdtempSync(path.join(os.tmpdir(), `silan-cli-iso-${params.harness}-`));
     if (process.platform !== "win32") fs.chmodSync(stepDir, 0o700);
     const privateHome = path.join(stepDir, "home");
     fs.mkdirSync(privateHome, { recursive: true, mode: 0o700 });
-    const egressSockPath = path.join(stepDir, "egress.sock");
+    const winTempWorkDir = isWin32 ? path.join(stepDir, "workspace") : null;
+    if (winTempWorkDir) {
+      fs.mkdirSync(winTempWorkDir, { recursive: true, mode: 0o700 });
+    }
+    const egressSockPath =
+      process.platform === "win32"
+        ? `\\\\.\\pipe\\silan-egress-${crypto.randomUUID()}`
+        : path.join(stepDir, "egress.sock");
 
     const effectiveDaemonPort = this.getDaemonPort?.() || this.daemonPort;
     const proxy = new LocalPinningProxy({
@@ -105,6 +140,37 @@ export class DaemonExecutorIsolationLauncher implements ExecutorIsolationLaunche
         params.signal.removeEventListener("abort", onAbort);
         await cleanupResources();
       };
+
+      if (isWin32 && winRestrictedConfirmed && winTempWorkDir) {
+        const shimHostPath = path.join(this.repoRoot, "apps/cli/src/sandbox-exec-shim.ts");
+        const cleanEnv = buildWindowsRestrictedCleanEnv({
+          isolatedHome: privateHome,
+          isolatedTemp: stepDir,
+          nodeBinDir: path.dirname(nodeRealPath),
+          silanDataDir: this.silanDataDir,
+          platform: "win32",
+          noProxyValue: "",
+        });
+        cleanEnv.SILAN_EGRESS_SOCK = egressSockPath;
+        cleanEnv.SILAN_EGRESS_PROXY_AUTH = basicAuth;
+        for (const [k, v] of Object.entries(params.env ?? {})) {
+          if (typeof v !== "string") continue;
+          if (/^(?:HTTP_PROXY|HTTPS_PROXY|ALL_PROXY|NO_PROXY)$/i.test(k)) continue;
+          const mapped = params.rwBindPaths?.find((b) => b.sandboxPath === v);
+          cleanEnv[k] = mapped ? mapped.hostPath : v;
+        }
+        return {
+          command: nodeRealPath,
+          args: [shimHostPath, "--", ...params.commandArgv],
+          cwd: winTempWorkDir,
+          env: cleanEnv,
+          isolationMode: "windows-restricted" as ExecutorIsolationLaunchResult["isolationMode"],
+          bridgeRootInSandbox: this.repoRoot,
+          mcpSocketInSandbox: params.mcpSocketPath,
+          nodePathInSandbox: nodeRealPath,
+          cleanup,
+        };
+      }
 
       if (!hasBwrap) {
         const shimHostPath = path.join(this.repoRoot, "apps/cli/src/sandbox-exec-shim.ts");

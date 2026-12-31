@@ -6,9 +6,14 @@ import {
   FlipDeliberationInputSchema,
   FlipMandateInputSchema,
   IdSchema,
+  isSystemPersonalInboxSpace,
+  PERSONAL_CHAT_SPACE_ALIAS,
+  PERSONAL_INBOX_COMPARTMENT_ID,
+  PERSONAL_INBOX_SPACE_ID,
   SpendBudgetConfigSchema,
   SpendRecordSchema,
   type DaemonEvent,
+  type Space,
   type SpendRecord,
   UpdateSpaceInputSchema,
 } from "../../../../packages/contracts/src/index.ts";
@@ -16,7 +21,9 @@ import { isSpendRecordUnpriced } from "../../../../packages/ports/src/model/inde
 import { isSpaceCompartmentShredded } from "../runtime/basis.ts";
 import { abortCollaborationsForSpace } from "../runtime/collaboration-runner.ts";
 import { hasActiveChildIsolatedHolds } from "../runtime/isolated-cascade.ts";
+import { resolveOrProvisionPersonalInboxSpace } from "../s2/space-instructions.ts";
 import { abortS2RunsForTarget } from "../s2/tool-backend.ts";
+import { buildCrossSpaceWorkQueueSnapshot } from "../s2/work-queue.ts";
 import {
   markSharedSpaceResponse,
   PRE_REDACTED_SENTINEL_SPACE_ID,
@@ -67,7 +74,7 @@ type CoreRouteDeps = Pick<RouteStorageCoreDeps, "dataDir" | "kernel" | "store" |
   Pick<RouteMemoryWikiDeps, "memoryStore" | "cognitionQueries" | "deliberationSearchStore"> &
   Pick<CognitionRuntimeDeps, "modelPort" | "planStore" | "trustCellStore" | "workspaceGrantStore" | "activeCollaborationAborts"> &
   Pick<S2Deps, "activeS2RunAborts" | "authorizationMode" | "enableDetachedRuns"> &
-  Partial<Pick<S2Deps, "getExecutionPolicyHealth" | "getExecutionPolicyState">> &
+  Partial<Pick<S2Deps, "getExecutionPolicyHealth" | "getExecutionPolicyState" | "activeWorkStore">> &
   Pick<RouteConnectorsDeps, "nodeHub"> &
   SpaceActivityDeps;
 
@@ -453,24 +460,67 @@ export function registerCoreRoutes(
   app.get("/api/spaces", (c) => {
     const auth = c.get("auth");
     const includeArchived = c.req.query("includeArchived") === "true";
+    const includeSystem =
+      c.req.query("includeSystem") === "1" || c.req.query("includeSystem") === "true";
     if (isUnrestrictedHuman(auth)) {
       c.set("sharedSpaceId", PRE_REDACTED_SENTINEL_SPACE_ID);
-      return c.json({ spaces: deps.store.listSpaces({ includeArchived }).map((s) => redactBySpaceScope(deps, auth, s, s.id)) });
+      const visibleSpaces = deps.store
+        .listSpaces({ includeArchived })
+        .filter((s) => includeSystem || !isSystemPersonalInboxSpace(s));
+      return c.json({
+        spaces: visibleSpaces.map((s) => redactBySpaceScope(deps, auth, s, s.id)),
+      });
     }
     if (!auth.spaceId) {
       return c.json({ error: "SovereignGateDenied: principal lacks bound spaceId" }, 403);
     }
     const owned = deps.store.getSpace(auth.spaceId);
-    if (!owned || (!includeArchived && owned.lifecycleState === "archived")) return c.json({ spaces: [] });
+    if (
+      !owned ||
+      (!includeArchived && owned.lifecycleState === "archived") ||
+      (!includeSystem && isSystemPersonalInboxSpace(owned))
+    ) {
+      return c.json({ spaces: [] });
+    }
     return c.json({ spaces: [owned] });
+  });
+
+  app.get("/api/work-queue", (c) => {
+    const auth = c.get("auth");
+    if (!auth.isHuman && auth.spaceId === undefined) {
+      return c.json({ error: "SovereignGateDenied: non-human principal lacks bound spaceId" }, 403);
+    }
+    if (isUnrestrictedHuman(auth)) {
+      c.set("sharedSpaceId", PRE_REDACTED_SENTINEL_SPACE_ID);
+    }
+    return c.json(buildCrossSpaceWorkQueueSnapshot(deps, auth));
   });
 
   app.get("/api/spaces/:id/activity", (c) => {
     const auth = c.get("auth");
-    const targetId = c.req.param("id");
-    const check = resolveAuthorizedSpaceId(auth, targetId);
-    if (!check.ok) return c.json({ error: check.error }, check.status);
-    const space = deps.store.getSpace(targetId);
+    const rawId = c.req.param("id");
+    let space: Space | undefined;
+    if (rawId === PERSONAL_CHAT_SPACE_ALIAS) {
+      const personalRes = resolveOrProvisionPersonalInboxSpace(deps, auth);
+      if (!personalRes.ok) {
+        if (personalRes.status === 410) {
+          return c.json(
+            buildCompartmentShredded410Body({
+              compartmentId: PERSONAL_INBOX_COMPARTMENT_ID,
+              shreddedSpaceId: PERSONAL_INBOX_SPACE_ID,
+              snapshotCursor: deps.store.getLatestCursor(),
+            }),
+            410,
+          );
+        }
+        return c.json({ error: personalRes.error }, personalRes.status);
+      }
+      space = personalRes.space;
+    } else {
+      const check = resolveAuthorizedSpaceId(auth, rawId);
+      if (!check.ok) return c.json({ error: check.error }, check.status);
+      space = deps.store.getSpace(rawId);
+    }
     if (!space) return c.json({ error: "SpaceNotFound" }, 404);
     markSharedSpaceResponse(c, deps, space.id);
     const parsedQuery = parseSpaceActivityQuery(c);
@@ -482,10 +532,29 @@ export function registerCoreRoutes(
 
   app.get("/api/spaces/:id", (c) => {
     const auth = c.get("auth");
-    const targetId = c.req.param("id");
-    const check = resolveAuthorizedSpaceId(auth, targetId);
-    if (!check.ok) return c.json({ error: check.error }, check.status);
-    const space = deps.store.getSpace(targetId);
+    const rawId = c.req.param("id");
+    let space: Space | undefined;
+    if (rawId === PERSONAL_CHAT_SPACE_ALIAS) {
+      const personalRes = resolveOrProvisionPersonalInboxSpace(deps, auth);
+      if (!personalRes.ok) {
+        if (personalRes.status === 410) {
+          return c.json(
+            buildCompartmentShredded410Body({
+              compartmentId: PERSONAL_INBOX_COMPARTMENT_ID,
+              shreddedSpaceId: PERSONAL_INBOX_SPACE_ID,
+              snapshotCursor: deps.store.getLatestCursor(),
+            }),
+            410,
+          );
+        }
+        return c.json({ error: personalRes.error }, personalRes.status);
+      }
+      space = personalRes.space;
+    } else {
+      const check = resolveAuthorizedSpaceId(auth, rawId);
+      if (!check.ok) return c.json({ error: check.error }, check.status);
+      space = deps.store.getSpace(rawId);
+    }
     if (!space) return c.json({ error: "SpaceNotFound" }, 404);
     const includeActRes = parseOptionalBoolQuery(c.req.query("includeActivity"), "includeActivity", false);
     if (!includeActRes.ok) return c.json({ error: includeActRes.error }, 400);

@@ -412,13 +412,13 @@ test("S2-ACI-4: Lightweight and heavyweight schema budgets stay strictly within 
       assert.ok(tightSel.estimatedTokens < tightBudget);
     }
 
-    // Keep 10-tool heavyweight wire footprint safely below the 64k window budget exercised by E1-8.
+    // Keep 13-tool heavyweight wire footprint safely below the 64k window budget exercised by E1-8.
     const heavyWireChars = defs
       .filter((d) => d.name !== "activate_tools")
       .reduce((acc, d) => acc + JSON.stringify({ name: d.name, description: d.description, parameters: d.parameters }).length, 0);
     assert.ok(
-      heavyWireChars <= (enableExplicitDirectoryGrants ? 11_000 : 9_500),
-      `10-tool heavyweight wire chars (${heavyWireChars}) exceeded compact ceiling (explicit=${enableExplicitDirectoryGrants})`,
+      heavyWireChars <= (enableExplicitDirectoryGrants ? 13_000 : 11_500),
+      `13-tool heavyweight wire chars (${heavyWireChars}) exceeded compact ceiling (explicit=${enableExplicitDirectoryGrants})`,
     );
   }
 });

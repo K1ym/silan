@@ -4,11 +4,15 @@ import {
   CreateSharedSpaceInputSchema,
   CreateSharedSpaceInviteInputSchema,
   EvictSharedSpaceMemberInputSchema,
+  isSystemPersonalInboxSpace,
   JoinSharedSpaceAsPeerInputSchema,
   JoinSharedSpaceInputSchema,
+  PERSONAL_CHAT_SPACE_ALIAS,
   PromoteSharedSpaceHostInputSchema,
   SharedSpaceForgetReceiptSchema,
   SharedSpaceWithdrawalReceiptSchema,
+  UpgradePersonalSpaceToSharedInputSchema,
+  UpgradePersonalSpaceToSharedResponseSchema,
   WithdrawSharedSpaceBodySchema,
   type SharedSpaceMember,
 } from "../../../../packages/contracts/src/index.ts";
@@ -636,5 +640,199 @@ export function registerSharedSpaceRoutes(
       tombstonedAtMs,
     });
     return c.json({ receipt, shredOutcome });
+  });
+
+  app.post("/api/spaces/:id/upgrade-shared", async (c) => {
+    const auth = c.get("auth");
+    if (!isUnrestrictedHuman(auth)) {
+      return c.json({ error: "SovereignGateDenied: upgrading a space to shared requires unrestricted human authority" }, 403);
+    }
+    const spaceId = c.req.param("id");
+    if (spaceId === PERSONAL_CHAT_SPACE_ALIAS) {
+      return c.json({ error: "CannotUpgradePersonalInbox: global personal chat inbox cannot be shared" }, 400);
+    }
+    const space = deps.store.getSpace(spaceId);
+    if (!space) return c.json({ error: "SpaceNotFound" }, 404);
+    if (isSystemPersonalInboxSpace(space)) {
+      return c.json({ error: "CannotUpgradePersonalInbox: global personal chat inbox cannot be shared" }, 400);
+    }
+    if (isSpaceCompartmentShredded(deps, space)) {
+      return c.json(
+        buildCompartmentShredded410Body({
+          compartmentId: space.compartmentId,
+          shreddedSpaceId: space.id,
+          snapshotCursor: deps.store.getLatestCursor(),
+        }),
+        410,
+      );
+    }
+    if (space.lifecycleState === "archived" || space.status === "dropped") {
+      return c.json({ error: `SpaceArchived: wake space '${space.id}' before sharing` }, 409);
+    }
+
+    let rawBody: unknown = {};
+    const rawText = await c.req.raw.text();
+    if (rawText.trim().length > 0) {
+      try {
+        rawBody = JSON.parse(rawText);
+      } catch {
+        return c.json({ error: "InvalidJsonBody" }, 400);
+      }
+    }
+    const parsed = UpgradePersonalSpaceToSharedInputSchema.safeParse(rawBody);
+    if (!parsed.success) {
+      const issue = parsed.error.issues[0];
+      return c.json({ error: `ValidationError: ${issue?.path.join(".") || "body"} ${issue?.message ?? "invalid"}` }, 400);
+    }
+    const body = parsed.data;
+    const ttlSeconds = body.ttlSeconds ?? 3600;
+    const role = body.role ?? "editor";
+    const inviteHint = body.inviteeLabel ? `${body.inviteeLabel} (${role})`.slice(0, 120) : undefined;
+    const self = deps.sharedSpaceHub.getPublicIdentity();
+    const authorityEpoch = deps.kernel.getAuthorityEpoch();
+
+    // Check if `:id` is already a Shared Space or already bound to an active upgraded Shared Space
+    const UPGRADE_TAG_PREFIX = "upgraded_shared:";
+    const existingBoundTag = space.tags.find((t) => t.startsWith(UPGRADE_TAG_PREFIX));
+    const boundCandidateId =
+      space.spaceKind === "shared"
+        ? space.id
+        : existingBoundTag
+          ? existingBoundTag.slice(UPGRADE_TAG_PREFIX.length)
+          : null;
+    const existingShared = boundCandidateId ? deps.sharedSpaces.getSharedSpace(boundCandidateId) : undefined;
+
+    if (existingShared && existingShared.status === "active" && !isCompartmentShreddedAnywhere(deps, existingShared.compartmentId)) {
+      if (existingShared.hostPubId !== self.pubId) {
+        return c.json({ error: "HostAuthorityRequired: only the current Host can issue invites" }, 403);
+      }
+      const rawInvite = deps.sharedSpaces.createInvite(existingShared.spaceId, existingShared.hostPubId, ttlSeconds, inviteHint);
+      const response = UpgradePersonalSpaceToSharedResponseSchema.parse({
+        ok: true,
+        spaceId: space.id,
+        sharedSpaceId: existingShared.spaceId,
+        invite: {
+          ...rawInvite,
+          role,
+          inviteeLabel: body.inviteeLabel ?? null,
+        },
+        alreadyShared: true,
+      });
+      return c.json(response, 200);
+    }
+
+    if (space.spaceKind === "shared" && existingShared?.status === "tombstoned") {
+      return c.json(shareWithdrawnBody(space.id), 409);
+    }
+
+    const sharedSpaceId = `shspc_${crypto.randomBytes(6).toString("hex")}`;
+    const sharedCompartmentId = deriveSharedSpaceCompartmentId(sharedSpaceId);
+    if (isCompartmentShreddedAnywhere(deps, sharedCompartmentId)) {
+      return c.json(
+        buildCompartmentShredded410Body({
+          compartmentId: sharedCompartmentId,
+          shreddedSpaceId: sharedSpaceId,
+          snapshotCursor: deps.store.getLatestCursor(),
+        }),
+        410,
+      );
+    }
+
+    const now = deps.nowMs();
+    const sharedSpaceRow = deps.store.createSpace(
+      {
+        id: sharedSpaceId,
+        name: space.name,
+        description: space.description,
+        status: "active",
+        mountedFolders: [],
+        compartmentId: sharedCompartmentId,
+        tags: ["shared-space", `upgraded_from:${space.id}`],
+      },
+      authorityEpoch,
+      { spaceKind: "shared" },
+    );
+    deps.kekManager.ensureCompartmentKek(deps.kernel, sharedSpaceRow.compartmentId);
+
+    const spaceKey = generateSharedSpaceKey();
+    try {
+      deps.sharedSpaces.saveSpaceKey(sharedSpaceRow.compartmentId, 1, spaceKey);
+    } finally {
+      zeroBuffer(spaceKey);
+    }
+
+    const hostMember: SharedSpaceMember = {
+      pubId: self.pubId,
+      displayName: "Host",
+      ed25519PubB64: self.ed25519PubB64,
+      x25519PubB64: self.x25519PubB64,
+      role: "host",
+      status: "active",
+      keyEpochAck: 1,
+      lastAckedSeq: 0,
+      joinedAtMs: now,
+      evictedAtMs: null,
+    };
+    const sharedMeta = deps.sharedSpaces.createSharedSpaceMeta({
+      spaceId: sharedSpaceRow.id,
+      compartmentId: sharedSpaceRow.compartmentId,
+      name: space.name,
+      description: space.description,
+      hostPubId: self.pubId,
+      keyEpoch: 1,
+      maxMembers: 5,
+      maxSourceDisclosureUnits: 64,
+      relayUrl: null,
+      allowPrivateLan: false,
+      localAllowlist: [],
+      members: [hostMember],
+    });
+    await deps.sharedSpaceHub.ensureRelaySubscription(sharedMeta);
+
+    const nextPersonalTags = [
+      ...space.tags.filter((t) => !t.startsWith(UPGRADE_TAG_PREFIX)),
+      `${UPGRADE_TAG_PREFIX}${sharedSpaceRow.id}`,
+    ].slice(0, 32);
+    deps.store.updateSpace(space.id, { tags: nextPersonalTags }, authorityEpoch);
+
+    const rawInvite = deps.sharedSpaces.createInvite(sharedSpaceRow.id, self.pubId, ttlSeconds, inviteHint);
+    deps.store.emitEvent({
+      type: "shared_space.created",
+      spaceId: sharedSpaceRow.id,
+      entityId: sharedSpaceRow.id,
+      authorityEpoch,
+      payload: {
+        compartmentId: sharedSpaceRow.compartmentId,
+        hostPubId: self.pubId,
+        keyEpoch: 1,
+        upgradedFromSpaceId: space.id,
+      },
+    });
+    deps.store.emitEvent({
+      type: "space.upgraded_to_shared",
+      spaceId: space.id,
+      entityId: sharedSpaceRow.id,
+      authorityEpoch,
+      payload: {
+        spaceId: space.id,
+        sharedSpaceId: sharedSpaceRow.id,
+        inviteId: rawInvite.inviteId,
+        role,
+        ...(body.inviteeLabel ? { inviteeLabel: body.inviteeLabel } : {}),
+      },
+    });
+
+    const response = UpgradePersonalSpaceToSharedResponseSchema.parse({
+      ok: true,
+      spaceId: space.id,
+      sharedSpaceId: sharedSpaceRow.id,
+      invite: {
+        ...rawInvite,
+        role,
+        inviteeLabel: body.inviteeLabel ?? null,
+      },
+      alreadyShared: false,
+    });
+    return c.json(response, 201);
   });
 }

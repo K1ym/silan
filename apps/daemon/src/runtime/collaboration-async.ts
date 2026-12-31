@@ -9,6 +9,10 @@ import {
 import { redactOutboundWireText } from "../../../../packages/ports/src/executor/index.ts";
 import { z } from "zod";
 import { deriveActorId } from "../routes/helpers.ts";
+import {
+  isSupervisedInteractiveSubtaskAllowed,
+  registerSupervisedInteractiveSubtaskContext,
+} from "../s2/interactive-subtask-session.ts";
 import { scopeAuthToSpace } from "../s2/saga-backend.ts";
 import {
   inspectExecutorOutputPayload, inspectSensitiveWritePayload, resolveSensitiveWriteFirewall,
@@ -133,6 +137,8 @@ const sha256Hex = (text: string) => crypto.createHash("sha256").update(text, "ut
 const fail = (status: number, code: string, error: string, details?: Record<string, unknown>) =>
   ({ ok: false as const, status, code, error, ...(details ? { details } : {}) });
 
+export { isSupervisedInteractiveSubtaskAllowed, registerSupervisedInteractiveSubtaskContext };
+
 function parseRunBasis(runBasisJson: string): AsyncSubtaskRunBasisSnapshot | null {
   try {
     const parsed = JSON.parse(runBasisJson) as AsyncSubtaskRunBasisSnapshot;
@@ -162,9 +168,16 @@ function assertAsyncSubtaskGate(params: {
   auth: DaemonAuthContext;
   space: Space | null;
   actorId?: string;
+  parentRunId?: string;
 }): { ok: true; space: Space; actorId: string } | ReturnType<typeof fail> {
   const { deps, auth, space } = params;
-  if (deps.enableDetachedRuns !== true) {
+  if (
+    !isSupervisedInteractiveSubtaskAllowed(deps, {
+      auth,
+      spaceId: space?.id ?? null,
+      parentRunId: params.parentRunId ?? null,
+    })
+  ) {
     return fail(501, "DetachedExecutionDisabled", "DetachedExecutionDisabled: background async subtasks are disabled by default (enableDetachedRuns is false)");
   }
   const actorId = params.actorId ?? deriveActorId(auth);
@@ -397,7 +410,12 @@ export async function launchAsyncSubtask(params: LaunchAsyncSubtaskParams): Prom
     return fail(400, "InvalidSubtaskInput", parsedInput.error.issues.map((i) => `${i.path.join(".") || "root"}: ${i.message}`).join("; "));
   }
   const input = parsedInput.data;
-  const gate = assertAsyncSubtaskGate({ deps, auth, space: params.space });
+  const gate = assertAsyncSubtaskGate({
+    deps,
+    auth,
+    space: params.space,
+    parentRunId: params.parentRunId,
+  });
   if (!gate.ok) return gate;
   const { space, actorId } = gate;
 
@@ -727,10 +745,18 @@ export async function launchAsyncSubtask(params: LaunchAsyncSubtaskParams): Prom
         deps, space, record: buildQueueRecord(queueReason, cooldownUntilMs),
         ...(userWordsDisclosure.verbatimUserWords !== undefined ? { ephemeralVerbatimUserWords: userWordsDisclosure.verbatimUserWords } : {}),
       });
+      deps.store.emitEvent({
+        type: "collaboration.queued", spaceId: space.id, entityId: createdQueued.run.id,
+        authorityEpoch: deps.kernel.getAuthorityEpoch(),
+        payload: {
+          runId: createdQueued.run.id, status: "planned", queueReason, notBeforeMs: cooldownUntilMs,
+          executor: execRes.harness, goal: redactedGoal, parentRunId: params.parentRunId,
+        },
+      });
     } catch (err) {
       deps.store.collaborations.transitionStatus({
         runId: createdQueued.run.id, expectedStatuses: ["planned"], nextStatus: "failed",
-        authorityEpoch: deps.kernel.getAuthorityEpoch(), eventType: "collaboration.stalled", eventPayload: { reason: "queue_enqueue_failed" },
+        authorityEpoch: deps.kernel.getAuthorityEpoch(), eventType: "collaboration.failed", eventPayload: { reason: "queue_enqueue_failed" },
       });
       throw err;
     }
@@ -751,7 +777,9 @@ export async function launchAsyncSubtask(params: LaunchAsyncSubtaskParams): Prom
     const created = createdRes.created;
     saveCollaborationRunBaseline(deps, space, created.run.id, baselineScope);
     const runningRun = deps.store.collaborations.transitionStatus({
-      runId: created.run.id, expectedStatuses: ["planned"], nextStatus: "running", authorityEpoch: fullRunBasis.authorityEpoch,
+      runId: created.run.id, expectedStatuses: ["planned"], nextStatus: "running",
+      authorityEpoch: fullRunBasis.authorityEpoch, eventType: "collaboration.running",
+      eventPayload: { executor: execRes.harness, goal: redactedGoal, parentRunId: params.parentRunId },
     });
     if (!runningRun) return fail(409, "SubtaskStartConflict", "SubtaskStartConflict");
 
@@ -916,12 +944,8 @@ export async function cancelAsyncSubtask(params: {
   let cancelled = false;
   if (bundle.run.status === "planned") {
     cancelled = cancelQueuedAsyncSubtask({
-      deps: params.deps,
-      spaceId: gate.space.id,
-      compartmentId: gate.space.compartmentId,
-      runId: bundle.run.id,
-      actorId: gate.actorId,
-      reason: params.reason,
+      deps: params.deps, spaceId: gate.space.id, compartmentId: gate.space.compartmentId,
+      runId: bundle.run.id, actorId: gate.actorId, reason: params.reason,
     });
   } else {
     const transitioned = params.deps.store.collaborations.transitionStatus({
@@ -931,12 +955,7 @@ export async function cancelAsyncSubtask(params: {
     });
     cancelled = transitioned !== null;
     if (cancelled) {
-      recordAsyncSubtaskCompletionReceipt({
-        deps: params.deps,
-        space: gate.space,
-        runId: bundle.run.id,
-        terminalReason: params.reason ?? "cancelled_by_parent",
-      });
+      recordAsyncSubtaskCompletionReceipt({ deps: params.deps, space: gate.space, runId: bundle.run.id, terminalReason: params.reason ?? "cancelled_by_parent" });
     }
   }
   if (!active) {
@@ -954,9 +973,15 @@ export async function cancelAsyncSubtask(params: {
 export function isAsyncSubtaskEligibleForTurn(params: {
   readonly deps: RouteSafeDaemonDeps; readonly auth: DaemonAuthContext; readonly space: Space | null;
   readonly bot: Bot | null; readonly capCeiling: BotCapPreset; readonly delegationDepth?: number;
+  readonly parentRunId?: string;
 }): boolean {
   if (params.bot !== null || (params.delegationDepth ?? 0) >= 1 || !params.capCeiling.allowedRights.includes("ReadPlain")) {
     return false;
   }
-  return assertAsyncSubtaskGate({ deps: params.deps, auth: params.auth, space: params.space }).ok;
+  return assertAsyncSubtaskGate({
+    deps: params.deps,
+    auth: params.auth,
+    space: params.space,
+    parentRunId: params.parentRunId,
+  }).ok;
 }

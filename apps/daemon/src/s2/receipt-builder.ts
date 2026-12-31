@@ -365,7 +365,9 @@ export function buildResumeResponseEnrichment(params: {
     } catch { /* ignore */ }
   }
   for (const tc of params.s2Trace?.toolCalls ?? []) {
-    if (tc.noteId && tc.status === "ok") recordNote(tc.noteId, "note_patch_blocks", tc.noteRevision);
+    if (tc.noteId && tc.status === "ok") {
+      recordNote(tc.noteId, tc.toolName === "note_create" ? "note_create" : "note_patch_blocks", tc.noteRevision);
+    }
   }
 
   let pendingSuspension: TwoLineReceiptPendingSuspension | null = null;

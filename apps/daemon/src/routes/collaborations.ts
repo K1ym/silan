@@ -122,6 +122,31 @@ export function registerCollaborationRoutes(
   app: Hono<{ Variables: DaemonVariables }>,
   deps: RouteSafeDaemonDeps,
 ): void {
+  const emitStepProgressWsEvent = (spaceId: string, runId: string, ev: Parameters<NonNullable<Parameters<typeof executeCollaborationStep>[0]["onEvent"]>>[0]) => {
+    try {
+      const stepIdx = "stepIndex" in ev && typeof ev.stepIndex === "number" ? ev.stepIndex : undefined;
+      const toolNm = "toolName" in ev && typeof ev.toolName === "string" ? ev.toolName : undefined;
+      const toolSt = "status" in ev && typeof ev.status === "string" ? ev.status : undefined;
+      const phase = ev.type === "s2_status" ? ev.kind : undefined;
+      deps.store.emitEvent({
+        type: "collaboration.step_progress",
+        spaceId,
+        entityId: runId,
+        authorityEpoch: deps.kernel.getAuthorityEpoch(),
+        payload: {
+          runId,
+          eventKind: ev.type,
+          ...(stepIdx !== undefined ? { stepIndex: stepIdx } : {}),
+          ...(toolNm ? { toolName: toolNm.slice(0, 128) } : {}),
+          ...(toolSt ? { toolStatus: toolSt } : {}),
+          ...(phase ? { phase } : {}),
+        },
+      });
+    } catch {
+      // non-fatal progress event
+    }
+  };
+
   app.post("/api/spaces/:id/collaborations", async (c) => {
     const auth = c.get("auth");
     if (!auth.isHuman) {
@@ -232,11 +257,20 @@ export function registerCollaborationRoutes(
     saveCollaborationRunBaseline(deps, space, created.run.id);
 
     if (parsed.data.autoStart) {
+      let lastAutoStartUpdateMs = 0;
       const firstStep = await executeCollaborationStep({
         deps,
         auth,
         runId: created.run.id,
         body: { synthesize: false },
+        onEvent: (ev) => {
+          if (ev.type === "tool_update") {
+            const nowEv = deps.nowMs();
+            if (nowEv - lastAutoStartUpdateMs < 250) return;
+            lastAutoStartUpdateMs = nowEv;
+          }
+          emitStepProgressWsEvent(space.id, created.run.id, ev);
+        },
       });
       if (firstStep.ok) {
         return c.json(
@@ -344,6 +378,7 @@ export function registerCollaborationRoutes(
     }
 
     const events: unknown[] = [];
+    let lastStepUpdateMs = 0;
     const res = await executeCollaborationStep({
       deps,
       auth,
@@ -353,7 +388,15 @@ export function registerCollaborationRoutes(
       delegationDepth: parsed.extras.delegationDepth,
       delegationModelPreset: parsed.extras.delegationModelPreset,
       taskFanoutCount: parsed.extras.taskFanoutCount,
-      onEvent: (ev) => events.push(ev),
+      onEvent: (ev) => {
+        events.push(ev);
+        if (ev.type === "tool_update") {
+          const nowEv = deps.nowMs();
+          if (nowEv - lastStepUpdateMs < 250) return;
+          lastStepUpdateMs = nowEv;
+        }
+        emitStepProgressWsEvent(existing.run.spaceId, runId, ev);
+      },
     });
     if (!res.ok) return c.json(res.body, res.status);
     return c.json({
@@ -431,6 +474,7 @@ export function registerCollaborationRoutes(
             if (disconnected || reqSignal.aborted) break;
             const cur = deps.store.collaborations.getRun(runId);
             if (!cur || (cur.run.status !== "planned" && cur.run.status !== "running")) break;
+            let lastRunUpdateMs = 0;
             const res = await executeCollaborationStep({
               deps,
               auth,
@@ -440,7 +484,15 @@ export function registerCollaborationRoutes(
               delegationDepth: runExtras.delegationDepth,
               delegationModelPreset: runExtras.delegationModelPreset,
               taskFanoutCount: runExtras.taskFanoutCount,
-              onEvent: (ev) => safeSend("executor", ev),
+              onEvent: (ev) => {
+                safeSend("executor", ev);
+                if (ev.type === "tool_update") {
+                  const nowEv = deps.nowMs();
+                  if (nowEv - lastRunUpdateMs < 250) return;
+                  lastRunUpdateMs = nowEv;
+                }
+                emitStepProgressWsEvent(existing.run.spaceId, runId, ev);
+              },
             });
             if (disconnected || reqSignal.aborted) break;
             if (!res.ok) {
