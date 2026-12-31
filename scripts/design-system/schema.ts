@@ -161,6 +161,8 @@ export function findUiVendorPortScope(
 // Canonical excluded/forbidden workspace packages per TECH_STACK.md §3.2 & Frontend Plan A (shared single source of truth).
 export const FORBIDDEN_WORKSPACE_PACKAGE_EXACT: ReadonlySet<string> = new Set([
   "@anthropic-ai/claude-agent-sdk",
+  "@openai/codex-sdk",
+  "@openai/codex",
   "arctic",
   "ical.js",
   "trufflehog",

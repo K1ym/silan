@@ -18,7 +18,7 @@ import {
   fauxText,
   fauxThinking,
 } from "@earendil-works/pi-ai";
-import type { ThreadEvent } from "@openai/codex-sdk";
+import type { ThreadEvent } from "../packages/ports/src/executor/codex-adapter.ts";
 import { runCli } from "../apps/cli/src/index.ts";
 import { createDaemon } from "../apps/daemon/src/index.ts";
 import { computeRoundIdempotencyKey } from "../apps/daemon/src/runtime/collaboration-runner.ts";

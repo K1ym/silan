@@ -15,7 +15,7 @@ import {
   type Context,
   type Model,
 } from "@earendil-works/pi-ai";
-import type { ThreadEvent } from "@openai/codex-sdk";
+import type { ThreadEvent } from "../packages/ports/src/executor/codex-adapter.ts";
 import { createDaemon, type DaemonAuthContext, type DaemonHandle } from "../apps/daemon/src/index.ts";
 import {
   inspectSubtaskBasisFreshness,

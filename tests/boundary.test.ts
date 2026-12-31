@@ -636,6 +636,8 @@ test("BOUNDARY-2: Ring-0 (packages/kernel/src) contains ZERO business-domain voc
     "@blocksuite/store",
     "sqlite-vec",
     "@anthropic-ai/claude-agent-sdk",
+    "@openai/codex-sdk",
+    "@openai/codex",
     "@blocknote/core",
   ]) {
     assert.equal(isForbiddenPackage(forbidden), true, `BOUNDARY-2 must reject forbidden package '${forbidden}'`);

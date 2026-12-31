@@ -231,9 +231,14 @@ jobs:
               unset "$var"
             fi
           done
+          EFFECTIVE_BUNDLES="${{ matrix.bundles }}"
+          # WiX MSI forbids non-numeric SemVer prerelease suffixes (e.g. -alpha.1); ship NSIS .exe on prereleases and .exe + .msi on GA.
+          if [ "${{ matrix.id }}" = "windows-x64" ] && [ "${{ needs.validate.outputs.is_prerelease }}" = "true" ]; then
+            EFFECTIVE_BUNDLES="nsis"
+          fi
           npx --yes @tauri-apps/cli@^2 build \
             --target "${{ matrix.rust_target }}" \
-            --bundles "${{ matrix.bundles }}"
+            --bundles "${EFFECTIVE_BUNDLES}"
 
       - name: Collect installers for ${{ matrix.id }}
         shell: bash

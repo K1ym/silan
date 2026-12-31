@@ -1,6 +1,12 @@
 import fs from "node:fs";
 import path from "node:path";
-import { Codex, type CodexOptions, type ThreadEvent, type ThreadOptions } from "@openai/codex-sdk";
+import {
+  CodexCliClient,
+  type CodexOptions,
+  type ThreadEvent,
+  type ThreadOptions,
+} from "./codex-cli-bridge.ts";
+export type { CodexOptions, ThreadEvent, ThreadOptions } from "./codex-cli-bridge.ts";
 import type { Right } from "../../../kernel/src/index.ts";
 import { zeroBuffer, type OutputRedactor, type PreSendSecretScanner } from "../../../secrets/src/index.ts";
 import type { CompartmentEnvelopeStore } from "../effects/envelope-store.ts";
@@ -189,7 +195,9 @@ child.on("error", () => process.exit(127));
 }
 
 /**
- * Production ExecutorPort over @openai/codex-sdk (Apache-2.0, Wave E2 `--unshare-all` parity).
+ * Production ExecutorPort over a user-installed `codex` CLI binary (zero-SDK subprocess bridge,
+ * Wave E2 `--unshare-all` parity). Never bundles `@openai/codex` binaries inside Silan; probes
+ * user-installed `codex` on demand.
  * Enforces scratch cwd (or consented disposable worktree), Rank-8 `ExecutorIsolationLauncher`,
  * `config.mcp_servers` -> `/run/silan/mcp.sock`, incremental `item.updated` streaming deduped
  * against `item.completed`, `@earendil-works/pi-ai` `calculateCost`, and Space/Bot-KEK sessions
@@ -212,7 +220,7 @@ export class CodexExecutorAdapter implements ExecutorPort {
     this.redactor = opts.redactor;
     this.scanner = opts.scanner;
     this.hasCustomFactory = Boolean(opts.codexFactory);
-    this.codexFactory = opts.codexFactory ?? ((co) => new Codex(co));
+    this.codexFactory = opts.codexFactory ?? ((co) => new CodexCliClient(co));
     this.nowMs = opts.nowMs ?? (() => Date.now());
     this.capabilities = {
       harness: "codex",
@@ -227,7 +235,14 @@ export class CodexExecutorAdapter implements ExecutorPort {
   async isAvailable(): Promise<{ available: boolean; reason?: string }> {
     if (this.hasCustomFactory) return { available: true };
     const probed = probeExecutableAvailable(this.codexPathOverride ?? "codex");
-    return probed.available ? { available: true } : { available: false, reason: probed.reason ?? "codex binary not found" };
+    return probed.available
+      ? { available: true }
+      : {
+          available: false,
+          reason:
+            probed.reason ??
+            "codex CLI not installed (optional — install on demand via `npm i -g @openai/codex`)",
+        };
   }
 
   async executeStep(req: ExecutorStepRequest): Promise<ExecutorStepResult> {

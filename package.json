@@ -28,7 +28,6 @@
     "@modelcontextprotocol/sdk": "^1.32.3",
     "@noble/ciphers": "^2.5.0",
     "@noble/curves": "^2.5.1",
-    "@openai/codex-sdk": "^0.179.0",
     "@playwright/mcp": "^0.0.88",
     "diff": "^9.0.0",
     "hono": "^5.0.3",

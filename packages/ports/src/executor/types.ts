@@ -686,7 +686,32 @@ function resolveCodexNpmWrapperNativeBinary(realPath: string): string | null {
   }
 }
 
-/** Real filesystem + PATH executable probe (`fs.constants.X_OK`) for external CLI adapters (`Wave E2`). */
+function collectStandardUserCliDirs(): string[] {
+  const home = os.homedir();
+  if (process.platform === "win32") {
+    const appData = process.env.APPDATA ?? path.join(home, "AppData", "Roaming");
+    const localAppData = process.env.LOCALAPPDATA ?? path.join(home, "AppData", "Local");
+    return [
+      path.join(appData, "npm"),
+      path.join(localAppData, "Programs"),
+      path.join(home, ".local", "bin"),
+      path.join(home, ".cargo", "bin"),
+      path.join(home, ".volta", "bin"),
+      path.join(home, ".bun", "bin"),
+    ];
+  }
+  return [
+    "/opt/homebrew/bin",
+    "/usr/local/bin",
+    path.join(home, ".local", "bin"),
+    path.join(home, ".npm-global", "bin"),
+    path.join(home, ".cargo", "bin"),
+    path.join(home, ".volta", "bin"),
+    path.join(home, ".bun", "bin"),
+  ];
+}
+
+/** Real filesystem + PATH + user-install-dir executable probe (`fs.constants.X_OK`) for external CLI adapters (`Wave E2`). */
 export function probeExecutableAvailable(binaryPath: string): { available: boolean; resolvedPath?: string; reason?: string } {
   const trimmed = binaryPath.trim();
   if (!trimmed) return { available: false, reason: "empty binary path" };
@@ -694,30 +719,44 @@ export function probeExecutableAvailable(binaryPath: string): { available: boole
     try {
       const st = fs.statSync(candidate);
       if (!st.isFile()) return null;
-      fs.accessSync(candidate, fs.constants.X_OK);
+      if (process.platform !== "win32") {
+        fs.accessSync(candidate, fs.constants.X_OK);
+      }
       const real = fs.realpathSync(candidate);
       return resolveCodexNpmWrapperNativeBinary(real);
     } catch {
       return null;
     }
   };
+  const candidateNames =
+    process.platform === "win32" && !/\.(exe|cmd|bat)$/iu.test(trimmed)
+      ? [trimmed, `${trimmed}.exe`, `${trimmed}.cmd`]
+      : [trimmed];
   if (trimmed.includes("/") || trimmed.includes("\\")) {
-    const abs = path.resolve(trimmed);
-    const real = resolveRunnable(abs);
-    return real
-      ? { available: true, resolvedPath: real }
-      : { available: false, reason: `binary '${trimmed}' not found or not executable` };
+    for (const name of candidateNames) {
+      const abs = path.resolve(name);
+      const real = resolveRunnable(abs);
+      if (real) return { available: true, resolvedPath: real };
+    }
+    return { available: false, reason: `binary '${trimmed}' not found or not executable` };
   }
-  const pathEnv = process.env.PATH ?? "/usr/local/bin:/usr/bin:/bin";
-  for (const dir of pathEnv.split(path.delimiter)) {
-    if (!dir) continue;
-    const candidate = path.join(dir, trimmed);
-    const real = resolveRunnable(candidate);
-    if (real) {
-      return { available: true, resolvedPath: real };
+  const hasExplicitEmptyPath = process.env.PATH === "";
+  const pathDirs = (process.env.PATH ?? "/usr/local/bin:/usr/bin:/bin")
+    .split(path.delimiter)
+    .filter((d) => d.length > 0);
+  const searchDirs = hasExplicitEmptyPath
+    ? []
+    : Array.from(new Set([...pathDirs, ...collectStandardUserCliDirs()]));
+  for (const dir of searchDirs) {
+    for (const name of candidateNames) {
+      const candidate = path.join(dir, name);
+      const real = resolveRunnable(candidate);
+      if (real) {
+        return { available: true, resolvedPath: real };
+      }
     }
   }
-  return { available: false, reason: `binary '${trimmed}' not found on PATH` };
+  return { available: false, reason: `binary '${trimmed}' not found on PATH or standard user install directories` };
 }
 
 export function createIsolatedTempDir(prefix: string): { dir: string; cleanup: () => void } {
