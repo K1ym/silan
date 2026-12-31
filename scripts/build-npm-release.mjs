@@ -23,6 +23,7 @@ function parseArgs(argv) {
   const opts = {
     version: "",
     outDir: path.join(repoRoot, "release-artifacts"),
+    webDistDir: path.join(repoRoot, "apps", "web", "dist"),
     skipWebBuild: false,
   };
   for (let i = 0; i < argv.length; i += 1) {
@@ -35,11 +36,15 @@ function parseArgs(argv) {
       opts.outDir = path.resolve(argv[++i]);
     } else if (arg.startsWith("--out-dir=")) {
       opts.outDir = path.resolve(arg.slice("--out-dir=".length));
+    } else if (arg === "--web-dist-dir" && argv[i + 1]) {
+      opts.webDistDir = path.resolve(argv[++i]);
+    } else if (arg.startsWith("--web-dist-dir=")) {
+      opts.webDistDir = path.resolve(arg.slice("--web-dist-dir=".length));
     } else if (arg === "--skip-web-build") {
       opts.skipWebBuild = true;
     } else if (arg === "-h" || arg === "--help") {
       console.log(
-        "Usage: node scripts/build-npm-release.mjs --version <2.x.y[-alpha.N]> [--out-dir <dir>] [--skip-web-build]",
+        "Usage: node scripts/build-npm-release.mjs --version <2.x.y[-alpha.N]> [--out-dir <dir>] [--web-dist-dir <dir>] [--skip-web-build]",
       );
       process.exit(0);
     } else {
@@ -92,7 +97,7 @@ function main() {
     });
   }
 
-  const webDistIndex = path.join(repoRoot, "apps", "web", "dist", "index.html");
+  const webDistIndex = path.join(opts.webDistDir, "index.html");
   if (!fs.existsSync(webDistIndex)) {
     throw new Error(`MissingWebDist: ${webDistIndex} not found (run apps/web build first)`);
   }
@@ -126,7 +131,6 @@ function main() {
       "packages/ports",
       "apps/daemon",
       "apps/cli",
-      "apps/web/dist",
       "config",
     ];
     for (const rel of runtimeDirs) {
@@ -135,6 +139,7 @@ function main() {
         copyFiltered(absSrc, path.join(runtimeStage, rel));
       }
     }
+    copyFiltered(opts.webDistDir, path.join(runtimeStage, "apps", "web", "dist"));
 
     const runtimeTarballName = `silan-runtime-v${version}.tar.gz`;
     const runtimeTarballPath = path.join(opts.outDir, runtimeTarballName);

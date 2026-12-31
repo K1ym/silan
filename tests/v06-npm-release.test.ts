@@ -30,13 +30,26 @@ test("NPM-RELEASE-1: @eremion/silan takeover rejects <2.0.0 downgrade, builds ve
   assert.throws(() => validateTarEntryPaths(["/etc/passwd"]), /UnsafeArchiveEntry/);
   validateTarEntryPaths(["./package.json", "apps/cli/src/bin.ts"]);
 
-  // 3. Build real release artifacts into a temp outDir
+  // 3. Build real release artifacts into a temp outDir using a self-contained web-dist fixture
   const outDir = makeTempDir("silan-npm-release-");
   const cacheDir = makeTempDir("silan-npm-cache-");
+  const webDistFixture = makeTempDir("silan-npm-webdist-");
+  fs.mkdirSync(path.join(webDistFixture, "assets"), { recursive: true });
+  fs.writeFileSync(path.join(webDistFixture, "index.html"), "<!doctype html><title>Silan</title>\n", "utf8");
+  fs.writeFileSync(path.join(webDistFixture, "assets", "app.js"), "console.log('silan');\n", "utf8");
   try {
     const out = execFileSync(
       process.execPath,
-      ["scripts/build-npm-release.mjs", "--version", "2.0.0-alpha.1", "--out-dir", outDir, "--skip-web-build"],
+      [
+        "scripts/build-npm-release.mjs",
+        "--version",
+        "2.0.0-alpha.1",
+        "--out-dir",
+        outDir,
+        "--web-dist-dir",
+        webDistFixture,
+        "--skip-web-build",
+      ],
       { encoding: "utf8" },
     );
     const summary = JSON.parse(out) as {
@@ -154,5 +167,6 @@ test("NPM-RELEASE-1: @eremion/silan takeover rejects <2.0.0 downgrade, builds ve
   } finally {
     fs.rmSync(outDir, { recursive: true, force: true });
     fs.rmSync(cacheDir, { recursive: true, force: true });
+    fs.rmSync(webDistFixture, { recursive: true, force: true });
   }
 });
