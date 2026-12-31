@@ -2818,7 +2818,7 @@ dependencies = [
 
 [[package]]
 name = "silan-desktop"
-version = "2.0.0-alpha.1"
+version = "2.0.0-alpha.2"
 dependencies = [
  "block2",
  "libc",
@@ -2837,7 +2837,7 @@ dependencies = [
 
 [[package]]
 name = "silan-desktop-core"
-version = "2.0.0-alpha.1"
+version = "2.0.0-alpha.2"
 dependencies = [
  "libc",
  "serde",

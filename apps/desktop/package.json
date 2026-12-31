@@ -1,12 +1,12 @@
 {
   "name": "@silan/desktop",
-  "version": "2.0.0-alpha.1",
+  "version": "2.0.0-alpha.2",
   "private": true,
   "type": "module",
   "license": "Apache-2.0",
   "description": "Silan Tauri v2 pure Ring-2 native desktop thin shell hosting the embedded Node 24 Silan daemon and @silan/web UI.",
   "scripts": {
-    "prepare-runtime": "node ../../scripts/build-desktop-runtime.mjs --version 2.0.0-alpha.1",
+    "prepare-runtime": "node ../../scripts/build-desktop-runtime.mjs --version 2.0.0-alpha.2",
     "verify-runtime": "node ../../scripts/build-desktop-runtime.mjs --verify-layout",
     "test:core": "cargo test --manifest-path src-tauri/Cargo.toml -p silan-desktop-core",
     "dev": "cargo tauri dev",

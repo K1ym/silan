@@ -11,6 +11,7 @@ import { promisify } from "node:util";
 import { createModels, fauxAssistantMessage, fauxProvider } from "@earendil-works/pi-ai";
 import { runCli } from "../apps/cli/src/index.ts";
 import { createDaemon } from "../apps/daemon/src/index.ts";
+import { DAEMON_VERSION } from "../apps/daemon/src/routes/index.ts";
 import {
   IME_PAIRING_GRANT_TYPE,
   IME_REFRESH_GRANT_TYPE,
@@ -99,7 +100,7 @@ test("V03-W3-1: Living Notes HTTP & CLI — server-derived authorship, anti-forg
   try {
     const health = await apiJson(daemon.url, null, "GET", "/health");
     assert.equal(health.status, 200);
-    assert.equal(health.json.version, "2.0.0-alpha.1");
+    assert.equal(health.json.version, DAEMON_VERSION);
 
     const spRes = await apiJson(daemon.url, ADMIN_TOK, "POST", "/api/spaces", {
       id: "spc_notes",

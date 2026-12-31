@@ -12,6 +12,16 @@ on:
         required: true
         default: "24.24.0"
         type: string
+      platforms:
+        description: "Target platform subset to build (use windows-x64 for fast Windows-only prerelease testing)"
+        required: true
+        default: "all"
+        type: choice
+        options:
+          - all
+          - windows-x64
+          - macos
+          - linux-x64
       dry_run:
         description: "Build cross-platform installers and checksums without touching GitHub Releases"
         required: true
@@ -40,6 +50,7 @@ jobs:
       node_version: ${{ steps.resolve.outputs.node_version }}
       dry_run: ${{ steps.resolve.outputs.dry_run }}
       attach_release: ${{ steps.resolve.outputs.attach_release }}
+      matrix: ${{ steps.resolve.outputs.matrix }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -64,11 +75,54 @@ jobs:
           else
             IS_PRE="false"
           fi
+          MATRIX_JSON="$(node --input-type=module -e '
+            const allTargets = [
+              {
+                id: "windows-x64",
+                os: "windows-latest",
+                desktop_target: "win32-x64",
+                rust_target: "x86_64-pc-windows-msvc",
+                bundles: "nsis,msi",
+              },
+              {
+                id: "macos-arm64",
+                os: "macos-latest",
+                desktop_target: "darwin-arm64",
+                rust_target: "aarch64-apple-darwin",
+                bundles: "dmg",
+              },
+              {
+                id: "macos-x64",
+                os: "macos-latest",
+                desktop_target: "darwin-x64",
+                rust_target: "x86_64-apple-darwin",
+                bundles: "dmg",
+              },
+              {
+                id: "linux-x64",
+                os: "ubuntu-24.04",
+                desktop_target: "linux-x64",
+                rust_target: "x86_64-unknown-linux-gnu",
+                bundles: "appimage,deb",
+              },
+            ];
+            const choice = process.argv[1] || "all";
+            const filtered = allTargets.filter((entry) => {
+              if (choice === "all") return true;
+              if (choice === "macos") return entry.id.startsWith("macos-");
+              return entry.id === choice;
+            });
+            if (filtered.length === 0) {
+              throw new Error(`InvalidPlatformsChoice: ${choice}`);
+            }
+            process.stdout.write(JSON.stringify({ include: filtered }));
+          ' "${{ inputs.platforms }}")"
           echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
           echo "is_prerelease=${IS_PRE}" >> "$GITHUB_OUTPUT"
           echo "node_version=${NODE_VER}" >> "$GITHUB_OUTPUT"
           echo "dry_run=${{ inputs.dry_run }}" >> "$GITHUB_OUTPUT"
           echo "attach_release=${{ inputs.attach_release }}" >> "$GITHUB_OUTPUT"
+          echo "matrix=${MATRIX_JSON}" >> "$GITHUB_OUTPUT"
       - name: Verify desktop core Rust unit tests and packaging gates
         run: |
           npm ci
@@ -80,28 +134,7 @@ jobs:
     timeout-minutes: 45
     strategy:
       fail-fast: false
-      matrix:
-        include:
-          - id: windows-x64
-            os: windows-latest
-            desktop_target: win32-x64
-            rust_target: x86_64-pc-windows-msvc
-            bundles: nsis,msi
-          - id: macos-arm64
-            os: macos-latest
-            desktop_target: darwin-arm64
-            rust_target: aarch64-apple-darwin
-            bundles: dmg
-          - id: macos-x64
-            os: macos-latest
-            desktop_target: darwin-x64
-            rust_target: x86_64-apple-darwin
-            bundles: dmg
-          - id: linux-x64
-            os: ubuntu-24.04
-            desktop_target: linux-x64
-            rust_target: x86_64-unknown-linux-gnu
-            bundles: appimage,deb
+      matrix: ${{ fromJson(needs.validate.outputs.matrix) }}
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4

@@ -11,6 +11,7 @@ import {
 } from "@earendil-works/pi-ai";
 import { runCli } from "../apps/cli/src/index.ts";
 import { createDaemon } from "../apps/daemon/src/index.ts";
+import { DAEMON_VERSION } from "../apps/daemon/src/routes/index.ts";
 import type { DaemonAuthContext, DaemonAuthRequest } from "../apps/daemon/src/types.ts";
 import {
   buildSituationFrame,
@@ -1049,10 +1050,10 @@ test("V031-8: 3-window deterministic relay CLI (decide -> remember -> brief -> g
   const cliDeps = { baseUrl: daemon.url, authToken: tok, dataDir, cwd: workDir };
 
   try {
-    // 0. /health version == "2.0.0-alpha.1"
+    // 0. /health version == DAEMON_VERSION
     const health = await apiJson(daemon.url, null, "GET", "/health");
     assert.equal(health.status, 200);
-    assert.equal(health.json.version, "2.0.0-alpha.1");
+    assert.equal(health.json.version, DAEMON_VERSION);
 
     await runCli(["space", "create", "Relay Ops", "--id", "spc_relay", "--json"], cliDeps);
 

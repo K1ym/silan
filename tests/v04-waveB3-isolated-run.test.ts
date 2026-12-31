@@ -15,6 +15,7 @@ import {
 import { WebSocket } from "ws";
 import { runCli } from "../apps/cli/src/index.ts";
 import { createDaemon } from "../apps/daemon/src/index.ts";
+import { DAEMON_VERSION } from "../apps/daemon/src/routes/index.ts";
 import { canonicalJson } from "../apps/daemon/src/runtime/isolated-runner.ts";
 import type {
   DaemonEvent,
@@ -223,7 +224,7 @@ test("V04B3-1: Zero-plaintext storage, hotBypass/FTS silence, and cmp_isolated_*
   try {
     const health = await apiJson(daemon.url, null, "GET", "/health");
     assert.equal(health.status, 200);
-    assert.equal(health.json.version, "2.0.0-alpha.1");
+    assert.equal(health.json.version, DAEMON_VERSION);
 
     const spcRes = await apiJson(daemon.url, tok, "POST", "/api/spaces", {
       id: "spc_b3_one",

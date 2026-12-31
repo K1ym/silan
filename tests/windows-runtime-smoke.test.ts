@@ -75,7 +75,41 @@ test("CROSS-OS-RUNTIME-1: Secrets atomic I/O, pre-upgrade SQLite snapshot + roll
       const spaceId = spJson.space?.id ?? spJson.id;
       assert.ok(spaceId);
 
-      // Mounted folder list, bounded scan, and regular file read via PathGuard (no O_DIRECTORY failure on Win32)
+      // Mounted folder HTTP list, read, and Ring-0 2PC file write (proving fsyncDirBestEffort reaches Confirmed on Win32)
+      const listRes = await fetch(`${daemon.url}/api/spaces/${spaceId}/files/list`, {
+        headers: authHeaders,
+      });
+      assert.equal(listRes.status, 200);
+      const listJson = (await listRes.json()) as { entries: Array<{ name: string; kind: string }> };
+      assert.ok(listJson.entries.some((e) => e.name === "hello.md" && e.kind === "file"));
+
+      const readHttpRes = await fetch(
+        `${daemon.url}/api/spaces/${spaceId}/files/read?path=${encodeURIComponent(sampleFile)}`,
+        { headers: authHeaders },
+      );
+      assert.equal(readHttpRes.status, 200);
+      const readHttpJson = (await readHttpRes.json()) as { content: string };
+      assert.match(readHttpJson.content, /Silan Cross-OS/);
+
+      const writeHttpRes = await fetch(`${daemon.url}/api/spaces/${spaceId}/files/write`, {
+        method: "POST",
+        headers: authHeaders,
+        body: JSON.stringify({
+          path: sampleFile,
+          content: "# Silan Cross-OS\nUpdated via Ring-0 2PC on native OS.\n",
+          confirm: true,
+        }),
+      });
+      assert.equal(writeHttpRes.status, 200);
+      const writeHttpJson = (await writeHttpRes.json()) as { state?: string; status?: string };
+      assert.equal(
+        writeHttpJson.state ?? writeHttpJson.status,
+        "Confirmed",
+        `Expected Ring-0 file write to confirm cleanly on ${process.platform}, got ${JSON.stringify(writeHttpJson)}`,
+      );
+      assert.match(fs.readFileSync(sampleFile, "utf8"), /Updated via Ring-0 2PC/);
+
+      // Direct PathGuard checks (no O_DIRECTORY failure on Win32)
       const guard = new PathGuard({
         mountedFolders: [mountDir],
         secretsDir: path.join(dataDir, "secrets"),
@@ -90,7 +124,7 @@ test("CROSS-OS-RUNTIME-1: Secrets atomic I/O, pre-upgrade SQLite snapshot + roll
       const readRes = guard.readRegularFileChecked(resolved, 64 * 1024);
       assert.equal(readRes.existed, true);
       if (readRes.existed) {
-        assert.match(readRes.content.toString("utf8"), /Silan Cross-OS/);
+        assert.match(readRes.content.toString("utf8"), /Updated via Ring-0 2PC/);
       }
 
       // Dynamic note write + read

@@ -221,6 +221,13 @@ export function fsyncDirBestEffort(dirPath: string, hook?: () => boolean): void 
     err.code = "EIO";
     throw err;
   }
+  if (process.platform === "win32") {
+    const st = fs.lstatSync(dirPath);
+    if (st.isSymbolicLink() || !st.isDirectory()) {
+      throw new Error("InvalidDirectory: parent path is missing, non-directory, or a symlink");
+    }
+    return;
+  }
   const fd = fs.openSync(dirPath, fs.constants.O_RDONLY | fs.constants.O_DIRECTORY);
   try {
     fs.fsyncSync(fd);

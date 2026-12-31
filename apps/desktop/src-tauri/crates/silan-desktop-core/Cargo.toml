@@ -1,6 +1,6 @@
 [package]
 name = "silan-desktop-core"
-version = "2.0.0-alpha.1"
+version = "2.0.0-alpha.2"
 edition = "2021"
 license = "Apache-2.0"
 description = "Pure-Rust lifecycle, loopback IPC, pre-upgrade snapshot, tray state, and OS lock logic for the Silan Tauri v2 desktop thin shell."

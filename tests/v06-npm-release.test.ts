@@ -9,6 +9,7 @@ import test from "node:test";
 import {
   ensureVerifiedRuntime,
   parseSha256Sums,
+  readLauncherPackageMeta,
   runLauncherCli,
   validateTarEntryPaths,
 } from "../distribution/npm/lib/launcher.mjs";
@@ -160,7 +161,7 @@ test("NPM-RELEASE-1: @eremion/silan takeover rejects <2.0.0 downgrade, builds ve
       assert.equal(code, 0);
       const info = JSON.parse(outBuf) as { package: string; version: string };
       assert.equal(info.package, "@eremion/silan");
-      assert.equal(info.version, "2.0.0-alpha.1");
+      assert.equal(info.version, readLauncherPackageMeta().version);
     } finally {
       await new Promise<void>((resolve) => srv.close(() => resolve()));
     }

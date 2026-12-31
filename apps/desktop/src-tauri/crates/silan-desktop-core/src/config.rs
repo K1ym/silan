@@ -266,7 +266,7 @@ pub fn resolve_runtime_paths(
                 .join("desktop")
                 .join("scripts")
                 .join("desktop-pre-upgrade-snapshot.mjs");
-            let runtime_version = read_package_version(repo).unwrap_or_else(|| "2.0.0-alpha.1-dev".into());
+            let runtime_version = read_package_version(repo).unwrap_or_else(|| "2.0.0-alpha.2-dev".into());
             return Ok(ResolvedRuntime {
                 source: RuntimeSource::DevWorkspace,
                 runtime_version,
