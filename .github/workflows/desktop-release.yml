@@ -217,6 +217,20 @@ jobs:
           WINDOWS_CERT_PASSWORD: ${{ secrets.WINDOWS_CERT_PASSWORD }}
         run: |
           set -euo pipefail
+          # Tauri bundler checks env var presence (even empty strings), so unset any unconfigured signing vars cleanly.
+          for var in \
+            APPLE_CERTIFICATE \
+            APPLE_CERTIFICATE_PASSWORD \
+            APPLE_SIGNING_IDENTITY \
+            APPLE_ID \
+            APPLE_PASSWORD \
+            APPLE_TEAM_ID \
+            WINDOWS_CERT_PFX_BASE64 \
+            WINDOWS_CERT_PASSWORD; do
+            if [ -z "${!var:-}" ]; then
+              unset "$var"
+            fi
+          done
           npx --yes @tauri-apps/cli@^2 build \
             --target "${{ matrix.rust_target }}" \
             --bundles "${{ matrix.bundles }}"

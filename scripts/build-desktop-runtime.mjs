@@ -173,6 +173,23 @@ async function fetchBuffer(url, fetchFn = globalThis.fetch) {
   return Buffer.from(await res.arrayBuffer());
 }
 
+function runNpmSync(args, options) {
+  if (process.platform === "win32") {
+    const bundledNpmCli = path.join(
+      path.dirname(process.execPath),
+      "node_modules",
+      "npm",
+      "bin",
+      "npm-cli.js",
+    );
+    if (fs.existsSync(bundledNpmCli)) {
+      return execFileSync(process.execPath, [bundledNpmCli, ...args], options);
+    }
+    return execFileSync("cmd.exe", ["/d", "/s", "/c", "npm.cmd", ...args], options);
+  }
+  return execFileSync("npm", args, options);
+}
+
 function extractNodeBinaryFromArchive(archivePath, targetSpec, distMeta, workDir) {
   const extractDir = path.join(workDir, "extracted");
   fs.mkdirSync(extractDir, { recursive: true });
@@ -185,10 +202,12 @@ function extractNodeBinaryFromArchive(archivePath, targetSpec, distMeta, workDir
     });
   } else if (targetSpec.archiveExt === "zip") {
     if (process.platform === "win32") {
-      // Windows 10/11 ships bsdtar (`tar.exe`) capable of listing & extracting .zip safely.
-      const listed = execFileSync("tar", ["-tf", archivePath], { encoding: "utf8" });
+      // Explicitly prefer Windows System32 bsdtar (`tar.exe`) so Git Bash's GNU `tar` never shadows it.
+      const systemTar = path.join(process.env.SystemRoot || "C:\\Windows", "System32", "tar.exe");
+      const tarBin = fs.existsSync(systemTar) ? systemTar : "tar";
+      const listed = execFileSync(tarBin, ["-tf", archivePath], { encoding: "utf8" });
       validateArchiveEntryPaths(listed.split(/\r?\n/u));
-      execFileSync("tar", ["-xf", archivePath, "-C", extractDir, distMeta.innerNodePath], {
+      execFileSync(tarBin, ["-xf", archivePath, "-C", extractDir, distMeta.innerNodePath], {
         stdio: "ignore",
       });
     } else {
@@ -430,7 +449,7 @@ export async function stageDesktopRuntime(options) {
   }
 
   if (!options.skipWebBuild) {
-    execFileSync("npm", ["--prefix", "apps/web", "run", "build"], {
+    runNpmSync(["--prefix", "apps/web", "run", "build"], {
       cwd: repoRoot,
       stdio: "inherit",
     });
@@ -450,7 +469,7 @@ export async function stageDesktopRuntime(options) {
     });
 
     if (!options.skipNpmCi) {
-      execFileSync("npm", ["ci", "--omit=dev"], {
+      runNpmSync(["ci", "--omit=dev"], {
         cwd: runtimeDest,
         stdio: "inherit",
       });
