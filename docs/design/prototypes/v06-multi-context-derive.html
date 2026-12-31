@@ -1,0 +1,4000 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="light">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Silan — 多上下文隔离与跨产物派生原型</title>
+  <style>
+    /* =========================================================================
+     * Silan Design System — Craft Luminous Neutral × 丝绒勿忘我 (Velvet Cobalt)
+     * Strict compliance with DESIGN.md: 0 vh/dvh/svh/lvh, 0 external CDNs,
+     * 12px strict type floor, 4/8pt spacing, single elevation iron law,
+     * zero one-sided accent borders on rounded boxes, light & dark modes.
+     * ========================================================================= */
+    :root {
+      color-scheme: light;
+      --bg-app: #FFFFFF;
+      --bg-studio: #F4F4F5;
+      --bg-surface: #FFFFFF;
+      --bg-hover: #F2F2F4;
+      --bg-active: #EAEAEF;
+      --bg-recessed: #F5F5F6;
+      --bg-overlay: rgba(20, 21, 24, 0.28);
+
+      --ink-primary: #1A1A1D;
+      --ink-secondary: #52525A;
+      --ink-muted: #6C6C75;
+
+      --border-hairline: rgba(0, 0, 0, 0.065);
+      --border-subtle: rgba(0, 0, 0, 0.105);
+      --border-strong: rgba(0, 0, 0, 0.20);
+      --canvas-dot: rgba(0, 0, 0, 0.12);
+
+      --accent-solid: #164CE0;
+      --accent-hover: #123EC2;
+      --accent-active: #0E319E;
+      --accent-soft: #EBF1FF;
+      --accent-soft-hover: #DCE7FF;
+      --accent-text: #123EC2;
+      --accent-border: rgba(22, 76, 224, 0.28);
+      --accent-on-solid: #FFFFFF;
+
+      --confirm-text: #A05200;
+      --confirm-bg: #FFF8EB;
+      --confirm-dot: #D97706;
+      --confirm-border: rgba(180, 100, 0, 0.24);
+
+      --success-text: #157347;
+      --success-bg: #EFFAF3;
+      --success-dot: #16A34A;
+      --success-border: rgba(21, 115, 71, 0.24);
+
+      --danger-text: #C82820;
+      --danger-bg: #FEF2F2;
+      --danger-border: rgba(200, 40, 32, 0.24);
+
+      --shadow-paper: 0 1px 3px rgba(0, 0, 0, 0.045), 0 8px 24px -8px rgba(0, 0, 0, 0.075);
+      --shadow-card: 0 1px 2px rgba(0, 0, 0, 0.045), 0 4px 12px rgba(0, 0, 0, 0.045);
+      --shadow-popover: 0 4px 14px rgba(0, 0, 0, 0.07), 0 18px 44px -8px rgba(0, 0, 0, 0.16);
+      --block-selected-bg: rgba(22, 76, 224, 0.048);
+      --toast-bg: #1A1A1D;
+      --toast-fg: #FFFFFF;
+      --toast-action: #9BB8FF;
+
+      --radius-sm: 8px;
+      --radius-control: 12px;
+      --radius-card: 16px;
+      --radius-pill: 9999px;
+
+      --font-wordmark: "Syne", -apple-system, BlinkMacSystemFont, system-ui, sans-serif;
+      --font-editorial: "Cormorant Garamond", "Songti SC", "STSong", "Noto Serif CJK SC", "Source Han Serif SC", Georgia, serif;
+      --font-ui: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Hiragino Sans GB", "Noto Sans CJK SC", "Noto Sans SC", "Segoe UI", "Microsoft YaHei", system-ui, sans-serif;
+      --font-mono: "JetBrains Mono Variable", "SF Mono", ui-monospace, "Cascadia Mono", Menlo, Consolas, monospace;
+
+      --ease-silan: cubic-bezier(0.16, 1, 0.3, 1);
+      --dur-fast: 160ms;
+      --dur-base: 280ms;
+    }
+
+    [data-theme="dark"] {
+      color-scheme: dark;
+      --bg-app: #12151F;
+      --bg-studio: #171B26;
+      --bg-surface: #1C202E;
+      --bg-hover: #252B3C;
+      --bg-active: #2D3448;
+      --bg-recessed: #222736;
+      --bg-overlay: rgba(5, 9, 22, 0.62);
+
+      --ink-primary: #F2F4F9;
+      --ink-secondary: #B7C0D4;
+      --ink-muted: #8E97AD;
+
+      --border-hairline: rgba(210, 224, 255, 0.09);
+      --border-subtle: rgba(210, 224, 255, 0.15);
+      --border-strong: rgba(210, 224, 255, 0.26);
+      --canvas-dot: rgba(210, 224, 255, 0.14);
+
+      --accent-solid: #2F6BFF;
+      --accent-hover: #477EFF;
+      --accent-active: #1D56E6;
+      --accent-soft: rgba(47, 107, 255, 0.20);
+      --accent-soft-hover: rgba(47, 107, 255, 0.28);
+      --accent-text: #9BB8FF;
+      --accent-border: rgba(71, 126, 255, 0.36);
+      --accent-on-solid: #FFFFFF;
+
+      --confirm-text: #FBBF24;
+      --confirm-bg: rgba(217, 119, 6, 0.18);
+      --confirm-dot: #FBBF24;
+      --confirm-border: rgba(251, 191, 36, 0.28);
+
+      --success-text: #4ADE80;
+      --success-bg: rgba(22, 163, 74, 0.18);
+      --success-dot: #4ADE80;
+      --success-border: rgba(74, 222, 128, 0.26);
+
+      --danger-text: #F87171;
+      --danger-bg: rgba(220, 38, 38, 0.18);
+      --danger-border: rgba(248, 113, 113, 0.28);
+
+      --shadow-paper: 0 2px 6px rgba(0, 0, 0, 0.26), 0 12px 28px -8px rgba(0, 0, 0, 0.44);
+      --shadow-card: 0 1px 2px rgba(0, 0, 0, 0.30), 0 6px 18px -4px rgba(0, 0, 0, 0.42);
+      --shadow-popover: 0 10px 38px -4px rgba(0, 0, 0, 0.64), 0 2px 10px rgba(0, 0, 0, 0.36);
+      --block-selected-bg: rgba(47, 107, 255, 0.11);
+      --toast-bg: #F2F4F9;
+      --toast-fg: #12151F;
+      --toast-action: #123EC2;
+    }
+
+    *, *::before, *::after {
+      box-sizing: border-box;
+    }
+
+    html, body {
+      height: 100%;
+      width: 100%;
+      margin: 0;
+      padding: 0;
+      overflow: hidden;
+      background: var(--bg-studio);
+      color: var(--ink-primary);
+      font-family: var(--font-ui);
+      font-size: 14px;
+      line-height: 20px;
+      font-variant-numeric: tabular-nums;
+      -webkit-font-smoothing: antialiased;
+      -moz-osx-font-smoothing: grayscale;
+    }
+
+    ::selection {
+      background: var(--accent-soft);
+      color: var(--accent-text);
+    }
+
+    button, input, textarea {
+      font-family: inherit;
+      font-size: inherit;
+      color: inherit;
+    }
+
+    button {
+      cursor: pointer;
+      border: 0;
+      background: transparent;
+      padding: 0;
+    }
+
+    button:focus-visible, input:focus-visible, textarea:focus-visible {
+      outline: 2px solid var(--accent-solid);
+      outline-offset: 2px;
+    }
+
+    * {
+      scrollbar-width: thin;
+      scrollbar-color: var(--border-subtle) transparent;
+    }
+
+    /* =========================================================================
+     * Shell: Craft Three-Column Floating Trio (12px symmetric spatial rhythm)
+     * ========================================================================= */
+    .studio-shell {
+      height: 100%;
+      width: 100%;
+      display: flex;
+      flex-direction: column;
+      background: var(--bg-studio);
+      overflow: hidden;
+    }
+
+    .mobile-topbar {
+      display: none;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      height: 48px;
+      padding: 0 12px;
+      background: var(--bg-surface);
+      border-bottom: 1px solid var(--border-hairline);
+      flex-shrink: 0;
+      z-index: 20;
+    }
+
+    .studio-trio {
+      flex: 1;
+      min-height: 0;
+      display: flex;
+      gap: 12px;
+      padding: 12px;
+      overflow: hidden;
+      position: relative;
+    }
+
+    .floating-panel {
+      background: var(--bg-surface);
+      border-radius: var(--radius-card);
+      box-shadow: var(--shadow-paper);
+      display: flex;
+      flex-direction: column;
+      min-height: 0;
+      overflow: hidden;
+    }
+
+    /* Left Sidebar (256px desktop, slide-in drawer on <= 960px) */
+    .sidebar {
+      width: 256px;
+      flex-shrink: 0;
+      transition: transform var(--dur-base) var(--ease-silan);
+    }
+
+    .sidebar-header {
+      height: 48px;
+      padding: 0 16px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      border-bottom: 1px solid var(--border-hairline);
+      flex-shrink: 0;
+    }
+
+    .brand-lockup {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .brand-wordmark {
+      font-family: var(--font-wordmark);
+      font-size: 14px;
+      line-height: 20px;
+      font-weight: 600;
+      letter-spacing: 0.14em;
+      color: var(--ink-primary);
+    }
+
+    .sidebar-scroll {
+      flex: 1;
+      min-height: 0;
+      overflow-y: auto;
+      padding: 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 16px;
+    }
+
+    .sidebar-section-label {
+      font-size: 12px;
+      line-height: 16px;
+      font-weight: 500;
+      color: var(--ink-muted);
+      padding: 0 8px;
+      margin-bottom: 4px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+    }
+
+    .space-item {
+      width: 100%;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      padding: 8px;
+      border-radius: var(--radius-sm);
+      text-align: left;
+      color: var(--ink-secondary);
+      transition: background var(--dur-fast) var(--ease-silan), color var(--dur-fast) var(--ease-silan);
+    }
+
+    .space-item:hover {
+      background: var(--bg-hover);
+      color: var(--ink-primary);
+    }
+
+    .space-item.active {
+      background: var(--bg-recessed);
+      color: var(--ink-primary);
+      font-weight: 600;
+    }
+
+    .space-swatch {
+      width: 24px;
+      height: 24px;
+      border-radius: 6px;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      flex-shrink: 0;
+      color: var(--accent-on-solid);
+    }
+
+    .space-swatch.narrative {
+      background: linear-gradient(145deg, #1E3A7A 0%, #2D5AC4 100%);
+    }
+
+    .space-swatch.creator {
+      background: linear-gradient(145deg, #2C5E50 0%, #448472 100%);
+    }
+
+    .space-meta {
+      min-width: 0;
+      flex: 1;
+    }
+
+    .space-name {
+      display: block;
+      font-size: 13px;
+      line-height: 18px;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .space-sub {
+      display: block;
+      font-size: 12px;
+      line-height: 16px;
+      font-weight: 400;
+      color: var(--ink-muted);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .artifact-tree {
+      margin-left: 16px;
+      padding-left: 8px;
+      border-left: 1px solid var(--border-hairline);
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+      margin-top: 4px;
+    }
+
+    .artifact-item {
+      width: 100%;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      padding: 6px 8px;
+      border-radius: var(--radius-sm);
+      text-align: left;
+      font-size: 13px;
+      line-height: 18px;
+      color: var(--ink-secondary);
+      transition: background var(--dur-fast) var(--ease-silan), color var(--dur-fast) var(--ease-silan);
+    }
+
+    .artifact-item:hover {
+      background: var(--bg-hover);
+      color: var(--ink-primary);
+    }
+
+    .artifact-item.active {
+      background: var(--accent-soft);
+      color: var(--accent-text);
+      font-weight: 500;
+    }
+
+    .artifact-title-truncate {
+      flex: 1;
+      min-width: 0;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .status-dot {
+      width: 8px;
+      height: 8px;
+      border-radius: var(--radius-pill);
+      flex-shrink: 0;
+    }
+
+    .status-dot.drift { background: var(--confirm-dot); }
+    .status-dot.synced { background: var(--success-dot); }
+    .status-dot.thread { background: var(--accent-solid); }
+
+    .sidebar-footer {
+      padding: 12px;
+      border-top: 1px solid var(--border-hairline);
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      flex-shrink: 0;
+    }
+
+    .footer-controls {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+
+    .seg-mini {
+      display: inline-flex;
+      padding: 2px;
+      background: var(--bg-recessed);
+      border-radius: var(--radius-sm);
+      gap: 2px;
+    }
+
+    .seg-mini button {
+      height: 24px;
+      padding: 0 8px;
+      border-radius: 6px;
+      font-size: 12px;
+      line-height: 16px;
+      font-weight: 500;
+      color: var(--ink-secondary);
+      transition: background var(--dur-fast) var(--ease-silan), color var(--dur-fast) var(--ease-silan);
+    }
+
+    .seg-mini button.active {
+      background: var(--bg-surface);
+      color: var(--ink-primary);
+      box-shadow: var(--shadow-card);
+    }
+
+    .runtime-pill {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      font-size: 12px;
+      line-height: 16px;
+      color: var(--ink-muted);
+      padding: 0 4px;
+    }
+
+    /* =========================================================================
+     * Center Work Stage (Artifact Surface: Note / Canvas / Interactive Template)
+     * ========================================================================= */
+    .stage-panel {
+      flex: 1;
+      min-width: 0;
+    }
+
+    .stage-header {
+      min-height: 48px;
+      padding: 8px 16px;
+      border-bottom: 1px solid var(--border-hairline);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      flex-wrap: wrap;
+      flex-shrink: 0;
+    }
+
+    .breadcrumb {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      min-width: 0;
+      font-size: 13px;
+      line-height: 18px;
+      color: var(--ink-muted);
+    }
+
+    .breadcrumb-current {
+      color: var(--ink-primary);
+      font-weight: 500;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .stage-actions {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+
+    /* Buttons (strictly single-elevation: flat tonal OR solid accent OR hairline) */
+    .btn {
+      height: 32px;
+      padding: 0 12px;
+      border-radius: var(--radius-control);
+      font-size: 13px;
+      line-height: 18px;
+      font-weight: 500;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+      white-space: nowrap;
+      transition: background var(--dur-fast) var(--ease-silan), color var(--dur-fast) var(--ease-silan), border-color var(--dur-fast) var(--ease-silan);
+    }
+
+    .btn-sm {
+      height: 28px;
+      padding: 0 10px;
+      border-radius: var(--radius-sm);
+      font-size: 12px;
+      line-height: 16px;
+    }
+
+    .btn-primary {
+      background: var(--accent-solid);
+      color: var(--accent-on-solid);
+    }
+
+    .btn-primary:hover {
+      background: var(--accent-hover);
+    }
+
+    .btn-soft {
+      background: var(--accent-soft);
+      color: var(--accent-text);
+    }
+
+    .btn-soft:hover {
+      background: var(--accent-soft-hover);
+    }
+
+    .btn-subtle {
+      background: var(--bg-recessed);
+      color: var(--ink-primary);
+    }
+
+    .btn-subtle:hover {
+      background: var(--bg-active);
+    }
+
+    .btn-outline {
+      border: 1px solid var(--border-subtle);
+      color: var(--ink-primary);
+      background: transparent;
+    }
+
+    .btn-outline:hover {
+      background: var(--bg-hover);
+    }
+
+    .btn-confirm {
+      background: var(--confirm-bg);
+      color: var(--confirm-text);
+      border: 1px solid var(--confirm-border);
+    }
+
+    .btn-ghost {
+      color: var(--ink-secondary);
+    }
+
+    .btn-ghost:hover {
+      background: var(--bg-hover);
+      color: var(--ink-primary);
+    }
+
+    .btn-icon {
+      width: 32px;
+      height: 32px;
+      padding: 0;
+      border-radius: var(--radius-sm);
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      color: var(--ink-secondary);
+    }
+
+    .btn-icon:hover {
+      background: var(--bg-hover);
+      color: var(--ink-primary);
+    }
+
+    /* Quiet inline banners (drift / provenance / feedback) */
+    .drift-banner {
+      padding: 10px 16px;
+      background: var(--confirm-bg);
+      border-bottom: 1px solid var(--confirm-border);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      flex-wrap: wrap;
+      flex-shrink: 0;
+    }
+
+    .drift-banner-text {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      font-size: 13px;
+      line-height: 18px;
+      color: var(--confirm-text);
+      font-weight: 500;
+    }
+
+    .synced-banner {
+      padding: 8px 16px;
+      background: var(--bg-recessed);
+      border-bottom: 1px solid var(--border-hairline);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      flex-wrap: wrap;
+      flex-shrink: 0;
+      font-size: 12px;
+      line-height: 16px;
+      color: var(--ink-secondary);
+    }
+
+    .stage-body {
+      flex: 1;
+      min-height: 0;
+      overflow-y: auto;
+      position: relative;
+    }
+
+    /* Paper / Dynamic Note Surface */
+    .paper-sheet {
+      max-width: 720px;
+      margin: 0 auto;
+      padding: 32px 24px 48px;
+    }
+
+    .editorial-title {
+      font-family: var(--font-editorial);
+      font-size: 28px;
+      line-height: 36px;
+      font-weight: 600;
+      color: var(--ink-primary);
+      margin: 0 0 12px;
+      letter-spacing: 0.01em;
+    }
+
+    .meta-strip {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+      margin-bottom: 24px;
+      font-size: 12px;
+      line-height: 16px;
+      color: var(--ink-muted);
+    }
+
+    .chip {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 4px 10px;
+      border-radius: var(--radius-pill);
+      font-size: 12px;
+      line-height: 16px;
+      font-weight: 500;
+      background: var(--bg-recessed);
+      color: var(--ink-secondary);
+    }
+
+    .chip.clickable:hover {
+      background: var(--bg-active);
+      color: var(--ink-primary);
+    }
+
+    .chip.accent {
+      background: var(--accent-soft);
+      color: var(--accent-text);
+    }
+
+    .chip.confirm {
+      background: var(--confirm-bg);
+      color: var(--confirm-text);
+    }
+
+    .chip.success {
+      background: var(--success-bg);
+      color: var(--success-text);
+    }
+
+    .mono-meta {
+      font-family: var(--font-mono);
+      font-size: 12px;
+      line-height: 16px;
+    }
+
+    /* Co-editable Note Blocks (zero one-sided borders; clean full hairline/tonal selection) */
+    .note-blocks {
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+    }
+
+    .note-block {
+      border-radius: var(--radius-control);
+      padding: 16px;
+      border: 1px solid var(--border-hairline);
+      background: var(--bg-surface);
+      transition: border-color var(--dur-fast) var(--ease-silan), background var(--dur-fast) var(--ease-silan);
+    }
+
+    .note-block:hover {
+      border-color: var(--border-subtle);
+    }
+
+    .note-block.selected {
+      border-color: var(--accent-border);
+      background: var(--block-selected-bg);
+    }
+
+    .note-block-top {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      margin-bottom: 8px;
+      flex-wrap: wrap;
+    }
+
+    .block-select-btn {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      font-size: 13px;
+      line-height: 18px;
+      font-weight: 600;
+      color: var(--ink-primary);
+    }
+
+    .check-box {
+      width: 16px;
+      height: 16px;
+      border-radius: 4px;
+      border: 1.5px solid var(--border-strong);
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      flex-shrink: 0;
+      background: var(--bg-surface);
+      color: var(--accent-on-solid);
+      transition: background var(--dur-fast) var(--ease-silan), border-color var(--dur-fast) var(--ease-silan);
+    }
+
+    .note-block.selected .check-box {
+      background: var(--accent-solid);
+      border-color: var(--accent-solid);
+    }
+
+    .block-prose {
+      font-size: 15px;
+      line-height: 24px;
+      color: var(--ink-primary);
+      margin: 0;
+      white-space: pre-wrap;
+    }
+
+    .block-editor-textarea {
+      width: 100%;
+      min-height: 84px;
+      padding: 12px;
+      border-radius: var(--radius-sm);
+      border: 1px solid var(--accent-border);
+      background: var(--bg-surface);
+      font-size: 15px;
+      line-height: 24px;
+      resize: vertical;
+    }
+
+    .block-edit-bar {
+      display: flex;
+      align-items: center;
+      justify-content: flex-end;
+      gap: 8px;
+      margin-top: 8px;
+    }
+
+    .selection-dock {
+      margin-top: 20px;
+      padding: 12px 16px;
+      border-radius: var(--radius-control);
+      background: var(--bg-recessed);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      flex-wrap: wrap;
+    }
+
+    /* Infinite Canvas Surface */
+    .canvas-stage {
+      min-height: 100%;
+      padding: 24px;
+      background-color: var(--bg-surface);
+      background-image: radial-gradient(circle, var(--canvas-dot) 1px, transparent 1px);
+      background-size: 20px 20px;
+      display: flex;
+      flex-direction: column;
+      gap: 16px;
+    }
+
+    .canvas-board {
+      position: relative;
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 24px 28px;
+      max-width: 820px;
+      margin: 0 auto;
+      width: 100%;
+    }
+
+    .canvas-edge-strip {
+      max-width: 820px;
+      margin: 0 auto;
+      width: 100%;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+      padding: 8px 12px;
+      border-radius: var(--radius-control);
+      background: var(--bg-surface);
+      border: 1px solid var(--border-hairline);
+      font-size: 12px;
+      line-height: 16px;
+      color: var(--ink-secondary);
+    }
+
+    .canvas-step-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      font-weight: 500;
+      color: var(--ink-primary);
+    }
+
+    .canvas-step-num {
+      width: 18px;
+      height: 18px;
+      border-radius: var(--radius-pill);
+      background: var(--accent-soft);
+      color: var(--accent-text);
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      font-family: var(--font-mono);
+      font-size: 12px;
+      font-weight: 600;
+      flex-shrink: 0;
+    }
+
+    .canvas-node {
+      background: var(--bg-surface);
+      border: 1px solid var(--border-subtle);
+      border-radius: var(--radius-card);
+      padding: 16px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      transition: border-color var(--dur-fast) var(--ease-silan);
+    }
+
+    .canvas-node:hover {
+      border-color: var(--accent-border);
+    }
+
+    .canvas-node.has-conflict {
+      border-color: var(--confirm-border);
+      background: var(--confirm-bg);
+    }
+
+    .canvas-node-head {
+      display: flex;
+      align-items: flex-start;
+      justify-content: space-between;
+      gap: 8px;
+    }
+
+    .canvas-node-title {
+      font-size: 15px;
+      line-height: 22px;
+      font-weight: 600;
+      color: var(--ink-primary);
+      margin: 0;
+    }
+
+    .canvas-node-body {
+      font-size: 14px;
+      line-height: 22px;
+      color: var(--ink-secondary);
+      margin: 0;
+      white-space: pre-wrap;
+    }
+
+    .canvas-node-human {
+      padding: 8px 12px;
+      border-radius: var(--radius-sm);
+      background: var(--bg-recessed);
+      font-size: 13px;
+      line-height: 20px;
+      color: var(--ink-primary);
+    }
+
+    .canvas-node-foot {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding-top: 8px;
+      border-top: 1px solid var(--border-hairline);
+      flex-wrap: wrap;
+    }
+
+    .canvas-flow-hint {
+      max-width: 820px;
+      margin: 0 auto;
+      width: 100%;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      flex-wrap: wrap;
+    }
+
+    /* Interactive Runnable Template Surface (Narrative Preview & Pacing Calculator) */
+    .runner-shell {
+      max-width: 720px;
+      margin: 0 auto;
+      padding: 28px 24px 48px;
+      display: flex;
+      flex-direction: column;
+      gap: 20px;
+    }
+
+    .runner-card {
+      border: 1px solid var(--border-subtle);
+      border-radius: var(--radius-card);
+      padding: 20px;
+      background: var(--bg-surface);
+      display: flex;
+      flex-direction: column;
+      gap: 16px;
+    }
+
+    .state-row {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+
+    .choice-list {
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+
+    .choice-btn {
+      width: 100%;
+      padding: 12px 16px;
+      border-radius: var(--radius-control);
+      border: 1px solid var(--border-subtle);
+      background: var(--bg-surface);
+      text-align: left;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      font-size: 14px;
+      line-height: 20px;
+      color: var(--ink-primary);
+      transition: background var(--dur-fast) var(--ease-silan), border-color var(--dur-fast) var(--ease-silan);
+    }
+
+    .choice-btn:hover {
+      background: var(--accent-soft);
+      border-color: var(--accent-border);
+      color: var(--accent-text);
+    }
+
+    .layer-strip {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 12px;
+    }
+
+    .layer-cell {
+      padding: 12px;
+      border-radius: var(--radius-control);
+      background: var(--bg-recessed);
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+    }
+
+    .layer-title {
+      font-size: 12px;
+      line-height: 16px;
+      font-weight: 600;
+      color: var(--ink-primary);
+    }
+
+    .layer-desc {
+      font-size: 12px;
+      line-height: 18px;
+      color: var(--ink-secondary);
+    }
+
+    .pacing-slider-row {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      flex-wrap: wrap;
+    }
+
+    .pacing-slider-row input[type="range"] {
+      flex: 1;
+      min-width: 160px;
+      accent-color: var(--accent-solid);
+    }
+
+    .pacing-table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 13px;
+      line-height: 18px;
+    }
+
+    .pacing-table th, .pacing-table td {
+      padding: 10px 8px;
+      text-align: left;
+      border-bottom: 1px solid var(--border-hairline);
+    }
+
+    .pacing-table th {
+      font-size: 12px;
+      font-weight: 500;
+      color: var(--ink-muted);
+    }
+
+    /* =========================================================================
+     * Right Companion Panel (Silan Multi-Context Thread Dock)
+     * ========================================================================= */
+    .companion-panel {
+      width: 372px;
+      flex-shrink: 0;
+    }
+
+    .thread-switcher-wrap {
+      padding: 12px 12px 8px;
+      border-bottom: 1px solid var(--border-hairline);
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      flex-shrink: 0;
+    }
+
+    .thread-tabs {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      padding: 4px;
+      background: var(--bg-recessed);
+      border-radius: var(--radius-control);
+      gap: 4px;
+    }
+
+    .thread-tab {
+      height: 32px;
+      padding: 0 8px;
+      border-radius: var(--radius-sm);
+      font-size: 13px;
+      line-height: 18px;
+      font-weight: 500;
+      color: var(--ink-secondary);
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+      min-width: 0;
+      transition: background var(--dur-fast) var(--ease-silan), color var(--dur-fast) var(--ease-silan);
+    }
+
+    .thread-tab.active {
+      background: var(--bg-surface);
+      color: var(--ink-primary);
+      font-weight: 600;
+      box-shadow: var(--shadow-card);
+    }
+
+    .thread-tab-label {
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    /* Context Scope Pill & Expandable Inspector */
+    .scope-pill {
+      width: 100%;
+      padding: 8px 12px;
+      border-radius: var(--radius-control);
+      background: var(--bg-recessed);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      text-align: left;
+      transition: background var(--dur-fast) var(--ease-silan);
+    }
+
+    .scope-pill:hover {
+      background: var(--bg-active);
+    }
+
+    .scope-pill-main {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      min-width: 0;
+      font-size: 12px;
+      line-height: 16px;
+      font-weight: 500;
+      color: var(--ink-primary);
+    }
+
+    .scope-pill-main span {
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .scope-inspector {
+      padding: 12px;
+      border-radius: var(--radius-control);
+      border: 1px solid var(--border-hairline);
+      background: var(--bg-surface);
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+      font-size: 12px;
+      line-height: 18px;
+    }
+
+    .scope-group-title {
+      font-weight: 600;
+      color: var(--ink-primary);
+      margin-bottom: 4px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+    }
+
+    .scope-list {
+      margin: 0;
+      padding: 0;
+      list-style: none;
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+      color: var(--ink-secondary);
+    }
+
+    .scope-list li {
+      display: flex;
+      align-items: flex-start;
+      gap: 6px;
+    }
+
+    .pull-strip {
+      padding: 8px 12px;
+      border-radius: var(--radius-control);
+      background: var(--accent-soft);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      font-size: 12px;
+      line-height: 16px;
+      color: var(--accent-text);
+    }
+
+    /* Chat Stream */
+    .chat-stream {
+      flex: 1;
+      min-height: 0;
+      overflow-y: auto;
+      padding: 16px 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+    }
+
+    .msg-row {
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+    }
+
+    .msg-row.user {
+      align-items: flex-end;
+    }
+
+    .msg-row.silan {
+      align-items: flex-start;
+    }
+
+    .msg-bubble {
+      max-width: 92%;
+      padding: 10px 14px;
+      border-radius: var(--radius-control);
+      font-size: 14px;
+      line-height: 22px;
+      white-space: pre-wrap;
+    }
+
+    .msg-row.user .msg-bubble {
+      background: var(--bg-recessed);
+      color: var(--ink-primary);
+    }
+
+    .msg-row.silan .msg-bubble {
+      background: transparent;
+      padding: 4px 4px;
+      color: var(--ink-primary);
+    }
+
+    .msg-meta {
+      font-size: 12px;
+      line-height: 16px;
+      color: var(--ink-muted);
+      padding: 0 4px;
+    }
+
+    /* Promoted Decision Card in Main Thread / Pulled Anchor Card in Sub-Thread */
+    .provenance-card {
+      width: 100%;
+      padding: 12px;
+      border-radius: var(--radius-control);
+      border: 1px solid var(--border-subtle);
+      background: var(--bg-surface);
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+
+    .provenance-card.retracted {
+      opacity: 0.6;
+      background: var(--bg-recessed);
+    }
+
+    .provenance-card-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+
+    .provenance-card-title {
+      font-size: 13px;
+      line-height: 18px;
+      font-weight: 600;
+      color: var(--ink-primary);
+    }
+
+    .provenance-bullets {
+      margin: 0;
+      padding-left: 16px;
+      font-size: 13px;
+      line-height: 20px;
+      color: var(--ink-secondary);
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+    }
+
+    .provenance-foot {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding-top: 8px;
+      border-top: 1px solid var(--border-hairline);
+      flex-wrap: wrap;
+    }
+
+    /* Inline Promotion Composer Card inside Sub-Thread */
+    .promote-preview {
+      padding: 12px;
+      border-radius: var(--radius-control);
+      border: 1px solid var(--accent-border);
+      background: var(--bg-surface);
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+
+    .promote-preview textarea {
+      width: 100%;
+      min-height: 68px;
+      padding: 8px 10px;
+      border-radius: var(--radius-sm);
+      border: 1px solid var(--border-subtle);
+      background: var(--bg-recessed);
+      font-size: 13px;
+      line-height: 20px;
+      resize: vertical;
+    }
+
+    /* Composer Area */
+    .composer-wrap {
+      padding: 12px;
+      border-top: 1px solid var(--border-hairline);
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      flex-shrink: 0;
+    }
+
+    .quick-prompts {
+      display: flex;
+      gap: 6px;
+      flex-wrap: wrap;
+    }
+
+    .quick-chip {
+      padding: 4px 10px;
+      border-radius: var(--radius-pill);
+      border: 1px solid var(--border-hairline);
+      font-size: 12px;
+      line-height: 16px;
+      color: var(--ink-secondary);
+      background: var(--bg-surface);
+      transition: background var(--dur-fast) var(--ease-silan), color var(--dur-fast) var(--ease-silan);
+    }
+
+    .quick-chip:hover {
+      background: var(--bg-hover);
+      color: var(--ink-primary);
+    }
+
+    .composer-box {
+      display: flex;
+      align-items: flex-end;
+      gap: 8px;
+      padding: 8px 8px 8px 12px;
+      border-radius: var(--radius-control);
+      background: var(--bg-recessed);
+    }
+
+    .composer-input {
+      flex: 1;
+      min-width: 0;
+      border: 0;
+      background: transparent;
+      resize: none;
+      font-size: 14px;
+      line-height: 20px;
+      max-height: 96px;
+      padding: 4px 0;
+      outline: none;
+    }
+
+    .composer-input::placeholder {
+      color: var(--ink-muted);
+    }
+
+    .send-btn {
+      width: 32px;
+      height: 32px;
+      border-radius: var(--radius-sm);
+      background: var(--accent-solid);
+      color: var(--accent-on-solid);
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      flex-shrink: 0;
+      transition: background var(--dur-fast) var(--ease-silan);
+    }
+
+    .send-btn:hover {
+      background: var(--accent-hover);
+    }
+
+    /* =========================================================================
+     * Calm Sheets / Overlays (Derive Sheet & Three-Way Drift Sync Sheet)
+     * ========================================================================= */
+    .sheet-backdrop {
+      position: fixed;
+      inset: 0;
+      background: var(--bg-overlay);
+      display: none;
+      align-items: center;
+      justify-content: center;
+      padding: 16px;
+      z-index: 60;
+    }
+
+    .sheet-backdrop.open {
+      display: flex;
+    }
+
+    .sheet-card {
+      width: 100%;
+      max-width: 620px;
+      max-height: 90%;
+      background: var(--bg-surface);
+      border-radius: var(--radius-card);
+      box-shadow: var(--shadow-popover);
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+    }
+
+    .sheet-head {
+      padding: 16px 20px;
+      border-bottom: 1px solid var(--border-hairline);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      flex-shrink: 0;
+    }
+
+    .sheet-title {
+      font-size: 16px;
+      line-height: 22px;
+      font-weight: 600;
+      margin: 0;
+    }
+
+    .sheet-body {
+      padding: 20px;
+      overflow-y: auto;
+      display: flex;
+      flex-direction: column;
+      gap: 16px;
+    }
+
+    .sheet-foot {
+      padding: 12px 20px;
+      border-top: 1px solid var(--border-hairline);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      flex-wrap: wrap;
+      flex-shrink: 0;
+    }
+
+    .recipe-option {
+      width: 100%;
+      padding: 12px 14px;
+      border-radius: var(--radius-control);
+      border: 1px solid var(--border-subtle);
+      background: var(--bg-surface);
+      text-align: left;
+      display: flex;
+      align-items: flex-start;
+      justify-content: space-between;
+      gap: 12px;
+      transition: border-color var(--dur-fast) var(--ease-silan), background var(--dur-fast) var(--ease-silan);
+    }
+
+    .recipe-option:hover {
+      background: var(--bg-hover);
+    }
+
+    .recipe-option.selected {
+      border-color: var(--accent-solid);
+      background: var(--accent-soft);
+    }
+
+    .recipe-name {
+      font-size: 14px;
+      line-height: 20px;
+      font-weight: 600;
+      color: var(--ink-primary);
+      display: block;
+    }
+
+    .recipe-desc {
+      font-size: 12px;
+      line-height: 18px;
+      color: var(--ink-secondary);
+      display: block;
+      margin-top: 2px;
+    }
+
+    /* Three-way diff region block */
+    .diff-region {
+      border: 1px solid var(--border-subtle);
+      border-radius: var(--radius-control);
+      padding: 14px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+
+    .diff-columns {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 10px;
+    }
+
+    .diff-pane {
+      padding: 10px 12px;
+      border-radius: var(--radius-sm);
+      background: var(--bg-recessed);
+      font-size: 13px;
+      line-height: 20px;
+    }
+
+    .diff-pane.upstream {
+      background: var(--accent-soft);
+    }
+
+    .diff-pane.human {
+      background: var(--confirm-bg);
+    }
+
+    .diff-pane-label {
+      font-size: 12px;
+      line-height: 16px;
+      font-weight: 600;
+      margin-bottom: 4px;
+      color: var(--ink-primary);
+    }
+
+    .merge-box {
+      padding: 10px 12px;
+      border-radius: var(--radius-sm);
+      border: 1px solid var(--accent-border);
+      background: var(--bg-surface);
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+
+    .merge-box textarea {
+      width: 100%;
+      min-height: 64px;
+      border: 1px solid var(--border-subtle);
+      border-radius: var(--radius-sm);
+      padding: 8px;
+      font-size: 13px;
+      line-height: 20px;
+      background: var(--bg-recessed);
+    }
+
+    /* Quiet inline feedback bar (bottom-center toast, non-blocking, WCAG AAA light & dark) */
+    .toast-bar {
+      position: fixed;
+      left: 50%;
+      bottom: 20px;
+      transform: translateX(-50%) translateY(16px);
+      opacity: 0;
+      pointer-events: none;
+      background: var(--toast-bg);
+      color: var(--toast-fg);
+      padding: 10px 16px;
+      border-radius: var(--radius-pill);
+      font-size: 13px;
+      line-height: 18px;
+      display: inline-flex;
+      align-items: center;
+      gap: 10px;
+      box-shadow: var(--shadow-popover);
+      transition: opacity var(--dur-base) var(--ease-silan), transform var(--dur-base) var(--ease-silan);
+      z-index: 80;
+      max-width: calc(100% - 32px);
+    }
+
+    .toast-bar.visible {
+      opacity: 1;
+      transform: translateX(-50%) translateY(0);
+      pointer-events: auto;
+    }
+
+    .toast-action {
+      color: var(--toast-action);
+      font-weight: 600;
+      text-decoration: underline;
+      text-underline-offset: 3px;
+    }
+
+    /* Mobile drawer scrim (strictly z-index < .sidebar so hit-test never fails!) */
+    .drawer-scrim {
+      display: none;
+      position: fixed;
+      inset: 0;
+      background: var(--bg-overlay);
+      z-index: 35;
+    }
+
+    .drawer-scrim.open {
+      display: block;
+    }
+
+    /* =========================================================================
+     * Responsive Breakpoints (1440 / 1280 / 820 / 728 / 700 foldable / 390)
+     * ========================================================================= */
+    @media (max-width: 1120px) {
+      .companion-panel {
+        width: 328px;
+      }
+      .sidebar {
+        width: 232px;
+      }
+    }
+
+    @media (max-width: 960px) {
+      .mobile-topbar {
+        display: flex;
+      }
+
+      .studio-trio {
+        padding: 8px;
+        gap: 0;
+      }
+
+      .sidebar {
+        position: fixed;
+        top: 0;
+        left: 0;
+        bottom: 0;
+        width: 276px;
+        max-width: 84%;
+        border-radius: 0 var(--radius-card) var(--radius-card) 0;
+        transform: translateX(-105%);
+        z-index: 45;
+      }
+
+      .sidebar.mobile-open {
+        transform: translateX(0);
+      }
+
+      .stage-panel, .companion-panel {
+        width: 100%;
+        flex: 1;
+      }
+
+      .studio-trio[data-mobile-pane="stage"] .companion-panel {
+        display: none;
+      }
+
+      .studio-trio[data-mobile-pane="chat"] .stage-panel {
+        display: none;
+      }
+
+      .canvas-board {
+        grid-template-columns: 1fr;
+      }
+
+      .layer-strip {
+        grid-template-columns: 1fr;
+      }
+
+      .diff-columns {
+        grid-template-columns: 1fr;
+      }
+    }
+
+    @media (max-width: 480px) {
+      .paper-sheet {
+        padding: 20px 16px 32px;
+      }
+      .editorial-title {
+        font-size: 24px;
+        line-height: 32px;
+      }
+      .stage-header {
+        padding: 8px 12px;
+      }
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+      *, *::before, *::after {
+        transition-duration: 0ms !important;
+        animation-duration: 0ms !important;
+      }
+    }
+  </style>
+</head>
+<body>
+  <div class="studio-shell">
+    <!-- Narrow Viewport Topbar (Tablet / Foldable 700px / Mobile 390px) -->
+    <header class="mobile-topbar">
+      <div style="display:flex;align-items:center;gap:8px;min-width:0;">
+        <button id="mobileMenuBtn" class="btn-icon" aria-label="打开空间导航" type="button">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round"><line x1="4" y1="6" x2="20" y2="6"/><line x1="4" y1="12" x2="20" y2="12"/><line x1="4" y1="18" x2="20" y2="18"/></svg>
+        </button>
+        <span id="mobileSpaceTitle" style="font-weight:600;font-size:14px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">雨港群像</span>
+      </div>
+      <div class="seg-mini" role="tablist" aria-label="视图切换">
+        <button id="mobilePaneStageBtn" type="button" class="active" data-i18n="pane_stage">成果台</button>
+        <button id="mobilePaneChatBtn" type="button" data-i18n="pane_chat">Silan 对话</button>
+      </div>
+    </header>
+
+    <div id="drawerScrim" class="drawer-scrim"></div>
+
+    <main id="studioTrio" class="studio-trio" data-mobile-pane="stage">
+      <!-- Column 1: Left Floating Sidebar -->
+      <aside id="sidebar" class="floating-panel sidebar" aria-label="空间与成果">
+        <div class="sidebar-header">
+          <div class="brand-lockup">
+            <!-- Frozen Ring-0 Canon C-B SilanLogo SVG (verbatim geometry from packages/ui/logo/silan-logo-cobalt.svg) -->
+            <svg width="24" height="24" viewBox="0 0 1024 1024" role="img" aria-label="Silan Logo">
+              <defs>
+                <clipPath id="sl-sq"><rect width="1024" height="1024" rx="225.28"/></clipPath>
+                <linearGradient id="sl-bg" x1="0.10" y1="0" x2="0.88" y2="1">
+                  <stop offset="0%" stop-color="#366DC2"/>
+                  <stop offset="52%" stop-color="#2F5FA8"/>
+                  <stop offset="100%" stop-color="#1B3E7A"/>
+                </linearGradient>
+                <radialGradient id="sl-caustic" cx="0.68" cy="0.68" r="0.50">
+                  <stop offset="0%" stop-color="#88CAFF" stop-opacity="0.36"/>
+                  <stop offset="100%" stop-color="#1B3E7A" stop-opacity="0"/>
+                </radialGradient>
+              </defs>
+              <g clip-path="url(#sl-sq)">
+                <rect width="1024" height="1024" fill="url(#sl-bg)"/>
+                <rect width="1024" height="1024" fill="url(#sl-caustic)"/>
+                <path d="M303.9 896A169.92 169.92 0 0 1 347.96 768.09A115.2 115.2 0 0 0 377.44 677.35A169.92 169.92 0 0 1 690.23 567.93L823.75 780.81A135.98 135.98 0 0 0 760.02 896Z" fill="#D6EBFF" fill-opacity="0.60"/>
+                <path d="M896 345.6A115.2 115.2 0 0 1 848.29 335.26A169.92 169.92 0 0 0 647.57 598.92L808.77 791.69A135.98 135.98 0 0 1 896 760.02Z" fill="#FFFFFF" fill-opacity="0.94"/>
+                <path d="M303.9 896A169.92 169.92 0 0 1 347.96 768.09A115.2 115.2 0 0 0 377.44 677.35A169.92 169.92 0 0 1 690.23 567.93L823.75 780.81" fill="none" stroke="#FFFFFF" stroke-width="16" stroke-opacity="0.72"/>
+                <path d="M896 345.6A115.2 115.2 0 0 1 848.29 335.26A169.92 169.92 0 0 0 647.57 598.92L808.77 791.69" fill="none" stroke="#FFFFFF" stroke-width="16" stroke-opacity="0.95"/>
+                <rect x="10" y="10" width="1004" height="1004" rx="216" fill="none" stroke="#FFFFFF" stroke-opacity="0.22" stroke-width="14"/>
+              </g>
+            </svg>
+            <span class="brand-wordmark">SILAN</span>
+          </div>
+          <span class="chip" style="padding:2px 8px;" data-i18n="proto_tag">v0.6 原型</span>
+        </div>
+
+        <div id="sidebarContent" class="sidebar-scroll"></div>
+
+        <div class="sidebar-footer">
+          <div class="footer-controls">
+            <div class="seg-mini" role="group" aria-label="外观模式">
+              <button type="button" data-theme="light" class="active" data-i18n="theme_light">浅色</button>
+              <button type="button" data-theme="dark" data-i18n="theme_dark">深色</button>
+            </div>
+            <div class="seg-mini" role="group" aria-label="界面语言">
+              <button type="button" data-lang="zh" class="active">中</button>
+              <button type="button" data-lang="en">EN</button>
+            </div>
+          </div>
+          <div class="runtime-pill">
+            <span class="status-dot synced"></span>
+            <span data-i18n="local_ready">本机就绪 · 本地优先</span>
+          </div>
+        </div>
+      </aside>
+
+      <!-- Column 2: Center Floating Work Stage -->
+      <section class="floating-panel stage-panel" aria-label="当前成果">
+        <div id="stageHeader" class="stage-header"></div>
+        <div id="stageBanner"></div>
+        <div id="stageBody" class="stage-body"></div>
+      </section>
+
+      <!-- Column 3: Right Floating Silan Multi-Context Companion -->
+      <aside class="floating-panel companion-panel" aria-label="Silan 对话与上下文">
+        <div id="companionTop" class="thread-switcher-wrap"></div>
+        <div id="chatStream" class="chat-stream"></div>
+        <div id="composerWrap" class="composer-wrap"></div>
+      </aside>
+    </main>
+  </div>
+
+  <!-- Derive Command Sheet -->
+  <div id="deriveBackdrop" class="sheet-backdrop" role="dialog" aria-modal="true" aria-labelledby="deriveSheetTitle">
+    <div class="sheet-card">
+      <div class="sheet-head">
+        <h2 id="deriveSheetTitle" class="sheet-title" data-i18n="derive_title">派生新产物</h2>
+        <button id="closeDeriveBtn" class="btn-icon" type="button" aria-label="关闭">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round"><line x1="6" y1="6" x2="18" y2="18"/><line x1="18" y1="6" x2="6" y2="18"/></svg>
+        </button>
+      </div>
+      <div id="deriveBody" class="sheet-body"></div>
+      <div id="deriveFoot" class="sheet-foot"></div>
+    </div>
+  </div>
+
+  <!-- Three-Way Drift Diff & Selective Sync Sheet -->
+  <div id="driftBackdrop" class="sheet-backdrop" role="dialog" aria-modal="true" aria-labelledby="driftSheetTitle">
+    <div class="sheet-card">
+      <div class="sheet-head">
+        <h2 id="driftSheetTitle" class="sheet-title" data-i18n="drift_sheet_title">源稿更新差异与选择性同步</h2>
+        <button id="closeDriftBtn" class="btn-icon" type="button" aria-label="关闭">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round"><line x1="6" y1="6" x2="18" y2="18"/><line x1="18" y1="6" x2="6" y2="18"/></svg>
+        </button>
+      </div>
+      <div id="driftBody" class="sheet-body"></div>
+      <div id="driftFoot" class="sheet-foot"></div>
+    </div>
+  </div>
+
+  <!-- Quiet Feedback Toast -->
+  <div id="toastBar" class="toast-bar" role="status" aria-live="polite"></div>
+
+  <script>
+    (() => {
+      /* =====================================================================
+       * 1. Internationalization Dictionary (Natural Human Chinese & English)
+       * ===================================================================== */
+      const I18N = {
+        zh: {
+          proto_tag: "v0.6 原型",
+          pane_stage: "成果台",
+          pane_chat: "Silan 对话",
+          theme_light: "浅色",
+          theme_dark: "深色",
+          local_ready: "本机就绪 · 本地优先",
+          spaces_label: "空间与成果",
+          main_thread: "空间主线",
+          focus_thread: "当前产物专注",
+          scope_visible: "当前可见",
+          scope_isolated: "已隔离",
+          scope_saved: "专注窗口 · 隔离其余草稿与闲聊",
+          scope_main_desc: "空间决定、成果索引与已同步结论",
+          pull_prefix: "空间主线新增",
+          pull_suffix: "条决定",
+          pull_btn: "拉入参考",
+          promote_btn: "同步关键决定回空间主线",
+          promote_confirm: "确认同步到主线",
+          promote_cancel: "暂不同步",
+          retract_btn: "撤回此条同步",
+          retracted_label: "已从主线撤回",
+          jump_source: "查看出处",
+          derive_btn: "派生新产物",
+          simulate_edit_btn: "模拟改写源稿",
+          edit_block: "编辑",
+          save_block: "保存改动",
+          cancel: "取消",
+          human_edited: "你亲手改过",
+          derived_count_prefix: "已派生",
+          derived_count_suffix: "份产物",
+          source_updated: "源稿已更新",
+          human_preserved: "已保留你的手改",
+          review_sync: "查看差异并同步",
+          detach_btn: "解除关联",
+          detached_banner: "已解除源稿关联 · 当前为独立产物",
+          synced_prefix: "源自",
+          synced_ok: "已与源稿同步",
+          derive_title: "派生新产物",
+          derive_confirm: "生成派生产物",
+          drift_sheet_title: "源稿更新差异与选择性同步",
+          accept_upstream: "采纳上游更新",
+          keep_human: "保留我的手改",
+          gen_merge: "生成融合建议",
+          apply_merge: "确认应用融合",
+          replace_upstream: "采用上游版本",
+          undo_replace: "撤回此项覆盖",
+          resolved_tag: "已处理",
+          composer_placeholder_main: "在空间主线和 Silan 讨论整体方向或确认决定…",
+          composer_placeholder_focus: "只围绕当前成果和 Silan 推敲细节…",
+          kind_note: "动态笔记",
+          kind_canvas: "无限画布",
+          kind_app: "互动模板",
+          recipe_hint: "由空间配方驱动 · 领域中立底座",
+          add_multi_source: "联合空间内其他资料一起派生",
+          reset_play: "重头试玩",
+          close: "完成"
+        },
+        en: {
+          proto_tag: "v0.6 Prototype",
+          pane_stage: "Workspace",
+          pane_chat: "Silan",
+          theme_light: "Light",
+          theme_dark: "Dark",
+          local_ready: "Local ready · Offline first",
+          spaces_label: "Spaces & Artifacts",
+          main_thread: "Space Main",
+          focus_thread: "Focused Thread",
+          scope_visible: "Visible here",
+          scope_isolated: "Isolated",
+          scope_saved: "Focused scope · Other drafts & chatter excluded",
+          scope_main_desc: "Space decisions, artifact index & promoted notes",
+          pull_prefix: "Space Main has",
+          pull_suffix: "new decision(s)",
+          pull_btn: "Pull in",
+          promote_btn: "Promote key decision to Space Main",
+          promote_confirm: "Sync to Space Main",
+          promote_cancel: "Cancel",
+          retract_btn: "Retract",
+          retracted_label: "Retracted from Main",
+          jump_source: "Open source",
+          derive_btn: "Derive artifact",
+          simulate_edit_btn: "Simulate source edit",
+          edit_block: "Edit",
+          save_block: "Save",
+          cancel: "Cancel",
+          human_edited: "Human edited",
+          derived_count_prefix: "Derived",
+          derived_count_suffix: "artifact(s)",
+          source_updated: "Source updated",
+          human_preserved: "Your edits preserved",
+          review_sync: "Review & sync",
+          detach_btn: "Detach",
+          detached_banner: "Detached from source · Independent artifact",
+          synced_prefix: "Derived from",
+          synced_ok: "In sync with source",
+          derive_title: "Derive new artifact",
+          derive_confirm: "Create derived artifact",
+          drift_sheet_title: "Upstream changes & selective sync",
+          accept_upstream: "Accept update",
+          keep_human: "Keep my edit",
+          gen_merge: "Draft merge",
+          apply_merge: "Apply merge",
+          replace_upstream: "Use upstream",
+          undo_replace: "Undo replace",
+          resolved_tag: "Resolved",
+          composer_placeholder_main: "Discuss Space direction or confirm decisions with Silan…",
+          composer_placeholder_focus: "Refine only this artifact with Silan…",
+          kind_note: "Dynamic Note",
+          kind_canvas: "Infinite Canvas",
+          kind_app: "Interactive Template",
+          recipe_hint: "Powered by portable Space Recipe",
+          add_multi_source: "Include another Space source",
+          reset_play: "Restart preview",
+          close: "Done"
+        }
+      };
+
+      const t = (key) => I18N[state.lang][key] || I18N.zh[key] || key;
+
+      /* =====================================================================
+       * 2. Icons (Crisp 1.75px stroke SVGs — zero emoji chrome)
+       * ===================================================================== */
+      const ICONS = {
+        note: '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="8" y1="13" x2="16" y2="13"/><line x1="8" y1="17" x2="13" y2="17"/></svg>',
+        canvas: '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="8.5" y="14" width="7" height="7" rx="1.5"/><path d="M10 6.5h4M6.5 10v2.5a1.5 1.5 0 0 0 1.5 1.5h2M17.5 10v2.5a1.5 1.5 0 0 1-1.5 1.5h-2"/></svg>',
+        app: '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><polygon points="6 4 20 12 6 20 6 4"/></svg>',
+        branch: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><circle cx="6" cy="6" r="3"/><circle cx="18" cy="6" r="3"/><circle cx="18" cy="18" r="3"/><path d="M9 6h6M6 9v3a6 6 0 0 0 6 6h3"/></svg>',
+        shield: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>',
+        chevron: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"/></svg>',
+        check: '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg>',
+        send: '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="12" y1="19" x2="12" y2="5"/><polyline points="5 12 12 5 19 12"/></svg>',
+        arrowUpRight: '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><line x1="7" y1="17" x2="17" y2="7"/><polyline points="7 7 17 7 17 17"/></svg>',
+        alert: '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/></svg>',
+        feather: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M12 19l7-7 3 3-7 7-3-3z"/><path d="M18 13l-1.5-7.5L2 2l3.5 14.5L13 18l5-5z"/></svg>',
+        film: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="4" width="20" height="16" rx="2"/><line x1="7" y1="4" x2="7" y2="20"/><line x1="17" y1="4" x2="17" y2="20"/></svg>'
+      };
+
+      /* =====================================================================
+       * 3. Realistic Preset Spaces (100% Domain-Neutral Core Schema)
+       * ===================================================================== */
+      function createInitialState() {
+        return {
+          theme: "light",
+          lang: "zh",
+          activeSpaceId: "sp_narrative",
+          activeArtifactId: "art_ch3_note",
+          activeThreadMode: "focus", // "main" | "focus"
+          scopeExpanded: true,
+          promoteOpen: false,
+          editingBlockId: null,
+          mobilePane: "stage",
+          mobileDrawerOpen: false,
+          deriveSheetOpen: false,
+          deriveMultiSource: false,
+          deriveSelectedRecipe: null,
+          driftSheetEdgeId: null,
+          mergeDrafts: {}, // mappingId -> string
+          undoSnapshots: {}, // mappingId -> prevText
+          spaces: {
+            sp_narrative: {
+              id: "sp_narrative",
+              name: "雨港群像",
+              subtitle: "独立叙事创作 · 配方演示",
+              swatch: "narrative",
+              icon: "feather",
+              mainUnreadCount: 0,
+              spaceDecisions: [
+                {
+                  id: "dec_n1",
+                  title: "全篇维持写实推理基调，不引入超自然设定",
+                  source: "空间主线 · 昨天 21:10",
+                  pulledInto: { art_ch3_note: true, art_ch3_canvas: true, art_ch3_app: true }
+                },
+                {
+                  id: "dec_n2",
+                  title: "第三章结尾必须留下两条可回收的物证线索",
+                  source: "空间主线 · 今天 09:40",
+                  pulledInto: { art_ch3_note: false, art_ch3_canvas: true, art_ch3_app: true }
+                }
+              ],
+              mainMessages: [
+                {
+                  id: "m_n1",
+                  role: "user",
+                  time: "昨天 21:08",
+                  text: "这周先把第三章《雾夜码头》的大纲定下来，顺便拆成可试玩的分支结构，我想亲自跑一遍节奏。"
+                },
+                {
+                  id: "m_n2",
+                  role: "silan",
+                  time: "昨天 21:10",
+                  text: "好，我记下了空间主线的两条约束：整体保持冷雨写实推理，不碰超自然设定；第三章收尾要为第四章留下两条可核查物证。\n\n你可以在《第三章 · 雾夜码头大纲》的专注对话里细推台词和动机，不用担心试错把主线聊乱——定下来的结论再一键同步回来就好。"
+                }
+              ],
+              artifacts: [
+                {
+                  id: "art_ch3_note",
+                  kind: "note",
+                  title: "第三章 · 雾夜码头大纲",
+                  revision: 4,
+                  updatedAt: "10:15",
+                  selectedBlockIds: ["blk_n2", "blk_n4"],
+                  simulatedEditDone: false,
+                  blocks: [
+                    {
+                      id: "blk_n1",
+                      heading: "场景基调与时间",
+                      author: "silan",
+                      content: "秋末零点十五分，老渔港三号栈桥被平流雾吞没，远岸只剩每七秒扫过一次的白色灯塔光。"
+                    },
+                    {
+                      id: "blk_n2",
+                      heading: "林深的人物动机",
+                      author: "user",
+                      content: "林深来码头并非为了举报走私，而是为了确认失踪三年的姐姐是否登上过那班未登记的夜航货轮。"
+                    },
+                    {
+                      id: "blk_n3",
+                      heading: "守夜人老周的防备",
+                      author: "silan",
+                      content: "老周握着旧铜手电挡在铁门前，只要来人一提「报关单」三个字，他就会立刻闭口不谈。"
+                    },
+                    {
+                      id: "blk_n4",
+                      heading: "分支 A · 主动交出铜钥匙",
+                      author: "user",
+                      content: "林深把姐姐留下的三号仓铜钥匙放上木桌。老周认出钥匙柄上的磨痕，迟疑片刻后松口提到「雾灯停过十分钟」。"
+                    },
+                    {
+                      id: "blk_n5",
+                      heading: "分支 B · 隐瞒身份反探口风",
+                      author: "silan",
+                      content: "林深假称自己是港务局复核员。老周表面顺从，却故意给出错误船期，并在林深离开后锁死仓库侧门。"
+                    }
+                  ],
+                  focusMessages: [
+                    {
+                      id: "f_n1",
+                      role: "user",
+                      time: "10:08",
+                      text: "第二段我亲手改了林深的动机——不想让她显得像在走流程查案，而是带着私心来找姐姐的下落。"
+                    },
+                    {
+                      id: "f_n2",
+                      role: "silan",
+                      time: "10:09",
+                      text: "我看到你改过的第二段了。这条私心让后面的选择重得多：她越不想暴露姐姐的事，就越难坦然亮出铜钥匙。\n\n如果你确定把「寻姐私心」作为第三章的核心驱动，我们可以直接同步回空间主线，后续派生画布和可玩预览也会以这版为准。"
+                    }
+                  ],
+                  promoteDraft: "确定第三章核心动机：林深赴码头是为追查失踪姐姐是否登船，而非例行举报。\n分支 A（亮出铜钥匙）将成为解锁「雾灯熄灭十分钟」线索的主路径。",
+                  quickPrompts: [
+                    "帮我把分支 B 的对峙节奏再收紧一点",
+                    "这段动机改动会影响老周的反应吗？"
+                  ]
+                },
+                {
+                  id: "art_ch3_canvas",
+                  kind: "canvas",
+                  title: "第三章剧情分支图",
+                  revision: 2,
+                  updatedAt: "10:16",
+                  recipeName: "叙事分支拆解配方",
+                  nodes: [
+                    {
+                      id: "node_c1",
+                      title: "开场 · 雾夜栈桥",
+                      sourceBlockId: "blk_n1",
+                      body: "秋末零点十五分，三号栈桥被平流雾吞没，灯塔白光每七秒扫过一次。",
+                      author: "silan",
+                      humanNote: ""
+                    },
+                    {
+                      id: "node_c2",
+                      title: "角色底牌 · 林深的动机",
+                      sourceBlockId: "blk_n2",
+                      body: "林深并非为了举报走私，而是确认失踪三年的姐姐是否登上过未登记夜航货轮。",
+                      author: "user",
+                      humanNote: "「你手写台词」老周，我不是来查账的。三年前那晚下大雾，你放行的那条船上，有没有一个穿深蓝风衣的女人？"
+                    },
+                    {
+                      id: "node_c3",
+                      title: "分支 A · 交出铜钥匙",
+                      sourceBlockId: "blk_n4",
+                      body: "将三号仓铜钥匙放上木桌 → 老周信任 +2 → 解锁线索《雾灯熄灭的十分钟》。",
+                      author: "silan",
+                      humanNote: ""
+                    },
+                    {
+                      id: "node_c4",
+                      title: "分支 B · 伪装复核员",
+                      sourceBlockId: "blk_n5",
+                      body: "假称港务局复核 → 老周信任 -1 → 获得假船期，触发侧门反锁危机。",
+                      author: "silan",
+                      humanNote: ""
+                    }
+                  ],
+                  focusMessages: [
+                    {
+                      id: "f_c1",
+                      role: "silan",
+                      time: "10:16",
+                      text: "当前画布从《第三章 · 雾夜码头大纲》的 4 个段落派生而来。你在「林深的动机」节点里手写了一段对白，已被锁定为人工编辑——即使以后回源稿改大纲，这段手写台词也不会被覆盖。"
+                    }
+                  ],
+                  promoteDraft: "第三章分支画布已收敛为双分支结构（信任坦白 vs 伪装试探），均在 3 轮对话内落到第四章入口。",
+                  quickPrompts: [
+                    "检查分支 A 和 B 的线索回收是否平衡",
+                    "从当前画布再派生一版可玩叙事预览"
+                  ]
+                },
+                {
+                  id: "art_ch3_app",
+                  kind: "app",
+                  appVariant: "narrative",
+                  title: "雾夜码头 · 可玩叙事预览",
+                  revision: 1,
+                  updatedAt: "10:18",
+                  recipeName: "可交互叙事模板配方",
+                  playState: {
+                    step: "start",
+                    trust: 1,
+                    clues: ["三号仓旧铜钥匙"],
+                    history: []
+                  },
+                  focusMessages: [
+                    {
+                      id: "f_a1",
+                      role: "silan",
+                      time: "10:18",
+                      text: "这份可玩预览是纯声明式规则模板，直接读取画布分支结构运行，不请求外部权限。你可以一边点选试玩，一边在这里微调信任值阈值或补一句分支收尾。"
+                    }
+                  ],
+                  promoteDraft: "已通过可玩预览实测：交出铜钥匙路线节奏自然，建议在伪装路线补一条「旧船票折角」兜底线索。",
+                  quickPrompts: [
+                    "如果玩家选了伪装路线，怎么避免陷入死胡同？",
+                    "帮我整理导出给外部引擎的分支清单"
+                  ]
+                }
+              ],
+              deriveEdges: [
+                {
+                  id: "edge_n_canvas",
+                  sourceArtifactId: "art_ch3_note",
+                  targetArtifactId: "art_ch3_canvas",
+                  sourceSyncedRev: 4,
+                  status: "synced", // "synced" | "source_drifted" | "detached"
+                  recipeName: "叙事分支拆解配方",
+                  mappings: [
+                    {
+                      id: "map_nc1",
+                      sourceBlockId: "blk_n1",
+                      targetNodeId: "node_c1",
+                      targetLabel: "节点 1 · 开场 · 雾夜栈桥",
+                      baselineSourceText: "秋末零点十五分，老渔港三号栈桥被平流雾吞没，远岸只剩每七秒扫过一次的白色灯塔光。",
+                      baselineTargetText: "秋末零点十五分，三号栈桥被平流雾吞没，灯塔白光每七秒扫过一次。",
+                      resolved: true
+                    },
+                    {
+                      id: "map_nc2",
+                      sourceBlockId: "blk_n2",
+                      targetNodeId: "node_c2",
+                      targetLabel: "节点 2 · 角色底牌 · 林深的动机",
+                      baselineSourceText: "林深来码头并非为了举报走私，而是为了确认失踪三年的姐姐是否登上过那班未登记的夜航货轮。",
+                      baselineTargetText: "林深并非为了举报走私，而是确认失踪三年的姐姐是否登上过未登记夜航货轮。",
+                      resolved: true
+                    }
+                  ]
+                },
+                {
+                  id: "edge_canvas_app",
+                  sourceArtifactId: "art_ch3_canvas",
+                  targetArtifactId: "art_ch3_app",
+                  sourceSyncedRev: 2,
+                  status: "synced",
+                  recipeName: "可交互叙事模板配方",
+                  mappings: []
+                }
+              ],
+              deriveRecipes: [
+                {
+                  id: "rec_plot_canvas",
+                  targetKind: "canvas",
+                  name: "剧情分支画布",
+                  recipeLabel: "空间配方 · 叙事分支拆解",
+                  desc: "把选中的章节段落拆解为带条件、信任值与物证连线的可编辑分支画布。"
+                },
+                {
+                  id: "rec_playable_app",
+                  targetKind: "app",
+                  name: "可玩叙事交互预览",
+                  recipeLabel: "空间配方 · 可交互叙事模板",
+                  desc: "生成可直接在工作台试玩的分支故事模板，规则层与人工台词层分离保存。"
+                },
+                {
+                  id: "rec_char_sheet",
+                  targetKind: "note",
+                  name: "人物关系与伏笔核对表",
+                  recipeLabel: "空间配方 · 结构化梳理",
+                  desc: "提炼人物动机、信息差与未回收线索，生成独立核对笔记并保持溯源。"
+                }
+              ]
+            },
+
+            sp_creator: {
+              id: "sp_creator",
+              name: "本地优先专栏",
+              subtitle: "公众号与短视频创作 · 配方演示",
+              swatch: "creator",
+              icon: "film",
+              mainUnreadCount: 0,
+              spaceDecisions: [
+                {
+                  id: "dec_c1",
+                  title: "本期主论点：用户焦虑的不是算力，而是失去作品的控制权",
+                  source: "空间主线 · 今天 08:30",
+                  pulledInto: { art_c_dossier: true, art_c_article: true, art_c_storyboard: false, art_c_pacing: true }
+                }
+              ],
+              mainMessages: [
+                {
+                  id: "m_c1",
+                  role: "user",
+                  time: "今天 08:25",
+                  text: "这期想做一鱼两吃：先发一篇 2400 字的公众号深稿，再从里面拆出一条 60 秒竖屏短视频分镜，重点讲为什么大家又开始在意本地优先。"
+                },
+                {
+                  id: "m_c2",
+                  role: "silan",
+                  time: "今天 08:30",
+                  text: "明白，主线先锚定核心观点——「用户真正担心的不是云端慢，而是改到一半的作品和历史版本不在自己手里」。\n\n调研素材、公众号长文和短视频分镜各自拥有独立专注对话，你可以随时在长文里改数据，分镜画布会温和提醒变动，不会动你亲手排好的镜头备注。"
+                }
+              ],
+              artifacts: [
+                {
+                  id: "art_c_dossier",
+                  kind: "note",
+                  title: "调研素材与访谈摘录",
+                  revision: 3,
+                  updatedAt: "09:10",
+                  selectedBlockIds: ["blk_d1", "blk_d2"],
+                  simulatedEditDone: false,
+                  blocks: [
+                    {
+                      id: "blk_d1",
+                      heading: "创作者访谈原话（3 位独立作者）",
+                      author: "user",
+                      content: "「最崩溃的不是软件收费，而是三年攒下的草稿和批注散落在五个聊天窗里，想离线翻出来改一行字都找不到原件。」"
+                    },
+                    {
+                      id: "blk_d2",
+                      heading: "对比观察：云端聊天框 vs 共同工作台",
+                      author: "silan",
+                      content: "传统对话工具把成果困在长瀑布流里；本地优先工作台把文档和画布留在硬盘原处，换模型或断网都能随时接手。"
+                    }
+                  ],
+                  focusMessages: [
+                    {
+                      id: "f_d1",
+                      role: "silan",
+                      time: "09:10",
+                      text: "已整理好 2 段高密度素材摘录。你可以选中需要的段落，一键派生公众号长文初稿。"
+                    }
+                  ],
+                  promoteDraft: "访谈原话中「断网也能打开自己的三年草稿」共鸣最强，建议作为公众号与短视频的共同开篇钩子。",
+                  quickPrompts: [
+                    "补充一个普通小店店主的使用痛点",
+                    "从这两段素材派生公众号大纲"
+                  ]
+                },
+                {
+                  id: "art_c_article",
+                  kind: "note",
+                  title: "公众号长文 · 为什么本地工具正在回归",
+                  revision: 5,
+                  updatedAt: "10:40",
+                  selectedBlockIds: ["blk_a1", "blk_a2"],
+                  simulatedEditDone: false,
+                  blocks: [
+                    {
+                      id: "blk_a1",
+                      heading: "开篇钩子",
+                      author: "user",
+                      content: "我们花了十年把一切搬上云端，却在需要回看三年前一份决定时，发现自己连原稿都带不走。"
+                    },
+                    {
+                      id: "blk_a2",
+                      heading: "真实痛点 · 聊天框吞掉作品",
+                      author: "silan",
+                      content: "在聊天窗口里让助手改了八版文案，最后定稿埋在第 47 条消息里；只要你亲手改了两个词，下一轮又被覆盖回去。"
+                    },
+                    {
+                      id: "blk_a3",
+                      heading: "新范式 · 人机共享原件",
+                      author: "user",
+                      content: "真正耐用的工具应该让作品留在纸面上，对话退到旁边。助手负责出方案，但每一处手改都算数。"
+                    }
+                  ],
+                  focusMessages: [
+                    {
+                      id: "f_a10",
+                      role: "user",
+                      time: "10:36",
+                      text: "开篇第一句我重写了一遍，去掉了技术名词，直接落到「带不走三年前的原稿」。"
+                    },
+                    {
+                      id: "f_a11",
+                      role: "silan",
+                      time: "10:37",
+                      text: "这句开场克制又有画面感，普通读者一眼就能懂。后续派生的 60 秒短视频脚本也可以直接沿用这个开场钩子。"
+                    }
+                  ],
+                  promoteDraft: "公众号长文定调完成：通篇去技术黑话，以「三年原稿带不走」开场，聚焦人工编辑保留。",
+                  quickPrompts: [
+                    "帮我把第三段结尾改得更有余味",
+                    "选中前两段派生 60 秒短视频分镜"
+                  ]
+                },
+                {
+                  id: "art_c_storyboard",
+                  kind: "canvas",
+                  title: "60 秒短视频分镜与口播脚本",
+                  revision: 3,
+                  updatedAt: "10:45",
+                  recipeName: "短视频分镜脚本配方",
+                  nodes: [
+                    {
+                      id: "node_s1",
+                      title: "镜 1 · 0–8s 黄金开场",
+                      sourceBlockId: "blk_a1",
+                      body: "口播：我们花了十年把一切搬上云端，却在回看三年前一份决定时，发现连原稿都带不走。",
+                      author: "silan",
+                      humanNote: ""
+                    },
+                    {
+                      id: "node_s2",
+                      title: "镜 2 · 9–25s 痛点反转",
+                      sourceBlockId: "blk_a2",
+                      body: "口播：在聊天框里改了八版稿子，定稿埋在几十条消息里，亲手改完两句话又被覆盖。",
+                      author: "user",
+                      humanNote: "「你的镜头备注」切近景特写：手指快速上滑翻找历史聊天，配轻快的纸张翻页音效，停顿 1.2 秒。"
+                    },
+                    {
+                      id: "node_s3",
+                      title: "镜 3 · 26–48s 工作台实拍",
+                      sourceBlockId: "blk_a3",
+                      body: "口播：更好的方式是让作品留在纸面上，对话退到旁边——每一处手改都算数。",
+                      author: "silan",
+                      humanNote: ""
+                    },
+                    {
+                      id: "node_s4",
+                      title: "镜 4 · 49–60s 结尾留白",
+                      sourceBlockId: "blk_a3",
+                      body: "画面回到干净白纸文档，轻落一句：把时间留给作品本身。",
+                      author: "silan",
+                      humanNote: ""
+                    }
+                  ],
+                  focusMessages: [
+                    {
+                      id: "f_s1",
+                      role: "silan",
+                      time: "10:45",
+                      text: "4 个镜头的口播已从《公众号长文》提炼完毕。你在镜 2 手写了近景机位和停顿备注，受人工编辑保护；若回长文修改开篇或数据，镜 2 备注会原样保留。"
+                    }
+                  ],
+                  promoteDraft: "短视频 4 镜结构确认完毕，总口播字数控制在 210 字以内，匹配 60 秒竖屏节奏。",
+                  quickPrompts: [
+                    "检查前 3 秒留存钩子够不够直接",
+                    "准备导出提词器与字幕时间轴"
+                  ]
+                },
+                {
+                  id: "art_c_pacing",
+                  kind: "app",
+                  appVariant: "pacing",
+                  title: "口播语速与分镜时长校准",
+                  revision: 1,
+                  updatedAt: "10:48",
+                  recipeName: "分镜时长测算配方",
+                  pacingState: {
+                    wpm: 225,
+                    lockedPauseSec: 1.2
+                  },
+                  focusMessages: [
+                    {
+                      id: "f_p1",
+                      role: "silan",
+                      time: "10:48",
+                      text: "滑动语速即可即时重算每个镜头的时长。镜 2 的 1.2 秒手工停顿已锁定在人工参数层，不会因重算而丢失。"
+                    }
+                  ],
+                  promoteDraft: "实测语速设为 225 字/分时总时长 57.4 秒，刚好留出 2.6 秒结尾呼吸感。",
+                  quickPrompts: [
+                    "如果降到 200 字/分，需要删减哪一镜？",
+                    "锁定当前语速并留存一条测算记录"
+                  ]
+                }
+              ],
+              deriveEdges: [
+                {
+                  id: "edge_a_story",
+                  sourceArtifactId: "art_c_article",
+                  targetArtifactId: "art_c_storyboard",
+                  sourceSyncedRev: 5,
+                  status: "synced",
+                  recipeName: "短视频分镜脚本配方",
+                  mappings: [
+                    {
+                      id: "map_as1",
+                      sourceBlockId: "blk_a1",
+                      targetNodeId: "node_s1",
+                      targetLabel: "镜 1 · 0–8s 黄金开场",
+                      baselineSourceText: "我们花了十年把一切搬上云端，却在需要回看三年前一份决定时，发现自己连原稿都带不走。",
+                      baselineTargetText: "口播：我们花了十年把一切搬上云端，却在回看三年前一份决定时，发现连原稿都带不走。",
+                      resolved: true
+                    },
+                    {
+                      id: "map_as2",
+                      sourceBlockId: "blk_a2",
+                      targetNodeId: "node_s2",
+                      targetLabel: "镜 2 · 9–25s 痛点反转",
+                      baselineSourceText: "在聊天窗口里让助手改了八版文案，最后定稿埋在第 47 条消息里；只要你亲手改了两个词，下一轮又被覆盖回去。",
+                      baselineTargetText: "口播：在聊天框里改了八版稿子，定稿埋在几十条消息里，亲手改完两句话又被覆盖。",
+                      resolved: true
+                    }
+                  ]
+                }
+              ],
+              deriveRecipes: [
+                {
+                  id: "rec_video_board",
+                  targetKind: "canvas",
+                  name: "60 秒短视频分镜画布",
+                  recipeLabel: "空间配方 · 视频分镜流水线",
+                  desc: "把长文核心论点拆成 4 镜口播与画面卡片，支持后续接入剪辑字幕导出端口。"
+                },
+                {
+                  id: "rec_pacing_app",
+                  targetKind: "app",
+                  name: "口播语速与时长校准器",
+                  recipeLabel: "空间配方 · 节奏测算模板",
+                  desc: "根据分镜字数实时测算各镜头秒数，锁定人工停顿与节奏备注。"
+                },
+                {
+                  id: "rec_wechat_draft",
+                  targetKind: "note",
+                  name: "精简摘要与金句卡片稿",
+                  recipeLabel: "空间配方 · 传播摘要",
+                  desc: "提炼 3 条核心金句与配图说明，作为独立分发底稿并跟踪源稿修订。"
+                }
+              ]
+            }
+          }
+        };
+      }
+
+      const state = createInitialState();
+      let toastTimer = null;
+
+      /* =====================================================================
+       * 4. Helpers & Lookup
+       * ===================================================================== */
+      const getSpace = () => state.spaces[state.activeSpaceId];
+      const getArtifact = (id = state.activeArtifactId) =>
+        getSpace().artifacts.find((a) => a.id === id) || getSpace().artifacts[0];
+
+      const getOutgoingEdges = (artifactId) =>
+        getSpace().deriveEdges.filter((e) => e.sourceArtifactId === artifactId && e.status !== "detached");
+
+      const getIncomingEdge = (artifactId) =>
+        getSpace().deriveEdges.find((e) => e.targetArtifactId === artifactId);
+
+      function escapeHtml(str) {
+        return String(str)
+          .replace(/&/g, "&amp;")
+          .replace(/</g, "&lt;")
+          .replace(/>/g, "&gt;")
+          .replace(/"/g, "&quot;");
+      }
+
+      function nowClock() {
+        const d = new Date();
+        return `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
+      }
+
+      function showToast(message, actionLabel, onAction) {
+        const bar = document.getElementById("toastBar");
+        bar.innerHTML = "";
+        const span = document.createElement("span");
+        span.textContent = message;
+        bar.appendChild(span);
+        if (actionLabel && onAction) {
+          const btn = document.createElement("button");
+          btn.type = "button";
+          btn.className = "toast-action";
+          btn.textContent = actionLabel;
+          btn.addEventListener("click", () => {
+            bar.classList.remove("visible");
+            onAction();
+          });
+          bar.appendChild(btn);
+        }
+        bar.classList.add("visible");
+        clearTimeout(toastTimer);
+        toastTimer = setTimeout(() => bar.classList.remove("visible"), 5200);
+      }
+
+      /* =====================================================================
+       * 5. Deterministic Drift Computation (mirrors Ring-1.5 zero-LLM engine)
+       * ===================================================================== */
+      function recomputeDriftForSource(sourceArtifactId) {
+        const space = getSpace();
+        const src = getArtifact(sourceArtifactId);
+        if (!src || src.kind !== "note") return [];
+
+        const newlyDrifted = [];
+        for (const edge of space.deriveEdges) {
+          if (edge.sourceArtifactId !== sourceArtifactId || edge.status === "detached") continue;
+          let changedCount = 0;
+          for (const m of edge.mappings) {
+            const blk = src.blocks.find((b) => b.id === m.sourceBlockId);
+            const curText = blk ? blk.content : null;
+            if (curText !== m.baselineSourceText) {
+              m.resolved = false;
+              changedCount++;
+            }
+          }
+          if (changedCount > 0) {
+            edge.status = "source_drifted";
+            newlyDrifted.push({ edge, changedCount });
+          } else {
+            edge.status = "synced";
+            edge.sourceSyncedRev = src.revision;
+          }
+        }
+        return newlyDrifted;
+      }
+
+      function getDriftRegions(edge) {
+        const src = getArtifact(edge.sourceArtifactId);
+        const dst = getArtifact(edge.targetArtifactId);
+        if (!src || !dst) return [];
+        const regions = [];
+        for (const m of edge.mappings) {
+          const blk = src.blocks?.find((b) => b.id === m.sourceBlockId);
+          const node = dst.nodes?.find((n) => n.id === m.targetNodeId);
+          if (!blk || !node) continue;
+          const upstreamChanged = blk.content !== m.baselineSourceText;
+          if (!upstreamChanged && m.resolved) continue;
+          const isHumanProtected = node.author === "user" || Boolean(node.humanNote);
+          regions.push({
+            mapping: m,
+            node,
+            sourceHeading: blk.heading,
+            upstreamText: blk.content,
+            isHumanProtected,
+            resolved: m.resolved
+          });
+        }
+        return regions;
+      }
+
+      function checkEdgeFullyResolved(edge) {
+        const src = getArtifact(edge.sourceArtifactId);
+        const stillPending = edge.mappings.some((m) => !m.resolved);
+        if (!stillPending) {
+          edge.status = "synced";
+          if (src) edge.sourceSyncedRev = src.revision;
+        }
+      }
+
+      /* =====================================================================
+       * 6. Rendering — Left Floating Sidebar
+       * ===================================================================== */
+      function renderSidebar() {
+        const container = document.getElementById("sidebarContent");
+        const activeSpace = getSpace();
+        document.getElementById("mobileSpaceTitle").textContent = activeSpace.name;
+
+        let html = `<div><div class="sidebar-section-label"><span>${t("spaces_label")}</span></div>`;
+
+        for (const sp of Object.values(state.spaces)) {
+          const isCurrent = sp.id === state.activeSpaceId;
+          html += `
+            <div style="margin-bottom:8px;">
+              <button type="button" class="space-item ${isCurrent ? "active" : ""}" data-select-space="${sp.id}">
+                <span class="space-swatch ${sp.swatch}">${ICONS[sp.icon]}</span>
+                <span class="space-meta">
+                  <span class="space-name">${escapeHtml(sp.name)}</span>
+                  <span class="space-sub">${escapeHtml(sp.subtitle)}</span>
+                </span>
+              </button>
+          `;
+          if (isCurrent) {
+            html += `<div class="artifact-tree">`;
+            for (const art of sp.artifacts) {
+              const isArtActive = art.id === state.activeArtifactId;
+              const incoming = sp.deriveEdges.find((e) => e.targetArtifactId === art.id);
+              const hasDrift = incoming && incoming.status === "source_drifted";
+              const iconSvg = ICONS[art.kind] || ICONS.note;
+              html += `
+                <button type="button" class="artifact-item ${isArtActive ? "active" : ""}" data-select-artifact="${art.id}">
+                  <span style="display:inline-flex;flex-shrink:0;">${iconSvg}</span>
+                  <span class="artifact-title-truncate">${escapeHtml(art.title)}</span>
+                  ${hasDrift ? `<span class="status-dot drift" title="${t("source_updated")}"></span>` : ""}
+                </button>
+              `;
+            }
+            html += `</div>`;
+          }
+          html += `</div>`;
+        }
+        html += `</div>`;
+        container.innerHTML = html;
+      }
+
+      /* =====================================================================
+       * 7. Rendering — Center Floating Work Stage
+       * ===================================================================== */
+      function renderStage() {
+        const space = getSpace();
+        const art = getArtifact();
+        const header = document.getElementById("stageHeader");
+        const banner = document.getElementById("stageBanner");
+        const body = document.getElementById("stageBody");
+
+        const kindLabel = t(`kind_${art.kind}`);
+        const selectedCount = art.kind === "note" ? art.selectedBlockIds.length : 0;
+
+        header.innerHTML = `
+          <div class="breadcrumb">
+            <span>${escapeHtml(space.name)}</span>
+            <span>/</span>
+            <span class="breadcrumb-current">${escapeHtml(art.title)}</span>
+            <span class="chip mono-meta" style="padding:2px 8px;">${kindLabel} · v${art.revision}</span>
+          </div>
+          <div class="stage-actions">
+            ${art.kind === "note" ? `
+              <button type="button" class="btn btn-outline btn-sm" id="simulateEditBtn">
+                ${t("simulate_edit_btn")}
+              </button>
+            ` : ""}
+            <button type="button" class="btn ${selectedCount > 0 ? "btn-primary" : "btn-soft"} btn-sm" id="openDeriveBtn">
+              ${ICONS.branch}
+              <span>${t("derive_btn")}${selectedCount > 0 ? ` (${selectedCount})` : ""}</span>
+            </button>
+          </div>
+        `;
+
+        // Upstream provenance or drift banner
+        const incoming = getIncomingEdge(art.id);
+        if (incoming) {
+          const srcArt = getArtifact(incoming.sourceArtifactId);
+          if (incoming.status === "source_drifted") {
+            const pendingCount = incoming.mappings.filter((m) => !m.resolved).length;
+            banner.innerHTML = `
+              <div class="drift-banner">
+                <div class="drift-banner-text">
+                  ${ICONS.alert}
+                  <span>${t("source_updated")}（${pendingCount} 处变动）· ${t("human_preserved")}</span>
+                </div>
+                <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+                  <button type="button" class="btn btn-primary btn-sm" data-open-drift="${incoming.id}">${t("review_sync")}</button>
+                  <button type="button" class="btn btn-outline btn-sm" data-detach-edge="${incoming.id}">${t("detach_btn")}</button>
+                </div>
+              </div>
+            `;
+          } else if (incoming.status === "detached") {
+            banner.innerHTML = `
+              <div class="synced-banner">
+                <span>${t("detached_banner")}</span>
+                <span class="mono-meta">v${art.revision}</span>
+              </div>
+            `;
+          } else {
+            banner.innerHTML = `
+              <div class="synced-banner">
+                <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+                  <span class="status-dot synced"></span>
+                  <span>${t("synced_prefix")}</span>
+                  <button type="button" class="chip clickable" data-select-artifact="${srcArt.id}" style="padding:2px 8px;">
+                    ${escapeHtml(srcArt.title)} · v${incoming.sourceSyncedRev} ${ICONS.arrowUpRight}
+                  </button>
+                  <span>· ${t("synced_ok")}</span>
+                </div>
+                <button type="button" class="btn btn-ghost btn-sm" data-detach-edge="${incoming.id}">${t("detach_btn")}</button>
+              </div>
+            `;
+          }
+        } else {
+          banner.innerHTML = "";
+        }
+
+        if (art.kind === "note") {
+          renderNoteBody(body, art);
+        } else if (art.kind === "canvas") {
+          renderCanvasBody(body, art, incoming);
+        } else {
+          renderAppBody(body, art);
+        }
+      }
+
+      function renderNoteBody(container, art) {
+        const outgoing = getOutgoingEdges(art.id);
+        let derivedChips = "";
+        if (outgoing.length > 0) {
+          derivedChips = outgoing
+            .map((e) => {
+              const target = getArtifact(e.targetArtifactId);
+              const drifted = e.status === "source_drifted";
+              return `
+                <button type="button" class="chip clickable ${drifted ? "confirm" : "accent"}" data-select-artifact="${target.id}">
+                  ${ICONS.branch}
+                  <span>${escapeHtml(target.title)}${drifted ? ` · ${t("source_updated")}` : ""}</span>
+                  ${ICONS.arrowUpRight}
+                </button>
+              `;
+            })
+            .join("");
+        }
+
+        const blocksHtml = art.blocks
+          .map((blk) => {
+            const isSel = art.selectedBlockIds.includes(blk.id);
+            const isEditing = state.editingBlockId === blk.id;
+            return `
+              <article class="note-block ${isSel ? "selected" : ""}">
+                <div class="note-block-top">
+                  <button type="button" class="block-select-btn" data-toggle-block="${blk.id}">
+                    <span class="check-box">${isSel ? ICONS.check : ""}</span>
+                    <span>${escapeHtml(blk.heading)}</span>
+                  </button>
+                  <div style="display:flex;align-items:center;gap:6px;">
+                    ${blk.author === "user" ? `<span class="chip accent" style="padding:2px 8px;">${t("human_edited")}</span>` : ""}
+                    ${!isEditing ? `<button type="button" class="btn btn-ghost btn-sm" data-start-edit="${blk.id}">${t("edit_block")}</button>` : ""}
+                  </div>
+                </div>
+                ${isEditing ? `
+                  <textarea id="blockEditInput" class="block-editor-textarea">${escapeHtml(blk.content)}</textarea>
+                  <div class="block-edit-bar">
+                    <button type="button" class="btn btn-ghost btn-sm" id="cancelBlockEditBtn">${t("cancel")}</button>
+                    <button type="button" class="btn btn-primary btn-sm" data-save-edit="${blk.id}">${t("save_block")}</button>
+                  </div>
+                ` : `<p class="block-prose">${escapeHtml(blk.content)}</p>`}
+              </article>
+            `;
+          })
+          .join("");
+
+        container.innerHTML = `
+          <div class="paper-sheet">
+            <h1 class="editorial-title">${escapeHtml(art.title)}</h1>
+            <div class="meta-strip">
+              <span class="mono-meta">v${art.revision} · ${art.updatedAt}</span>
+              ${derivedChips}
+            </div>
+            <div class="note-blocks">${blocksHtml}</div>
+            ${art.selectedBlockIds.length > 0 ? `
+              <div class="selection-dock">
+                <span style="font-size:13px;color:var(--ink-secondary);">
+                  已选中 <strong style="color:var(--ink-primary);">${art.selectedBlockIds.length}</strong> 个段落，可直接作为派生来源锚点
+                </span>
+                <button type="button" class="btn btn-primary btn-sm" id="dockDeriveBtn">
+                  ${ICONS.branch}
+                  <span>${t("derive_btn")}</span>
+                </button>
+              </div>
+            ` : ""}
+          </div>
+        `;
+      }
+
+      function renderCanvasBody(container, art, incoming) {
+        const srcArt = incoming ? getArtifact(incoming.sourceArtifactId) : null;
+        const nodesHtml = art.nodes
+          .map((node, idx) => {
+            const pendingMap = incoming?.mappings.find(
+              (m) => m.targetNodeId === node.id && !m.resolved && incoming.status === "source_drifted"
+            );
+            const srcBlock = srcArt?.blocks?.find((b) => b.id === node.sourceBlockId);
+            return `
+              <article class="canvas-node ${pendingMap ? "has-conflict" : ""}">
+                <div class="canvas-node-head">
+                  <div style="display:flex;align-items:center;gap:8px;min-width:0;">
+                    <span class="canvas-step-num">${idx + 1}</span>
+                    <h3 class="canvas-node-title">${escapeHtml(node.title)}</h3>
+                  </div>
+                  ${pendingMap ? `<span class="chip confirm" style="padding:2px 8px;">${t("source_updated")}</span>` : ""}
+                </div>
+                <p class="canvas-node-body">${escapeHtml(node.body)}</p>
+                ${node.humanNote ? `<div class="canvas-node-human">${escapeHtml(node.humanNote)}</div>` : ""}
+                <div class="canvas-node-foot">
+                  ${srcArt && srcBlock ? `
+                    <button type="button" class="chip clickable" data-select-artifact="${srcArt.id}" style="padding:2px 8px;">
+                      来自「${escapeHtml(srcBlock.heading)}」 ${ICONS.arrowUpRight}
+                    </button>
+                  ` : `<span class="chip" style="padding:2px 8px;">独立卡片</span>`}
+                  ${node.author === "user" || node.humanNote ? `<span class="chip accent" style="padding:2px 8px;">${t("human_edited")}</span>` : ""}
+                </div>
+              </article>
+            `;
+          })
+          .join("");
+
+        const flowChain = art.nodes
+          .map((n, idx) => `<span class="canvas-step-pill"><span class="canvas-step-num">${idx + 1}</span><span>${escapeHtml(n.title.split("·")[0].trim())}</span></span>`)
+          .join('<span style="color:var(--ink-muted);">→</span>');
+
+        container.innerHTML = `
+          <div class="canvas-stage">
+            <div class="canvas-flow-hint">
+              <div>
+                <h1 class="editorial-title" style="margin:0;font-size:24px;line-height:32px;">${escapeHtml(art.title)}</h1>
+              </div>
+              <span class="chip">${escapeHtml(art.recipeName || t("recipe_hint"))}</span>
+            </div>
+            <div class="canvas-edge-strip" aria-label="画布节点流转拓扑">
+              <span style="font-weight:600;color:var(--ink-muted);">${state.lang === "en" ? "Flow" : "连线顺序"}</span>
+              ${flowChain}
+            </div>
+            <div class="canvas-board">${nodesHtml}</div>
+          </div>
+        `;
+      }
+
+      function renderAppBody(container, art) {
+        if (art.appVariant === "narrative") {
+          const ps = art.playState;
+          let sceneTitle = "零点十五分 · 老渔港三号栈桥";
+          let sceneText = "雾气扑在脸颊上。守夜人老周把铜手电压低半寸，打量着你的风衣下摆：「这么晚，港务局早下班了。你要找哪条船？」";
+          let choices = [
+            { id: "key", label: "把姐姐留下的三号仓铜钥匙放上木桌，直接询问三年前那班夜航" },
+            { id: "bluff", label: "隐瞒真实目的，自称港务局复核员索要报关单" },
+            { id: "ticket", label: "先不亮钥匙，试探性地问起灯塔那晚为什么停过光" }
+          ];
+          if (ps.step === "key") {
+            sceneTitle = "分支 A · 铜钥匙松动了防线";
+            sceneText = "老周盯着钥匙柄上那道熟悉的磨痕，沉默了足足五秒。他拉低帽檐，压低声音：「那晚平流雾太厚，灯塔其实停了十分钟。你姐姐不是自己上船的。」";
+            choices = [];
+          } else if (ps.step === "bluff") {
+            sceneTitle = "分支 B · 侧门反锁危机";
+            sceneText = "「报关单？」老周嘴角一沉，顺手合上了登记簿，随手报出一个错位的船期。你转身离开时，听见身后仓库铁门落锁的声音。";
+            choices = [];
+          } else if (ps.step === "ticket") {
+            sceneTitle = "隐藏支线 · 试探灯塔信号";
+            sceneText = "老周眼神闪过一丝警觉：「外人不会知道灯塔停过十分钟。东西带在身上了吗？给我看一眼，我就告诉你船去了哪儿。」";
+            choices = [{ id: "key", label: "顺势拿出三号仓铜钥匙" }];
+          }
+
+          container.innerHTML = `
+            <div class="runner-shell">
+              <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;">
+                <h1 class="editorial-title" style="margin:0;font-size:24px;line-height:32px;">${escapeHtml(art.title)}</h1>
+                <button type="button" class="btn btn-outline btn-sm" id="resetPlayBtn">${t("reset_play")}</button>
+              </div>
+              <div class="runner-card">
+                <div class="state-row">
+                  <span class="chip accent mono-meta">守夜人信任 · ${ps.trust}</span>
+                  ${ps.clues.map((c) => `<span class="chip success">线索 · ${escapeHtml(c)}</span>`).join("")}
+                </div>
+                <h2 style="margin:0;font-size:18px;line-height:24px;font-weight:600;">${sceneTitle}</h2>
+                <p style="margin:0;font-size:15px;line-height:24px;color:var(--ink-primary);">${sceneText}</p>
+                ${choices.length > 0 ? `
+                  <div class="choice-list">
+                    ${choices.map((ch) => `
+                      <button type="button" class="choice-btn" data-play-choice="${ch.id}">
+                        <span>${escapeHtml(ch.label)}</span>
+                        ${ICONS.arrowUpRight}
+                      </button>
+                    `).join("")}
+                  </div>
+                ` : `
+                  <div style="padding:12px;border-radius:var(--radius-sm);background:var(--bg-recessed);font-size:13px;color:var(--ink-secondary);">
+                    已到达本段试玩收束点 · 你可以重置重走另一分支，或在右侧专注对话里微调条件。
+                  </div>
+                `}
+              </div>
+              <div class="layer-strip">
+                <div class="layer-cell">
+                  <span class="layer-title">规则层（随源稿演进）</span>
+                  <span class="layer-desc">分支跳转与信任阈值由剧情画布派生，演化不扩大权限。</span>
+                </div>
+                <div class="layer-cell">
+                  <span class="layer-title">人工锁定层（零覆盖）</span>
+                  <span class="layer-desc">你手写的林深对白永久保留，源稿更新时受三方冲突保护。</span>
+                </div>
+                <div class="layer-cell">
+                  <span class="layer-title">可插拔导出端口</span>
+                  <span class="layer-desc">可随时经确认卡导出开放结构，无引擎锁定。</span>
+                </div>
+              </div>
+            </div>
+          `;
+        } else {
+          const pc = art.pacingState;
+          const scenes = [
+            { name: "镜 1 · 黄金开场", words: 36, pause: 0.4 },
+            { name: "镜 2 · 痛点反转（含手锁停顿）", words: 42, pause: pc.lockedPauseSec, locked: true },
+            { name: "镜 3 · 工作台实拍", words: 78, pause: 0.6 },
+            { name: "镜 4 · 结尾留白", words: 30, pause: 1.5 }
+          ];
+          const rows = scenes.map((s) => {
+            const sec = Number(((s.words / pc.wpm) * 60 + s.pause).toFixed(1));
+            return { ...s, sec };
+          });
+          const totalSec = rows.reduce((sum, r) => sum + r.sec, 0).toFixed(1);
+          const inWindow = Number(totalSec) <= 60;
+
+          container.innerHTML = `
+            <div class="runner-shell">
+              <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;">
+                <h1 class="editorial-title" style="margin:0;font-size:24px;line-height:32px;">${escapeHtml(art.title)}</h1>
+                <span class="chip ${inWindow ? "success" : "confirm"} mono-meta">总时长 ${totalSec}s ${inWindow ? "· 贴合 60s" : "· 略超 60s"}</span>
+              </div>
+              <div class="runner-card">
+                <div class="pacing-slider-row">
+                  <label for="wpmSlider" style="font-size:13px;font-weight:500;">口播语速</label>
+                  <input id="wpmSlider" type="range" min="175" max="280" step="5" value="${pc.wpm}" />
+                  <span class="chip accent mono-meta">${pc.wpm} 字/分</span>
+                </div>
+                <table class="pacing-table">
+                  <thead>
+                    <tr><th>镜头</th><th>字数</th><th>停顿</th><th>预计秒数</th></tr>
+                  </thead>
+                  <tbody>
+                    ${rows.map((r) => `
+                      <tr>
+                        <td>${escapeHtml(r.name)}</td>
+                        <td class="mono-meta">${r.words}</td>
+                        <td class="mono-meta">${r.pause}s ${r.locked ? `<span class="chip accent" style="padding:1px 6px;">手锁</span>` : ""}</td>
+                        <td class="mono-meta" style="font-weight:600;">${r.sec}s</td>
+                      </tr>
+                    `).join("")}
+                  </tbody>
+                </table>
+              </div>
+              <div class="layer-strip">
+                <div class="layer-cell">
+                  <span class="layer-title">规则层</span>
+                  <span class="layer-desc">实时计算公式读取分镜字数，离线即开即用。</span>
+                </div>
+                <div class="layer-cell">
+                  <span class="layer-title">人工锁定层</span>
+                  <span class="layer-desc">镜 2 停顿 1.2s 为人工锁定参数，同步长文时绝不重置。</span>
+                </div>
+                <div class="layer-cell">
+                  <span class="layer-title">历史记录层</span>
+                  <span class="layer-desc">已存档的过往期数测算不可篡改，支持跨期复用。</span>
+                </div>
+              </div>
+            </div>
+          `;
+        }
+      }
+
+      /* =====================================================================
+       * 8. Rendering — Right Companion Panel (Multi-Context Thread Isolation)
+       * ===================================================================== */
+      function renderCompanion() {
+        const space = getSpace();
+        const art = getArtifact();
+        const isMain = state.activeThreadMode === "main";
+        const topEl = document.getElementById("companionTop");
+        const streamEl = document.getElementById("chatStream");
+        const composerEl = document.getElementById("composerWrap");
+
+        const unpulledDecisions = space.spaceDecisions.filter((d) => !d.pulledInto[art.id]);
+
+        const scopeSummaryText = isMain ? t("scope_main_desc") : `${t("focus_thread")} · ${art.title}`;
+        const includedList = isMain
+          ? [
+              `空间生效决定（${space.spaceDecisions.length} 条）与目标边界`,
+              `空间成果目录与最新修订号（${space.artifacts.length} 份）`,
+              `已从子线程显式同步回来的关键结论`
+            ]
+          : [
+              `《${art.title}》（v${art.revision}）完整正文与改动边界`,
+              `已拉入的空间核心决定（${space.spaceDecisions.length - unpulledDecisions.length} 条只读）`,
+              `直接上游 / 下游派生关联与漂移状态`
+            ];
+        const isolatedList = isMain
+          ? [
+              `各产物专注子线程中的试探、草稿推敲与细枝末节`,
+              `未确认的临时改动不会混入主线上下文`
+            ]
+          : [
+              `空间内其余 ${Math.max(0, space.artifacts.length - 1)} 份不相关成果与兄弟子线程`,
+              `本对话内容仅停留在当前产物，绝不污染空间主线`
+            ];
+
+        topEl.innerHTML = `
+          <div class="thread-tabs" role="tablist" aria-label="对话作用域">
+            <button type="button" class="thread-tab ${isMain ? "active" : ""}" data-thread-mode="main">
+              <span class="thread-tab-label">${t("main_thread")}</span>
+              ${space.mainUnreadCount > 0 ? `<span class="status-dot thread"></span>` : ""}
+            </button>
+            <button type="button" class="thread-tab ${!isMain ? "active" : ""}" data-thread-mode="focus">
+              <span class="thread-tab-label">${t("focus_thread")}</span>
+            </button>
+          </div>
+          <button type="button" class="scope-pill" id="toggleScopeBtn" aria-expanded="${state.scopeExpanded}">
+            <span class="scope-pill-main">
+              ${ICONS.shield}
+              <span>${escapeHtml(scopeSummaryText)}</span>
+            </span>
+            <span style="display:inline-flex;transform:rotate(${state.scopeExpanded ? "180deg" : "0deg"});transition:transform 160ms;">
+              ${ICONS.chevron}
+            </span>
+          </button>
+          ${state.scopeExpanded ? `
+            <div class="scope-inspector">
+              <div>
+                <div class="scope-group-title">
+                  <span>${t("scope_visible")}</span>
+                  <span class="chip accent" style="padding:1px 7px;">${isMain ? "全局视界" : "聚焦 · 省约 68% 上下文"}</span>
+                </div>
+                <ul class="scope-list">
+                  ${includedList.map((item) => `<li><span style="color:var(--accent-text);">•</span><span>${escapeHtml(item)}</span></li>`).join("")}
+                </ul>
+              </div>
+              <div style="padding-top:8px;border-top:1px solid var(--border-hairline);">
+                <div class="scope-group-title"><span>${t("scope_isolated")}</span></div>
+                <ul class="scope-list">
+                  ${isolatedList.map((item) => `<li><span style="color:var(--ink-muted);">–</span><span>${escapeHtml(item)}</span></li>`).join("")}
+                </ul>
+              </div>
+            </div>
+          ` : ""}
+          ${!isMain && unpulledDecisions.length > 0 ? `
+            <div class="pull-strip">
+              <span>${t("pull_prefix")} <strong>${unpulledDecisions.length}</strong> ${t("pull_suffix")}</span>
+              <button type="button" class="btn btn-primary btn-sm" id="pullSpaceDecBtn">${t("pull_btn")}</button>
+            </div>
+          ` : ""}
+        `;
+
+        // Messages
+        const messages = isMain ? space.mainMessages : art.focusMessages;
+        let streamHtml = messages
+          .map((msg) => {
+            if (msg.kind === "promotion") {
+              const retracted = msg.retracted === true;
+              return `
+                <div class="provenance-card ${retracted ? "retracted" : ""}">
+                  <div class="provenance-card-head">
+                    <span class="provenance-card-title">${escapeHtml(msg.title)}</span>
+                    <span class="chip ${retracted ? "" : "accent"}" style="padding:2px 8px;">
+                      ${retracted ? t("retracted_label") : "已同步决定"}
+                    </span>
+                  </div>
+                  <ul class="provenance-bullets">
+                    ${msg.bullets.map((b) => `<li>${escapeHtml(b)}</li>`).join("")}
+                  </ul>
+                  <div class="provenance-foot">
+                    <button type="button" class="chip clickable" data-jump-artifact="${msg.sourceArtifactId}" style="padding:2px 8px;">
+                      ${escapeHtml(msg.sourceLabel)} ${ICONS.arrowUpRight}
+                    </button>
+                    ${!retracted ? `<button type="button" class="btn btn-ghost btn-sm" data-retract-promo="${msg.id}">${t("retract_btn")}</button>` : ""}
+                  </div>
+                </div>
+              `;
+            }
+            if (msg.kind === "pulled_decision") {
+              return `
+                <div class="provenance-card">
+                  <div class="provenance-card-head">
+                    <span class="provenance-card-title">已拉入空间主线决定（只读）</span>
+                    <span class="mono-meta" style="color:var(--ink-muted);">${msg.time}</span>
+                  </div>
+                  <ul class="provenance-bullets">
+                    ${msg.bullets.map((b) => `<li>${escapeHtml(b)}</li>`).join("")}
+                  </ul>
+                </div>
+              `;
+            }
+            return `
+              <div class="msg-row ${msg.role}">
+                <div class="msg-bubble">${escapeHtml(msg.text)}</div>
+                <span class="msg-meta">${msg.role === "user" ? "你" : "Silan"} · ${msg.time}</span>
+              </div>
+            `;
+          })
+          .join("");
+
+        // Inline Promote Preview Card in Artifact-Focused Sub-Thread
+        if (!isMain && state.promoteOpen) {
+          streamHtml += `
+            <div class="promote-preview">
+              <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;">
+                <span style="font-size:13px;font-weight:600;">提炼关键决定到空间主线</span>
+                <span class="chip mono-meta" style="padding:2px 8px;">来自《${escapeHtml(art.title)}》v${art.revision}</span>
+              </div>
+              <textarea id="promoteTextInput">${escapeHtml(art.promoteDraft || "")}</textarea>
+              <div style="display:flex;align-items:center;justify-content:flex-end;gap:8px;">
+                <button type="button" class="btn btn-ghost btn-sm" id="cancelPromoteBtn">${t("promote_cancel")}</button>
+                <button type="button" class="btn btn-primary btn-sm" id="confirmPromoteBtn">${t("promote_confirm")}</button>
+              </div>
+            </div>
+          `;
+        }
+
+        streamEl.innerHTML = streamHtml;
+        streamEl.scrollTop = streamEl.scrollHeight;
+
+        const quickPrompts = isMain
+          ? [
+              "汇总当前空间所有成果的最新进展",
+              "新增一条空间决定：本周五前定稿"
+            ]
+          : art.quickPrompts || ["总结当前产物的关键改动"];
+
+        composerEl.innerHTML = `
+          ${!isMain && !state.promoteOpen ? `
+            <button type="button" class="btn btn-soft btn-sm" id="openPromoteBtn" style="width:100%;justify-content:center;">
+              ${ICONS.arrowUpRight}
+              <span>${t("promote_btn")}</span>
+            </button>
+          ` : ""}
+          <div class="quick-prompts">
+            ${quickPrompts.map((p) => `<button type="button" class="quick-chip" data-quick-prompt="${escapeHtml(p)}">${escapeHtml(p)}</button>`).join("")}
+          </div>
+          <form id="chatForm" class="composer-box">
+            <textarea id="chatInput" class="composer-input" rows="1" placeholder="${isMain ? t("composer_placeholder_main") : t("composer_placeholder_focus")}"></textarea>
+            <button type="submit" class="send-btn" aria-label="发送">${ICONS.send}</button>
+          </form>
+        `;
+      }
+
+      /* =====================================================================
+       * 9. Rendering — Derive Command Sheet & Three-Way Drift Sync Sheet
+       * ===================================================================== */
+      function renderDeriveSheet() {
+        const backdrop = document.getElementById("deriveBackdrop");
+        if (!state.deriveSheetOpen) {
+          backdrop.classList.remove("open");
+          return;
+        }
+        const space = getSpace();
+        const art = getArtifact();
+        const recipes = space.deriveRecipes;
+        if (!state.deriveSelectedRecipe || !recipes.some((r) => r.id === state.deriveSelectedRecipe)) {
+          state.deriveSelectedRecipe = recipes[0].id;
+        }
+        const otherSources = space.artifacts.filter((a) => a.id !== art.id);
+        const selBlocks = art.kind === "note" && art.selectedBlockIds.length > 0
+          ? art.blocks.filter((b) => art.selectedBlockIds.includes(b.id)).map((b) => b.heading)
+          : [art.title];
+
+        document.getElementById("deriveBody").innerHTML = `
+          <div style="padding:12px;border-radius:var(--radius-control);background:var(--bg-recessed);display:flex;flex-direction:column;gap:8px;">
+            <div style="font-size:12px;font-weight:600;color:var(--ink-primary);">派生来源锚点</div>
+            <div style="display:flex;gap:6px;flex-wrap:wrap;">
+              <span class="chip accent">《${escapeHtml(art.title)}》v${art.revision}</span>
+              ${selBlocks.map((h) => `<span class="chip">${escapeHtml(h)}</span>`).join("")}
+            </div>
+            ${otherSources.length > 0 ? `
+              <label style="display:flex;align-items:center;gap:8px;font-size:12px;color:var(--ink-secondary);cursor:pointer;margin-top:4px;">
+                <input type="checkbox" id="multiSourceToggle" ${state.deriveMultiSource ? "checked" : ""} />
+                <span>${t("add_multi_source")}（+${escapeHtml(otherSources[0].title)}）</span>
+              </label>
+            ` : ""}
+          </div>
+          <div style="display:flex;flex-direction:column;gap:8px;">
+            <div style="display:flex;align-items:center;justify-content:space-between;">
+              <span style="font-size:13px;font-weight:600;">选择目标形态与空间配方</span>
+              <span style="font-size:12px;color:var(--ink-muted);">${t("recipe_hint")}</span>
+            </div>
+            ${recipes.map((r) => `
+              <button type="button" class="recipe-option ${state.deriveSelectedRecipe === r.id ? "selected" : ""}" data-pick-recipe="${r.id}">
+                <div>
+                  <span class="recipe-name">${escapeHtml(r.name)}</span>
+                  <span class="recipe-desc">${escapeHtml(r.desc)}</span>
+                </div>
+                <span class="chip" style="flex-shrink:0;">${escapeHtml(r.recipeLabel)}</span>
+              </button>
+            `).join("")}
+          </div>
+          <div style="padding:10px 12px;border-radius:var(--radius-sm);border:1px solid var(--border-hairline);font-size:12px;color:var(--ink-secondary);display:flex;align-items:center;gap:8px;">
+            ${ICONS.shield}
+            <span>源稿日后修改时仅温和提示，始终保护你在新产物中的手改，随时可解除关联。</span>
+          </div>
+        `;
+
+        document.getElementById("deriveFoot").innerHTML = `
+          <span style="font-size:12px;color:var(--ink-muted);">新产物将自动获得独立专注对话</span>
+          <div style="display:flex;gap:8px;">
+            <button type="button" class="btn btn-ghost btn-sm" id="cancelDeriveSheetBtn">${t("cancel")}</button>
+            <button type="button" class="btn btn-primary btn-sm" id="confirmDeriveBtn">${t("derive_confirm")}</button>
+          </div>
+        `;
+        backdrop.classList.add("open");
+      }
+
+      function renderDriftSheet() {
+        const backdrop = document.getElementById("driftBackdrop");
+        if (!state.driftSheetEdgeId) {
+          backdrop.classList.remove("open");
+          return;
+        }
+        const edge = getSpace().deriveEdges.find((e) => e.id === state.driftSheetEdgeId);
+        if (!edge) {
+          state.driftSheetEdgeId = null;
+          backdrop.classList.remove("open");
+          return;
+        }
+        const srcArt = getArtifact(edge.sourceArtifactId);
+        const regions = getDriftRegions(edge);
+
+        document.getElementById("driftBody").innerHTML = `
+          <div style="font-size:13px;color:var(--ink-secondary);">
+            源稿 <strong>《${escapeHtml(srcArt.title)}》</strong> 已从 v${edge.sourceSyncedRev} 更新至 v${srcArt.revision}。请逐项决定如何处理下游卡片：
+          </div>
+          ${regions.length === 0 ? `
+            <div style="padding:20px;text-align:center;color:var(--success-text);background:var(--success-bg);border-radius:var(--radius-control);font-size:14px;font-weight:500;">
+              全部变动均已处理完成，下游产物已同步。
+            </div>
+          ` : regions.map((r) => {
+            const mId = r.mapping.id;
+            const mergeText = state.mergeDrafts[mId];
+            const undoPrev = state.undoSnapshots[mId];
+            return `
+              <div class="diff-region">
+                <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;">
+                  <strong style="font-size:14px;">${escapeHtml(r.mapping.targetLabel)}</strong>
+                  ${r.resolved
+                    ? `<span class="chip success">${t("resolved_tag")}</span>`
+                    : r.isHumanProtected
+                      ? `<span class="chip confirm">存在你的手改 · 已保护</span>`
+                      : `<span class="chip accent">下游未手改 · 可直接同步</span>`
+                  }
+                </div>
+                <div class="diff-columns">
+                  <div class="diff-pane upstream">
+                    <div class="diff-pane-label">上游源稿新变动（${escapeHtml(r.sourceHeading)}）</div>
+                    <div>${escapeHtml(r.upstreamText)}</div>
+                  </div>
+                  <div class="diff-pane ${r.isHumanProtected ? "human" : ""}">
+                    <div class="diff-pane-label">${r.isHumanProtected ? "下游当前内容（含你的手改）" : "下游当前内容"}</div>
+                    <div>${escapeHtml(r.node.body)}</div>
+                    ${r.node.humanNote ? `<div style="margin-top:6px;font-weight:500;">${escapeHtml(r.node.humanNote)}</div>` : ""}
+                  </div>
+                </div>
+                ${mergeText !== undefined ? `
+                  <div class="merge-box">
+                    <div style="font-size:12px;font-weight:600;color:var(--accent-text);">Silan 融合建议（仅作用于此块，保留你的手写台词/备注）</div>
+                    <textarea data-merge-input="${mId}">${escapeHtml(mergeText)}</textarea>
+                    <div style="display:flex;justify-content:flex-end;gap:8px;">
+                      <button type="button" class="btn btn-primary btn-sm" data-apply-merge="${mId}">${t("apply_merge")}</button>
+                    </div>
+                  </div>
+                ` : ""}
+                <div style="display:flex;align-items:center;justify-content:flex-end;gap:8px;flex-wrap:wrap;">
+                  ${undoPrev ? `
+                    <button type="button" class="btn btn-outline btn-sm" data-undo-replace="${mId}">${t("undo_replace")}</button>
+                  ` : ""}
+                  ${!r.resolved && !r.isHumanProtected ? `
+                    <button type="button" class="btn btn-primary btn-sm" data-resolve-region="${mId}" data-mode="accept_upstream">${t("accept_upstream")}</button>
+                  ` : ""}
+                  ${!r.resolved && r.isHumanProtected ? `
+                    <button type="button" class="btn btn-outline btn-sm" data-resolve-region="${mId}" data-mode="keep_human">${t("keep_human")}</button>
+                    <button type="button" class="btn btn-soft btn-sm" data-gen-merge="${mId}">${t("gen_merge")}</button>
+                    <button type="button" class="btn btn-ghost btn-sm" data-resolve-region="${mId}" data-mode="replace_upstream">${t("replace_upstream")}</button>
+                  ` : ""}
+                </div>
+              </div>
+            `;
+          }).join("")}
+        `;
+
+        document.getElementById("driftFoot").innerHTML = `
+          <button type="button" class="btn btn-ghost btn-sm" data-detach-edge="${edge.id}">${t("detach_btn")}</button>
+          <button type="button" class="btn btn-primary btn-sm" id="doneDriftBtn">${t("close")}</button>
+        `;
+        backdrop.classList.add("open");
+      }
+
+      /* =====================================================================
+       * 10. Full Render Coordinator
+       * ===================================================================== */
+      function renderAll() {
+        document.documentElement.setAttribute("data-theme", state.theme);
+        document.querySelectorAll("[data-theme]").forEach((btn) => {
+          btn.classList.toggle("active", btn.getAttribute("data-theme") === state.theme);
+        });
+        document.querySelectorAll("[data-lang]").forEach((btn) => {
+          btn.classList.toggle("active", btn.getAttribute("data-lang") === state.lang);
+        });
+        document.querySelectorAll("[data-i18n]").forEach((el) => {
+          const k = el.getAttribute("data-i18n");
+          if (k) el.textContent = t(k);
+        });
+
+        const trio = document.getElementById("studioTrio");
+        trio.setAttribute("data-mobile-pane", state.mobilePane);
+        document.getElementById("mobilePaneStageBtn").classList.toggle("active", state.mobilePane === "stage");
+        document.getElementById("mobilePaneChatBtn").classList.toggle("active", state.mobilePane === "chat");
+
+        const sb = document.getElementById("sidebar");
+        const scrim = document.getElementById("drawerScrim");
+        sb.classList.toggle("mobile-open", state.mobileDrawerOpen);
+        scrim.classList.toggle("open", state.mobileDrawerOpen);
+
+        renderSidebar();
+        renderStage();
+        renderCompanion();
+        renderDeriveSheet();
+        renderDriftSheet();
+      }
+
+      /* =====================================================================
+       * 11. Interactive Actions (Real Stateful Workflows)
+       * ===================================================================== */
+      function simulateUpstreamNoteEdit() {
+        const art = getArtifact();
+        if (!art || art.kind !== "note") return;
+
+        if (art.id === "art_ch3_note") {
+          art.blocks[0].content =
+            "秋末凌晨两点十分，老渔港三号栈桥被平流雾吞没，灯塔因故障停光十分钟，雾笛隔半分钟响起一声。";
+          art.blocks[1].content =
+            "林深来码头不仅是为了寻找失踪三年的姐姐，还随身带着半张被海风浸皱的旧船票，想当面核对船号。";
+          art.blocks[1].author = "user";
+        } else if (art.id === "art_c_article") {
+          art.blocks[0].content =
+            "过去十年我们把所有草稿交给云端订阅，却在断网那天发现，自己连三年积累的原稿都打不开。";
+          art.blocks[1].content =
+            "在聊天窗里让助手改了八版稿子，定稿沉在 50 条消息底下；亲手改过的两句核心判断，下一轮又被静默覆写。";
+          art.blocks[1].author = "user";
+        } else {
+          art.blocks[0].content = art.blocks[0].content + "（已补充最新核对注记）";
+        }
+        art.revision += 1;
+        art.updatedAt = nowClock();
+        art.simulatedEditDone = true;
+
+        const drifted = recomputeDriftForSource(art.id);
+        renderAll();
+
+        if (drifted.length > 0) {
+          const firstTarget = getArtifact(drifted[0].edge.targetArtifactId);
+          showToast(
+            `《${art.title}》已保存至 v${art.revision} · 下游《${firstTarget.title}》检测到 ${drifted[0].changedCount} 处源稿变动`,
+            "前往查看差异",
+            () => {
+              state.activeArtifactId = firstTarget.id;
+              state.driftSheetEdgeId = drifted[0].edge.id;
+              renderAll();
+            }
+          );
+        } else {
+          showToast(`《${art.title}》已保存至 v${art.revision}`);
+        }
+      }
+
+      function executeDerive() {
+        const space = getSpace();
+        const src = getArtifact();
+        const recipe = space.deriveRecipes.find((r) => r.id === state.deriveSelectedRecipe);
+        if (!recipe) return;
+
+        const newId = `art_derived_${Date.now().toString(36)}`;
+        const selIds = src.kind === "note" && src.selectedBlockIds.length > 0
+          ? [...src.selectedBlockIds]
+          : src.kind === "note"
+            ? src.blocks.slice(0, 2).map((b) => b.id)
+            : [];
+
+        let newArtifact;
+        const mappings = [];
+
+        if (recipe.targetKind === "canvas") {
+          const blocksToMap = src.kind === "note"
+            ? src.blocks.filter((b) => selIds.includes(b.id))
+            : [{ id: "src_root", heading: src.title, content: "由上游成果整体派生。" }];
+          const nodes = blocksToMap.map((b, i) => {
+            const nid = `node_d_${i}_${Date.now().toString(36)}`;
+            mappings.push({
+              id: `map_d_${i}_${Date.now().toString(36)}`,
+              sourceBlockId: b.id,
+              targetNodeId: nid,
+              targetLabel: `派生卡片 ${i + 1} · ${b.heading}`,
+              baselineSourceText: b.content,
+              baselineTargetText: b.content,
+              resolved: true
+            });
+            return {
+              id: nid,
+              title: `${b.heading}`,
+              sourceBlockId: b.id,
+              body: b.content,
+              author: "silan",
+              humanNote: ""
+            };
+          });
+          newArtifact = {
+            id: newId,
+            kind: "canvas",
+            title: `${recipe.name}（新派生）`,
+            revision: 1,
+            updatedAt: nowClock(),
+            recipeName: recipe.recipeLabel,
+            nodes,
+            focusMessages: [
+              {
+                id: `fm_${Date.now()}`,
+                role: "silan",
+                time: nowClock(),
+                text: `已按「${recipe.recipeLabel}」从《${src.title}》v${src.revision}${state.deriveMultiSource ? " 及联合素材" : ""}生成新画布。本专注对话仅围绕这份新画布展开，你可以随时修改卡片或回源稿微调。`
+              }
+            ],
+            promoteDraft: `已从《${src.title}》派生《${recipe.name}》画布，共拆解 ${nodes.length} 张核心卡片。`,
+            quickPrompts: ["帮我补充卡片之间的逻辑连线说明", "同步当前画布结论回空间主线"]
+          };
+        } else if (recipe.targetKind === "app") {
+          newArtifact = {
+            id: newId,
+            kind: "app",
+            appVariant: state.activeSpaceId === "sp_narrative" ? "narrative" : "pacing",
+            title: `${recipe.name}（新派生）`,
+            revision: 1,
+            updatedAt: nowClock(),
+            recipeName: recipe.recipeLabel,
+            playState: { step: "start", trust: 1, clues: ["三号仓旧铜钥匙"], history: [] },
+            pacingState: { wpm: 220, lockedPauseSec: 1.2 },
+            focusMessages: [
+              {
+                id: `fm_${Date.now()}`,
+                role: "silan",
+                time: nowClock(),
+                text: `已从《${src.title}》v${src.revision}派生可交互模板。规则层与人工锁定层已分离，你可以在左侧直接试运行。`
+              }
+            ],
+            promoteDraft: `已派生并验证《${recipe.name}》可交互模板。`,
+            quickPrompts: ["调整模板里的默认参数", "检查哪些规则依赖源稿"]
+          };
+        } else {
+          const derivedBlocks = (src.kind === "note" ? src.blocks.filter((b) => selIds.includes(b.id)) : []).map((b, idx) => ({
+            id: `blk_new_${idx}_${Date.now().toString(36)}`,
+            heading: `提炼 · ${b.heading}`,
+            author: "silan",
+            content: b.content
+          }));
+          if (derivedBlocks.length === 0) {
+            derivedBlocks.push({
+              id: `blk_new_0_${Date.now().toString(36)}`,
+              heading: "核心梳理",
+              author: "silan",
+              content: `基于《${src.title}》提炼出的结构化要点，可在此直接继续改写。`
+            });
+          }
+          newArtifact = {
+            id: newId,
+            kind: "note",
+            title: `${recipe.name}（新派生）`,
+            revision: 1,
+            updatedAt: nowClock(),
+            selectedBlockIds: [],
+            blocks: derivedBlocks,
+            focusMessages: [
+              {
+                id: `fm_${Date.now()}`,
+                role: "silan",
+                time: nowClock(),
+                text: `已基于《${src.title}》v${src.revision}生成独立动态笔记，并绑定了溯源记录。`
+              }
+            ],
+            promoteDraft: `已整理出《${recipe.name}》，并与原稿保持溯源。`,
+            quickPrompts: ["把第一段压得更精炼一些", "同步定稿结论回空间主线"]
+          };
+        }
+
+        // Mark existing Space decisions as pulled for newly created artifact
+        for (const d of space.spaceDecisions) d.pulledInto[newId] = true;
+
+        space.artifacts.push(newArtifact);
+        space.deriveEdges.push({
+          id: `edge_${Date.now().toString(36)}`,
+          sourceArtifactId: src.id,
+          targetArtifactId: newId,
+          sourceSyncedRev: src.revision,
+          status: "synced",
+          recipeName: recipe.recipeLabel,
+          mappings
+        });
+
+        state.deriveSheetOpen = false;
+        state.activeArtifactId = newId;
+        state.activeThreadMode = "focus";
+        renderAll();
+        showToast(`已生成《${newArtifact.title}》，并绑定源稿 v${src.revision} 溯源`);
+      }
+
+      function handleSendMessage(rawText) {
+        const text = rawText.trim();
+        if (!text) return;
+        const space = getSpace();
+        const art = getArtifact();
+        const isMain = state.activeThreadMode === "main";
+        const time = nowClock();
+
+        if (isMain) {
+          space.mainMessages.push({ id: `u_${Date.now()}`, role: "user", time, text });
+          let reply = `收到。我在空间主线记录了这条方向，当前涉及 ${space.artifacts.length} 份成果；各成果的局部专注对话保持隔离，不会互相干扰。`;
+          if (text.includes("决定") || text.includes("周五") || text.includes("decision")) {
+            const newDec = {
+              id: `dec_${Date.now().toString(36)}`,
+              title: text.replace(/^新增一条空间决定[:：]?\s*/, ""),
+              source: `空间主线 · ${time}`,
+              pulledInto: {}
+            };
+            space.spaceDecisions.push(newDec);
+            reply = `已将「${newDec.title}」登记为本空间的生效决定。各产物的专注子线程顶部会出现温和提示，等你打开时按需一键拉入参考，不打断当前写作。`;
+          }
+          space.mainMessages.push({ id: `s_${Date.now() + 1}`, role: "silan", time, text: reply });
+        } else {
+          art.focusMessages.push({ id: `u_${Date.now()}`, role: "user", time, text });
+          const reply = `我在《${art.title}》的专注窗口里记下了你的想法（仅围绕本成果上下文，不写入空间主线）。如果你希望把这次结论纳入空间全局决策，随时点下方「同步关键决定回空间主线」。`;
+          art.focusMessages.push({ id: `s_${Date.now() + 1}`, role: "silan", time, text: reply });
+        }
+        renderAll();
+      }
+
+      /* =====================================================================
+       * 12. Global Event Delegation (Single Clean Listener)
+       * ===================================================================== */
+      document.addEventListener("click", (ev) => {
+        const target = ev.target.closest("button, [data-select-space], [data-select-artifact]");
+        if (!target) {
+          if (ev.target.id === "drawerScrim") {
+            state.mobileDrawerOpen = false;
+            renderAll();
+          } else if (ev.target.id === "deriveBackdrop") {
+            state.deriveSheetOpen = false;
+            renderAll();
+          } else if (ev.target.id === "driftBackdrop") {
+            state.driftSheetEdgeId = null;
+            renderAll();
+          }
+          return;
+        }
+
+        // Theme switch (supports scripts/verify-prototype.mjs [data-theme="light|dark"])
+        const themeVal = target.getAttribute("data-theme");
+        if (themeVal === "light" || themeVal === "dark") {
+          state.theme = themeVal;
+          renderAll();
+          return;
+        }
+
+        // Language switch
+        const langVal = target.getAttribute("data-lang");
+        if (langVal === "zh" || langVal === "en") {
+          state.lang = langVal;
+          renderAll();
+          return;
+        }
+
+        // Mobile drawer & pane switcher
+        if (target.id === "mobileMenuBtn") {
+          state.mobileDrawerOpen = !state.mobileDrawerOpen;
+          renderAll();
+          return;
+        }
+        if (target.id === "mobilePaneStageBtn") {
+          state.mobilePane = "stage";
+          renderAll();
+          return;
+        }
+        if (target.id === "mobilePaneChatBtn") {
+          state.mobilePane = "chat";
+          renderAll();
+          return;
+        }
+
+        // Switch Space
+        const spaceId = target.getAttribute("data-select-space");
+        if (spaceId && state.spaces[spaceId]) {
+          state.activeSpaceId = spaceId;
+          state.activeArtifactId = state.spaces[spaceId].artifacts[0].id;
+          state.editingBlockId = null;
+          state.promoteOpen = false;
+          state.mobileDrawerOpen = false;
+          renderAll();
+          return;
+        }
+
+        // Switch Artifact
+        const artId = target.getAttribute("data-select-artifact");
+        if (artId) {
+          state.activeArtifactId = artId;
+          state.editingBlockId = null;
+          state.promoteOpen = false;
+          state.mobileDrawerOpen = false;
+          state.mobilePane = "stage";
+          renderAll();
+          return;
+        }
+
+        // Jump to source artifact + its focused thread
+        const jumpId = target.getAttribute("data-jump-artifact");
+        if (jumpId) {
+          state.activeArtifactId = jumpId;
+          state.activeThreadMode = "focus";
+          state.mobilePane = "stage";
+          renderAll();
+          return;
+        }
+
+        // Switch Thread Mode (Main vs Focus)
+        const mode = target.getAttribute("data-thread-mode");
+        if (mode === "main" || mode === "focus") {
+          state.activeThreadMode = mode;
+          if (mode === "main") getSpace().mainUnreadCount = 0;
+          state.promoteOpen = false;
+          renderAll();
+          return;
+        }
+
+        // Expand/collapse Scope Inspector
+        if (target.id === "toggleScopeBtn") {
+          state.scopeExpanded = !state.scopeExpanded;
+          renderAll();
+          return;
+        }
+
+        // Pull Space Decisions into Active Sub-Thread
+        if (target.id === "pullSpaceDecBtn") {
+          const space = getSpace();
+          const art = getArtifact();
+          const unpulled = space.spaceDecisions.filter((d) => !d.pulledInto[art.id]);
+          for (const d of unpulled) d.pulledInto[art.id] = true;
+          art.focusMessages.push({
+            id: `pull_${Date.now()}`,
+            kind: "pulled_decision",
+            time: nowClock(),
+            bullets: unpulled.map((d) => d.title)
+          });
+          renderAll();
+          showToast(`已将 ${unpulled.length} 条空间决定以只读参考拉入当前专注对话`);
+          return;
+        }
+
+        // Promote to Space Main Thread
+        if (target.id === "openPromoteBtn") {
+          state.promoteOpen = true;
+          renderAll();
+          return;
+        }
+        if (target.id === "cancelPromoteBtn") {
+          state.promoteOpen = false;
+          renderAll();
+          return;
+        }
+        if (target.id === "confirmPromoteBtn") {
+          const input = document.getElementById("promoteTextInput");
+          const lines = (input?.value || "")
+            .split("\n")
+            .map((s) => s.trim())
+            .filter(Boolean);
+          if (lines.length === 0) return;
+          const space = getSpace();
+          const art = getArtifact();
+          const promoId = `promo_${Date.now().toString(36)}`;
+          space.mainMessages.push({
+            id: promoId,
+            kind: "promotion",
+            title: `来自《${art.title}》的关键决定`,
+            bullets: lines,
+            sourceArtifactId: art.id,
+            sourceLabel: `源自《${art.title}》v${art.revision}`,
+            retracted: false
+          });
+          const decObj = {
+            id: `dec_${promoId}`,
+            title: lines[0],
+            source: `《${art.title}》同步 · ${nowClock()}`,
+            pulledInto: { [art.id]: true }
+          };
+          space.spaceDecisions.push(decObj);
+          space.mainUnreadCount += 1;
+          state.promoteOpen = false;
+          renderAll();
+          showToast("已同步关键决定到空间主线（可随时撤回）", "切到空间主线查看", () => {
+            state.activeThreadMode = "main";
+            space.mainUnreadCount = 0;
+            renderAll();
+          });
+          return;
+        }
+
+        // Retract Promoted Decision
+        const retractId = target.getAttribute("data-retract-promo");
+        if (retractId) {
+          const space = getSpace();
+          const msg = space.mainMessages.find((m) => m.id === retractId);
+          if (msg) msg.retracted = true;
+          space.spaceDecisions = space.spaceDecisions.filter((d) => d.id !== `dec_${retractId}`);
+          renderAll();
+          showToast("已从空间主线撤回此条同步，原产物专注对话完整保留");
+          return;
+        }
+
+        // Note Block Selection & Inline Editing
+        const toggleBlockId = target.getAttribute("data-toggle-block");
+        if (toggleBlockId) {
+          const art = getArtifact();
+          const idx = art.selectedBlockIds.indexOf(toggleBlockId);
+          if (idx >= 0) art.selectedBlockIds.splice(idx, 1);
+          else art.selectedBlockIds.push(toggleBlockId);
+          renderAll();
+          return;
+        }
+        const editBlockId = target.getAttribute("data-start-edit");
+        if (editBlockId) {
+          state.editingBlockId = editBlockId;
+          renderAll();
+          return;
+        }
+        if (target.id === "cancelBlockEditBtn") {
+          state.editingBlockId = null;
+          renderAll();
+          return;
+        }
+        const saveEditId = target.getAttribute("data-save-edit");
+        if (saveEditId) {
+          const art = getArtifact();
+          const blk = art.blocks.find((b) => b.id === saveEditId);
+          const input = document.getElementById("blockEditInput");
+          if (blk && input) {
+            blk.content = input.value.trim() || blk.content;
+            blk.author = "user";
+            art.revision += 1;
+            art.updatedAt = nowClock();
+            state.editingBlockId = null;
+            const drifted = recomputeDriftForSource(art.id);
+            renderAll();
+            if (drifted.length > 0) {
+              const firstTarget = getArtifact(drifted[0].edge.targetArtifactId);
+              showToast(`已保存 v${art.revision} · 下游《${firstTarget.title}》检测到源稿变动`, "查看差异", () => {
+                state.activeArtifactId = firstTarget.id;
+                state.driftSheetEdgeId = drifted[0].edge.id;
+                renderAll();
+              });
+            } else {
+              showToast(`已保存修改（v${art.revision}）`);
+            }
+          }
+          return;
+        }
+
+        // Simulate source Note edit
+        if (target.id === "simulateEditBtn") {
+          simulateUpstreamNoteEdit();
+          return;
+        }
+
+        // Open/Close/Confirm Derive Sheet
+        if (target.id === "openDeriveBtn" || target.id === "dockDeriveBtn") {
+          document.getElementById("toastBar").classList.remove("visible");
+          state.deriveSheetOpen = true;
+          renderAll();
+          return;
+        }
+        if (target.id === "closeDeriveBtn" || target.id === "cancelDeriveSheetBtn") {
+          state.deriveSheetOpen = false;
+          renderAll();
+          return;
+        }
+        const recipeId = target.getAttribute("data-pick-recipe");
+        if (recipeId) {
+          state.deriveSelectedRecipe = recipeId;
+          renderDeriveSheet();
+          return;
+        }
+        if (target.id === "confirmDeriveBtn") {
+          executeDerive();
+          return;
+        }
+
+        // Open/Close Drift Sheet & Detach Edge
+        const openDriftId = target.getAttribute("data-open-drift");
+        if (openDriftId) {
+          document.getElementById("toastBar").classList.remove("visible");
+          state.driftSheetEdgeId = openDriftId;
+          renderAll();
+          return;
+        }
+        if (target.id === "closeDriftBtn" || target.id === "doneDriftBtn") {
+          state.driftSheetEdgeId = null;
+          renderAll();
+          return;
+        }
+        const detachId = target.getAttribute("data-detach-edge");
+        if (detachId) {
+          const edge = getSpace().deriveEdges.find((e) => e.id === detachId);
+          if (edge) {
+            edge.status = "detached";
+            state.driftSheetEdgeId = null;
+            renderAll();
+            showToast("已解除与源稿的派生关联，当前产物已转为独立维护");
+          }
+          return;
+        }
+
+        // Three-Way Drift Resolution
+        const resolveMapId = target.getAttribute("data-resolve-region");
+        if (resolveMapId) {
+          const modeRes = target.getAttribute("data-mode");
+          const edge = getSpace().deriveEdges.find((e) => e.id === state.driftSheetEdgeId);
+          const m = edge?.mappings.find((x) => x.id === resolveMapId);
+          const srcArt = edge ? getArtifact(edge.sourceArtifactId) : null;
+          const dstArt = edge ? getArtifact(edge.targetArtifactId) : null;
+          const blk = srcArt?.blocks?.find((b) => b.id === m?.sourceBlockId);
+          const node = dstArt?.nodes?.find((n) => n.id === m?.targetNodeId);
+          if (edge && m && blk && node) {
+            if (modeRes === "accept_upstream") {
+              node.body = blk.content;
+              m.baselineSourceText = blk.content;
+              m.baselineTargetText = node.body;
+              m.resolved = true;
+              dstArt.revision += 1;
+            } else if (modeRes === "keep_human") {
+              m.baselineSourceText = blk.content;
+              m.resolved = true;
+              showToast("已保留你的手改并更新同步水位线");
+            } else if (modeRes === "replace_upstream") {
+              state.undoSnapshots[m.id] = { body: node.body, humanNote: node.humanNote };
+              node.body = blk.content;
+              m.baselineSourceText = blk.content;
+              m.resolved = true;
+              dstArt.revision += 1;
+              showToast("已应用上游版本（保留手写附注，可随时撤回）");
+            }
+            checkEdgeFullyResolved(edge);
+            renderAll();
+          }
+          return;
+        }
+
+        // Generate AI Merge Proposal (single region only, preview-first)
+        const genMergeId = target.getAttribute("data-gen-merge");
+        if (genMergeId) {
+          const edge = getSpace().deriveEdges.find((e) => e.id === state.driftSheetEdgeId);
+          const m = edge?.mappings.find((x) => x.id === genMergeId);
+          const srcArt = edge ? getArtifact(edge.sourceArtifactId) : null;
+          const blk = srcArt?.blocks?.find((b) => b.id === m?.sourceBlockId);
+          if (m && blk) {
+            state.mergeDrafts[m.id] = `${blk.content}（已与你手写的台词/镜头备注自然衔接，手改原句完整保留）`;
+            renderDriftSheet();
+          }
+          return;
+        }
+
+        const applyMergeId = target.getAttribute("data-apply-merge");
+        if (applyMergeId) {
+          const edge = getSpace().deriveEdges.find((e) => e.id === state.driftSheetEdgeId);
+          const m = edge?.mappings.find((x) => x.id === applyMergeId);
+          const srcArt = edge ? getArtifact(edge.sourceArtifactId) : null;
+          const dstArt = edge ? getArtifact(edge.targetArtifactId) : null;
+          const blk = srcArt?.blocks?.find((b) => b.id === m?.sourceBlockId);
+          const node = dstArt?.nodes?.find((n) => n.id === m?.targetNodeId);
+          const box = document.querySelector(`[data-merge-input="${applyMergeId}"]`);
+          if (edge && m && blk && node && box) {
+            node.body = box.value.trim() || node.body;
+            m.baselineSourceText = blk.content;
+            m.resolved = true;
+            delete state.mergeDrafts[m.id];
+            dstArt.revision += 1;
+            checkEdgeFullyResolved(edge);
+            renderAll();
+            showToast("已应用融合版本，你的手改备注完好保留");
+          }
+          return;
+        }
+
+        const undoId = target.getAttribute("data-undo-replace");
+        if (undoId) {
+          const edge = getSpace().deriveEdges.find((e) => e.id === state.driftSheetEdgeId);
+          const m = edge?.mappings.find((x) => x.id === undoId);
+          const dstArt = edge ? getArtifact(edge.targetArtifactId) : null;
+          const node = dstArt?.nodes?.find((n) => n.id === m?.targetNodeId);
+          const snap = state.undoSnapshots[undoId];
+          if (edge && m && node && snap) {
+            node.body = snap.body;
+            node.humanNote = snap.humanNote;
+            m.resolved = false;
+            edge.status = "source_drifted";
+            delete state.undoSnapshots[undoId];
+            renderAll();
+            showToast("已撤回覆盖，恢复你原先的手改内容");
+          }
+          return;
+        }
+
+        // Playable Narrative Interactive Runner
+        const playChoice = target.getAttribute("data-play-choice");
+        if (playChoice) {
+          const art = getArtifact();
+          if (art.playState) {
+            art.playState.step = playChoice;
+            if (playChoice === "key") {
+              art.playState.trust += 2;
+              if (!art.playState.clues.includes("雾灯熄灭的十分钟")) {
+                art.playState.clues.push("雾灯熄灭的十分钟");
+              }
+            } else if (playChoice === "bluff") {
+              art.playState.trust = Math.max(0, art.playState.trust - 1);
+              if (!art.playState.clues.includes("存疑的假船期")) {
+                art.playState.clues.push("存疑的假船期");
+              }
+            }
+            renderStage();
+          }
+          return;
+        }
+        if (target.id === "resetPlayBtn") {
+          const art = getArtifact();
+          if (art.playState) {
+            art.playState = { step: "start", trust: 1, clues: ["三号仓旧铜钥匙"], history: [] };
+            renderStage();
+          }
+          return;
+        }
+
+        // Quick Prompt Chip
+        const qp = target.getAttribute("data-quick-prompt");
+        if (qp) {
+          handleSendMessage(qp);
+          return;
+        }
+      });
+
+      document.addEventListener("change", (ev) => {
+        if (ev.target.id === "multiSourceToggle") {
+          state.deriveMultiSource = ev.target.checked;
+        }
+      });
+
+      document.addEventListener("input", (ev) => {
+        if (ev.target.id === "wpmSlider") {
+          const art = getArtifact();
+          if (art?.pacingState) {
+            art.pacingState.wpm = Number(ev.target.value);
+            renderStage();
+          }
+        }
+      });
+
+      document.addEventListener("submit", (ev) => {
+        if (ev.target.id === "chatForm") {
+          ev.preventDefault();
+          const inp = document.getElementById("chatInput");
+          if (inp) {
+            handleSendMessage(inp.value);
+            inp.value = "";
+          }
+        }
+      });
+
+      document.addEventListener("keydown", (ev) => {
+        if (ev.key === "Escape") {
+          if (state.deriveSheetOpen || state.driftSheetEdgeId || state.mobileDrawerOpen) {
+            state.deriveSheetOpen = false;
+            state.driftSheetEdgeId = null;
+            state.mobileDrawerOpen = false;
+            renderAll();
+          }
+        }
+        if (ev.key === "Enter" && !ev.shiftKey && document.activeElement?.id === "chatInput") {
+          ev.preventDefault();
+          handleSendMessage(document.activeElement.value);
+        }
+      });
+
+      renderAll();
+    })();
+  </script>
+</body>
+</html>
