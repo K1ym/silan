@@ -4,7 +4,7 @@ import {
   type ImportJsonCanvasHttpBody, type JsonCanvas10File, type NoteBlock, type NoteDocument,
   type PatchNoteBlockResponse,
 } from "@silan/contracts";
-import { Badge, Button, ErrorBanner, Icon, Input, MobileGlassButton, Textarea } from "@silan/ui/components";
+import { Badge, Button, ErrorBanner, Icon, Input, MobileGlassButton, Textarea, Tooltip } from "@silan/ui/components";
 import {
   InfiniteCanvas, type InfiniteCanvasConnection, type InfiniteCanvasNode,
   type InfiniteCanvasNodeMove, type InfiniteCanvasNodeResize, type InfiniteCanvasReconnect,
@@ -24,7 +24,7 @@ import {
 } from "../transport/canvas-api.ts";
 import { isHumanBlockProtectedError } from "../transport/note-revisions-api.ts";
 import { CanvasInspectorPanel } from "./CanvasInspectorPanel.tsx";
-import { useIsRightRailPortaled } from "./RightRailPortal.tsx";
+import { useIsRightRailPortaled, useRightRailShellChrome } from "./RightRailPortal.tsx";
 import { SurfaceSpecRunner } from "./SurfaceSpecRunner.tsx";
 
 interface TransclusionNodeCardProps {
@@ -692,12 +692,110 @@ export function CanvasWorkspaceView({
     [canvas.id, canvas.revision, handleAdoptServerBlock, handleSaveTextNode, handleTransclusionPatched, onOpenNote, onToast, reloadCanvas, saving, spaceId],
   );
 
+  const shellChrome = useRightRailShellChrome();
   const isPortaled = useIsRightRailPortaled();
   const showRight = (isPortaled || rightOpen) && !hideRightRail;
 
   return (
-    <div className="h-full w-full flex bg-surface md:bg-studio text-ink overflow-hidden">
+    <div className="h-full w-full flex bg-surface text-ink overflow-hidden">
       <div className="flex-1 min-w-0 h-full flex flex-col relative overflow-hidden">
+        {/* Desktop 40px Top Drag-Region Toolbar with WCO Safe-Zone */}
+        <div
+          data-tauri-drag-region=""
+          className={`hidden md:flex h-10 px-3 border-b border-hairline items-center justify-between gap-2 shrink-0 select-none ${
+            shellChrome.reserveCenterWindowControlsInset ? "md:pr-[140px]" : ""
+          }`}
+        >
+          <div className="flex items-center gap-1.5 min-w-0">
+            {shellChrome.splitFromChatActive && shellChrome.returnToFullChat ? (
+              <button
+                type="button"
+                onClick={shellChrome.returnToFullChat}
+                className="h-7 px-2 rounded-sm text-accent-text hover:bg-nav-hover inline-flex items-center gap-1 text-caption font-medium transition-colors cursor-pointer shrink-0"
+              >
+                <Icon name="arrowLeft" size="sm" className="shrink-0" />
+                <span>返回全屏对话</span>
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={onBack}
+                className="h-7 px-2 rounded-sm text-ink-secondary hover:text-ink hover:bg-nav-hover inline-flex items-center gap-1.5 text-caption font-medium transition-colors cursor-pointer shrink-0"
+              >
+                <Icon name="arrowLeft" size="sm" className="shrink-0" />
+                <span className="truncate max-w-[128px]">{spaceName ?? "空间"}</span>
+              </button>
+            )}
+            <span className="text-ink-muted">/</span>
+            <div className="w-[184px] min-w-0">
+              <Input
+                variant="ghost"
+                size="sm"
+                aria-label="画布标题"
+                value={title}
+                onValueChange={setTitle}
+                onBlur={handleTitleCommit}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter") e.currentTarget.blur();
+                }}
+                inputClassName="font-medium text-ink"
+              />
+            </div>
+            <Badge tone="neutral" size="xs" className="tabular-nums shrink-0">
+              {saving ? "保存中…" : `v${canvas.revision} · ${canvas.nodes.length}`}
+            </Badge>
+            {onTogglePin ? (
+              <Button
+                variant="ghost"
+                size="iconSm"
+                aria-label={pinned ? "取消置顶" : "置顶画布"}
+                title={pinned ? "取消置顶" : "置顶画布"}
+                onClick={onTogglePin}
+                className={pinned ? "text-accent-text" : undefined}
+              >
+                <Icon name="pin" size="sm" />
+              </Button>
+            ) : null}
+          </div>
+
+          {!hideRightRail ? (
+            <div className="flex items-center gap-1 shrink-0">
+              <Tooltip
+                content={
+                  isPortaled
+                    ? shellChrome.rightRailEffectiveOpen
+                      ? "收起右侧栏"
+                      : "展开右侧协作栏"
+                    : "添加卡片与画布设置"
+                }
+                side="bottom"
+              >
+                <Button
+                  variant="ghost"
+                  size="iconSm"
+                  aria-label={
+                    isPortaled
+                      ? shellChrome.rightRailEffectiveOpen
+                        ? "收起右侧协作栏"
+                        : "展开右侧协作栏"
+                      : "添加卡片与画布设置"
+                  }
+                  onClick={() => {
+                    if (isPortaled) {
+                      setRightOpen(true);
+                      shellChrome.toggleRightRail();
+                    } else {
+                      setRightOpen((v) => !v);
+                    }
+                  }}
+                >
+                  <Icon name="panelRight" size="sm" />
+                </Button>
+              </Tooltip>
+            </div>
+          ) : null}
+        </div>
+
         <div className="md:hidden pointer-events-none absolute inset-x-0 top-3 z-20 px-4 flex items-center justify-between">
           <div className="pointer-events-auto">
             <MobileGlassButton ariaLabel="返回空间" onClick={onBack}><Icon name="arrowLeft" size="md" /></MobileGlassButton>
@@ -717,82 +815,15 @@ export function CanvasWorkspaceView({
           </div>
         ) : null}
 
-        <div className="flex-1 min-h-0 px-0 md:p-3 flex">
-          <div className="flex-1 min-h-0 rounded-none md:rounded-card bg-surface overflow-hidden relative md:shadow-[var(--shadow-paper)]">
-            {/* Frameless Floating Corner Controls (No Full-Width h-12 Top Horizontal Bar!) */}
-            <div className="hidden md:flex pointer-events-none absolute inset-x-3 top-3 z-20 items-center justify-between gap-2 select-none">
-              <div
-                className="pointer-events-auto inline-flex items-center gap-1.5 rounded-pill bg-surface/95 pl-2 pr-3 py-1"
-                style={{ boxShadow: "var(--shadow-card)" }}
-              >
-                <button
-                  type="button"
-                  onClick={onBack}
-                  className="h-7 px-2 rounded-pill text-ink-secondary hover:text-ink hover:bg-surface-hover inline-flex items-center gap-1.5 text-caption font-medium transition-colors cursor-pointer shrink-0"
-                >
-                  <Icon name="arrowLeft" size="sm" className="shrink-0" />
-                  <span className="truncate max-w-[128px]">{spaceName ?? "空间"}</span>
-                </button>
-                <div className="w-[184px] min-w-0">
-                  <Input
-                    variant="ghost"
-                    size="sm"
-                    aria-label="画布标题"
-                    value={title}
-                    onValueChange={setTitle}
-                    onBlur={handleTitleCommit}
-                    onKeyDown={(e) => {
-                      if (e.key === "Enter") e.currentTarget.blur();
-                    }}
-                    inputClassName="font-medium text-ink"
-                  />
-                </div>
-                <Badge tone="neutral" size="xs" className="tabular-nums shrink-0">
-                  {saving ? "保存中…" : `v${canvas.revision} · ${canvas.nodes.length}`}
-                </Badge>
-                {onTogglePin ? (
-                  <button
-                    type="button"
-                    aria-label={pinned ? "取消置顶" : "置顶画布"}
-                    title={pinned ? "取消置顶" : "置顶画布"}
-                    onClick={onTogglePin}
-                    className={`size-7 rounded-pill inline-flex items-center justify-center transition-colors cursor-pointer ${
-                      pinned
-                        ? "bg-accent-soft text-accent-text"
-                        : "text-ink-secondary hover:text-ink hover:bg-surface-hover"
-                    }`}
-                  >
-                    <Icon name="pin" size="sm" />
-                  </button>
-                ) : null}
-              </div>
-
-              {!hideRightRail ? (
-                <button
-                  type="button"
-                  aria-label="添加卡片与画布设置"
-                  onClick={() => setRightOpen((v) => !v)}
-                  className={`pointer-events-auto size-9 rounded-pill inline-flex items-center justify-center transition-colors cursor-pointer ${
-                    rightOpen
-                      ? "bg-accent-soft text-accent-text"
-                      : "bg-surface/95 text-ink-secondary hover:text-ink hover:bg-surface-hover"
-                  }`}
-                  style={{ boxShadow: "var(--shadow-card)" }}
-                >
-                  <Icon name="panelRight" size="sm" />
-                </button>
-              ) : null}
-            </div>
-
-            <InfiniteCanvas
-              nodes={infiniteNodes} edges={infiniteEdges} renderNode={renderCanvasNode}
-              onMoveNodes={handleMoveNodes} onResizeNode={handleResizeNode}
-              onConnect={handleConnect} onReconnectEdge={handleReconnectEdge}
-              onEdgeLabelChange={handleEdgeLabelChange} onGroupLabelChange={handleGroupLabelChange}
-              onDeleteSelection={handleDeleteSelection} onSelectNode={setSelectedNodeId}
-              showGrid={showGrid}
-            />
-          </div>
+        <div className="flex-1 min-h-0 flex overflow-hidden relative">
+          <InfiniteCanvas
+            nodes={infiniteNodes} edges={infiniteEdges} renderNode={renderCanvasNode}
+            onMoveNodes={handleMoveNodes} onResizeNode={handleResizeNode}
+            onConnect={handleConnect} onReconnectEdge={handleReconnectEdge}
+            onEdgeLabelChange={handleEdgeLabelChange} onGroupLabelChange={handleGroupLabelChange}
+            onDeleteSelection={handleDeleteSelection} onSelectNode={setSelectedNodeId}
+            showGrid={showGrid}
+          />
         </div>
       </div>
 

@@ -609,19 +609,19 @@ export function SharedSpacesPanel({
             </HandshakeDisclosure>
 
             {isSelfHost ? (
-              <div className="rounded-control bg-recessed p-4 space-y-3">
+              <div className="rounded-card border border-hairline bg-surface p-3.5 space-y-3">
                 <div className="flex flex-col sm:flex-row items-stretch sm:items-end gap-2">
-                  <div className="flex-1 min-w-0"><Input label="邀请对象备注（可选）" aria-label="邀请对象备注" size="sm" value={inviteForm.hint} onValueChange={(v) => setInviteForm((p) => ({ ...p, hint: v }))} placeholder="例如：林岚" /></div>
-                  <div className="w-32 shrink-0"><Input label="有效期（秒）" aria-label="邀请有效期秒数" size="sm" value={inviteForm.ttl} onValueChange={(v) => setInviteForm((p) => ({ ...p, ttl: v }))} /></div>
+                  <div className="flex-1 min-w-0"><Input label="邀请对象备注（可选）" aria-label="邀请对象备注" size="sm" variant="surface" value={inviteForm.hint} onValueChange={(v) => setInviteForm((p) => ({ ...p, hint: v }))} placeholder="例如：林岚" /></div>
+                  <div className="w-32 shrink-0"><Input label="有效期（秒）" aria-label="邀请有效期秒数" size="sm" variant="surface" value={inviteForm.ttl} onValueChange={(v) => setInviteForm((p) => ({ ...p, ttl: v }))} /></div>
                   <Button variant="primary" size="sm" disabled={busyKey === "invite"} onClick={() => void handleCreateInvite()}>{busyKey === "invite" ? "生成中…" : "生成邀请码"}</Button>
                 </div>
                 {latestInvite ? (
-                  <div className="rounded-sm bg-surface p-3 space-y-1">
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <span className="text-micro font-semibold text-ink">一次性邀请码（有效期至 {fmtTime(latestInvite.expiresAtMs)}）</span>
-                      <Button variant="secondary" size="xs" onClick={() => copyText(latestInvite.inviteToken, notify, "邀请码")}><Icon name="copy" size="sm" />复制邀请码</Button>
+                  <div className="space-y-1">
+                    <div className="text-micro text-ink-muted">一次性邀请码（有效期至 {fmtTime(latestInvite.expiresAtMs)}）</div>
+                    <div className="rounded-control border border-subtle bg-recessed px-3 h-9 flex items-center justify-between gap-2">
+                      <span data-testid="shared-space-invite-token" className="font-mono text-micro text-ink truncate">{latestInvite.inviteToken}</span>
+                      <Button variant="secondary" size="xs" aria-label="复制邀请码" onClick={() => copyText(latestInvite.inviteToken, notify, "邀请码")}><Icon name="copy" size="sm" />复制</Button>
                     </div>
-                    <div data-testid="shared-space-invite-token" className="font-mono text-micro text-ink break-all">{latestInvite.inviteToken}</div>
                   </div>
                 ) : null}
               </div>
@@ -767,22 +767,20 @@ export function SharedSpacesPanel({
 
   if (!standalone) return panelBody;
   return (
-    <div className="h-full w-full flex flex-col bg-surface md:bg-studio overflow-hidden">
-      <div className="flex-1 min-h-0 px-0 md:p-3 flex">
-        <div className="flex-1 min-h-0 overflow-y-auto rounded-none md:rounded-card bg-surface md:shadow-[var(--shadow-paper)]">
-          <div className="max-w-[960px] mx-auto px-4 sm:px-8 pt-6 sm:pt-8 pb-28 md:pb-10 space-y-6">
-            <header className="flex flex-wrap items-center justify-between gap-3">
-              <div className="flex items-center gap-3 min-w-0">
-                {onOpenMobileMenu ? <Button variant="ghost" size="icon" aria-label="打开导航" onClick={onOpenMobileMenu} className="md:hidden shrink-0"><Icon name="menu" size="md" /></Button> : null}
-                <div className="flex items-baseline gap-3 min-w-0">
-                  <h1 className="font-editorial text-display font-semibold tracking-tight text-ink">共享空间</h1>
-                  <span className="text-caption text-ink-muted tabular-nums shrink-0">{spaces.length} 个空间</span>
-                </div>
+    <div className="h-full w-full flex flex-col bg-surface overflow-hidden">
+      <div className="flex-1 min-h-0 overflow-y-auto">
+        <div className="max-w-[960px] mx-auto px-4 sm:px-8 pt-6 sm:pt-8 pb-28 md:pb-10 space-y-6">
+          <header className="flex flex-wrap items-center justify-between gap-3">
+            <div className="flex items-center gap-3 min-w-0">
+              {onOpenMobileMenu ? <Button variant="ghost" size="icon" aria-label="打开导航" onClick={onOpenMobileMenu} className="md:hidden shrink-0"><Icon name="menu" size="md" /></Button> : null}
+              <div className="flex items-baseline gap-3 min-w-0">
+                <h1 className="font-editorial text-display font-semibold tracking-tight text-ink">共享空间</h1>
+                <span className="text-caption text-ink-muted tabular-nums shrink-0">{spaces.length} 个空间</span>
               </div>
-              {topActions}
-            </header>
-            {panelBody}
-          </div>
+            </div>
+            {topActions}
+          </header>
+          {panelBody}
         </div>
       </div>
     </div>

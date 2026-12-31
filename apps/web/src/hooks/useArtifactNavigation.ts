@@ -11,6 +11,9 @@ export interface UseArtifactNavigationOptions {
   readonly destination: PrimaryDestination;
   readonly setDestination: (dest: PrimaryDestination) => void;
   readonly setRightUpperTab: (tab: UnifiedRightUpperTab) => void;
+  readonly onEnterSplitFromChat?: () => void;
+  readonly onExitSplitFromChat?: () => void;
+  readonly isSplitFromChat?: boolean;
   readonly showToast: (msg: string) => void;
   readonly workspace: {
     readonly authReady: boolean;
@@ -51,6 +54,9 @@ export function useArtifactNavigation({
   destination,
   setDestination,
   setRightUpperTab,
+  onEnterSplitFromChat,
+  onExitSplitFromChat,
+  isSplitFromChat = false,
   showToast,
   workspace,
   editor,
@@ -168,17 +174,33 @@ export function useArtifactNavigation({
 
   const handleOpenArtifact = useCallback(
     (artifactId: string, kind?: "note" | "canvas" | "bot", spaceId?: string) => {
+      if (kind === "bot") {
+        onExitSplitFromChat?.();
+        setDestination("bots");
+        return;
+      }
+      const inFullChat =
+        (destination === "chat" && !editor.note && !workspace.activeCanvasId) || isSplitFromChat;
+      if (inFullChat) {
+        onEnterSplitFromChat?.();
+      }
       if (kind === "canvas") {
         openCanvasById(artifactId, spaceId);
         return;
       }
-      if (kind === "bot") {
-        setDestination("bots");
-        return;
-      }
       openNoteById(artifactId, spaceId);
     },
-    [openCanvasById, openNoteById, setDestination],
+    [
+      destination,
+      editor.note,
+      isSplitFromChat,
+      onEnterSplitFromChat,
+      onExitSplitFromChat,
+      openCanvasById,
+      openNoteById,
+      setDestination,
+      workspace.activeCanvasId,
+    ],
   );
 
   // Restore active Note / Canvas route once after bootstrap settles (so F5 reload reopens the Note).

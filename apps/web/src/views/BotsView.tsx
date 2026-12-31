@@ -11,11 +11,13 @@ import {
   Input,
   Switch,
   Textarea,
+  Tooltip,
 } from "@silan/ui/components";
 import { BotAvatar, type SilanBotRole } from "@silan/ui/ai";
 import { cognitionApi, type BotDetail } from "../transport/cognition-api.ts";
 import type { BotItem } from "../transport/types.ts";
 import { BotWorkbenchPanel } from "./BotWorkbenchPanel.tsx";
+import { useRightRailShellChrome } from "./RightRailPortal.tsx";
 
 export interface BotsViewProps {
   readonly bots: readonly BotItem[];
@@ -73,6 +75,7 @@ export function BotsView({
   onWorkbenchOpenChange,
   onToast,
 }: BotsViewProps) {
+  const shellChrome = useRightRailShellChrome();
   const [selectedBotId, setSelectedBotId] = useState<string | null>(null);
   const [includeArchived, setIncludeArchived] = useState(false);
   const [archivedInclusiveBots, setArchivedInclusiveBots] = useState<BotDetail[] | null>(null);
@@ -186,156 +189,179 @@ export function BotsView({
   };
 
   return (
-    <div className="h-full w-full flex flex-col bg-surface md:bg-studio overflow-hidden">
-      <div className="flex-1 min-h-0 px-0 md:p-3 flex">
-        <div className="flex-1 min-h-0 overflow-y-auto rounded-none md:rounded-card bg-surface md:shadow-[var(--shadow-paper)]">
-          <div className="w-full max-w-[1040px] mx-auto px-4 sm:px-8 pt-6 sm:pt-8 pb-24 md:pb-32 space-y-6">
-            {selectedBotId ? (
-              <BotWorkbenchPanel
-                botId={selectedBotId}
-                initialBot={selectedBot}
-                onBack={() => setSelectedBotId(null)}
-                onBotUpdated={refreshAll}
-                onSummonInSpace={onSummonBot}
-                onToast={onToast}
+    <div className="h-full w-full flex flex-col bg-surface overflow-hidden">
+      <div
+        data-tauri-drag-region=""
+        className={`h-10 px-4 border-b border-hairline flex items-center justify-between gap-2 shrink-0 select-none ${
+          shellChrome.reserveCenterWindowControlsInset ? "md:pr-[140px]" : ""
+        }`}
+      >
+        <div className="flex items-center gap-2 min-w-0">
+          <Icon name="bot" size="sm" className="text-ink-muted shrink-0" />
+          <span className="text-caption font-medium text-ink-secondary truncate">
+            {selectedBot ? `协作者 · ${selectedBot.name}` : "协作者"}
+          </span>
+        </div>
+        <div className="flex items-center gap-2 shrink-0">
+          {!selectedBotId ? (
+            <div className="hidden sm:flex items-center gap-1.5">
+              <Switch
+                checked={includeArchived}
+                onCheckedChange={setIncludeArchived}
+                ariaLabel="显示已归档协作者"
               />
-            ) : (
-              <>
-                <div className="flex items-center justify-between gap-3">
-                  <h1 className="text-display font-semibold text-ink tracking-tight">协作者</h1>
+              <span className="text-micro text-ink-secondary">已归档</span>
+            </div>
+          ) : null}
+          <Tooltip
+            content={shellChrome.rightRailEffectiveOpen ? "收起右侧栏" : "展开右侧协作栏"}
+            side="bottom"
+          >
+            <Button
+              variant="ghost"
+              size="iconSm"
+              aria-label={
+                shellChrome.rightRailEffectiveOpen ? "收起右侧协作栏" : "展开右侧协作栏"
+              }
+              onClick={shellChrome.toggleRightRail}
+              className="hidden md:inline-flex"
+            >
+              <Icon name="panelRight" size="sm" />
+            </Button>
+          </Tooltip>
+        </div>
+      </div>
 
-                  <div className="flex items-center gap-3 shrink-0">
-                    <div className="hidden sm:flex items-center gap-2">
-                      <Switch
-                        checked={includeArchived}
-                        onCheckedChange={setIncludeArchived}
-                        ariaLabel="显示已归档协作者"
-                      />
-                      <span className="text-caption text-ink-secondary">已归档</span>
-                    </div>
-                    <button
-                      type="button"
-                      aria-label="新建协作者"
-                      onClick={() => setCreateOpen(true)}
-                      className="sm:hidden size-10 rounded-control bg-accent text-accent-fg hover:bg-accent-hover inline-flex items-center justify-center shrink-0 transition-colors cursor-pointer"
-                    >
-                      <Icon name="plus" size="md" strokeWidth={2} />
-                    </button>
-                    <Button
-                      variant="primary"
-                      size="sm"
-                      className="hidden sm:inline-flex shrink-0"
-                      onClick={() => setCreateOpen(true)}
-                    >
-                      <Icon name="plus" size="sm" />
-                      新建协作者
-                    </Button>
-                  </div>
+      <div className="flex-1 min-h-0 overflow-y-auto">
+        <div className="w-full max-w-[1040px] mx-auto px-4 sm:px-8 pt-6 pb-24 md:pb-28 space-y-6">
+          {selectedBotId ? (
+            <BotWorkbenchPanel
+              botId={selectedBotId}
+              initialBot={selectedBot}
+              onBack={() => setSelectedBotId(null)}
+              onBotUpdated={refreshAll}
+              onSummonInSpace={onSummonBot}
+              onToast={onToast}
+            />
+          ) : (
+            <>
+              <div className="flex items-center justify-between gap-3">
+                <h1 className="text-display font-semibold text-ink tracking-tight">协作者</h1>
+
+                <div className="flex items-center gap-2 shrink-0">
+                  <Button
+                    variant="primary"
+                    size="sm"
+                    onClick={() => setCreateOpen(true)}
+                  >
+                    <Icon name="plus" size="sm" />
+                    <span>新建协作者</span>
+                  </Button>
                 </div>
+              </div>
 
-                {loadError ? (
-                  <ErrorBanner
-                    title="读取协作者列表失败"
-                    message={loadError}
-                    onRetry={() => void refreshAll()}
-                  />
-                ) : null}
+              {loadError ? (
+                <ErrorBanner
+                  title="读取协作者列表失败"
+                  message={loadError}
+                  onRetry={() => void refreshAll()}
+                />
+              ) : null}
 
-                {displayedBots.length === 0 ? (
-                  <EmptyState
-                    visual={<BotAvatar role="core" size={64} material="flocked" decorative />}
-                    title="还没有自定义协作者"
-                    action={
-                      <Button variant="primary" size="sm" onClick={() => setCreateOpen(true)}>
-                        创建第一位协作者
-                      </Button>
-                    }
-                  />
-                ) : (
-                  <div className="divide-y divide-hairline sm:divide-y-0 grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 sm:gap-4">
-                    {displayedBots.map((bot) => {
-                      const avatar = resolveBotAvatarIdentity(bot);
-                      const isArchived = bot.lifecycleState === "archived";
-                      return (
-                        <div
-                          key={bot.id}
-                          className="py-4 sm:p-4 sm:rounded-card bg-surface flex flex-col justify-between gap-4 sm:shadow-[var(--shadow-card)] sm:transition-shadow sm:hover:shadow-[var(--shadow-card-hover)]"
-                        >
-                          <div className="space-y-3">
-                            <div className="flex items-start justify-between gap-2">
-                              <button
-                                type="button"
-                                onClick={() => setSelectedBotId(bot.id)}
-                                className="flex items-center gap-3 min-w-0 text-left cursor-pointer group"
-                              >
-                                <BotAvatar seed={avatar.seed} role={avatar.role} size={44} decorative />
-                                <div className="min-w-0">
-                                  <div className="text-heading sm:text-ui font-semibold text-ink group-hover:text-accent transition-colors truncate">
-                                    {bot.name}
-                                  </div>
-                                  <div className="text-micro text-ink-muted truncate">
-                                    @{bot.handle} · {getHarnessLabel(bot.defaultHarness)}
-                                  </div>
+              {displayedBots.length === 0 ? (
+                <EmptyState
+                  visual={<BotAvatar role="core" size={64} material="flocked" decorative />}
+                  title="还没有自定义协作者"
+                  action={
+                    <Button variant="primary" size="sm" onClick={() => setCreateOpen(true)}>
+                      创建第一位协作者
+                    </Button>
+                  }
+                />
+              ) : (
+                <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3.5">
+                  {displayedBots.map((bot) => {
+                    const avatar = resolveBotAvatarIdentity(bot);
+                    const isArchived = bot.lifecycleState === "archived";
+                    return (
+                      <div
+                        key={bot.id}
+                        className="p-4 rounded-card border border-hairline hover:border-subtle bg-surface flex flex-col justify-between gap-4 transition-colors"
+                      >
+                        <div className="space-y-3">
+                          <div className="flex items-start justify-between gap-2">
+                            <button
+                              type="button"
+                              onClick={() => setSelectedBotId(bot.id)}
+                              className="flex items-center gap-3 min-w-0 text-left cursor-pointer group"
+                            >
+                              <BotAvatar seed={avatar.seed} role={avatar.role} size={40} decorative />
+                              <div className="min-w-0">
+                                <div className="text-ui font-semibold text-ink group-hover:text-accent transition-colors truncate">
+                                  {bot.name}
                                 </div>
-                              </button>
-                              {isArchived ? (
-                                <Badge tone="confirm" size="xs">
-                                  已归档
+                                <div className="text-micro text-ink-muted truncate">
+                                  @{bot.handle} · {getHarnessLabel(bot.defaultHarness)}
+                                </div>
+                              </div>
+                            </button>
+                            {isArchived ? (
+                              <Badge tone="confirm" size="xs">
+                                已归档
+                              </Badge>
+                            ) : null}
+                          </div>
+
+                          {bot.description ? (
+                            <p className="text-caption text-ink-secondary line-clamp-2">
+                              {bot.description}
+                            </p>
+                          ) : null}
+
+                          {bot.capPreset?.allowFileWrite || bot.capPreset?.allowExternalEgress || bot.defaultModel ? (
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              {bot.capPreset?.allowFileWrite ? (
+                                <Badge tone="accent" size="xs">可按授权改稿</Badge>
+                              ) : null}
+                              {bot.capPreset?.allowExternalEgress ? (
+                                <Badge tone="confirm" size="xs">允许外发确认</Badge>
+                              ) : null}
+                              {bot.defaultModel ? (
+                                <Badge tone="neutral" size="xs" className="max-w-[160px] truncate">
+                                  {bot.defaultModel}
                                 </Badge>
                               ) : null}
                             </div>
-
-                            {bot.description ? (
-                              <p className="text-caption text-ink-secondary line-clamp-2">
-                                {bot.description}
-                              </p>
-                            ) : null}
-
-                            {bot.capPreset?.allowFileWrite || bot.capPreset?.allowExternalEgress || bot.defaultModel ? (
-                              <div className="flex flex-wrap items-center gap-2">
-                                {bot.capPreset?.allowFileWrite ? (
-                                  <Badge tone="accent" size="xs">可按授权改稿</Badge>
-                                ) : null}
-                                {bot.capPreset?.allowExternalEgress ? (
-                                  <Badge tone="confirm" size="xs">允许外发确认</Badge>
-                                ) : null}
-                                {bot.defaultModel ? (
-                                  <Badge tone="neutral" size="xs" className="max-w-[160px] truncate">
-                                    {bot.defaultModel}
-                                  </Badge>
-                                ) : null}
-                              </div>
-                            ) : null}
-                          </div>
-
-                          <div className="flex items-center justify-between gap-2 pt-2 border-t border-hairline">
-                            <Button
-                              variant="primary"
-                              size="xs"
-                              onClick={() => setSelectedBotId(bot.id)}
-                            >
-                              <Icon name="sliders" size="sm" />
-                              打开工作台
-                            </Button>
-                            {!isArchived ? (
-                              <Button
-                                variant="ghost"
-                                size="xs"
-                                onClick={() => onSummonBot(bot)}
-                              >
-                                <Icon name="message" size="sm" />
-                                空间 @ 召唤
-                              </Button>
-                            ) : null}
-                          </div>
+                          ) : null}
                         </div>
-                      );
-                    })}
-                  </div>
-                )}
-              </>
-            )}
-          </div>
+
+                        <div className="flex items-center justify-between gap-2 pt-2.5 border-t border-hairline">
+                          <Button
+                            variant="secondary"
+                            size="xs"
+                            onClick={() => setSelectedBotId(bot.id)}
+                          >
+                            <Icon name="sliders" size="sm" />
+                            打开工作台
+                          </Button>
+                          {!isArchived ? (
+                            <Button
+                              variant="ghost"
+                              size="xs"
+                              onClick={() => onSummonBot(bot)}
+                            >
+                              <Icon name="message" size="sm" />
+                              空间 @ 召唤
+                            </Button>
+                          ) : null}
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </>
+          )}
         </div>
       </div>
 

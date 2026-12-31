@@ -15,6 +15,7 @@ import {
   ErrorBanner,
   Icon,
   Input,
+  ProviderGlyph,
   SelectField,
   Switch,
   type ComboboxOption,
@@ -434,12 +435,13 @@ export function CustomGatewaysPanel({
       ) : null}
 
       {showAddForm ? (
-        <div className="rounded-control bg-recessed p-4 space-y-3">
+        <div className="rounded-card border border-hairline bg-inspector p-3.5 space-y-3">
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <Input
               label="显示名称"
               aria-label="接口显示名称"
               size="sm"
+              variant="surface"
               value={label}
               onValueChange={setLabel}
               placeholder="例如：本机 Ollama"
@@ -448,6 +450,7 @@ export function CustomGatewaysPanel({
               label="接口标识（选填，留空自动生成）"
               aria-label="自定义接口标识"
               size="sm"
+              variant="surface"
               value={providerId}
               onValueChange={setProviderId}
               placeholder="留空按名称自动生成"
@@ -458,6 +461,7 @@ export function CustomGatewaysPanel({
               label="接口地址"
               aria-label="自定义接口地址"
               size="sm"
+              variant="surface"
               type="url"
               value={baseUrl}
               onValueChange={setBaseUrl}
@@ -478,6 +482,7 @@ export function CustomGatewaysPanel({
               label="API Key"
               aria-label="自定义接口 API Key"
               size="sm"
+              variant="surface"
               type="password"
               revealable
               autoComplete="off"
@@ -502,6 +507,7 @@ export function CustomGatewaysPanel({
             label="可用模型列表（逗号分隔）"
             aria-label="自定义接口模型列表"
             size="sm"
+            variant="surface"
             value={modelsText}
             onValueChange={setModelsText}
             placeholder="例如：Qwen2.5:14b, Llama3.3"
@@ -535,7 +541,7 @@ export function CustomGatewaysPanel({
       {customGateways.length === 0 ? (
         !showAddForm ? <EmptyState compact icon="globe" title="尚未接入自定义接口" /> : null
       ) : (
-        <div className="divide-y divide-hairline">
+        <div className="rounded-card border border-hairline bg-surface divide-y divide-hairline">
           {customGateways.map((gw) => {
             const secretDisplay = gw.secretName
               ? formatFriendlySecretName(gw.secretName).label
@@ -543,20 +549,20 @@ export function CustomGatewaysPanel({
             const isEditingKey = editingKeyGwId === gw.id;
             const isUpdatingKey = updatingKeyId === gw.id;
             return (
-              <div key={gw.id} className="py-3 space-y-2">
+              <div key={gw.id} className="px-3.5 py-2.5 space-y-2">
                 <div className="flex flex-wrap items-start justify-between gap-3">
                   <div className="min-w-0 space-y-1">
                     <div className="flex flex-wrap items-center gap-2">
+                      <ProviderGlyph provider={gw.providerId} size={15} className="text-ink" />
                       <span className="text-caption font-medium text-ink">{gw.label}</span>
                       <Badge tone="neutral" size="xs">{gw.providerId}</Badge>
                     </div>
                     <div className="font-mono text-micro text-ink-muted break-all">{gw.baseUrl}</div>
                     <div className="text-micro text-ink-muted">
-                      接口协议：{GATEWAY_FORMAT_LABEL[gw.apiFormat] ?? gw.apiFormat} · 模型{" "}
-                      {gw.models.length} 个 · 凭据：{secretDisplay}
+                      {GATEWAY_FORMAT_LABEL[gw.apiFormat] ?? gw.apiFormat} · 模型 {gw.models.length} 个 · {secretDisplay}
                     </div>
                   </div>
-                  <div className="flex flex-wrap items-center gap-2">
+                  <div className="flex flex-wrap items-center gap-1.5">
                     <Switch
                       checked={gw.enabled}
                       disabled={saving}
@@ -607,11 +613,12 @@ export function CustomGatewaysPanel({
                   </div>
                 </div>
                 {isEditingKey ? (
-                  <div className="rounded-sm bg-recessed p-3 flex flex-wrap items-center gap-2">
+                  <div className="pt-1 flex flex-wrap items-center gap-2">
                     <div className="flex-1 min-w-0">
                       <Input
                         aria-label={`更新 ${gw.label} API Key`}
                         size="sm"
+                        variant="surface"
                         type="password"
                         revealable
                         autoComplete="off"

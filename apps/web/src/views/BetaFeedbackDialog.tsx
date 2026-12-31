@@ -338,12 +338,12 @@ export function BetaFeedbackDialog({
       open={open}
       onOpenChange={onOpenChange}
       title="内测反馈"
-      width="md"
+      width="sm"
     >
-      <div className="p-6 space-y-5" onPaste={handlePaste}>
+      <div className="p-5 space-y-4" onPaste={handlePaste}>
         {savedBundlePath ? (
           <div className="space-y-4">
-            <div className="rounded-control bg-recessed p-4 space-y-2">
+            <div className="space-y-1.5">
               <div className="flex items-center gap-2 text-ui font-semibold text-ink">
                 <Icon name="checkCircle" size="md" className="text-success shrink-0" />
                 <span>
@@ -357,26 +357,25 @@ export function BetaFeedbackDialog({
                   ? "当前未连接到本机服务，已将脱敏后的反馈与运行日志下载到本地。"
                   : "所有 API 密钥与访问令牌均已完成自动脱敏，你可以复制下方路径发送给团队。"}
               </p>
-              <div
-                className="rounded-sm bg-code px-3 py-2 text-micro text-ink break-all"
-                style={{ fontFamily: "var(--font-mono)" }}
-              >
-                {savedBundlePath}
-              </div>
             </div>
 
-            <div className="flex items-center justify-end gap-2">
+            <div className="rounded-control border border-subtle bg-recessed px-3 h-9 flex items-center justify-between gap-2">
+              <span className="font-mono text-micro text-ink truncate">{savedBundlePath}</span>
               <Button
                 variant="secondary"
-                size="sm"
+                size="xs"
+                aria-label="复制路径"
                 onClick={() => {
                   void navigator.clipboard?.writeText(savedBundlePath);
                   onToast("已复制保存路径");
                 }}
               >
                 <Icon name="copy" size="sm" />
-                复制路径
+                复制
               </Button>
+            </div>
+
+            <div className="flex items-center justify-end">
               <Button variant="primary" size="sm" onClick={handleResetAndClose}>
                 完成
               </Button>
@@ -406,6 +405,8 @@ export function BetaFeedbackDialog({
             ) : null}
 
             <Input
+              size="sm"
+              variant="surface"
               label={kind === "bug" ? "问题简述" : "建议或吐槽主题"}
               value={title}
               onValueChange={setTitle}
@@ -418,8 +419,9 @@ export function BetaFeedbackDialog({
             />
 
             <Textarea
+              variant="surface"
               label={kind === "bug" ? "现象与操作经过（选填）" : "详细想法（选填）"}
-              rows={4}
+              rows={3}
               value={description}
               onValueChange={setDescription}
               placeholder={
@@ -430,7 +432,7 @@ export function BetaFeedbackDialog({
             />
 
             {/* Auto-desensitized 3-minute diagnostic log toggle */}
-            <div className="rounded-control bg-recessed px-3.5 py-3 flex items-center justify-between gap-3">
+            <div className="rounded-control border border-hairline bg-inspector px-3 py-2.5 flex items-center justify-between gap-3">
               <div className="min-w-0">
                 <div className="text-caption font-medium text-ink">
                   附带最近 3 分钟运行日志（自动脱敏 API Key）
