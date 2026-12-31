@@ -302,10 +302,15 @@ async function startScriptedCodexResponsesServer(script: {
   });
 }
 
-test("EXT-1: Real codex-cli (bwrap) via CodexExecutorAdapter covers permission discovery, shared S2 descriptions, input validation, approval staging, reject/approve-once, cancel, revocation, and result return", async () => {
+test("EXT-1: Real codex-cli (bwrap) via CodexExecutorAdapter covers permission discovery, shared S2 descriptions, input validation, approval staging, reject/approve-once, cancel, revocation, and result return", async (t) => {
   assert.equal(probeBwrapAvailable(), true, "bwrap must be available");
   const envProbe = await probeExternalCliEnvironment();
-  assert.equal(envProbe.codex.available, true, "local codex CLI must be installed");
+  if (process.env.SILAN_REQUIRE_LOCAL_CODEX === "1") {
+    assert.equal(envProbe.codex.available, true, "local codex CLI must be installed");
+  } else if (!envProbe.codex.available) {
+    t.skip("Skipping EXT-1: host-only codex CLI binary not installed on runner (set SILAN_REQUIRE_LOCAL_CODEX=1 to require)");
+    return;
+  }
 
   const dataDir = makeTempDir("silan-ext1-data-");
   const mountDir = makeTempDir("silan-ext1-mount-");
@@ -1163,24 +1168,31 @@ test("EXT-2: Real agy 1.6.4 (agy acp in bwrap) + AcpExecutorAdapter covers permi
 test("EXT-3: Minimal External CLI Acceptance Entry verifies offline_protocol for real codex & agy and fails closed for live_readonly without explicit opt-in & credentials", async () => {
   const envProbe = await probeExternalCliEnvironment();
   assert.equal(envProbe.bwrapAvailable, true);
-  assert.equal(envProbe.codex.available, true);
+  if (process.env.SILAN_REQUIRE_LOCAL_CODEX === "1") {
+    assert.equal(envProbe.codex.available, true);
+  }
   if (process.env.SILAN_REQUIRE_LOCAL_AGY === "1") {
     assert.equal(envProbe.antigravity.available, true);
   }
 
-  // Offline protocol acceptance for real codex (zero network, read-only, synthetic fixture)
+  // Offline protocol acceptance for real codex when installed; otherwise verify fail-closed missing-prerequisite reporting
   const codexReport = await runMinimalExternalCliAcceptance({
     harness: "codex",
     mode: "offline_protocol",
   });
-  assert.equal(codexReport.ok, true, `Codex offline acceptance failed: ${codexReport.error ?? "unknown"}`);
-  assert.equal(codexReport.readOnlyEnforced, true);
-  assert.equal(codexReport.syntheticWorkspaceOnly, true);
-  assert.deepStrictEqual([...codexReport.discoveredSilanTools].sort(), [...codexReport.expectedAuthorizedTools].sort());
-  assert.ok(
-    codexReport.blockedEgressEvents.every((e) => e.reason === "origin_not_allowlisted"),
-    "Any non-allowlisted codex startup probes must be blocked by LocalPinningProxy",
-  );
+  if (envProbe.codex.available) {
+    assert.equal(codexReport.ok, true, `Codex offline acceptance failed: ${codexReport.error ?? "unknown"}`);
+    assert.equal(codexReport.readOnlyEnforced, true);
+    assert.equal(codexReport.syntheticWorkspaceOnly, true);
+    assert.deepStrictEqual([...codexReport.discoveredSilanTools].sort(), [...codexReport.expectedAuthorizedTools].sort());
+    assert.ok(
+      codexReport.blockedEgressEvents.every((e) => e.reason === "origin_not_allowlisted"),
+      "Any non-allowlisted codex startup probes must be blocked by LocalPinningProxy",
+    );
+  } else {
+    assert.equal(codexReport.ok, false, "Codex acceptance must fail closed when local codex binary is absent");
+    assert.ok(codexReport.missingPrerequisites.length > 0, "Missing codex binary must be reported in missingPrerequisites");
+  }
 
   // Offline protocol acceptance for real agy when installed; otherwise verify fail-closed missing-prerequisite reporting
   const agyReport = await runMinimalExternalCliAcceptance({
