@@ -167,6 +167,8 @@ jobs:
       - name: Create or update GitHub Release v${{ needs.verify-and-package.outputs.version }}
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+          TARGET_SHA: ${{ github.sha }}
           VERSION: ${{ needs.verify-and-package.outputs.version }}
           IS_PRE: ${{ needs.verify-and-package.outputs.is_prerelease }}
         run: |
@@ -185,6 +187,7 @@ jobs:
             gh release create "$TAG" \
               "release-artifacts/silan-runtime-v${VERSION}.tar.gz" \
               "release-artifacts/SHA256SUMS.txt" \
+              --target "$TARGET_SHA" \
               --title "Silan ${TAG}" \
               --generate-notes \
               "${EXTRA_ARGS[@]}"
