@@ -363,38 +363,69 @@ describe("@silan/ui InfiniteCanvas geometry helpers", () => {
 });
 
 describe("@silan/ui ApprovalSlip diffs & SilanDock steer", () => {
-  it("renders collapsible unifiedDiffs and supports onApproveAndContinue in ApprovalSlip", () => {
+  it("collapses unifiedDiffs by default and renders a 324px-safe single primary CTA in ApprovalSlip", () => {
     const onApprove = vi.fn();
     const onApproveAndContinue = vi.fn();
     const onReject = vi.fn();
 
-    render(
+    const { rerender } = render(
+      <div style={{ width: 324 }}>
+        <ApprovalSlip
+          id="app_1"
+          title="写入文档修改"
+          summary="将更新打样排期段落"
+          scopeText="仅修改当前空间笔记"
+          status="pending"
+          unifiedDiffs={[
+            {
+              path: "notes/proofing.md",
+              diff: "@@ -1,1 +1,1 @@\n-周五打样\n+周一打样",
+            },
+          ]}
+          onApprove={onApprove}
+          onApproveAndContinue={onApproveAndContinue}
+          onReject={onReject}
+        />
+      </div>,
+    );
+
+    // Diffs stay collapsed by default so primary actions sit above the fold
+    expect(screen.queryByText("周一打样")).toBeNull();
+    const diffTrigger = screen.getByRole("button", { name: /查看变更预览（1 个文件）/ });
+    fireEvent.click(diffTrigger);
+    expect(screen.getByText("notes/proofing.md")).toBeTruthy();
+    expect(screen.getByText("周一打样")).toBeTruthy();
+
+    // Only one primary Velvet Cobalt button (rounded-control, w-full), zero legacy 4-button row
+    expect(screen.queryByRole("button", { name: "允许本次操作" })).toBeNull();
+    const primaryBtn = screen.getByRole("button", { name: "允许并继续" });
+    expect(primaryBtn.className).toContain("bg-accent");
+    expect(primaryBtn.className).toContain("rounded-control");
+    expect(primaryBtn.className).not.toContain("rounded-pill");
+    expect(primaryBtn.className).toContain("w-full");
+
+    const rejectBtn = screen.getByRole("button", { name: "暂不执行" });
+    const noteToggleBtn = screen.getByRole("button", { name: "添加附言" });
+    expect(rejectBtn.className).toContain("whitespace-nowrap");
+    expect(noteToggleBtn.className).toContain("whitespace-nowrap");
+
+    fireEvent.click(primaryBtn);
+    expect(onApproveAndContinue).toHaveBeenCalledWith(undefined);
+    expect(onApprove).not.toHaveBeenCalled();
+
+    // Without onApproveAndContinue or grantProposal, label becomes "允许执行" and invokes onApprove
+    rerender(
       <ApprovalSlip
-        id="app_1"
+        id="app_2"
         title="写入文档修改"
         summary="将更新打样排期段落"
         scopeText="仅修改当前空间笔记"
         status="pending"
-        unifiedDiffs={[
-          {
-            path: "notes/proofing.md",
-            diff: "@@ -1,1 +1,1 @@\n-周五打样\n+周一打样",
-          },
-        ]}
         onApprove={onApprove}
-        onApproveAndContinue={onApproveAndContinue}
         onReject={onReject}
       />,
     );
-
-    expect(screen.getByText("notes/proofing.md")).toBeTruthy();
-    expect(screen.getByText("周一打样")).toBeTruthy();
-
-    fireEvent.click(screen.getByRole("button", { name: "允许并继续" }));
-    expect(onApproveAndContinue).toHaveBeenCalledWith(undefined);
-    expect(onApprove).not.toHaveBeenCalled();
-
-    fireEvent.click(screen.getByRole("button", { name: "允许本次操作" }));
+    fireEvent.click(screen.getByRole("button", { name: "允许执行" }));
     expect(onApprove).toHaveBeenCalledWith(undefined);
   });
 
@@ -456,7 +487,7 @@ describe("@silan/ui ApprovalSlip diffs & SilanDock steer", () => {
     expect(screen.getByRole("button", { name: "限时 24 小时" })).toBeTruthy();
     expect(screen.getByRole("button", { name: "限时 7 天" })).toBeTruthy();
 
-    fireEvent.click(screen.getByRole("button", { name: "允许并持续托付" }));
+    fireEvent.click(screen.getByRole("button", { name: "允许并继续" }));
     expect(onApproveWithGrant).toHaveBeenCalledWith(undefined, {
       mode: "standing",
       horizon: "until_revoked",
@@ -521,6 +552,10 @@ describe("@silan/ui P0 Craft & StrictMode regressions", () => {
     const personaBadge = screen.getByText("协作者");
     expect(silanBadge.closest(".hidden")).toBeNull();
     expect(personaBadge.closest(".hidden")).toBeNull();
+    expect(silanBadge.className).toContain("opacity-0");
+    expect(silanBadge.className).toContain("group-hover/block:opacity-100");
+    expect(personaBadge.className).toContain("opacity-0");
+    expect(personaBadge.className).toContain("group-hover/block:opacity-100");
 
     expect(() => {
       rerender(
@@ -602,17 +637,23 @@ describe("@silan/ui P0 Craft & StrictMode regressions", () => {
     expect(visibleSubtitle?.className).not.toContain("truncate");
   });
 
-  it("uses clean neutral disabled styling on primary Button and mini-paper preview on coverless ArtifactCard", () => {
-    render(
+  it("uses clean neutral disabled styling on primary Button and real multi-line prose on coverless ArtifactCard without fake 108px skeleton", () => {
+    const { container } = render(
       <>
         <Button variant="primary" disabled>
           保存设置
         </Button>
         <ArtifactCard
           title="印厂打样核对清单"
-          snippet="250g 哑粉纸将于周一上午十点到厂上机打样。"
+          snippet="250g 哑粉纸将于周一上午十点到厂上机打样，请提前确认专色油墨批次与装订折页余量。"
           kindLabel="动态笔记"
+          paperTone="warm"
           updatedLabel="刚刚"
+          onClick={() => {}}
+        />
+        <ArtifactCard
+          title="未填写草稿"
+          kindLabel="动态笔记"
           onClick={() => {}}
         />
       </>,
@@ -623,8 +664,18 @@ describe("@silan/ui P0 Craft & StrictMode regressions", () => {
     expect(btn.className).toContain("disabled:text-ink-muted");
     expect(btn.className).not.toContain("disabled:opacity-45");
 
-    const snippet = screen.getByText("250g 哑粉纸将于周一上午十点到厂上机打样。");
+    // Zero fake 108px skeleton thumbnail on Note cards; real multi-line prose + paperTone surface
+    expect(container.querySelector(".h-\\[108px\\]")).toBeNull();
+    const noteCard = screen.getByText("印厂打样核对清单").closest("[data-paper-tone]");
+    expect(noteCard?.getAttribute("data-paper-tone")).toBe("warm");
+    expect(noteCard?.className).toContain("silan-paper-sheet");
+
+    const snippet = screen.getByText(
+      "250g 哑粉纸将于周一上午十点到厂上机打样，请提前确认专色油墨批次与装订折页余量。",
+    );
+    expect(snippet.className).toContain("line-clamp-4");
     expect(snippet.className).not.toContain("hidden");
+    expect(screen.getByText("空白笔记")).toBeTruthy();
   });
 
   it("renders ArtifactCard headerAction and onSpaceClick in-flow without nested buttons", () => {

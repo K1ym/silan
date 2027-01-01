@@ -34,6 +34,7 @@ export interface SilanBotPreset {
 }
 
 export interface ResolveSilanBotPresetOptions {
+  readonly preset?: SilanBotRole;
   readonly role?: SilanBotRole;
   readonly seed?: string;
   readonly shape?: SilanBotShape;
@@ -65,6 +66,14 @@ const NON_CORE_ROLES: readonly SilanBotRole[] = [
   "coder",
 ];
 
+const NON_CORE_SHAPES: readonly SilanBotShape[] = [
+  "circle",
+  "squircle",
+  "cloud",
+  "drop",
+  "hexagon",
+];
+
 const VALID_BOT_STATUSES: ReadonlySet<string> = new Set<SilanBotStatus>([
   "idle",
   "thinking",
@@ -74,13 +83,28 @@ const VALID_BOT_STATUSES: ReadonlySet<string> = new Set<SilanBotStatus>([
   "interrupted",
 ]);
 
-function fnv1a(input: string): number {
-  let hash = 0x811c9dc5;
-  for (let i = 0; i < input.length; i++) {
-    hash ^= input.charCodeAt(i);
-    hash = Math.imul(hash, 0x01000193);
+/**
+ * Position-invertible mod-25 hash (`gcd(7, 25) === 1`) mapping each distinct assistant seed
+ * across all `5 NON_CORE_ROLES × 5 NON_CORE_SHAPES = 25` distinct `(colorToken, shape)` pairs
+ * so sequential IDs (`bot_1..3`, `a..c`) and CJK names never render identical clone avatars.
+ */
+function hashAssistantPresetIndex(rawSeed: string): {
+  readonly role: SilanBotRole;
+  readonly shape: SilanBotShape;
+} {
+  const key = rawSeed.trim().toLowerCase();
+  const bucketCount = NON_CORE_ROLES.length * NON_CORE_SHAPES.length;
+  let acc = 11;
+  for (let i = 0; i < key.length; i++) {
+    acc = (Math.imul(acc, 7) + Math.imul(key.charCodeAt(i), 7)) % bucketCount;
   }
-  return hash >>> 0;
+  const idx = (acc + key.length * 13) % bucketCount;
+  const roleIdx = idx % NON_CORE_ROLES.length;
+  const shapeIdx = (roleIdx + Math.floor(idx / NON_CORE_ROLES.length)) % NON_CORE_SHAPES.length;
+  return {
+    role: NON_CORE_ROLES[roleIdx] ?? "researcher",
+    shape: NON_CORE_SHAPES[shapeIdx] ?? "circle",
+  };
 }
 
 export function readBotTokenColor(tokenName: string, fallback: string): string {
@@ -103,12 +127,31 @@ export function resolveSilanBotEyeColor(): string {
 }
 
 export function resolveSilanBotPreset(options: ResolveSilanBotPresetOptions): SilanBotPreset {
-  const role: SilanBotRole =
-    options.role ??
-    (options.seed && options.seed.trim().length > 0
-      ? NON_CORE_ROLES[fnv1a(options.seed.trim().toLowerCase()) % NON_CORE_ROLES.length] ?? "researcher"
-      : "core");
-  const base = SILAN_BOT_PRESETS[role];
+  const normalizedSeed = options.seed?.trim() ?? "";
+  let resolvedRole: SilanBotRole;
+  let resolvedShape: SilanBotShape;
+
+  if (options.preset) {
+    const pinned = SILAN_BOT_PRESETS[options.preset];
+    resolvedRole = pinned.role;
+    resolvedShape = options.shape ?? pinned.shape;
+  } else if (options.role === "core") {
+    resolvedRole = "core";
+    resolvedShape = options.shape ?? SILAN_BOT_PRESETS.core.shape;
+  } else if (normalizedSeed.length > 0) {
+    const hashed = hashAssistantPresetIndex(normalizedSeed);
+    resolvedRole = hashed.role;
+    resolvedShape = options.shape ?? hashed.shape;
+  } else if (options.role) {
+    const byRole = SILAN_BOT_PRESETS[options.role];
+    resolvedRole = byRole.role;
+    resolvedShape = options.shape ?? byRole.shape;
+  } else {
+    resolvedRole = "core";
+    resolvedShape = options.shape ?? SILAN_BOT_PRESETS.core.shape;
+  }
+
+  const base = SILAN_BOT_PRESETS[resolvedRole];
   const explicitColor = options.color?.trim();
   const color =
     explicitColor && explicitColor.length > 0
@@ -116,7 +159,7 @@ export function resolveSilanBotPreset(options: ResolveSilanBotPresetOptions): Si
       : readBotTokenColor(base.colorToken, base.color);
   return {
     role: base.role,
-    shape: options.shape ?? base.shape,
+    shape: resolvedShape,
     colorToken: base.colorToken,
     color,
   };

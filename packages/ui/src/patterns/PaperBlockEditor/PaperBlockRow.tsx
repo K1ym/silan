@@ -48,14 +48,14 @@ export interface PaperBlockRowProps {
 function renderAuthorBadge(block: PaperBlockItem): ReactNode {
   if (block.author === "silan") {
     return (
-      <span className="h-5 px-2 inline-flex items-center text-micro rounded-pill bg-accent-soft text-accent-text font-medium whitespace-nowrap shrink-0">
+      <span className="h-5 px-2 inline-flex items-center text-micro rounded-pill bg-accent-soft text-accent-text font-medium whitespace-nowrap shrink-0 opacity-0 group-hover/block:opacity-100 focus-within:opacity-100 transition-opacity select-none">
         Silan
       </span>
     );
   }
   if (block.author === "persona") {
     return (
-      <span className="h-5 px-2 inline-flex items-center text-micro rounded-pill bg-recessed text-ink-secondary font-medium whitespace-nowrap shrink-0">
+      <span className="h-5 px-2 inline-flex items-center text-micro rounded-pill bg-recessed text-ink-secondary font-medium whitespace-nowrap shrink-0 opacity-0 group-hover/block:opacity-100 focus-within:opacity-100 transition-opacity select-none">
         协作者
       </span>
     );
@@ -99,7 +99,7 @@ export function PaperBlockRow({
       data-block-selected={isMultiSelected ? "true" : undefined}
       onFocusCapture={() => onFocusBlockRow(block.id)}
       className={cn(
-        "group relative rounded-sm py-1 transition-colors",
+        "group group/block relative rounded-sm py-1 transition-colors",
         isMenuActive && "bg-accent-soft",
         isMultiSelected && "bg-accent-soft/75",
         isBeingDragged && "opacity-45",
@@ -154,7 +154,9 @@ export function PaperBlockRow({
       ) : null}
 
       {!isCardBlock && isSilanBlock ? (
-        <div className="mb-1 flex items-center gap-2">{authorBadge}</div>
+        <div className="absolute right-1 top-1 z-10 pointer-events-none flex items-center">
+          {authorBadge}
+        </div>
       ) : null}
 
       {block.kind === "divider" ? (

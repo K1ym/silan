@@ -38,9 +38,11 @@ export {
 export interface BotAvatarProps {
   /** Deterministic seed (bot id / handle) mapped to Silan's Velvet role palette. */
   readonly seed?: string;
-  /** Explicit Silan role preset; overrides seed mapping when set. */
+  /** Explicit pinned preset; overrides seed hashing when set. */
+  readonly preset?: SilanBotRole;
+  /** Silan role preset (falls back to deterministic seed hashing when seed is also provided for non-core bots). */
   readonly role?: SilanBotRole;
-  /** Explicit geometric silhouette; defaults to the role's signature shape. */
+  /** Explicit geometric silhouette; defaults to the resolved preset's signature shape. */
   readonly shape?: SilanBotShape;
   /** Optional explicit hex/rgb color override; defaults to the role's `--color-bot-*` Design Token. */
   readonly color?: string;
@@ -54,10 +56,14 @@ export interface BotAvatarProps {
   readonly followPointer?: boolean;
   /** Marks the avatar decorative (aria-hidden) when adjacent text already names the bot. */
   readonly decorative?: boolean;
-  /** Accessible label when decorative is false. */
+  /** Accessible label when decorative is false (also serves as fallback seed when no role/preset/seed is passed). */
   readonly label?: string;
+  /** Optional accessible alt alias (also serves as fallback seed when no role/preset/seed/label is passed). */
+  readonly alt?: string;
   readonly className?: string;
 }
+
+const DEFAULT_BOT_LABEL = "Silan Bot";
 
 const MATERIAL_TO_SKIN: Readonly<Record<SilanBotMaterial, string>> = {
   flocked: "velvet-flocked",
@@ -73,6 +79,7 @@ const MATERIAL_TO_SKIN: Readonly<Record<SilanBotMaterial, string>> = {
  */
 export function BotAvatar({
   seed,
+  preset: pinnedPreset,
   role,
   shape,
   color,
@@ -81,7 +88,8 @@ export function BotAvatar({
   material = "flocked",
   followPointer,
   decorative = false,
-  label = "Silan Bot",
+  label,
+  alt,
   className,
 }: BotAvatarProps) {
   const hostRef = useRef<HTMLSpanElement | null>(null);
@@ -111,7 +119,23 @@ export function BotAvatar({
     return () => observer.disconnect();
   }, [color]);
 
-  const preset = resolveSilanBotPreset({ role, seed, shape, color });
+  const trimmedLabel = label?.trim();
+  const trimmedAlt = alt?.trim();
+  const fallbackLabelSeed =
+    !pinnedPreset && !role
+      ? (trimmedLabel && trimmedLabel !== DEFAULT_BOT_LABEL ? trimmedLabel : undefined) ??
+        (trimmedAlt && trimmedAlt !== DEFAULT_BOT_LABEL ? trimmedAlt : undefined)
+      : undefined;
+  const effectiveSeed = seed?.trim() || fallbackLabelSeed;
+  const accessibleLabel = trimmedLabel || trimmedAlt || DEFAULT_BOT_LABEL;
+
+  const preset = resolveSilanBotPreset({
+    preset: pinnedPreset,
+    role,
+    seed: effectiveSeed,
+    shape,
+    color,
+  });
   const eyeColor = resolveSilanBotEyeColor();
   const skinName = MATERIAL_TO_SKIN[material];
   const viewMode: "2d" | "3d" = material === "velvet-3d" ? "3d" : "2d";
@@ -204,7 +228,7 @@ export function BotAvatar({
     <span
       ref={hostRef}
       role={decorative ? undefined : "img"}
-      aria-label={decorative ? undefined : label}
+      aria-label={decorative ? undefined : accessibleLabel}
       aria-hidden={decorative ? true : undefined}
       data-bot-role={preset.role}
       data-bot-shape={preset.shape}

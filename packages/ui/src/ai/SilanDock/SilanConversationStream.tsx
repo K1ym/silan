@@ -9,6 +9,7 @@ import { BotAvatar, normalizeSilanBotStatus } from "../BotAvatar/BotAvatar.tsx";
 import {
   HonestReceipt,
   type HonestReceiptArtifactChip,
+  type HonestReceiptMoveSpaceOption,
 } from "../HonestReceipt/HonestReceipt.tsx";
 import { ReasoningTrace } from "../ReasoningTrace/ReasoningTrace.tsx";
 import { SourceCitations } from "../SourceCitations/SourceCitations.tsx";
@@ -55,17 +56,69 @@ const STATUS_CN: Readonly<Record<SilanDockStatus, string>> = {
   unknown: "状态未知",
 };
 
-const PAGE_STARTER_PROMPTS: readonly string[] = [
+export const PAGE_STARTER_PROMPTS: readonly string[] = [
   "帮我整理一份企划提纲",
   "把零散想法梳理成清晰笔记",
   "拆解接下来的行动清单",
 ];
 
-const DOCKED_STARTER_PROMPTS: readonly string[] = [
+export const DOCKED_STARTER_PROMPTS: readonly string[] = [
   "梳理当前重点",
   "提炼下一步行动",
   "检查遗漏与风险",
 ];
+
+const RAW_HTTP_JSON_PREFIX_RX = /^\s*(?:HTTP\s*)?(?:4\d\d|5\d\d)\b[:：]?\s*\{/i;
+const RAW_HTTP_STATUS_LINE_RX =
+  /^\s*(?:Error:\s*)?(?:HTTP\s*)?(?:400|401|402|403|404|408|409|422|429|500|502|503|504)\b[:：\s-]/i;
+const ERROR_MESSAGE_HINT_RX =
+  /\b(?:overload|overloaded|rate[\s_-]*limit|too many requests|quota|service unavailable|bad gateway|gateway timeout|internal server error|upstream|fetch failed|network error|ECONN|ETIMEDOUT|unauthorized|invalid api key)\b/i;
+
+function extractRawJsonErrorSummary(raw: string, forceErrorHint = false): string | null {
+  const trimmed = raw.trim();
+  const braceStart = trimmed.indexOf("{");
+  const braceEnd = trimmed.lastIndexOf("}");
+  const hasHttpPrefix = /^\s*(?:Error:\s*)?(?:HTTP\s*)?(?:4\d\d|5\d\d)\b/i.test(trimmed);
+  if (braceStart < 0 || braceEnd <= braceStart || (braceStart > 0 && !hasHttpPrefix)) return null;
+  try {
+    const parsed = JSON.parse(trimmed.slice(braceStart, braceEnd + 1)) as Record<string, unknown>;
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return null;
+    const errObj = parsed.error && typeof parsed.error === "object" ? (parsed.error as Record<string, unknown>) : null;
+    const nestedMsg = errObj ? String(errObj.message ?? "") : typeof parsed.error === "string" ? parsed.error : "";
+    const topMsg = typeof parsed.message === "string" ? parsed.message : "";
+    const isErrorObject =
+      hasHttpPrefix ||
+      "error" in parsed ||
+      "statusCode" in parsed ||
+      (Object.keys(parsed).length <= 4 && typeof parsed.message === "string" && (forceErrorHint || ERROR_MESSAGE_HINT_RX.test(parsed.message)));
+    if (!isErrorObject) return null;
+    const codeStr = String(parsed.status ?? parsed.statusCode ?? parsed.code ?? errObj?.code ?? "");
+    return `${trimmed.slice(0, braceStart)} ${codeStr} ${nestedMsg} ${topMsg}`.trim();
+  } catch {
+    return null;
+  }
+}
+
+export function formatFriendlyModelError(raw: string, forceError = false): string | null {
+  const trimmed = raw.trim();
+  if (!trimmed) return forceError ? "模型连接异常，请检查网络或切换模型。" : null;
+  const parsedJsonSummary = extractRawJsonErrorSummary(trimmed, forceError);
+  const isRawTechnical =
+    parsedJsonSummary !== null ||
+    RAW_HTTP_JSON_PREFIX_RX.test(trimmed) ||
+    RAW_HTTP_STATUS_LINE_RX.test(trimmed) ||
+    /^(?:TypeError|FetchError|NetworkError|AbortError|Error):\s*(?:fetch failed|network|upstream|socket|ECONN|ETIMEDOUT)/i.test(trimmed) ||
+    (forceError && !/[\u4e00-\u9fff]/.test(trimmed));
+  if (!isRawTechnical) return null;
+  const probe = `${trimmed} ${parsedJsonSummary ?? ""}`;
+  if (/\b429\b|rate[\s_-]*limit|too many requests|quota/i.test(probe)) {
+    return "请求过于频繁，请稍后重试或切换其他模型。";
+  }
+  if (/\b5\d\d\b|overload|service unavailable|bad gateway|gateway timeout|internal server error|upstream/i.test(probe)) {
+    return "模型服务暂时繁忙，可重试或切换其他模型。";
+  }
+  return "模型连接异常，请检查网络或切换模型。";
+}
 
 function TaskGroupCard({ task }: { readonly task: SilanDockTask }) {
   return (
@@ -192,6 +245,11 @@ export interface SilanConversationStreamProps {
     kind?: "note" | "canvas" | "bot",
     spaceId?: string,
   ) => void;
+  readonly moveSpaceOptions?: readonly HonestReceiptMoveSpaceOption[];
+  readonly onMoveArtifactSpace?: (
+    artifact: HonestReceiptArtifactChip,
+    targetSpaceId: string,
+  ) => void;
   readonly onUndoReceipt?: (receiptId: string) => void;
 }
 
@@ -218,6 +276,8 @@ export function SilanConversationStream({
   onApproveWithGrant,
   onApproveAndContinue,
   onOpenArtifact,
+  moveSpaceOptions,
+  onMoveArtifactSpace,
   onUndoReceipt,
 }: SilanConversationStreamProps) {
   const [editingTurnId, setEditingTurnId] = useState<string | null>(null);
@@ -287,11 +347,12 @@ export function SilanConversationStream({
       initial="instant"
     >
       <StickToBottom.Content
-        className={
+        className={cn(
           isPage
             ? "max-w-[700px] mx-auto px-5 py-6 space-y-6"
-            : "px-3.5 py-3 space-y-4"
-        }
+            : "px-3.5 py-3 space-y-4",
+          panelTab === "chat" && turns.length === 0 && "min-h-full flex flex-col justify-center",
+        )}
       >
         {panelTab === "queue" ? (
           tasks.length === 0 ? (
@@ -335,14 +396,11 @@ export function SilanConversationStream({
           )
         ) : turns.length === 0 ? (
           isPage ? (
-            <div className="pt-16 pb-8 flex flex-col items-center text-center space-y-5">
-              <BotAvatar role="core" size={36} status={liveBotStatus} decorative />
-              <div className="space-y-1.5">
-                <h1 className="text-title font-medium text-ink tracking-tight">
-                  有什么想一起推进的？
-                </h1>
-                <p className="font-editorial text-caption text-ink-muted">Silan，暂且这么叫你。</p>
-              </div>
+            <div className="py-8 flex flex-col items-center text-center space-y-5">
+              <BotAvatar role="core" size={40} status={liveBotStatus} decorative />
+              <h1 className="font-editorial text-display font-normal tracking-tight text-ink">
+                Silan，暂且这么叫你。
+              </h1>
               {onSelectQuickPrompt && resolvedStarters.length > 0 ? (
                 <div
                   className="flex flex-wrap items-center justify-center gap-2 max-w-[540px]"
@@ -362,10 +420,12 @@ export function SilanConversationStream({
               ) : null}
             </div>
           ) : (
-            <div className="py-8 flex flex-col items-center text-center space-y-3">
-              <BotAvatar role="core" size={26} status={liveBotStatus} decorative />
+            <div className="py-6 flex flex-col items-center text-center space-y-3">
+              <BotAvatar role="core" size={32} status={liveBotStatus} decorative />
               <div className="space-y-1">
-                <div className="text-caption font-medium text-ink">有什么想一起推进的？</div>
+                <div className="font-editorial text-display font-normal tracking-tight text-ink">
+                  Silan，暂且这么叫你。
+                </div>
                 {shortContextLabel ? (
                   <p className="text-micro text-ink-muted">正在关联「{shortContextLabel}」</p>
                 ) : null}
@@ -380,7 +440,7 @@ export function SilanConversationStream({
                       key={prompt}
                       type="button"
                       onClick={() => onSelectQuickPrompt(prompt)}
-                      className="h-[26px] rounded-sm border border-hairline bg-surface hover:bg-surface-hover px-2.5 text-micro text-ink-secondary hover:text-ink inline-flex items-center transition-colors cursor-pointer select-none"
+                      className="h-7 rounded-sm border border-hairline bg-surface hover:bg-surface-hover px-2.5 text-micro text-ink-secondary hover:text-ink inline-flex items-center transition-colors cursor-pointer select-none"
                     >
                       {prompt}
                     </button>
@@ -508,165 +568,313 @@ export function SilanConversationStream({
                       );
                     })()
                   ) : (
-                    <div className="group/assistant-turn flex items-start gap-3">
-                      <div className="mt-[3px] shrink-0">
-                        <BotAvatar role="core" size={22} status={turnBotStatus} decorative />
-                      </div>
-                      <div className="min-w-0 flex-1 space-y-2.5">
-                        {/* 1. ReasoningTrace */}
-                        {turn.thinking || turn.thinkingStreaming ? (
-                          <ReasoningTrace
-                            content={turn.thinking ?? ""}
-                            isStreaming={Boolean(turn.thinkingStreaming)}
-                            durationMs={turn.thinkingDurationMs}
-                          />
-                        ) : null}
+                    (() => {
+                      const formattedContentError = !isTurnStreaming
+                        ? formatFriendlyModelError(turn.content, Boolean(turn.isError))
+                        : null;
+                      const formattedReceiptDetailError = turn.receipt?.detail
+                        ? formatFriendlyModelError(turn.receipt.detail, false)
+                        : null;
+                      const isFailedAssistantTurn =
+                        !isTurnStreaming &&
+                        (Boolean(turn.isError) ||
+                          formattedContentError !== null ||
+                          formattedReceiptDetailError !== null ||
+                          turn.receipt?.status === "interrupted");
 
-                        {/* 2. ToolTrace */}
-                        {turn.toolCalls && turn.toolCalls.length > 0 ? (
-                          <ToolTrace steps={turn.toolCalls} />
-                        ) : null}
+                      const baseEffectiveReceipt =
+                        turn.receipt ??
+                        (turn.isLocalFallback && onOpenProviderSettings
+                          ? {
+                              id: `${turn.id}:fallback`,
+                              status: "unknown" as const,
+                              headline: "仅整理了本机上下文",
+                              detail: "未配置云端模型密钥，原稿未被修改。",
+                            }
+                          : undefined);
 
-                        {/* 3. Sleek Sub-Agent Collaborator Rows */}
-                        {turn.subAgents && turn.subAgents.length > 0 ? (
-                          <div className="space-y-1.5">
-                            {turn.subAgents.map((sub) => (
-                              <SubAgentCollaborationRow key={sub.id} item={sub} />
-                            ))}
-                          </div>
-                        ) : null}
+                      const showConfigureModelAction = Boolean(
+                        baseEffectiveReceipt &&
+                          onOpenProviderSettings &&
+                          (turn.isLocalFallback ||
+                            /密钥|API Key|未配置|401|未授权/i.test(
+                              `${baseEffectiveReceipt.headline} ${baseEffectiveReceipt.detail}`,
+                            )),
+                      );
 
-                        {/* 4. Streamdown Editorial Prose */}
-                        {turn.content ? (
-                          <div className={isPage ? "silan-prose-page" : "silan-prose"}>
-                            <Streamdown plugins={streamdownPlugins} isAnimating={isTurnStreaming}>
-                              {turn.content}
-                            </Streamdown>
-                          </div>
-                        ) : isTurnStreaming &&
-                          !turn.thinkingStreaming &&
-                          !(turn.toolCalls && turn.toolCalls.length > 0) &&
-                          !(turn.subAgents && turn.subAgents.length > 0) ? (
-                          <div className="min-h-7 flex items-center gap-2 text-caption text-ink-muted py-0.5">
-                            <span className="flex items-center gap-1 h-4" aria-hidden="true">
-                              <span className="silan-wave-bar" />
-                              <span className="silan-wave-bar" />
-                              <span className="silan-wave-bar" />
-                              <span className="silan-wave-bar" />
-                            </span>
-                            <span className="silan-shimmer">
-                              {statusSummary ? `正在处理「${statusSummary}」…` : "正在思考与核对…"}
-                            </span>
-                          </div>
-                        ) : null}
+                      const rawContentTrimmed = turn.content.trim();
+                      const contentMentionsMissingKey =
+                        /未配置[^。\n]*密钥|尚未配置[^。\n]*(?:密钥|模型)/.test(rawContentTrimmed);
+                      const contentRemainderWithoutKeyNotice = contentMentionsMissingKey
+                        ? rawContentTrimmed
+                            .replace(
+                              /^(?:当前)?(?:尚)?未配置[^。；;\n]*密钥[^。；;\n]*[。；;\s]*/,
+                              "",
+                            )
+                            .trim()
+                        : rawContentTrimmed;
+                      const suppressRedundantFallbackBubble = Boolean(
+                        turn.isLocalFallback &&
+                          baseEffectiveReceipt &&
+                          contentMentionsMissingKey &&
+                          contentRemainderWithoutKeyNotice.length === 0,
+                      );
 
-                        {/* 5. SourceCitations */}
-                        {turn.citations && turn.citations.length > 0 ? (
-                          <SourceCitations items={turn.citations} />
-                        ) : null}
+                      const displayContent = suppressRedundantFallbackBubble
+                        ? ""
+                        : formattedContentError ??
+                          (turn.isError && !rawContentTrimmed && !baseEffectiveReceipt
+                            ? "模型连接异常，请检查网络或切换模型。"
+                            : turn.content);
 
-                        {/* 6. HonestReceipt (including 1-click model configuration CTA for 0-key fallback) */}
-                        {(() => {
-                          const effectiveReceipt =
-                            turn.receipt ??
-                            (turn.isLocalFallback && onOpenProviderSettings
-                              ? {
-                                  id: `${turn.id}:fallback`,
-                                  status: "unknown" as const,
-                                  headline: "仅整理了本机上下文",
-                                  detail: "未配置云端模型密钥，原稿未被修改。",
-                                }
-                              : undefined);
-                          if (!effectiveReceipt) return null;
-                          const showConfigureModelAction = Boolean(
-                            onOpenProviderSettings &&
-                              (turn.isLocalFallback ||
-                                /密钥|API Key|未配置|401|未授权/i.test(
-                                  `${effectiveReceipt.headline} ${effectiveReceipt.detail}`,
-                                )),
+                      const isCalmErrorBanner = Boolean(
+                        !isTurnStreaming &&
+                          (formattedContentError !== null || Boolean(turn.isError)) &&
+                          displayContent.trim().length > 0,
+                      );
+
+                      const hasActionableReceipt = Boolean(
+                        baseEffectiveReceipt &&
+                          ((baseEffectiveReceipt.artifacts &&
+                            baseEffectiveReceipt.artifacts.length > 0) ||
+                            baseEffectiveReceipt.artifactId ||
+                            (baseEffectiveReceipt.undoable && onUndoReceipt) ||
+                            showConfigureModelAction),
+                      );
+
+                      const shouldRenderReceipt = Boolean(
+                        baseEffectiveReceipt && (!isCalmErrorBanner || hasActionableReceipt),
+                      );
+
+                      const sanitizedReceiptDetail = (() => {
+                        if (!baseEffectiveReceipt) return "";
+                        if (formattedReceiptDetailError) {
+                          return formattedReceiptDetailError === displayContent.trim()
+                            ? ""
+                            : formattedReceiptDetailError;
+                        }
+                        let nextDetail = baseEffectiveReceipt.detail;
+                        if (
+                          turn.isLocalFallback &&
+                          !suppressRedundantFallbackBubble &&
+                          contentMentionsMissingKey
+                        ) {
+                          nextDetail = nextDetail
+                            .replace(/(?:当前)?(?:尚)?未配置[^，,、。；;\n]*密钥[，,、。；;\s]*/g, "")
+                            .trim();
+                        }
+                        if (displayContent.trim() && nextDetail.trim() === displayContent.trim()) {
+                          return "";
+                        }
+                        return nextDetail;
+                      })();
+
+                      const resolvedReceiptArtifacts = (() => {
+                        if (!baseEffectiveReceipt) return undefined;
+                        if (baseEffectiveReceipt.artifacts?.length) {
+                          if (!baseEffectiveReceipt.artifactSpaceName) return baseEffectiveReceipt.artifacts;
+                          return baseEffectiveReceipt.artifacts.map((art) =>
+                            !art.spaceName && (!baseEffectiveReceipt.artifactId || art.id === baseEffectiveReceipt.artifactId)
+                              ? { ...art, spaceName: baseEffectiveReceipt.artifactSpaceName, spaceId: art.spaceId ?? baseEffectiveReceipt.artifactSpaceId }
+                              : art,
                           );
-                          return (
-                            <HonestReceipt
-                              status={effectiveReceipt.status}
-                              headline={effectiveReceipt.headline}
-                              detail={effectiveReceipt.detail}
-                              artifactLabel={effectiveReceipt.artifactLabel}
-                              artifacts={effectiveReceipt.artifacts}
-                              actionLabel={showConfigureModelAction ? "配置模型服务" : undefined}
-                              onAction={showConfigureModelAction ? onOpenProviderSettings : undefined}
-                              onOpenArtifact={
-                                effectiveReceipt.artifactId && onOpenArtifact
-                                  ? () =>
-                                      onOpenArtifact(
-                                        effectiveReceipt.artifactId!,
-                                        effectiveReceipt.artifactKind,
-                                        effectiveReceipt.artifactSpaceId,
-                                      )
-                                  : undefined
-                              }
-                              onSelectArtifact={
-                                onOpenArtifact
-                                  ? (art: HonestReceiptArtifactChip) =>
-                                      onOpenArtifact(art.id, art.kind, art.spaceId)
-                                  : undefined
-                              }
-                              onUndo={
-                                effectiveReceipt.undoable && onUndoReceipt
-                                  ? () => onUndoReceipt(effectiveReceipt.id)
-                                  : undefined
-                              }
+                        }
+                        if (baseEffectiveReceipt.artifactId && baseEffectiveReceipt.artifactSpaceName) {
+                          return [{
+                            id: baseEffectiveReceipt.artifactId,
+                            kind: baseEffectiveReceipt.artifactKind ?? ("note" as const),
+                            title: baseEffectiveReceipt.artifactLabel ?? "打开",
+                            spaceId: baseEffectiveReceipt.artifactSpaceId,
+                            spaceName: baseEffectiveReceipt.artifactSpaceName,
+                          }];
+                        }
+                        return undefined;
+                      })();
+
+                      return (
+                        <div className="group/assistant-turn flex items-start gap-3">
+                          <div className="mt-[3px] shrink-0">
+                            <BotAvatar
+                              role="core"
+                              size={22}
+                              status={isFailedAssistantTurn ? "interrupted" : turnBotStatus}
+                              decorative
                             />
-                          );
-                        })()}
+                          </div>
+                          <div className="min-w-0 flex-1 space-y-2.5">
+                            {/* 1. ReasoningTrace */}
+                            {turn.thinking || turn.thinkingStreaming ? (
+                              <ReasoningTrace
+                                content={turn.thinking ?? ""}
+                                isStreaming={Boolean(turn.thinkingStreaming)}
+                                durationMs={turn.thinkingDurationMs}
+                              />
+                            ) : null}
 
-                        {/* 7. ApprovalSlip */}
-                        {turn.approval && (onDecideApproval || onApproveWithGrant) ? (
-                          <ApprovalSlip
-                            id={turn.approval.id}
-                            title={turn.approval.title}
-                            summary={turn.approval.summary}
-                            scopeText={turn.approval.scopeText}
-                            actorLabel={turn.approval.actorLabel}
-                            status={turn.approval.status}
-                            unifiedDiffs={turn.approval.unifiedDiffs}
-                            grantProposal={turn.approval.grantProposal}
-                            busy={busyAction}
-                            onApprove={(note) => onDecideApproval?.(turn.approval!.id, true, note)}
-                            onApproveWithGrant={
-                              onApproveWithGrant
-                                ? (reason, grantDecision) =>
-                                    onApproveWithGrant(turn.approval!.id, reason, grantDecision)
-                                : undefined
-                            }
-                            onApproveAndContinue={
-                              onApproveAndContinue
-                                ? (note, grantDecision) =>
-                                    onApproveAndContinue(turn.approval!.id, note, grantDecision)
-                                : undefined
-                            }
-                            onReject={(note) => onDecideApproval?.(turn.approval!.id, false, note)}
-                          />
-                        ) : null}
+                            {/* 2. ToolTrace */}
+                            {turn.toolCalls && turn.toolCalls.length > 0 ? (
+                              <ToolTrace steps={turn.toolCalls} />
+                            ) : null}
 
-                        {/* 8. Assistant Hover Turn Action Bar */}
-                        {!isTurnStreaming ? (
-                          <AssistantTurnActionToolbar
-                            turnId={turn.id}
-                            content={turn.content}
-                            copied={copiedTurnId === turn.id}
-                            isLatestCompleted={idx === latestCompletedAssistantIndex}
-                            isRunning={status === "running"}
-                            compact={!isPage}
-                            modelLabel={turn.modelLabel}
-                            costLabel={turn.costLabel}
-                            providerOptions={providerOptions}
-                            onCopy={() => onCopyTurn(turn.id, turn.content)}
-                            onRegenerateTurn={onRegenerateTurn}
-                            onSaveTurnAsNote={onSaveTurnAsNote}
-                          />
-                        ) : null}
-                      </div>
-                    </div>
+                            {/* 3. Sleek Sub-Agent Collaborator Rows */}
+                            {turn.subAgents && turn.subAgents.length > 0 ? (
+                              <div className="space-y-1.5">
+                                {turn.subAgents.map((sub) => (
+                                  <SubAgentCollaborationRow key={sub.id} item={sub} />
+                                ))}
+                              </div>
+                            ) : null}
+
+                            {/* 4. Calm Friendly Error Card OR Streamdown Editorial Prose */}
+                            {isCalmErrorBanner ? (
+                              <div
+                                role="status"
+                                className="rounded-card bg-recessed px-3.5 py-2.5 flex items-start gap-2 text-caption text-ink-secondary"
+                              >
+                                <Icon
+                                  name="alert"
+                                  size="sm"
+                                  className="text-confirm shrink-0 mt-0.5"
+                                />
+                                <span>{displayContent}</span>
+                              </div>
+                            ) : displayContent ? (
+                              <div className={isPage ? "silan-prose-page" : "silan-prose"}>
+                                <Streamdown
+                                  plugins={streamdownPlugins}
+                                  isAnimating={isTurnStreaming}
+                                >
+                                  {displayContent}
+                                </Streamdown>
+                              </div>
+                            ) : isTurnStreaming &&
+                              !turn.thinkingStreaming &&
+                              !(turn.toolCalls && turn.toolCalls.length > 0) &&
+                              !(turn.subAgents && turn.subAgents.length > 0) ? (
+                              <div className="min-h-7 flex items-center gap-2 text-caption text-ink-muted py-0.5">
+                                <span className="flex items-center gap-1 h-4" aria-hidden="true">
+                                  <span className="silan-wave-bar" />
+                                  <span className="silan-wave-bar" />
+                                  <span className="silan-wave-bar" />
+                                  <span className="silan-wave-bar" />
+                                </span>
+                                <span className="silan-shimmer">
+                                  {statusSummary
+                                    ? `正在处理「${statusSummary}」…`
+                                    : "正在思考与核对…"}
+                                </span>
+                              </div>
+                            ) : null}
+
+                            {/* 5. SourceCitations */}
+                            {turn.citations && turn.citations.length > 0 ? (
+                              <SourceCitations items={turn.citations} />
+                            ) : null}
+
+                            {/* 6. HonestReceipt */}
+                            {shouldRenderReceipt && baseEffectiveReceipt ? (
+                              <HonestReceipt
+                                status={baseEffectiveReceipt.status}
+                                headline={
+                                  formatFriendlyModelError(baseEffectiveReceipt.headline, false) ??
+                                  baseEffectiveReceipt.headline
+                                }
+                                detail={sanitizedReceiptDetail}
+                                artifactLabel={baseEffectiveReceipt.artifactLabel}
+                                artifacts={resolvedReceiptArtifacts}
+                                moveSpaceOptions={moveSpaceOptions}
+                                onMoveArtifactSpace={onMoveArtifactSpace}
+                                actionLabel={showConfigureModelAction ? "配置模型服务" : undefined}
+                                onAction={
+                                  showConfigureModelAction ? onOpenProviderSettings : undefined
+                                }
+                                onOpenArtifact={
+                                  baseEffectiveReceipt.artifactId && onOpenArtifact
+                                    ? () =>
+                                        onOpenArtifact(
+                                          baseEffectiveReceipt.artifactId!,
+                                          baseEffectiveReceipt.artifactKind,
+                                          baseEffectiveReceipt.artifactSpaceId,
+                                        )
+                                    : undefined
+                                }
+                                onSelectArtifact={
+                                  onOpenArtifact
+                                    ? (art: HonestReceiptArtifactChip) =>
+                                        onOpenArtifact(art.id, art.kind, art.spaceId)
+                                    : undefined
+                                }
+                                onUndo={
+                                  baseEffectiveReceipt.undoable && onUndoReceipt
+                                    ? () => onUndoReceipt(baseEffectiveReceipt.id)
+                                    : undefined
+                                }
+                              />
+                            ) : null}
+
+                            {/* 7. ApprovalSlip */}
+                            {turn.approval && (onDecideApproval || onApproveWithGrant) ? (
+                              <ApprovalSlip
+                                id={turn.approval.id}
+                                title={turn.approval.title}
+                                summary={turn.approval.summary}
+                                scopeText={turn.approval.scopeText}
+                                actorLabel={turn.approval.actorLabel}
+                                status={turn.approval.status}
+                                unifiedDiffs={turn.approval.unifiedDiffs}
+                                grantProposal={turn.approval.grantProposal}
+                                busy={busyAction}
+                                onApprove={(note) =>
+                                  onDecideApproval?.(turn.approval!.id, true, note)
+                                }
+                                onApproveWithGrant={
+                                  onApproveWithGrant
+                                    ? (reason, grantDecision) =>
+                                        onApproveWithGrant(
+                                          turn.approval!.id,
+                                          reason,
+                                          grantDecision,
+                                        )
+                                    : undefined
+                                }
+                                onApproveAndContinue={
+                                  onApproveAndContinue
+                                    ? (note, grantDecision) =>
+                                        onApproveAndContinue(
+                                          turn.approval!.id,
+                                          note,
+                                          grantDecision,
+                                        )
+                                    : undefined
+                                }
+                                onReject={(note) =>
+                                  onDecideApproval?.(turn.approval!.id, false, note)
+                                }
+                              />
+                            ) : null}
+
+                            {/* 8. Assistant Hover Turn Action Bar */}
+                            {!isTurnStreaming ? (
+                              <AssistantTurnActionToolbar
+                                turnId={turn.id}
+                                content={displayContent}
+                                isError={isFailedAssistantTurn}
+                                copied={copiedTurnId === turn.id}
+                                isLatestCompleted={idx === latestCompletedAssistantIndex}
+                                isRunning={status === "running"}
+                                compact={!isPage}
+                                modelLabel={turn.modelLabel}
+                                costLabel={turn.costLabel}
+                                providerOptions={providerOptions}
+                                onCopy={() => onCopyTurn(turn.id, displayContent)}
+                                onRegenerateTurn={onRegenerateTurn}
+                                onSaveTurnAsNote={onSaveTurnAsNote}
+                              />
+                            ) : null}
+                          </div>
+                        </div>
+                      );
+                    })()
                   )}
                 </div>
               );

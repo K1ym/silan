@@ -1,4 +1,5 @@
 import { Button } from "../../components/Button/Button.tsx";
+import { DropdownMenu, type DropdownMenuItem } from "../../components/DropdownMenu/DropdownMenu.tsx";
 import { Icon, type IconName } from "../../components/Icon/Icon.tsx";
 import { cn } from "../../lib/cn.ts";
 
@@ -38,25 +39,45 @@ function artifactChipIcon(kind: HonestReceiptArtifactChip["kind"]): IconName {
 
 function ArtifactChipItem({
   artifact,
+  moveSpaceOptions,
+  onMoveArtifactSpace,
   onOpenArtifact,
   onSelectArtifact,
 }: {
   readonly artifact: HonestReceiptArtifactChip;
+  readonly moveSpaceOptions?: readonly HonestReceiptMoveSpaceOption[];
+  readonly onMoveArtifactSpace?: (artifact: HonestReceiptArtifactChip, targetSpaceId: string) => void;
   readonly onOpenArtifact?: () => void;
   readonly onSelectArtifact?: (artifact: HonestReceiptArtifactChip) => void;
 }) {
   const clickable = Boolean(onSelectArtifact || onOpenArtifact);
+  const destinationSpaceName = artifact.spaceName?.trim();
 
-  if (!clickable) {
-    return (
-      <span className="h-7 px-2.5 rounded-sm border border-hairline bg-surface inline-flex items-center gap-1.5 text-micro font-medium text-ink">
-        <Icon name={artifactChipIcon(artifact.kind)} size="sm" className="text-accent shrink-0" />
-        <span className="truncate max-w-[240px]">{artifact.title}</span>
-      </span>
-    );
-  }
+  const targetSpaces =
+    artifact.kind === "note" && onMoveArtifactSpace && moveSpaceOptions
+      ? moveSpaceOptions.filter((opt) =>
+          artifact.spaceId
+            ? opt.id !== artifact.spaceId
+            : destinationSpaceName
+              ? opt.name !== destinationSpaceName
+              : moveSpaceOptions.length > 1,
+        )
+      : [];
 
-  return (
+  const moveMenuItems: DropdownMenuItem[] = targetSpaces.map((space, idx) => ({
+    id: `move:${artifact.id}:${space.id}`,
+    label: space.name,
+    icon: "folder",
+    ...(idx === 0 ? { groupLabel: "移动到空间" } : {}),
+    onSelect: () => onMoveArtifactSpace!(artifact, space.id),
+  }));
+
+  const chipElement = !clickable ? (
+    <span className="h-7 px-2.5 rounded-sm border border-hairline bg-surface inline-flex items-center gap-1.5 text-micro font-medium text-ink">
+      <Icon name={artifactChipIcon(artifact.kind)} size="sm" className="text-accent shrink-0" />
+      <span className="truncate max-w-[240px]">{artifact.title}</span>
+    </span>
+  ) : (
     <button
       type="button"
       onClick={() => {
@@ -70,6 +91,37 @@ function ArtifactChipItem({
       <Icon name="externalLink" size={12} className="text-ink-muted shrink-0" />
     </button>
   );
+
+  if (!destinationSpaceName && moveMenuItems.length === 0) {
+    return chipElement;
+  }
+
+  return (
+    <span className="inline-flex flex-wrap items-center gap-1.5">
+      {chipElement}
+      {destinationSpaceName ? (
+        <span className="text-micro text-ink-muted whitespace-nowrap">
+          已存到「{destinationSpaceName}」
+        </span>
+      ) : null}
+      {moveMenuItems.length > 0 ? (
+        <DropdownMenu
+          side="bottom"
+          align="start"
+          items={moveMenuItems}
+          trigger={
+            <button
+              type="button"
+              className="h-6 px-2 rounded-xs text-micro text-ink-secondary hover:text-ink hover:bg-surface-hover inline-flex items-center gap-1 transition-colors cursor-pointer whitespace-nowrap select-none"
+            >
+              <span>改位置</span>
+              <Icon name="chevronDown" size={12} className="text-ink-muted shrink-0" />
+            </button>
+          }
+        />
+      ) : null}
+    </span>
+  );
 }
 
 export function HonestReceipt({
@@ -78,6 +130,8 @@ export function HonestReceipt({
   detail,
   artifactLabel,
   artifacts,
+  moveSpaceOptions,
+  onMoveArtifactSpace,
   actionLabel,
   onAction,
   onOpenArtifact,
@@ -91,6 +145,8 @@ export function HonestReceipt({
           <ArtifactChipItem
             key={`${art.kind}:${art.id}`}
             artifact={art}
+            moveSpaceOptions={moveSpaceOptions}
+            onMoveArtifactSpace={onMoveArtifactSpace}
             onOpenArtifact={onOpenArtifact}
             onSelectArtifact={onSelectArtifact}
           />
@@ -140,6 +196,8 @@ export function HonestReceipt({
             <ArtifactChipItem
               key={`${art.kind}:${art.id}`}
               artifact={art}
+              moveSpaceOptions={moveSpaceOptions}
+              onMoveArtifactSpace={onMoveArtifactSpace}
               onOpenArtifact={onOpenArtifact}
               onSelectArtifact={onSelectArtifact}
             />

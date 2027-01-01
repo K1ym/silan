@@ -89,7 +89,7 @@ export function ApprovalSlip({
 
   const [note, setNote] = useState("");
   const [showNoteInput, setShowNoteInput] = useState(false);
-  const [diffsOpen, setDiffsOpen] = useState(status === "pending");
+  const [diffsOpen, setDiffsOpen] = useState(false);
   const [grantMode, setGrantMode] = useState<"once" | "standing">(initialMode);
   const [standingHorizon, setStandingHorizon] =
     useState<ApprovalStandingHorizon>(initialStandingHorizon);
@@ -103,28 +103,41 @@ export function ApprovalSlip({
     ? standingHorizon
     : initialStandingHorizon;
 
-  const resolveCurrentGrantDecision = (): ApprovalGrantDecision | undefined =>
-    grantProposal
-      ? effectiveGrantMode === "standing"
-        ? { mode: "standing", horizon: effectiveStandingHorizon }
-        : { mode: "once" }
-      : undefined;
+  const buildGrantDecision = (): ApprovalGrantDecision =>
+    effectiveGrantMode === "standing"
+      ? { mode: "standing", horizon: effectiveStandingHorizon }
+      : { mode: "once" };
 
-  const handleApproveClick = () => {
-    const trimmed = note.trim() || undefined;
-    if (onApproveWithGrant) {
-      onApproveWithGrant(trimmed, resolveCurrentGrantDecision());
+  const handlePrimaryApprove = () => {
+    const trimmedNote = note.trim() || undefined;
+    if (grantProposal && effectiveGrantMode === "standing") {
+      const decision = buildGrantDecision();
+      if (onApproveWithGrant) {
+        onApproveWithGrant(trimmedNote, decision);
+        return;
+      }
+      if (onApproveAndContinue) {
+        onApproveAndContinue(trimmedNote, decision);
+        return;
+      }
+    }
+    if (onApproveAndContinue) {
+      if (grantProposal) {
+        onApproveAndContinue(trimmedNote, buildGrantDecision());
+      } else {
+        onApproveAndContinue(trimmedNote);
+      }
       return;
     }
-    onApprove(trimmed);
+    onApprove(trimmedNote);
   };
 
-  const approveButtonLabel =
-    grantProposal && effectiveGrantMode === "standing" ? "允许并持续托付" : "允许本次操作";
+  const primaryApproveLabel =
+    onApproveAndContinue || grantProposal ? "允许并继续" : "允许执行";
 
   return (
     <div className="rounded-card bg-surface border border-hairline overflow-hidden">
-      <div className="px-4 py-3 border-b border-hairline flex items-center justify-between gap-2">
+      <div className="px-3.5 py-2.5 border-b border-hairline flex items-center justify-between gap-2">
         <div className="flex items-center gap-2 min-w-0">
           {status === "approved" ? (
             <Icon name="checkCircle" size="sm" className="text-accent shrink-0" />
@@ -138,7 +151,7 @@ export function ApprovalSlip({
             <span className="text-micro text-ink-muted truncate">· {actorLabel}</span>
           ) : null}
         </div>
-        <span className="text-micro font-medium text-ink-muted shrink-0">
+        <span className="text-micro font-medium text-ink-muted shrink-0 whitespace-nowrap">
           {status === "pending"
             ? "等待确认"
             : status === "approved"
@@ -149,29 +162,29 @@ export function ApprovalSlip({
         </span>
       </div>
 
-      <div className="px-4 py-3 space-y-3">
+      <div className="px-3.5 py-3 space-y-2.5">
         <p className="text-ui text-ink-secondary">{summary}</p>
-        <div className="text-micro text-ink-muted flex items-center gap-2">
+        <div className="text-micro text-ink-muted flex items-center gap-2 min-w-0">
           <Icon name="shield" size="sm" className="shrink-0 opacity-75" />
-          <span>{scopeText}</span>
+          <span className="min-w-0 break-words">{scopeText}</span>
         </div>
 
         {hasDiffs && unifiedDiffs ? (
           <BaseCollapsible
             open={diffsOpen}
             onOpenChange={setDiffsOpen}
-            className="pt-1"
-            triggerClassName="inline-flex items-center gap-2 text-micro font-medium text-ink-secondary hover:text-ink transition-colors"
+            className="pt-0.5"
+            triggerClassName="inline-flex items-center gap-1.5 text-micro font-medium text-ink-secondary hover:text-ink transition-colors cursor-pointer"
             trigger={
               <>
                 <Icon
                   name={diffsOpen ? "chevronDown" : "chevronRight"}
                   size="sm"
-                  className="text-ink-muted"
+                  className="text-ink-muted shrink-0"
                 />
-                <Icon name="gitCompare" size="sm" className="text-ink-muted" />
-                <span>
-                  {diffsOpen ? "收起变更预览" : "查看变更预览"}（{unifiedDiffs.length}）
+                <Icon name="gitCompare" size="sm" className="text-ink-muted shrink-0" />
+                <span className="whitespace-nowrap">
+                  {diffsOpen ? "收起变更预览" : "查看变更预览"}（{unifiedDiffs.length} 个文件）
                 </span>
               </>
             }
@@ -315,7 +328,7 @@ export function ApprovalSlip({
       ) : null}
 
       {status === "pending" ? (
-        <div className="px-4 py-3 border-t border-hairline space-y-3">
+        <div className="px-3.5 py-3 border-t border-hairline space-y-2.5">
           {showNoteInput ? (
             <input
               type="text"
@@ -330,59 +343,32 @@ export function ApprovalSlip({
               className="w-full h-8 px-3 rounded-control bg-recessed text-caption text-ink placeholder:text-ink-muted outline-none focus:ring-1 focus:ring-accent"
             />
           ) : null}
+          <Button
+            variant="primary"
+            size="sm"
+            className="w-full justify-center rounded-control whitespace-nowrap"
+            disabled={busy}
+            onClick={handlePrimaryApprove}
+          >
+            {primaryApproveLabel}
+          </Button>
           <div className="flex items-center justify-between gap-2">
+            <Button
+              variant="secondary"
+              size="xs"
+              className="whitespace-nowrap"
+              disabled={busy}
+              onClick={() => onReject(note.trim() || undefined)}
+            >
+              暂不执行
+            </Button>
             <button
               type="button"
               onClick={() => setShowNoteInput((v) => !v)}
-              className="text-micro text-ink-muted hover:text-ink transition-colors cursor-pointer"
+              className="h-7 px-2 rounded-sm text-micro text-ink-muted hover:text-ink hover:bg-surface-hover inline-flex items-center transition-colors cursor-pointer whitespace-nowrap shrink-0"
             >
               {showNoteInput ? "收起附言" : "添加附言"}
             </button>
-            <div className="flex items-center gap-2">
-              <Button variant="ghost" size="xs" disabled={busy} onClick={() => onReject(note.trim() || undefined)}>
-                暂不执行
-              </Button>
-              {onApproveAndContinue ? (
-                <>
-                  <Button
-                    variant="secondary"
-                    size="xs"
-                    className="rounded-pill px-3"
-                    disabled={busy}
-                    onClick={handleApproveClick}
-                  >
-                    {approveButtonLabel}
-                  </Button>
-                  <Button
-                    variant="primary"
-                    size="xs"
-                    className="rounded-pill px-3"
-                    disabled={busy}
-                    onClick={() => {
-                      const trimmed = note.trim() || undefined;
-                      const decision = resolveCurrentGrantDecision();
-                      if (decision) {
-                        onApproveAndContinue(trimmed, decision);
-                      } else {
-                        onApproveAndContinue(trimmed);
-                      }
-                    }}
-                  >
-                    允许并继续
-                  </Button>
-                </>
-              ) : (
-                <Button
-                  variant="primary"
-                  size="xs"
-                  className="rounded-pill px-3"
-                  disabled={busy}
-                  onClick={handleApproveClick}
-                >
-                  {approveButtonLabel}
-                </Button>
-              )}
-            </div>
           </div>
         </div>
       ) : null}

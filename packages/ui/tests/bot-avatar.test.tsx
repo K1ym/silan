@@ -37,6 +37,34 @@ describe("@silan/ui BotAvatar (VelvetBoop)", () => {
     expect(tokenColor.color).toBe("#2F6BFF");
   });
 
+  it("produces visually distinct shapes and color tokens across 3 different seeds or labels (even when sharing a generic non-core role)", () => {
+    const trioBySeed = ["bot_1", "bot_2", "bot_3"].map((seed) =>
+      resolveSilanBotPreset({ seed, role: "researcher" }),
+    );
+    const seedSignatures = new Set(trioBySeed.map((p) => `${p.colorToken}:${p.shape}`));
+    expect(seedSignatures.size).toBe(3);
+
+    render(
+      <div>
+        <BotAvatar label="印务校对员" />
+        <BotAvatar label="税务核对助手" />
+        <BotAvatar alt="选题策划师" />
+      </div>,
+    );
+
+    const avatars = [
+      screen.getByRole("img", { name: "印务校对员" }),
+      screen.getByRole("img", { name: "税务核对助手" }),
+      screen.getByRole("img", { name: "选题策划师" }),
+    ];
+    const domSignatures = new Set(
+      avatars.map(
+        (el) => `${el.getAttribute("data-bot-color-token")}:${el.getAttribute("data-bot-shape")}`,
+      ),
+    );
+    expect(domSignatures.size).toBe(3);
+  });
+
   it("enforces flocked default material, permanently antenna-free custom element, and accessible semantics", () => {
     const { rerender, container } = render(
       <BotAvatar role="core" size={56} label="Silan 核心" />,

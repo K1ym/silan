@@ -409,6 +409,11 @@
       "exportName": "BotAvatar",
       "props": [
         {
+          "name": "alt",
+          "type": "string",
+          "required": false
+        },
+        {
           "name": "className",
           "type": "string",
           "required": false
@@ -436,6 +441,11 @@
         {
           "name": "material",
           "type": "SilanBotMaterial",
+          "required": false
+        },
+        {
+          "name": "preset",
+          "type": "SilanBotRole",
           "required": false
         },
         {

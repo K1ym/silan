@@ -52,6 +52,7 @@ export function SubAgentCollaborationRow({ item }: { readonly item: SilanSubAgen
     <div className="flex items-center justify-between gap-2 min-w-0">
       <div className="flex items-center gap-2 min-w-0 flex-1">
         <BotAvatar
+          seed={item.agentName || item.id}
           role={role}
           size={18}
           status={item.status === "running" ? "running" : "idle"}
@@ -236,6 +237,7 @@ export function UserTurnActionToolbar({
 export interface AssistantTurnActionToolbarProps {
   readonly turnId: string;
   readonly content: string;
+  readonly isError?: boolean;
   readonly copied: boolean;
   readonly isLatestCompleted: boolean;
   readonly isRunning: boolean;
@@ -255,6 +257,7 @@ export interface AssistantTurnActionToolbarProps {
 export function AssistantTurnActionToolbar({
   turnId,
   content,
+  isError = false,
   copied,
   isLatestCompleted,
   isRunning,
@@ -290,10 +293,11 @@ export function AssistantTurnActionToolbar({
     return items;
   }, [onRegenerateTurn, providerOptions, turnId]);
 
+  const showCopy = Boolean(hasContent && !isError);
   const showRegenerate = Boolean(onRegenerateTurn && !isRunning);
-  const showSaveNote = Boolean(onSaveTurnAsNote && hasContent);
+  const showSaveNote = Boolean(onSaveTurnAsNote && hasContent && !isError);
 
-  if (!hasContent && !showRegenerate && !modelLabel && !honestCostLabel) {
+  if (!showCopy && !showRegenerate && !modelLabel && !honestCostLabel) {
     return null;
   }
 
@@ -301,13 +305,13 @@ export function AssistantTurnActionToolbar({
     <div
       className={cn(
         "transition-opacity duration-150 flex flex-wrap items-center justify-between gap-x-2 gap-y-1 pt-0.5",
-        isLatestCompleted
+        isLatestCompleted || isError
           ? "opacity-100"
           : "opacity-0 group-hover/assistant-turn:opacity-100 focus-within:opacity-100",
       )}
     >
       <div className="flex items-center gap-0.5 flex-nowrap shrink-0">
-        {hasContent ? (
+        {showCopy ? (
           <button
             type="button"
             onClick={onCopy}
@@ -322,14 +326,14 @@ export function AssistantTurnActionToolbar({
         ) : null}
 
         {showRegenerate && onRegenerateTurn ? (
-          <span className="inline-flex items-center shrink-0">
+          <span className="inline-flex items-center gap-0.5 shrink-0">
             <button
               type="button"
               aria-label="重新生成"
               onClick={() => onRegenerateTurn(turnId)}
               className={cn(
                 "h-6 rounded-xs text-micro text-ink-muted hover:text-ink hover:bg-surface-hover inline-flex items-center gap-1 transition-colors cursor-pointer select-none whitespace-nowrap shrink-0",
-                compact ? "px-1.5" : "px-2",
+                !showCopy ? (compact ? "px-1.5 -ml-1.5" : "px-2 -ml-2") : compact ? "px-1.5" : "px-2",
               )}
             >
               <Icon name="refresh" size={12} className="shrink-0" />
@@ -345,9 +349,13 @@ export function AssistantTurnActionToolbar({
                     type="button"
                     aria-label="换模型重试"
                     title="换模型重试"
-                    className="h-6 w-5 rounded-xs text-ink-muted hover:text-ink hover:bg-surface-hover inline-flex items-center justify-center transition-colors cursor-pointer select-none shrink-0"
+                    className={cn(
+                      "h-6 rounded-xs text-micro text-ink-muted hover:text-ink hover:bg-surface-hover inline-flex items-center justify-center gap-1 transition-colors cursor-pointer select-none whitespace-nowrap shrink-0",
+                      isError ? (compact ? "px-1.5" : "px-2") : "w-5",
+                    )}
                   >
-                    <Icon name="chevronDown" size={12} />
+                    {isError ? <span>换模型重试</span> : null}
+                    <Icon name="chevronDown" size={12} className="shrink-0" />
                   </button>
                 }
               />

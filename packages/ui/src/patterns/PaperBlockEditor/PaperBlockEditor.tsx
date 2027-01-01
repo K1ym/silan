@@ -775,7 +775,7 @@ export function PaperBlockEditor({
         }}
         placeholder="无标题"
         aria-label="文档标题"
-        className="w-full mb-5 bg-transparent text-paper-title font-semibold tracking-tight text-ink placeholder:text-ink-muted outline-none resize-none overflow-hidden field-sizing-content"
+        className="w-full mb-5 bg-transparent font-editorial text-paper-title font-medium tracking-tight text-ink placeholder:text-ink-muted outline-none resize-none overflow-hidden field-sizing-content"
       />
 
       {conflict && onResolveConflict ? <PaperConflictBanner conflict={conflict} onResolveConflict={onResolveConflict} /> : null}

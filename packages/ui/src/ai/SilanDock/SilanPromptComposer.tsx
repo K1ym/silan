@@ -21,11 +21,12 @@ import type {
 const EFFORT_OPTIONS: ReadonlyArray<{
   readonly value: SilanThinkingEffort;
   readonly label: string;
+  readonly shortLabel: string;
 }> = [
-  { value: "off", label: "关闭" },
-  { value: "low", label: "轻量" },
-  { value: "medium", label: "均衡" },
-  { value: "high", label: "深度" },
+  { value: "off", label: "关闭", shortLabel: "关闭" },
+  { value: "low", label: "轻量", shortLabel: "轻量" },
+  { value: "medium", label: "均衡", shortLabel: "均衡" },
+  { value: "high", label: "深度", shortLabel: "深度" },
 ];
 
 const EFFORT_LABEL: Readonly<Record<SilanThinkingEffort, string>> = {
@@ -40,13 +41,6 @@ const EFFORT_LEGACY_SR: Readonly<Record<SilanThinkingEffort, string>> = {
   low: "思考：低",
   medium: "思考：中",
   high: "思考：高",
-};
-
-const EFFORT_COMPACT_LABEL: Readonly<Record<SilanThinkingEffort, string>> = {
-  off: "关闭",
-  low: "低",
-  medium: "中",
-  high: "高",
 };
 
 const LONG_PASTE_LINE_THRESHOLD = 18;
@@ -298,7 +292,7 @@ export function SilanPromptComposer({
 
   const compactModelName = activeModel?.label ?? (modelLabel || "智能路由");
   const compactPillLabel = thinkingEffort
-    ? `${compactModelName} · ${EFFORT_COMPACT_LABEL[thinkingEffort]}`
+    ? `${compactModelName} · ${EFFORT_LABEL[thinkingEffort]}`
     : compactModelName;
   const compactGlyphTarget = activeProvider?.id || modelLabel || "auto";
 
@@ -395,7 +389,7 @@ export function SilanPromptComposer({
       onDragLeave={handleDragLeave}
       onDrop={handleDrop}
       className={cn(
-        "relative rounded-composer bg-surface border border-subtle transition-colors duration-150 focus-within:border-strong",
+        "silan-composer-paper relative rounded-composer bg-surface border border-hairline",
         dragActive && "border-accent bg-accent-soft/20",
         compact
           ? "px-3 py-1.5 space-y-1"

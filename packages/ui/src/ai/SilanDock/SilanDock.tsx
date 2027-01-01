@@ -18,7 +18,10 @@ import type {
 import type { SourceCitationItem } from "../SourceCitations/SourceCitations.tsx";
 import type { ToolCallStepItem } from "../ToolTrace/ToolTrace.tsx";
 import { parseUserTurnMentions } from "./MentionPopover.tsx";
-import { SilanConversationStream } from "./SilanConversationStream.tsx";
+import {
+  PAGE_STARTER_PROMPTS,
+  SilanConversationStream,
+} from "./SilanConversationStream.tsx";
 import { SilanFloatingDockBar } from "./SilanFloatingDockBar.tsx";
 import { SilanPromptComposer } from "./SilanPromptComposer.tsx";
 
@@ -292,6 +295,8 @@ export function SilanDock({
   onApproveWithGrant,
   onApproveAndContinue,
   onOpenArtifact,
+  moveSpaceOptions,
+  onMoveArtifactSpace,
   onUndoReceipt,
   onClearConversation,
   onCopyMessage,
@@ -461,6 +466,8 @@ export function SilanDock({
       onApproveWithGrant={onApproveWithGrant}
       onApproveAndContinue={onApproveAndContinue}
       onOpenArtifact={onOpenArtifact}
+      moveSpaceOptions={moveSpaceOptions}
+      onMoveArtifactSpace={onMoveArtifactSpace}
       onUndoReceipt={onUndoReceipt}
     />
   );
@@ -698,11 +705,46 @@ export function SilanDock({
           </div>
         </header>
 
-        {renderStream(true)}
+        {turns.length === 0 && !activeApproval && status !== "running" ? (
+          <div className="flex-1 min-h-0 flex flex-col items-center justify-center px-6 pb-8 overflow-y-auto">
+            <div className="w-full max-w-[660px] flex flex-col items-center">
+              <BotAvatar role="core" size={40} status={botStatus} decorative />
+              <h1 className="mt-4 font-editorial text-display font-normal tracking-tight text-ink text-center">
+                Silan，暂且这么叫你。
+              </h1>
+              <div className="mt-6 w-full">{renderEditorialComposer(true)}</div>
+              {(() => {
+                const pageStarters =
+                  quickPrompts && quickPrompts.length > 0 ? quickPrompts : PAGE_STARTER_PROMPTS;
+                return pageStarters.length > 0 ? (
+                  <div
+                    className="mt-3 flex flex-wrap items-center justify-center gap-2"
+                    aria-label="快捷开场提示"
+                  >
+                    {pageStarters.map((prompt) => (
+                      <button
+                        key={prompt}
+                        type="button"
+                        onClick={() => onDraftChange(prompt)}
+                        className="h-7 px-3 rounded-sm border border-hairline bg-surface hover:bg-surface-hover hover:border-subtle text-micro text-ink-secondary hover:text-ink inline-flex items-center transition-colors cursor-pointer select-none"
+                      >
+                        {prompt}
+                      </button>
+                    ))}
+                  </div>
+                ) : null;
+              })()}
+            </div>
+          </div>
+        ) : (
+          <>
+            {renderStream(true)}
 
-        <div className="shrink-0 px-5 pt-2 pb-[max(16px,env(safe-area-inset-bottom))] sm:pb-5">
-          <div className="max-w-[700px] mx-auto">{renderEditorialComposer(true)}</div>
-        </div>
+            <div className="shrink-0 px-5 pt-2 pb-[max(16px,env(safe-area-inset-bottom))] sm:pb-5">
+              <div className="max-w-[700px] mx-auto">{renderEditorialComposer(true)}</div>
+            </div>
+          </>
+        )}
       </div>
     );
   }
