@@ -507,8 +507,18 @@
           "required": true
         },
         {
+          "name": "moveSpaceOptions",
+          "type": "readonly HonestReceiptMoveSpaceOption[]",
+          "required": false
+        },
+        {
           "name": "onAction",
           "type": "() => void",
+          "required": false
+        },
+        {
+          "name": "onMoveArtifactSpace",
+          "type": "(artifact: HonestReceiptArtifactChip, targetSpaceId: string) => void",
           "required": false
         },
         {
@@ -658,6 +668,11 @@
           "required": false
         },
         {
+          "name": "moveSpaceOptions",
+          "type": "readonly HonestReceiptMoveSpaceOption[]",
+          "required": false
+        },
+        {
           "name": "onApproveAndContinue",
           "type": "( id: string, note?: string, grantDecision?: ApprovalGrantDecision, ) => void",
           "required": false
@@ -711,6 +726,11 @@
           "name": "onModeChange",
           "type": "(mode: SilanDockMode) => void",
           "required": true
+        },
+        {
+          "name": "onMoveArtifactSpace",
+          "type": "( artifact: HonestReceiptArtifactChip, targetSpaceId: string, ) => void",
+          "required": false
         },
         {
           "name": "onOpenArtifact",

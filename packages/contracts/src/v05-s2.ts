@@ -490,6 +490,8 @@ export const S2TouchedNoteRefSchema = z
   .object({
     noteId: IdSchema,
     title: z.string().trim().min(1).max(300).optional(),
+    spaceId: SpaceIdSchema.optional(),
+    spaceName: z.string().trim().min(1).max(200).optional(),
     revision: z.number().int().min(1).optional(),
     source: S2TouchedNoteSourceSchema,
   })
@@ -538,6 +540,7 @@ export const S2ExecutionTraceSchema = z
     l2CompactionsTriggered: z.number().int().nonnegative().optional(),
     steeringDeliveredCount: z.number().int().nonnegative().optional(),
     followUpsDeliveredCount: z.number().int().nonnegative().optional(),
+    thinkingDurationMs: z.number().int().nonnegative().optional(),
   })
   .strict();
 export type S2ExecutionTrace = z.infer<typeof S2ExecutionTraceSchema>;
@@ -587,6 +590,8 @@ export const S2PersistedHistoryMessageSchema = z
   .object({
     role: z.enum(["system", "user", "assistant", "toolResult"]),
     content: z.string(),
+    thinking: z.string().optional(),
+    thinkingSignature: z.string().optional(),
     sections: z.record(z.string(), z.string().nullable()).optional(),
     toolsAddedNames: z.array(z.string().trim().min(1).max(128)).optional(),
     toolsRemovedNames: z.array(z.string().trim().min(1).max(128)).optional(),

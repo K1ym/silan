@@ -11,7 +11,10 @@ import type {
   ApprovalSlipDiff,
 } from "../ApprovalSlip/ApprovalSlip.tsx";
 import { BotAvatar, normalizeSilanBotStatus } from "../BotAvatar/BotAvatar.tsx";
-import type { HonestReceiptArtifactChip } from "../HonestReceipt/HonestReceipt.tsx";
+import type {
+  HonestReceiptArtifactChip,
+  HonestReceiptMoveSpaceOption,
+} from "../HonestReceipt/HonestReceipt.tsx";
 import type { SourceCitationItem } from "../SourceCitations/SourceCitations.tsx";
 import type { ToolCallStepItem } from "../ToolTrace/ToolTrace.tsx";
 import { parseUserTurnMentions } from "./MentionPopover.tsx";
@@ -88,6 +91,7 @@ export interface SilanDockReceipt {
   readonly artifactId?: string;
   readonly artifactKind?: "note" | "canvas" | "bot";
   readonly artifactSpaceId?: string;
+  readonly artifactSpaceName?: string;
   readonly artifactLabel?: string;
   readonly artifacts?: readonly SilanDockReceiptArtifact[];
   readonly undoable?: boolean;
@@ -99,6 +103,7 @@ export interface SilanDockTurn {
   readonly renderKey?: string;
   readonly role: "user" | "assistant";
   readonly content: string;
+  readonly isError?: boolean;
   readonly attachmentNames?: readonly string[];
   readonly thinking?: string;
   readonly thinkingStreaming?: boolean;
@@ -192,6 +197,11 @@ export interface SilanDockProps {
     artifactId: string,
     kind?: "note" | "canvas" | "bot",
     spaceId?: string,
+  ) => void;
+  readonly moveSpaceOptions?: readonly HonestReceiptMoveSpaceOption[];
+  readonly onMoveArtifactSpace?: (
+    artifact: HonestReceiptArtifactChip,
+    targetSpaceId: string,
   ) => void;
   readonly onUndoReceipt?: (receiptId: string) => void;
   readonly onClearConversation?: () => void;

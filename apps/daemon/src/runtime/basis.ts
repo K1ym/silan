@@ -52,6 +52,7 @@ export const ReflectBodySchema = z
 export const RuntimeTurnBodySchema = z
   .object({
     spaceId: SpaceIdSchema,
+    contextSpaceId: SpaceIdSchema.optional(),
     conversationId: IdSchema.optional(),
     prompt: z.string().trim().min(1).max(200_000),
     explicitWeight: TurnWeightSchema.optional(),

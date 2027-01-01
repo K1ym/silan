@@ -24,7 +24,11 @@ export type {
   SilanBotStatus,
 } from "./BotAvatar/BotAvatar.tsx";
 export { HonestReceipt } from "./HonestReceipt/HonestReceipt.tsx";
-export type { HonestReceiptProps } from "./HonestReceipt/HonestReceipt.tsx";
+export type {
+  HonestReceiptArtifactChip,
+  HonestReceiptMoveSpaceOption,
+  HonestReceiptProps,
+} from "./HonestReceipt/HonestReceipt.tsx";
 export { ReasoningTrace } from "./ReasoningTrace/ReasoningTrace.tsx";
 export type { ReasoningTraceProps } from "./ReasoningTrace/ReasoningTrace.tsx";
 export { SourceCitations } from "./SourceCitations/SourceCitations.tsx";

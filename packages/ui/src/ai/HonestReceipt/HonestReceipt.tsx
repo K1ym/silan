@@ -7,6 +7,12 @@ export interface HonestReceiptArtifactChip {
   readonly kind: "note" | "canvas" | "bot";
   readonly title: string;
   readonly spaceId?: string;
+  readonly spaceName?: string;
+}
+
+export interface HonestReceiptMoveSpaceOption {
+  readonly id: string;
+  readonly name: string;
 }
 
 export interface HonestReceiptProps {
@@ -15,6 +21,8 @@ export interface HonestReceiptProps {
   readonly detail: string;
   readonly artifactLabel?: string;
   readonly artifacts?: readonly HonestReceiptArtifactChip[];
+  readonly moveSpaceOptions?: readonly HonestReceiptMoveSpaceOption[];
+  readonly onMoveArtifactSpace?: (artifact: HonestReceiptArtifactChip, targetSpaceId: string) => void;
   readonly actionLabel?: string;
   readonly onAction?: () => void;
   readonly onOpenArtifact?: () => void;

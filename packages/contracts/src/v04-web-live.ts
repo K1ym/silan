@@ -141,6 +141,7 @@ export const RuntimeModelSettingsSchema = z
     defaultProvider: z.string().trim().min(1).max(64).nullable().default(null),
     defaultModelId: z.string().trim().min(1).max(128).nullable().default(null),
     defaultThinkingEffort: ThinkingEffortSchema.default("off"),
+    shareGlobalChatMemoryWithSpaces: z.boolean().optional(),
     customGateways: z.array(ModelGatewayConfigSchema).max(16).default([]),
     modelOverrides: z
       .record(
