@@ -495,7 +495,7 @@ export function SpaceHomeView({
 
       {/* Main Scrollable Space Stage — Shared Left Alignment Rail */}
       <div className="flex-1 min-h-0 overflow-y-auto">
-        <div className="@container w-full max-w-[1080px] mx-auto px-6 md:px-10 pt-7 pb-12 space-y-6">
+        <div className="@container w-full max-w-[1080px] mx-auto px-6 md:px-10 pt-8 pb-12 space-y-6">
           <header className="flex flex-wrap items-center justify-between gap-3">
             <div className="min-w-0 flex-1">
               <div className="flex flex-wrap items-center gap-2.5 min-w-0">

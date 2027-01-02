@@ -1,6 +1,6 @@
 {
   "name": "@eremion/silan",
-  "version": "2.0.0-alpha.6",
+  "version": "2.0.0-alpha.7",
   "description": "Silan Agentic OS CLI & Daemon launcher. Installs and runs the verified Silan runtime from GitHub Releases.",
   "license": "Apache-2.0",
   "type": "module",

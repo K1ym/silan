@@ -2,6 +2,7 @@ import { lazy, Suspense, useEffect, useState } from "react";
 import type { ConversationTurnsResponse, Space } from "@silan/contracts";
 import { Badge, Button, EmptyState, FloatingSidePanel, Icon, Tabs } from "@silan/ui/components";
 import { ConversationHistoryDrawer } from "./ConversationHistoryDrawer.tsx";
+import { isTauriDesktopRuntime } from "./DesktopWindowControls.tsx";
 
 export type SpaceDrawerKind = "details" | "history" | "cognition" | "authority" | "automation";
 export type SpaceAutomationTab = "playbooks" | "seams" | "proactive";
@@ -154,7 +155,11 @@ export function SpaceGovernanceDrawers({
       >
         {activeDrawer === "details" ? (
           <div className="h-full flex flex-col min-h-0">
-            <header className="px-4 py-3 border-b border-hairline flex items-center justify-between gap-2 shrink-0">
+            <header
+              className={`px-4 py-3 border-b border-hairline flex items-center justify-between gap-2 shrink-0 ${
+                isTauriDesktopRuntime() ? "md:pr-[140px]" : ""
+              }`}
+            >
               <h2 className="text-heading font-semibold text-ink truncate">空间详情</h2>
               <Button
                 variant="ghost"
@@ -346,7 +351,11 @@ export function SpaceGovernanceDrawers({
       >
         {activeDrawer === "automation" ? (
           <div className="h-full flex flex-col min-h-0">
-            <header className="px-4 py-3 border-b border-hairline flex items-center justify-between gap-2 shrink-0">
+            <header
+              className={`px-4 py-3 border-b border-hairline flex items-center justify-between gap-2 shrink-0 ${
+                isTauriDesktopRuntime() ? "md:pr-[140px]" : ""
+              }`}
+            >
               <h2 className="text-heading font-semibold text-ink truncate">{automationDrawerTitle}</h2>
               <Button
                 variant="ghost"

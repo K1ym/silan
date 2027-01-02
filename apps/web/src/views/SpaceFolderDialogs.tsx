@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import type { Space } from "@silan/contracts";
 import {
   Button,
@@ -82,8 +82,7 @@ export function SpaceMountedBrowserSection({
   const [mountEntries, setMountEntries] = useState<readonly SpaceMountEntryView[]>([]);
   const [mountLoading, setMountLoading] = useState(false);
   const [mountError, setMountError] = useState<string | null>(null);
-
-  if (mounts.length === 0) return null;
+  const autoExpandedKeyRef = useRef<string | null>(null);
 
   const loadMount = async (mount: SpaceMountRootView, subpath?: string) => {
     setExpandedMountRef(mount.snapshotRef);
@@ -100,6 +99,17 @@ export function SpaceMountedBrowserSection({
       setMountLoading(false);
     }
   };
+
+  useEffect(() => {
+    const first = mounts[0];
+    if (!first) return;
+    const autoKey = `${spaceId}:${first.snapshotRef}`;
+    if (autoExpandedKeyRef.current === autoKey) return;
+    autoExpandedKeyRef.current = autoKey;
+    void loadMount(first);
+  }, [mounts, spaceId]);
+
+  if (mounts.length === 0) return null;
 
   return (
     <div className="space-y-2.5">

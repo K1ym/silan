@@ -269,7 +269,7 @@ export function BotsView({
       </div>
 
       <div className="flex-1 min-h-0 overflow-y-auto">
-        <div className="w-full max-w-[1080px] mx-auto px-6 md:px-10 pt-7 pb-12 space-y-6">
+        <div className="w-full max-w-[1080px] mx-auto px-6 md:px-10 pt-8 pb-12 space-y-6">
           {selectedBotId ? (
             <BotWorkbenchPanel
               botId={selectedBotId}
@@ -287,12 +287,14 @@ export function BotsView({
                   AI 助手
                 </h1>
 
-                <div className="flex items-center gap-2 shrink-0">
-                  <Button variant="primary" size="sm" onClick={() => setCreateOpen(true)}>
-                    <Icon name="plus" size="sm" />
-                    <span>新建 AI 助手</span>
-                  </Button>
-                </div>
+                {displayedBots.length > 0 ? (
+                  <div className="flex items-center gap-2 shrink-0">
+                    <Button variant="primary" size="sm" onClick={() => setCreateOpen(true)}>
+                      <Icon name="plus" size="sm" />
+                      <span>新建 AI 助手</span>
+                    </Button>
+                  </div>
+                ) : null}
               </header>
 
               {loadError ? (

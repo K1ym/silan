@@ -48,6 +48,18 @@ export function FloatingSidePanel({
 }: FloatingSidePanelProps) {
   const isDesktop = useIsDesktopMd();
 
+  useEffect(() => {
+    if (!isDesktop || !open || typeof window === "undefined") return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key !== "Escape" || e.defaultPrevented) return;
+      if (document.querySelector('[role="dialog"], [role="alertdialog"]')) return;
+      e.stopPropagation();
+      onOpenChange(false);
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [isDesktop, onOpenChange, open]);
+
   if (!isDesktop) {
     return (
       <BaseDrawer
@@ -91,11 +103,11 @@ export function FloatingSidePanel({
           exit={{ opacity: 0, x: 20, scale: 0.985 }}
           transition={{ type: "spring", stiffness: 360, damping: 34, mass: 0.85 }}
           className={cn(
-            "shrink-0 self-stretch my-3 mr-3 rounded-card bg-surface overflow-hidden flex flex-col",
+            "shrink-0 self-stretch ml-2 rounded-card bg-surface border border-hairline overflow-hidden flex flex-col",
             WIDTH_CLASSES[width],
             className,
           )}
-          style={{ boxShadow: "var(--shadow-paper)" }}
+          style={{ boxShadow: "var(--shadow-card)" }}
         >
           {children}
         </motion.aside>

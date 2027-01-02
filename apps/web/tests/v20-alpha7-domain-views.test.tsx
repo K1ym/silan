@@ -238,7 +238,7 @@ describe("Track 4 — Cross-Page Visual Consistency & DESIGN.md §3 Editorial Se
       expect(rail?.className).toContain("mx-auto");
       expect(rail?.className).toContain("px-6");
       expect(rail?.className).toContain("md:px-10");
-      expect(rail?.className).toContain("pt-7");
+      expect(rail?.className).toContain("pt-8");
       expect(rail?.className).toContain("pb-12");
 
       // Header carries at most ONE Velvet Cobalt primary CTA (bg-accent)
@@ -302,8 +302,7 @@ describe("Track 4 — Cross-Page Visual Consistency & DESIGN.md §3 Editorial Se
     expect(editorialRoot.className).toContain("[&>div>textarea]:font-semibold");
 
     expect(screen.getByTestId("paper-cover-banner")).toBeTruthy();
-    const coverArtwork = screen.getByTestId("paper-cover-artwork");
-    expect(coverArtwork.className).toContain("sr-only");
+    expect(screen.queryByTestId("paper-cover-artwork")).toBeNull();
   });
 });
 

@@ -109,6 +109,7 @@ export function App() {
     setSettingsOpen(true);
   }, []);
   const openSpaceGovernanceInRightSidebar = useCallback((drawer: SpaceDrawerKind | null) => {
+    if (drawer !== null) setRightSidebarOpen(false);
     setActiveDrawer(drawer);
   }, []);
   const showToast = useCallback((msg: string) => toast(msg), []);
@@ -321,10 +322,12 @@ export function App() {
       if (opts?.upperTab) {
         setRightUpperOpen(true);
         setRightUpperTab(opts.upperTab);
+      } else if (opts?.miniChat === true && !hasRightPortalContext) {
+        setRightUpperOpen(false);
       }
       if (opts?.miniChat !== undefined) setMiniChatOpen(opts.miniChat);
     },
-    [],
+    [hasRightPortalContext],
   );
 
   const shellChromeValue = useMemo<RightRailShellChrome>(
@@ -620,6 +623,7 @@ export function App() {
                 onSelectDestination={(dest) => {
                   if (dest !== "chat") setReturnDest(dest);
                   if (dest === "artifacts") setArtifactsSpaceId(null);
+                  if (dest !== "space") setActiveDrawer(null);
                   setSplitFromChatActive(false);
                   setDestination(dest);
                   clearStudioViews();
@@ -741,7 +745,7 @@ export function App() {
                     onCreateNote={handleCreateNote}
                     onCreateCanvas={handleCreateCanvas}
                     onTogglePinNote={handleTogglePinNote}
-                    onOpenSpaceDetails={() => setActiveDrawer("details")}
+                    onOpenSpaceDetails={() => openSpaceGovernanceInRightSidebar("details")}
                     onOpenGovernanceDrawer={(drawer) => openSpaceGovernanceInRightSidebar(drawer)}
                     onOpenSearch={() => setPaletteOpen(true)}
                     onOpenSettings={() => openSettings("models")}
@@ -806,7 +810,7 @@ export function App() {
                 splitRatioPct={rightSplitPct}
                 onSplitRatioChange={handleSplitRatioChange}
                 onSplitRatioReset={handleSplitRatioReset}
-                suppressCollapsedTrigger={centerViewHasOwnRightRailButton}
+                suppressCollapsedTrigger={centerViewHasOwnRightRailButton || activeDrawer !== null}
                 onPortalPresenceChange={setRightRailHasPortalChildren}
                 destination={destination}
                 isStudioMode={isStudioMode}

@@ -936,7 +936,7 @@ export function SharedSpacesPanel({
   return (
     <div className="h-full w-full flex flex-col bg-surface overflow-hidden">
       <div className="flex-1 min-h-0 overflow-y-auto">
-        <div className="w-full max-w-[1080px] mx-auto px-6 md:px-10 pt-7 pb-12 space-y-6">
+        <div className="w-full max-w-[1080px] mx-auto px-6 md:px-10 pt-8 pb-12 space-y-6">
           <header className="flex flex-wrap items-center justify-between gap-3">
             <div className="flex items-center gap-3 min-w-0">
               {onOpenMobileMenu ? <Button variant="ghost" size="icon" aria-label="打开导航" onClick={onOpenMobileMenu} className="md:hidden shrink-0"><Icon name="menu" size="md" /></Button> : null}

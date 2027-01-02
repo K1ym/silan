@@ -19,6 +19,7 @@ import {
   type ApiHealthStatus,
   type ExecutionPolicySource,
 } from "../transport/system-api.ts";
+import { isTauriDesktopRuntime } from "./DesktopWindowControls.tsx";
 
 export type SpaceAuthorityTab = "trust_cells" | "grants" | "lifecycle";
 
@@ -508,7 +509,11 @@ export function SpaceAuthorityDrawer({
   return (
     <FloatingSidePanel open={open} onOpenChange={onOpenChange} title={space ? `${space.name} · 权限与边界` : "空间权限与边界"} width="lg">
       <div className="h-full flex flex-col min-h-0">
-        <header className="px-4 py-3 border-b border-hairline flex items-center justify-between gap-2 shrink-0">
+        <header
+          className={`px-4 py-3 border-b border-hairline flex items-center justify-between gap-2 shrink-0 ${
+            isTauriDesktopRuntime() ? "md:pr-[140px]" : ""
+          }`}
+        >
           <h2 className="text-heading font-semibold text-ink truncate">空间权限与边界</h2>
           <div className="flex items-center gap-1 shrink-0">
             {spaceId ? (

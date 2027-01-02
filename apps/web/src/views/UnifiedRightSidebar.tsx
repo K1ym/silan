@@ -445,8 +445,8 @@ export function UnifiedRightSidebar({
     <>
       {!effectiveOpen && !suppressCollapsedTrigger ? (
         <div
-          className={`hidden md:flex absolute top-3.5 z-30 ${
-            isTauriDesktop ? "right-[150px]" : "right-4"
+          className={`hidden md:flex absolute top-1 z-30 ${
+            isTauriDesktop ? "right-[140px]" : "right-3"
           }`}
         >
           <Tooltip content="展开右侧协作栏" side="left">

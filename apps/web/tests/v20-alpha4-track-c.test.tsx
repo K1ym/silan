@@ -433,7 +433,7 @@ describe("Silan v2.0.0-alpha.4 Track C — Frameless Safe-Zone, Physical Feel, P
       />,
     );
     expect(screen.getByLabelText("选择模型与思考度").textContent).toContain("DeepSeek R1");
-    expect(screen.getByLabelText("选择模型与思考度").textContent).toContain("· 高");
+    expect(screen.getByLabelText("选择模型与思考度").textContent).toContain("· 深度");
     cleanup();
 
     // 6. Boot sequencing: zero 401 before #desktopBootstrap POST /api/auth/session settles + F5 note route restore + miniChatOpen preserved

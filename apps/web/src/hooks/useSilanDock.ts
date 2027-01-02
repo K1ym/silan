@@ -659,18 +659,29 @@ export function useSilanDock({
         );
 
         setTurns((prev) =>
-          prev.map((t) =>
-            t.approval?.id === approvalId
-              ? {
-                  ...t,
-                  approval: { ...t.approval, status: approvalStatus },
-                  ...(res.replyText
-                    ? { content: t.content ? `${t.content}\n\n${res.replyText}` : res.replyText }
-                    : {}),
-                  receipt,
-                }
-              : t,
-          ),
+          prev.map((t) => {
+            if (t.approval?.id !== approvalId) return t;
+            const cleanedPrev = t.content
+              .replace(/^\s*已暂停等待你的确认（待确认卡片已生成）。\s*/u, "")
+              .trim();
+            const nextContent = res.replyText
+              ? cleanedPrev
+                ? `${cleanedPrev}\n\n${res.replyText}`
+                : res.replyText
+              : t.content;
+            const nextToolCalls = t.toolCalls?.map((tc) =>
+              tc.status === "suspended"
+                ? { ...tc, status: (approve ? "ok" : "error") as "ok" | "error" }
+                : tc,
+            );
+            return {
+              ...t,
+              content: nextContent,
+              ...(nextToolCalls ? { toolCalls: nextToolCalls } : {}),
+              approval: { ...t.approval, status: approvalStatus },
+              receipt,
+            };
+          }),
         );
 
         if (res.suspendedFiberId) {
