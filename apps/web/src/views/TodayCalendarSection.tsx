@@ -123,7 +123,7 @@ export function TodayCalendarSection({
 
   const daySummaryMap = useMemo(() => {
     const map = new Map<string, DailyCalendarDaySummary>();
-    for (const day of calendarData?.days ?? []) {
+    for (const day of Array.isArray(calendarData?.days) ? calendarData.days : []) {
       map.set(day.date, day);
     }
     return map;

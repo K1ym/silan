@@ -1,10 +1,10 @@
-# Silan 当前可用能力与限制（NOW）
+# Silan（思岚）当前可用能力与限制（NOW）
 
 [产品方向](../PRODUCT_DIRECTION.md) · [用户旅程](JOURNEYS.md) · [路线图](../architecture/ROADMAP.md#direction-review) · [架构取舍](../architecture/ARCHITECTURE.md) · [研发与验收](../DEV_WORKFLOW.md)
 
 核验台账：[功能地图](../architecture/FEATURE_MAP.md) · [内核边界](../architecture/KERNEL_LIMITS.md) · [设计系统](../design/DESIGN_SYSTEM.md) · [视觉规范](../../DESIGN.md) · [产品宪章](../../PRODUCT.md) · [发布与 CI](../RELEASE.md)
 
-**2026-12-31 · 主干基线已内外统一至 `2.0.0-alpha.1`（原 `v0.5.9` 收官 + `v0.6` 首轮交付合拢）。** 全仓所有包清单与发行产物已统一为单一 SemVer **`2.0.0-alpha.1`**（告别旧 `1.3.1` 与内部 `v0.5.9`/`v0.6` 双轨版本号），已完成 `apps/desktop` Tauri v2 跨平台原生薄壳（零捆绑 `@openai/codex`，自动扫描用户本机 CLI）、`infra/web/` Cloudflare `app.silan.io` 静态托管与托管态 Clerk/Relay 设备选择、VPS Docker 及后端严格白名单 CORS。此前后端 **P0–P4 记忆与 SEAMS 自我演化**（[MEMORY_RSI_PLAN.md](../architecture/MEMORY_RSI_PLAN.md)，`cc27f39a`）、**笔记历史版本时间轴、跨画布实时段落引用写穿与主权持久化执行策略热开关 + O(1) `/api/health`**（`5746afad`）、**Ring-2 可选 `Silan Connect`**、路线 A **`@silan/ui` + `@silan/web`** 与双语官网 **`apps/website`** 均已合入 `main` 并完成 `:4731` Staging 切流；冷启动默认策略保持 `legacy_trust_cell` + `enableDetachedRuns=false`。
+**2027-01-01 · 主干基线已内外统一至 `v2.0.0-alpha`（原 `v0.5.9` 收官 + `v0.6` 桌面与云托管首轮交付合拢）。** 全仓所有包清单与发行产物已统一为单一 SemVer **`2.0.0-alpha.*`**（告别旧 `1.3.1` 与内部 `v0.5.9`/`v0.6` 双轨版本号），已完成 `apps/desktop` Tauri v2 Windows x64 原生桌面薄壳 Alpha 安装包（零捆绑专有 Agent SDK，按需扫描用户本机已安装的外部 CLI 执行器）、`infra/web/` Cloudflare `app.silan.io` 静态托管与托管态 Clerk/Relay 设备选择、VPS Docker 及后端严格白名单 CORS。此前后端 **P0–P4 记忆与 SEAMS 自我演化**（[MEMORY_RSI_PLAN.md](../architecture/MEMORY_RSI_PLAN.md)，`cc27f39a`）、**笔记历史版本时间轴、跨画布实时段落引用写穿与主权持久化执行策略热开关 + O(1) `/api/health`**（`5746afad`）、**Ring-2 可选 `Silan Connect`**、路线 A **`@silan/ui`（`224` 令牌 / `42` 组件 / `6` 徽标）+ `@silan/web`** 与双语官网 **`apps/website`** 均已合入 `main` 并完成 `:4731` Staging 切流；冷启动默认策略保持 `legacy_trust_cell` + `enableDetachedRuns=false`。
 
 ---
 
@@ -30,7 +30,7 @@
 
 ## 2. 当前已验证可用的能力（区分交付面）
 
-以下按 `v0.5.9` 全栈主干口径区分后端/CLI、已合入的新前端 `@silan/web`（已对齐构建至 `apps/web/dist/`）与线上 `:4731` Staging：
+以下按 `v2.0.0-alpha` 全栈主干口径区分后端/CLI、Tauri v2 桌面端（Windows x64 Alpha）、新前端 `@silan/web`（已对齐构建至 `apps/web/dist/`）与线上 `:4731` Staging：
 
 | 能力面 | 今日可用范围 | 交付层级 | 对应功能与源码依据 |
 | --- | --- | --- | --- |
@@ -100,11 +100,11 @@
 
 ---
 
-## 4. 现行验证证据与未测范围（2026-12-31 · `main @ v0.5.9`）
+## 4. 现行验证证据与未测范围（2027-01-01 · `main @ v2.0.0-alpha`）
 
 | 证据级别 | 已核验事实 | 严格边界（禁止外推） |
 | --- | --- | --- |
-| 视觉与设计门禁 | 根目录 [`DESIGN.md`](../../DESIGN.md) 与 [`docs/design/ui-manifest.json`](../design/ui-manifest.json)（Gate v2：`schemaVersion=2, assets=6, tokens=177, components=37`）全通；`impeccable detect` 0 警告；无头 Chromium 五视口亮暗双态实拍 0 PageError / 0 Console Error / 0 水平溢出；零画质降级拆包将主入口从 `1,577 KB gzip` 降至 `378 KB gzip` | Staging（`:4731`）与单测通过不代替 14 天真人连续日用与公网 `app.silan.io` 正式切流 |
+| 视觉与设计门禁 | 根目录 [`DESIGN.md`](../../DESIGN.md) 与 [`docs/design/ui-manifest.json`](../design/ui-manifest.json)（Gate v2：`schemaVersion=2, assets=6, tokens=224, components=42`）全通；`impeccable detect` 0 警告；无头 Chromium 五视口亮暗双态实拍 0 PageError / 0 Console Error / 0 水平溢出；零画质降级拆包将主入口从 `1,577 KB gzip` 降至 `378 KB gzip` | Staging（`:4731`）与单测通过不代替 14 天真人连续日用与 macOS / Linux 签名桌面安装包实测 |
 | 确定性测试 | **根目录全量 `npm test` `762/762` PASS（145 份测试文件，0 fail）+ `npm run eval:v02` + `@silan/ui` `31/31` PASS + `@silan/web` `91/91` PASS（12 个测试文件，构建至 `apps/web/dist/`）+ `@silan/website` 构建与类型检查 `0` 错误** + `tsc --noEmit` + `typecheck:contracts-browser`（`128` 事件）+ `generate-ui-manifest.ts --check` + `test:boundary` + `tests/documentation.test.ts`（24 篇文档）+ 全部 `v0.5.8`（P0–P4）、`v0.5.9`、`CLOUD-CONNECT-1` 与 `NPM-RELEASE-1` 回归套件全绿 | 确定性单测以脚本模型或受限子进程为主；不代替真实云模型 14 天日用、真实邮件/付款/ASR 渠道、Android M5 真机联调或桌面薄壳打包验收 |
 | 真实运行与真模型 | ① 本机 New API 真模型（`gemini-helium` / `gemini-pro-latest` / `gemma-4-26b-a4b-it` / `gemini-3.5-flash-lite`）实测通过 P0 v2 `2/2`、P1 三层渐进式披露、P2/P2.5/P3/P4 自主起草与跨模型族退化隔离；② EasyTier 双物理机（`levps` ↔ `Kyonas`）存算分离实测 `9/9` 通过；③ `:4731` Staging 通过 `scripts/deploy-staging.sh` 7 库 `VACUUM INTO` 备份并正式切流运行（`GET /health` + `GET /api/auth/methods` 实测 200 OK）；④ 公网 `silan.io` / `clerk.silan.io` / `relay.silan.io` 实探连通 | 公网 `app.silan.io` 仍运行旧版，npm `@eremion/silan@next` 待配置 `NPM_TOKEN` 后发版；真机跨公网多日驻留、24h KEK 实跑、桌面安装包与 14 天主力日用留待 `v0.6` |
 

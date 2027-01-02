@@ -134,6 +134,35 @@ export interface SilanSiteCopy {
     };
     copyright: string;
   };
+  downloadPage: {
+    pageTitle: string;
+    heading: string;
+    lead: string;
+    metaLine: string;
+    releasesLabel: string;
+    releasesUrl: string;
+    platforms: Array<{
+      id: 'windows-x64' | 'macos-source' | 'linux-source';
+      title: string;
+      status: string;
+      availableNow: boolean;
+      body: string;
+      note: string;
+      actionLabel: string;
+      actionHref: string;
+      external?: boolean;
+    }>;
+    sourceSection: {
+      heading: string;
+      lead: string;
+      requirements: string;
+      commands: string;
+      copyLabel: string;
+      copiedLabel: string;
+      devNote: string;
+      licenseNote: string;
+    };
+  };
 }
 
 export const SILAN_COPY: Record<SiteLang, SilanSiteCopy> = {
@@ -299,11 +328,11 @@ export const SILAN_COPY: Record<SiteLang, SilanSiteCopy> = {
           event: 'webapp_click',
         },
         {
-          title: '本地终端 & 自由模型',
-          body: '云端前沿模型与本机开源模型随心切换，永不锁死单一厂商。内置极净命令行界面，直接检索空间、备份导出或执行彻底遗忘。',
-          actionLabel: 'npm i -g @eremion/silan',
+          title: '源码运行 & 自由模型',
+          body: '云端前沿模型、本地模型与本机已安装的 CLI 智能体按需接入，永不锁死单一厂商。macOS 与 Linux 用户可基于 Node.js 24+ 直接从源码启动完整本地工作台。',
+          actionLabel: 'git clone https://github.com/K1ym/silan.git',
           isCli: true,
-          cliCopiedLabel: '已复制安装命令',
+          cliCopiedLabel: '已复制克隆命令',
           event: 'cli_copy',
         },
       ],
@@ -329,8 +358,8 @@ export const SILAN_COPY: Record<SiteLang, SilanSiteCopy> = {
           a: '普通删除往往只是把文件移进回收站，旧线索仍残留在记忆索引里。Silan 的「彻底遗忘」会在底层同步抹除正文、关联记忆引用与回执痕迹，让你真正安心翻篇。',
         },
         {
-          q: '现在怎么开始体验 Silan？',
-          a: '你可以直接前往下载页获取桌面构建，或打开 app.silan.io 体验网页端；也可以在下方留下邮箱加入预览名单，重大更新时我们会第一时间通知你。',
+          q: '现在怎么开始体验 Silan（思岚）？',
+          a: 'Windows 10/11 (x64) 用户可直接前往下载页从 GitHub Releases 获取 v2.0.0-alpha 桌面安装包；macOS 与 Linux 用户可使用 Node.js 24+ 直接从源码运行，或加入下方预览名单第一时间获知新安装包发布。',
         },
       ],
     },
@@ -353,7 +382,58 @@ export const SILAN_COPY: Record<SiteLang, SilanSiteCopy> = {
         github: 'GitHub',
         privacy: '隐私政策',
       },
-      copyright: '© 2026 Silan · 本地优先 · Apache-2.0',
+      copyright: '© 2026 Silan（思岚） · 本地优先 · Apache-2.0',
+    },
+    downloadPage: {
+      pageTitle: '下载 Silan（思岚）— v2.0.0-alpha 桌面版与源码运行',
+      heading: '下载 Silan（思岚）',
+      lead: '本地优先的智能体操作系统。所有笔记、画布、记忆与审计回执默认保存在你的本机 ~/.silan 目录，采用 Apache-2.0 开源许可。',
+      metaLine: '当前预发布基线：v2.0.0-alpha · 开源协议：Apache-2.0',
+      releasesLabel: '查看 GitHub Releases 全部发行说明',
+      releasesUrl: 'https://github.com/K1ym/silan/releases',
+      platforms: [
+        {
+          id: 'windows-x64',
+          title: 'Windows 10 / 11 (x64)',
+          status: 'Alpha 桌面安装包现已提供',
+          availableNow: true,
+          body: '基于 Tauri v2 构建的原生 Windows 64 位安装包（Silan_2.0.0-alpha.*_x64-setup.exe），内置本地守护进程与桌面工作台，开箱即用。',
+          note: '当前仅发布 x64（Intel / AMD 64 位）安装包。',
+          actionLabel: '前往 GitHub Releases 下载 (x64)',
+          actionHref: 'https://github.com/K1ym/silan/releases',
+          external: true,
+        },
+        {
+          id: 'macos-source',
+          title: 'macOS',
+          status: '从源码运行 · 桌面安装包即将推出',
+          availableNow: false,
+          body: '原生 macOS 桌面安装包正在打包与签名调优中。现阶段可在 Apple Silicon 或 Intel Mac 上基于 Node.js 24+ 直接从源码运行完整工作台。',
+          note: '数据同样默认落盘于本机 ~/.silan，日后升级桌面安装包可直接沿用。',
+          actionLabel: '查看源码运行步骤',
+          actionHref: '#source-run',
+        },
+        {
+          id: 'linux-source',
+          title: 'Linux',
+          status: '从源码运行 · 桌面安装包即将推出',
+          availableNow: false,
+          body: '原生 Linux 桌面安装包即将推出。现阶段各主流 Linux 发行版均可通过 Node.js 24+ 直接从源码启动本地守护进程与浏览器界面。',
+          note: '零云端强制绑定，支持完全离线读写本地空间与文件。',
+          actionLabel: '查看源码运行步骤',
+          actionHref: '#source-run',
+        },
+      ],
+      sourceSection: {
+        heading: '从源码在本地运行',
+        lead: '适用于 macOS、Linux 与 Windows 开发者及早期用户。只需本机安装 Node.js 24+，四行命令即可启动完整的本地守护进程与工作台：',
+        requirements: '环境要求：Node.js >= 24.0.0 · npm >= 10 · Git',
+        commands: 'git clone https://github.com/K1ym/silan.git\ncd silan\nnpm install\nnpm start',
+        copyLabel: '复制启动命令',
+        copiedLabel: '已复制命令',
+        devNote: '若需前端热更新开发模式，可执行 npm run dev（Web 工作台运行于 http://127.0.0.1:5173，本地守护进程运行于 http://127.0.0.1:4317）。',
+        licenseNote: 'Silan（思岚）仓库以 Apache-2.0 许可证开源，商标使用规范详见仓库根目录 NOTICE。',
+      },
     },
   },
   en: {
@@ -521,11 +601,11 @@ export const SILAN_COPY: Record<SiteLang, SilanSiteCopy> = {
           event: 'webapp_click',
         },
         {
-          title: 'Local CLI & Open Models',
-          body: 'Route between frontier cloud models and local open models anytime. Includes a crisp terminal interface to search, export, or trigger Forget.',
-          actionLabel: 'npm i -g @eremion/silan',
+          title: 'Run from Source & Open Models',
+          body: 'Route freely across frontier cloud models, local models, and optional local CLI harnesses. On macOS and Linux, run the full local workspace directly from source with Node.js 24+.',
+          actionLabel: 'git clone https://github.com/K1ym/silan.git',
           isCli: true,
-          cliCopiedLabel: 'Command copied',
+          cliCopiedLabel: 'Clone command copied',
           event: 'cli_copy',
         },
       ],
@@ -552,7 +632,7 @@ export const SILAN_COPY: Record<SiteLang, SilanSiteCopy> = {
         },
         {
           q: 'How can I try Silan today?',
-          a: 'Download the latest desktop build from Downloads, open app.silan.io in your browser, or join the preview list below to hear first about major releases.',
+          a: 'Windows 10/11 (x64) users can grab the v2.0.0-alpha installer from GitHub Releases on the Download page; macOS and Linux users can run directly from source with Node.js 24+, or join the preview list below.',
         },
       ],
     },
@@ -576,6 +656,57 @@ export const SILAN_COPY: Record<SiteLang, SilanSiteCopy> = {
         privacy: 'Privacy',
       },
       copyright: '© 2026 Silan · Local-First · Apache-2.0',
+    },
+    downloadPage: {
+      pageTitle: 'Download Silan — v2.0.0-alpha Desktop & Source',
+      heading: 'Download Silan',
+      lead: 'A local-first Agentic OS. Notes, canvases, memory, and receipts live locally under ~/.silan on your own machine, open-sourced under Apache-2.0.',
+      metaLine: 'Pre-release baseline: v2.0.0-alpha · License: Apache-2.0',
+      releasesLabel: 'View all release notes on GitHub Releases',
+      releasesUrl: 'https://github.com/K1ym/silan/releases',
+      platforms: [
+        {
+          id: 'windows-x64',
+          title: 'Windows 10 / 11 (x64)',
+          status: 'Alpha Installer Available Now',
+          availableNow: true,
+          body: 'Native Tauri v2 Windows 64-bit desktop installer (Silan_2.0.0-alpha.*_x64-setup.exe) bundling the local daemon and studio workspace.',
+          note: 'Published for 64-bit x64 (Intel / AMD) systems.',
+          actionLabel: 'Download x64 Installer on GitHub Releases',
+          actionHref: 'https://github.com/K1ym/silan/releases',
+          external: true,
+        },
+        {
+          id: 'macos-source',
+          title: 'macOS',
+          status: 'Run from Source · Desktop Installer Upcoming',
+          availableNow: false,
+          body: 'Signed native macOS desktop installers are in progress. Today on Apple Silicon or Intel Macs, run the complete local daemon and workspace directly from source with Node.js 24+.',
+          note: 'Uses the same ~/.silan local directory, ready for future desktop installers.',
+          actionLabel: 'See Source Quickstart',
+          actionHref: '#source-run',
+        },
+        {
+          id: 'linux-source',
+          title: 'Linux',
+          status: 'Run from Source · Desktop Installer Upcoming',
+          availableNow: false,
+          body: 'Native Linux desktop packages are upcoming. Today on mainstream Linux distributions, run the full local daemon and web workspace directly from source with Node.js 24+.',
+          note: 'Zero mandatory cloud account; works offline with local spaces and folders.',
+          actionLabel: 'See Source Quickstart',
+          actionHref: '#source-run',
+        },
+      ],
+      sourceSection: {
+        heading: 'Run Locally from Source',
+        lead: 'For macOS, Linux, and Windows users running from source. With Node.js 24+ installed, start the local daemon and studio in four commands:',
+        requirements: 'Requirements: Node.js >= 24.0.0 · npm >= 10 · Git',
+        commands: 'git clone https://github.com/K1ym/silan.git\ncd silan\nnpm install\nnpm start',
+        copyLabel: 'Copy Quickstart',
+        copiedLabel: 'Commands Copied',
+        devNote: 'For live hot-reload development, run npm run dev (Web studio on http://127.0.0.1:5173 paired with local daemon on http://127.0.0.1:4317).',
+        licenseNote: 'Open-sourced under the Apache-2.0 License. See NOTICE in the repository root for brand and trademark terms.',
+      },
     },
   },
 };

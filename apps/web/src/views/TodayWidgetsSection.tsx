@@ -5,7 +5,7 @@ import {
   type SurfaceDataBindingSource, type SurfaceSpecV1, type TodayPinnedWidget,
 } from "@silan/contracts";
 import {
-  Badge, Button, Combobox, EmptyState, ErrorBanner, Icon, Input, SelectField, Tabs,
+  Badge, Button, Combobox, EmptyState, ErrorBanner, Icon, Input, SegmentedControl, SelectField,
 } from "@silan/ui/components";
 import { extractNoteSnippet } from "../lib/note-ops.ts";
 import type { TodayWidgetItem } from "../transport/types.ts";
@@ -295,11 +295,11 @@ export function TodayWidgetsSection({
       ) : null}
 
       {adding ? (
-        <div className="p-4 rounded-control bg-recessed space-y-4">
+        <div className="p-4 rounded-card border border-hairline bg-surface space-y-4">
           {pinnableArtifacts.length > 0 ? (
-            <Tabs
-              ariaLabel="选择固定方式" variant="pill" size="sm" value={addMode} onValueChange={(v) => setAddMode(v as AddComposerMode)}
-              items={[{ value: "existing", label: "固定已有成果", count: pinnableArtifacts.length }, { value: "template", label: "新建小工具" }]}
+            <SegmentedControl
+              ariaLabel="选择固定方式" value={addMode} onValueChange={(v) => setAddMode(v as AddComposerMode)}
+              options={[{ value: "existing", label: "固定已有成果", count: pinnableArtifacts.length }, { value: "template", label: "新建小工具" }]}
             />
           ) : null}
 
@@ -377,7 +377,7 @@ export function TodayWidgetsSection({
       ) : fallbackVisible ? (
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
           {(initialWidgets ?? []).slice(0, recommendedMax).map((w) => (
-            <button key={w.id} type="button" onClick={() => { if (w.noteId) onOpenNoteById(w.noteId); else if (w.canvasId && onOpenCanvasById) onOpenCanvasById(w.canvasId, w.spaceId); }} className="p-3 rounded-control bg-recessed text-left hover:bg-surface-hover transition-colors cursor-pointer flex items-center justify-between gap-2 min-w-0">
+            <button key={w.id} type="button" onClick={() => { if (w.noteId) onOpenNoteById(w.noteId); else if (w.canvasId && onOpenCanvasById) onOpenCanvasById(w.canvasId, w.spaceId); }} className="p-4 rounded-card border border-hairline bg-surface text-left hover:border-subtle hover:bg-surface-hover transition-colors cursor-pointer flex items-center justify-between gap-2 min-w-0">
               <div className="min-w-0">
                 <div className="text-caption font-medium text-ink truncate">{w.title}</div>
                 {w.summary ? <div className="text-micro text-ink-muted truncate mt-1">{w.summary}</div> : null}
@@ -394,7 +394,7 @@ export function TodayWidgetsSection({
             const isBusy = mutatingId === widget.id;
             const hasTarget = Boolean(widget.noteId || (widget.canvasId && onOpenCanvasById));
             return (
-              <div key={widget.id} className={`p-3 rounded-control bg-recessed space-y-2 min-w-0 ${isExpanded ? "sm:col-span-2" : ""}`}>
+              <div key={widget.id} className={`p-4 rounded-card border border-hairline bg-surface space-y-2.5 min-w-0 ${isExpanded ? "sm:col-span-2" : ""}`}>
                 <div className="flex items-start justify-between gap-2">
                   <div className="min-w-0 flex-1 space-y-1">
                     {isEditing ? (

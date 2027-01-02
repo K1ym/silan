@@ -557,7 +557,7 @@ describe("Personal Wiki Workbench", () => {
     });
 
     // Compile + Undo batch
-    fireEvent.click(screen.getByRole("button", { name: "一键编译 Wiki" }));
+    fireEvent.click(screen.getByRole("button", { name: "整理知识词条" }));
     await waitFor(() => {
       expect(screen.getByRole("button", { name: "撤回本批次" })).toBeTruthy();
     });
@@ -730,7 +730,7 @@ describe("Bot 1v1 Collaborator Workbench", () => {
       />,
     );
 
-    expect(screen.getByRole("heading", { name: "协作者" })).toBeTruthy();
+    expect(screen.getByRole("heading", { name: "AI 助手" })).toBeTruthy();
 
     // Open Bot workbench
     fireEvent.click(screen.getByRole("button", { name: "打开工作台" }));
@@ -779,9 +779,9 @@ describe("Bot 1v1 Collaborator Workbench", () => {
     fireEvent.click(screen.getByRole("button", { name: "归档休眠" }));
     await waitFor(() => {
       expect(calls.some((c) => c.url === "/api/bots/bot_editor/archive" && c.method === "POST")).toBe(true);
-      expect(screen.getByRole("button", { name: "唤醒协作者" })).toBeTruthy();
+      expect(screen.getByRole("button", { name: "唤醒助手" })).toBeTruthy();
     });
-    fireEvent.click(screen.getByRole("button", { name: "唤醒协作者" }));
+    fireEvent.click(screen.getByRole("button", { name: "唤醒助手" }));
     await waitFor(() => {
       expect(calls.some((c) => c.url === "/api/bots/bot_editor/wake" && c.method === "POST")).toBe(true);
     });

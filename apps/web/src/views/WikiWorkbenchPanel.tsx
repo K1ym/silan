@@ -201,9 +201,9 @@ export function WikiWorkbenchPanel({
       const created = res.batch.createdNoteIds.length;
       const updated = res.batch.updatedNoteIds.length;
       if (res.batch.stoppedReason === "nothing_to_compile") {
-        onToast("当前没有待整理的新知识条目");
+        onToast("当前没有待整理的新知识词条");
       } else {
-        onToast(`Wiki 编译完成：新增 ${created} 篇，更新 ${updated} 篇`);
+        onToast(`知识词条整理完成：新增 ${created} 篇，更新 ${updated} 篇`);
       }
     } catch (err) {
       onToast(`编译失败：${err instanceof Error ? err.message : "请稍后重试"}`);
@@ -296,17 +296,17 @@ export function WikiWorkbenchPanel({
             onClick={() => void handleCompile()}
           >
             <Icon name={compiling ? "loader" : "sparkles"} size="sm" className={compiling ? "animate-spin" : undefined} />
-            {compiling ? "正在整理 Wiki…" : "一键编译 Wiki"}
+            {compiling ? "正在整理词条…" : "整理知识词条"}
           </Button>
         </div>
       </div>
 
       {compileReceipt ? (
-        <div className="rounded-control bg-recessed p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        <div className="rounded-card border border-hairline bg-surface p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div className="space-y-1 min-w-0">
             <div className="flex flex-wrap items-center gap-2">
               <Badge tone="accent" size="xs">
-                编译回执
+                整理回执
               </Badge>
               <span className="text-caption font-medium text-ink">
                 新增 {compileReceipt.batch.createdNoteIds.length} 篇 · 更新{" "}
@@ -341,13 +341,13 @@ export function WikiWorkbenchPanel({
       ) : null}
 
       <Tabs
-        ariaLabel="Wiki 工作台视图"
+        ariaLabel="知识词条工作台视图"
         variant="underline"
         size="sm"
         value={subTab}
         onValueChange={(v) => setSubTab(v as WikiSubTab)}
         items={[
-          { value: "pages", label: "Wiki 词条", icon: "bookOpen", count: mergedPages.length },
+          { value: "pages", label: "知识词条", icon: "bookOpen", count: mergedPages.length },
           { value: "lint", label: "健康检查", icon: "scan", count: lintIssueCount },
         ]}
       />
@@ -355,21 +355,23 @@ export function WikiWorkbenchPanel({
       {subTab === "pages" ? (
         <div className="space-y-4">
           {pagesError ? (
-            <ErrorBanner title="加载 Wiki 词条失败" message={pagesError} onRetry={() => void loadPages()} />
+            <ErrorBanner title="加载知识词条失败" message={pagesError} onRetry={() => void loadPages()} />
           ) : null}
 
           {loadingPages && mergedPages.length === 0 ? (
-            <div className="py-12 text-center text-caption text-ink-muted">正在加载 Wiki 词条…</div>
+            <div className="py-12 text-center text-caption text-ink-muted">正在加载知识词条…</div>
           ) : mergedPages.length === 0 ? (
-            <EmptyState
-              icon="bookMarked"
-              title="还没有匹配的 Wiki 词条"
-              action={
-                <Button variant="primary" size="sm" onClick={onCreateWikiNote}>
-                  新建 Wiki 词条
-                </Button>
-              }
-            />
+            <div className="rounded-card border border-hairline bg-surface">
+              <EmptyState
+                icon="bookMarked"
+                title="还没有匹配的知识词条"
+                action={
+                  <Button variant="secondary" size="sm" onClick={onCreateWikiNote}>
+                    新建知识词条
+                  </Button>
+                }
+              />
+            </div>
           ) : (
             <div className="divide-y divide-hairline border-t border-hairline">
               {mergedPages.map((page) => {
@@ -455,12 +457,14 @@ export function WikiWorkbenchPanel({
           </div>
 
           {loadingLint && !lintReport ? (
-            <div className="py-12 text-center text-caption text-ink-muted">正在检查 Wiki 链接与来源完整性…</div>
+            <div className="py-12 text-center text-caption text-ink-muted">正在检查词条链接与来源完整性…</div>
           ) : !lintReport || lintReport.issues.length === 0 ? (
-            <EmptyState
-              icon="checkCircle"
-              title="Wiki 结构健康"
-            />
+            <div className="rounded-card border border-hairline bg-surface">
+              <EmptyState
+                icon="checkCircle"
+                title="知识词条结构健康"
+              />
+            </div>
           ) : (
             <div className="divide-y divide-hairline border-t border-hairline">
               {lintReport.issues.map((issue, idx) => (

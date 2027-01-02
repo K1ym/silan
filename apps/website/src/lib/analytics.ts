@@ -43,7 +43,18 @@ export function persistLangPreference(lang: SiteLang): void {
     // ignore cookie failures
   }
   if (typeof window !== 'undefined' && window.history && typeof window.history.replaceState === 'function') {
-    const targetPath = lang === 'en' ? '/en' : '/';
+    const pathname = window.location.pathname.replace(/\/+$/, '') || '/';
+    const isDownload =
+      pathname === '/download' ||
+      pathname === '/en/download' ||
+      document.documentElement.getAttribute('data-initial-page') === 'download';
+    const targetPath = isDownload
+      ? lang === 'en'
+        ? '/en/download'
+        : '/download'
+      : lang === 'en'
+        ? '/en'
+        : '/';
     if (window.location.pathname !== targetPath) {
       window.history.replaceState(null, '', `${targetPath}${window.location.search}${window.location.hash}`);
     }

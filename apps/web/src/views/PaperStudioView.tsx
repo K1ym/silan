@@ -298,23 +298,13 @@ export function PaperStudioView({
   ];
 
   const renderArtworkOverlay = (artworkUri: string | null, testId?: string) =>
-    artworkUri ? (
-      <>
-        <span
-          data-testid={testId}
-          aria-hidden="true"
-          className="absolute inset-0 bg-cover bg-center opacity-30 pointer-events-none"
-          style={{ backgroundImage: `url("${artworkUri}")` }}
-        />
-        <span
-          aria-hidden="true"
-          className="absolute inset-0 bg-win-close-fg opacity-30 pointer-events-none"
-          style={{
-            maskImage: `url("${artworkUri}")`, WebkitMaskImage: `url("${artworkUri}")`,
-            maskSize: "cover", WebkitMaskSize: "cover",
-          }}
-        />
-      </>
+    artworkUri && testId ? (
+      <span
+        data-testid={testId}
+        aria-hidden="true"
+        className="sr-only pointer-events-none"
+        style={{ backgroundImage: `url("${artworkUri}")` }}
+      />
     ) : null;
 
   const renderCompactCoverTile = (opt: DocumentCoverOption, closePopoverOnSelect = false) => {
@@ -342,7 +332,6 @@ export function PaperStudioView({
             opt.kind === "none" ? "bg-recessed border border-subtle text-ink-muted hover:text-ink" : "border border-hairline"
           } ${active ? "ring-2 ring-accent ring-offset-1 ring-offset-surface" : ""}`}
         >
-          {renderArtworkOverlay(getCuratedCoverArtworkDataUri(opt.id))}
           {opt.kind === "none" ? (
             <span className="text-micro font-medium">无封面</span>
           ) : active ? (
@@ -358,13 +347,11 @@ export function PaperStudioView({
   const renderCoverPickerPopover = () => (
     <div data-testid="note-cover-picker" className="rounded-control bg-surface border border-hairline p-3 space-y-2.5 select-none">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <Tabs
-          variant="pill"
-          size="sm"
+        <SegmentedControl
           ariaLabel="封面来源"
           value={coverPickerTab}
           onValueChange={(v) => setCoverPickerTab(v as CoverPickerTab)}
-          items={[{ value: "gallery", label: "精选画廊" }, { value: "tonal", label: "静谧色带" }, { value: "custom", label: "图片链接" }]}
+          options={[{ value: "gallery", label: "精选画廊" }, { value: "tonal", label: "静谧色带" }, { value: "custom", label: "图片链接" }]}
         />
         <div className="flex items-center gap-1">
           {hasCover ? <Button variant="ghost" size="xs" onClick={() => { onChangeCover("none"); setCoverPickerOpen(false); }}>移除封面</Button> : null}
@@ -570,18 +557,23 @@ export function PaperStudioView({
 
               {error && !conflict ? <ErrorBanner title="文档同步异常" message={error} onRetry={onSaveNow} retryLabel="立即重试保存" /> : null}
 
-              <PaperBlockEditor
-                title={title}
-                onTitleChange={onTitleChange}
-                blocks={blocks}
-                onChangeBlock={onChangeBlock}
-                onAddBlock={onAddBlock}
-                onDeleteBlock={onDeleteBlock}
-                onBlocksChange={handleBlocksChange}
-                conflict={conflict}
-                onResolveConflict={onResolveConflict}
-                onAskSilanAboutBlock={onAskSilanAboutBlock}
-              />
+              <div
+                data-testid="paper-editorial-root"
+                className="flex-1 flex flex-col [&>div>textarea]:font-editorial [&>div>textarea]:font-semibold [&_[data-paper-title]]:font-editorial"
+              >
+                <PaperBlockEditor
+                  title={title}
+                  onTitleChange={onTitleChange}
+                  blocks={blocks}
+                  onChangeBlock={onChangeBlock}
+                  onAddBlock={onAddBlock}
+                  onDeleteBlock={onDeleteBlock}
+                  onBlocksChange={handleBlocksChange}
+                  conflict={conflict}
+                  onResolveConflict={onResolveConflict}
+                  onAskSilanAboutBlock={onAskSilanAboutBlock}
+                />
+              </div>
 
               {runnableSurfaces.length > 0 ? (
                 <section aria-label="文档内嵌个人工具" className="pt-6 border-t border-hairline rounded-none space-y-4">

@@ -9,12 +9,19 @@ import {
   ErrorBanner,
   Icon,
   Input,
+  SegmentedControl,
   SelectField,
   Switch,
   Tabs,
   Textarea,
 } from "@silan/ui/components";
-import { BotAvatar, SourceCitations, type SilanBotRole } from "@silan/ui/ai";
+import {
+  BotAvatar,
+  SourceCitations,
+  type SilanBotRole,
+  type SilanBotShape,
+  type SilanThinkingEffort,
+} from "@silan/ui/ai";
 import { formatRelativeTime } from "../lib/note-ops.ts";
 import {
   cognitionApi,
@@ -27,6 +34,11 @@ import type { BotItem } from "../transport/types.ts";
 export interface BotWorkbenchPanelProps {
   readonly botId: string;
   readonly initialBot?: BotItem;
+  readonly avatarOverride?: {
+    readonly seed: string;
+    readonly role: SilanBotRole;
+    readonly shape: SilanBotShape;
+  };
   readonly onBack: () => void;
   readonly onBotUpdated: () => Promise<void>;
   readonly onSummonInSpace: (bot: BotItem) => void;
@@ -63,14 +75,41 @@ const WELL_KNOWN_HARNESS_OPTIONS = [
   { value: "browser", label: "托管浏览器", description: "网页核验与检索" },
 ];
 
-const HARNESS_AVATAR_ROLE: Readonly<Record<string, SilanBotRole>> = {
-  s2: "researcher",
-  codex: "coder",
-  claude: "writer",
-  pi: "planner",
-  acp: "planner",
-  browser: "verifier",
-};
+const THINKING_EFFORT_OPTIONS: ReadonlyArray<{
+  readonly value: SilanThinkingEffort;
+  readonly label: string;
+}> = [
+  { value: "off", label: "关闭" },
+  { value: "low", label: "轻量" },
+  { value: "medium", label: "均衡" },
+  { value: "high", label: "深度" },
+];
+
+const WORKBENCH_ROLES: readonly SilanBotRole[] = ["researcher", "planner", "verifier", "coder", "writer"];
+const WORKBENCH_SHAPES: readonly SilanBotShape[] = ["circle", "cloud", "drop", "hexagon", "squircle", "flower"];
+
+function hashAvatarSeed(raw: string): number {
+  let h = 0x811c9dc5;
+  for (let i = 0; i < raw.length; i += 1) {
+    h ^= raw.charCodeAt(i);
+    h = Math.imul(h, 0x01000193);
+  }
+  return h >>> 0;
+}
+
+function resolveAvatar(bot?: { id?: string; handle?: string; name?: string }): {
+  readonly seed: string;
+  readonly role: SilanBotRole;
+  readonly shape: SilanBotShape;
+} {
+  const seed = bot?.id?.trim() || bot?.handle?.trim() || bot?.name?.trim() || "silan-bot";
+  const h = hashAvatarSeed(seed);
+  return {
+    seed,
+    role: WORKBENCH_ROLES[h % WORKBENCH_ROLES.length]!,
+    shape: WORKBENCH_SHAPES[(h >>> 3) % WORKBENCH_SHAPES.length]!,
+  };
+}
 
 const ALLOWED_RIGHT_META: ReadonlyArray<{ readonly value: BotAllowedRight; readonly label: string }> = [
   { value: "ReadPlain", label: "读取正文" },
@@ -79,12 +118,6 @@ const ALLOWED_RIGHT_META: ReadonlyArray<{ readonly value: BotAllowedRight; reado
   { value: "Commit", label: "提交变更" },
   { value: "Export", label: "对外导出" },
 ];
-
-function resolveAvatar(bot?: { id?: string; handle?: string; name?: string; defaultHarness?: string }) {
-  const key = bot?.defaultHarness?.trim().toLowerCase();
-  const role = key ? HARNESS_AVATAR_ROLE[key] : undefined;
-  return { seed: bot?.id?.trim() || bot?.handle?.trim() || bot?.name?.trim() || "silan-bot", role };
-}
 
 function CapToggleChip({
   label,
@@ -110,6 +143,7 @@ function CapToggleChip({
 export function BotWorkbenchPanel({
   botId,
   initialBot,
+  avatarOverride,
   onBack,
   onBotUpdated,
   onSummonInSpace,
@@ -130,6 +164,7 @@ export function BotWorkbenchPanel({
   const [loadingTurns, setLoadingTurns] = useState(false);
   const [chatError, setChatError] = useState<string | null>(null);
   const [draft, setDraft] = useState("");
+  const [thinkingEffort, setThinkingEffort] = useState<SilanThinkingEffort>("medium");
   const [sendingTurn, setSendingTurn] = useState(false);
   const [pendingPrompt, setPendingPrompt] = useState<string | null>(null);
   const [streamingReply, setStreamingReply] = useState("");
@@ -209,7 +244,7 @@ export function BotWorkbenchPanel({
       hydrateEditForm(detailRes.bot);
       setActiveConvId((prev) => (prev && convList.some((c) => c.conversationId === prev) ? prev : convList[0]?.conversationId ?? ""));
     } catch (err) {
-      setLoadError(err instanceof Error ? err.message : "读取协作者详情失败");
+      setLoadError(err instanceof Error ? err.message : "读取 AI 助手详情失败");
     } finally {
       setLoading(false);
     }
@@ -269,11 +304,11 @@ export function BotWorkbenchPanel({
     }
   };
 
-  const handleSendTurn = async (e: React.FormEvent) => {
-    e.preventDefault();
+  const handleSendTurn = async (e?: React.FormEvent) => {
+    e?.preventDefault();
     const prompt = draft.trim();
     if (!prompt || !bot || sendingTurn) return;
-    if (bot.lifecycleState === "archived") { onToast("协作者已归档，请先唤醒后再发起对话"); return; }
+    if (bot.lifecycleState === "archived") { onToast("该 AI 助手已归档，请先唤醒后再发起对话"); return; }
 
     abortRef.current?.abort();
     const controller = new AbortController();
@@ -288,6 +323,7 @@ export function BotWorkbenchPanel({
       const res = await cognitionApi.runBotDirectTurn(bot.id, {
         conversationId: activeConvId || undefined,
         prompt,
+        thinkingEffort,
         stream: true,
         signal: controller.signal,
         onTextDelta: (delta) => setStreamingReply((prev) => prev + delta),
@@ -365,7 +401,7 @@ export function BotWorkbenchPanel({
   const handleSaveProfile = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!bot) return;
-    if (!profile.name.trim() || !profile.persona.trim()) { onToast("协作者名称与人设原则不能为空"); return; }
+    if (!profile.name.trim() || !profile.persona.trim()) { onToast("AI 助手名称与人设原则不能为空"); return; }
     const maxSpendNum = profile.maxSpend.trim() ? Number(profile.maxSpend.trim()) : null;
     if (maxSpendNum !== null && (!Number.isFinite(maxSpendNum) || maxSpendNum <= 0)) { onToast("单轮消费上限需为大于 0 的数字"); return; }
     setSavingProfile(true);
@@ -397,7 +433,7 @@ export function BotWorkbenchPanel({
       setBot(updated);
       hydrateEditForm(updated);
       await onBotUpdated();
-      onToast("已保存协作者配置");
+      onToast("已保存 AI 助手配置");
     } catch (err) {
       onToast(`保存配置失败：${err instanceof Error ? err.message : "请检查输入"}`);
     } finally {
@@ -470,20 +506,20 @@ export function BotWorkbenchPanel({
   };
 
   const displayBot = bot ?? initialBot;
-  const avatar = resolveAvatar(displayBot);
+  const avatar = avatarOverride ?? resolveAvatar(displayBot);
   const isArchived = displayBot?.lifecycleState === "archived";
 
   return (
     <div className="space-y-6">
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-hairline pb-4">
         <div className="flex items-center gap-3 min-w-0">
-          <Button variant="ghost" size="icon" aria-label="返回协作者列表" onClick={onBack}>
+          <Button variant="ghost" size="icon" aria-label="返回 AI 助手列表" onClick={onBack}>
             <Icon name="arrowLeft" size="md" />
           </Button>
-          <BotAvatar seed={avatar.seed} role={avatar.role} size={48} status={sendingTurn ? "running" : "idle"} decorative />
+          <BotAvatar seed={avatar.seed} role={avatar.role} shape={avatar.shape} size={48} status={sendingTurn ? "running" : "idle"} decorative />
           <div className="min-w-0 space-y-1">
             <div className="flex flex-wrap items-center gap-2">
-              <h1 className="text-title font-semibold text-ink truncate">{displayBot?.name ?? "协作者工作台"}</h1>
+              <h1 className="font-editorial text-display font-semibold tracking-tight text-ink truncate">{displayBot?.name ?? "AI 助手工作台"}</h1>
               <Badge tone={isArchived ? "confirm" : "success"} size="xs" dot>{isArchived ? "已归档" : "活跃"}</Badge>
               {archivedMemoryCount > 0 ? <Badge tone="neutral" size="xs">休眠记忆 {archivedMemoryCount}</Badge> : null}
             </div>
@@ -498,16 +534,16 @@ export function BotWorkbenchPanel({
           ) : null}
           {bot ? (
             <Button variant={isArchived ? "primary" : "ghost"} size="sm" disabled={togglingLifecycle} onClick={() => void handleToggleArchive()}>
-              {togglingLifecycle ? "处理中…" : isArchived ? "唤醒协作者" : "归档休眠"}
+              {togglingLifecycle ? "处理中…" : isArchived ? "唤醒助手" : "归档休眠"}
             </Button>
           ) : null}
         </div>
       </div>
 
-      {loadError ? <ErrorBanner title="读取协作者详情失败" message={loadError} onRetry={() => void loadBotBundle()} /> : null}
+      {loadError ? <ErrorBanner title="读取 AI 助手详情失败" message={loadError} onRetry={() => void loadBotBundle()} /> : null}
 
       <Tabs
-        ariaLabel="Bot 工作台标签"
+        ariaLabel="AI 助手工作台标签"
         variant="underline"
         size="md"
         value={tab}
@@ -520,7 +556,7 @@ export function BotWorkbenchPanel({
       />
 
       {loading && !bot ? (
-        <div className="py-12 text-center text-caption text-ink-muted">正在加载协作者工作台…</div>
+        <div className="py-12 text-center text-caption text-ink-muted">正在加载 AI 助手工作台…</div>
       ) : tab === "chat" ? (
         <div className="space-y-4">
           <div className="flex flex-wrap items-center justify-between gap-2">
@@ -549,24 +585,24 @@ export function BotWorkbenchPanel({
 
           {chatError ? <ErrorBanner title="对话出错" message={chatError} onDismiss={() => setChatError(null)} /> : null}
 
-          <div className="rounded-card bg-recessed p-4 min-h-[280px] max-h-[520px] overflow-y-auto space-y-4">
+          <div className="rounded-card border border-hairline bg-surface p-4 min-h-[280px] max-h-[520px] overflow-y-auto space-y-5">
             {loadingTurns ? (
               <div className="py-12 text-center text-caption text-ink-muted">正在加载历史对话…</div>
             ) : turns.length === 0 && !pendingPrompt ? (
               <EmptyState
-                visual={<BotAvatar seed={avatar.seed} role={avatar.role} size={48} decorative />}
-                title={`与「${displayBot?.name ?? "协作者"}」开始 1v1 对话`}
+                visual={<BotAvatar seed={avatar.seed} role={avatar.role} shape={avatar.shape} size={48} decorative />}
+                title={`与「${displayBot?.name ?? "AI 助手"}」开始 1v1 对话`}
               />
             ) : (
               <>
                 {turns.map((t) => (
                   <div key={t.id} className="space-y-3">
                     <div className="flex justify-end">
-                      <div className="max-w-[82%] rounded-card bg-accent text-accent-fg px-4 py-3 text-ui whitespace-pre-wrap break-words">{t.userPrompt}</div>
+                      <div className="max-w-[82%] rounded-control bg-recessed text-ink px-4 py-2.5 text-ui whitespace-pre-wrap break-words">{t.userPrompt}</div>
                     </div>
                     <div className="flex items-start gap-3">
-                      <BotAvatar seed={avatar.seed} role={avatar.role} size={28} decorative className="mt-1" />
-                      <div className="flex-1 min-w-0 rounded-card bg-surface p-4 space-y-2">
+                      <BotAvatar seed={avatar.seed} role={avatar.role} shape={avatar.shape} size={28} decorative className="mt-1" />
+                      <div className="flex-1 min-w-0 space-y-2">
                         <div className="flex flex-wrap items-center gap-2 text-micro text-ink-muted">
                           <span className="font-medium text-ink">{displayBot?.name}</span>
                           <Badge tone="neutral" size="xs">{formatHarnessLabel(t.harness)}</Badge>
@@ -582,11 +618,11 @@ export function BotWorkbenchPanel({
                 {pendingPrompt ? (
                   <div className="space-y-3">
                     <div className="flex justify-end">
-                      <div className="max-w-[82%] rounded-card bg-accent text-accent-fg px-4 py-3 text-ui whitespace-pre-wrap break-words">{pendingPrompt}</div>
+                      <div className="max-w-[82%] rounded-control bg-recessed text-ink px-4 py-2.5 text-ui whitespace-pre-wrap break-words">{pendingPrompt}</div>
                     </div>
                     <div className="flex items-start gap-3">
-                      <BotAvatar seed={avatar.seed} role={avatar.role} size={28} status="running" decorative className="mt-1" />
-                      <div className="flex-1 min-w-0 rounded-card bg-surface p-4 space-y-2">
+                      <BotAvatar seed={avatar.seed} role={avatar.role} shape={avatar.shape} size={28} status="running" decorative className="mt-1" />
+                      <div className="flex-1 min-w-0 space-y-2">
                         <span className="text-micro text-ink-muted">正在思考与整理…</span>
                         {streamingReply ? <p className="text-body text-ink whitespace-pre-wrap break-words">{streamingReply}</p> : null}
                       </div>
@@ -597,20 +633,58 @@ export function BotWorkbenchPanel({
             )}
           </div>
 
-          <form onSubmit={(e) => void handleSendTurn(e)} className="space-y-2">
+          {/* Canonical 1v1 Prompt Composer with unified thinking-effort labels 关闭 / 轻量 / 均衡 / 深度 */}
+          <form
+            onSubmit={(e) => void handleSendTurn(e)}
+            className="rounded-composer border border-hairline bg-surface p-3 space-y-2.5"
+          >
             <Textarea
               aria-label="发送 1v1 消息"
+              variant="ghost"
+              autoGrow
               value={draft}
               onValueChange={setDraft}
-              rows={3}
+              rows={2}
               disabled={sendingTurn || isArchived}
-              placeholder={isArchived ? "协作者已归档，请先唤醒后再发起 1v1 对话…" : `直接向 ${displayBot?.name ?? "Bot"} 提问或布置任务…`}
-              onKeyDown={(e) => { if ((e.metaKey || e.ctrlKey) && e.key === "Enter") { e.preventDefault(); void handleSendTurn(e); } }}
+              placeholder={isArchived ? "该 AI 助手已归档，请先唤醒后再发起 1v1 对话…" : `直接向 ${displayBot?.name ?? "AI 助手"} 提问或交代任务…`}
+              textareaClassName="px-1"
+              onKeyDown={(e) => {
+                if ((e.metaKey || e.ctrlKey) && e.key === "Enter") {
+                  e.preventDefault();
+                  void handleSendTurn();
+                }
+              }}
             />
-            <div className="flex items-center justify-end gap-2">
-              <Button type="submit" variant="primary" size="sm" disabled={sendingTurn || isArchived || !draft.trim()}>
-                <Icon name="arrowUp" size="sm" strokeWidth={2} />{sendingTurn ? "回复中…" : "发送消息"}
-              </Button>
+            <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-hairline">
+              <div className="flex items-center gap-2">
+                <span className="text-micro text-ink-muted">思考深度</span>
+                <SegmentedControl
+                  ariaLabel="选择思考深度"
+                  value={thinkingEffort}
+                  onValueChange={(next) => setThinkingEffort(next as SilanThinkingEffort)}
+                  options={THINKING_EFFORT_OPTIONS}
+                />
+              </div>
+              <div className="flex items-center gap-2">
+                {sendingTurn ? (
+                  <Button
+                    variant="secondary"
+                    size="xs"
+                    onClick={() => abortRef.current?.abort()}
+                  >
+                    停止
+                  </Button>
+                ) : null}
+                <Button
+                  type="submit"
+                  variant="primary"
+                  size="sm"
+                  disabled={sendingTurn || isArchived || !draft.trim()}
+                >
+                  <Icon name="arrowUp" size="sm" strokeWidth={2} />
+                  {sendingTurn ? "回复中…" : "发送消息"}
+                </Button>
+              </div>
             </div>
           </form>
         </div>

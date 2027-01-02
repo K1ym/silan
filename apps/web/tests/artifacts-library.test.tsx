@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { CanvasDocument, NoteDocument, Space } from "@silan/contracts";
 import { ArtifactsLibraryView } from "../src/views/ArtifactsLibraryView.tsx";
@@ -208,6 +208,10 @@ describe("ArtifactsLibraryView", () => {
     );
 
     expect(screen.getByRole("heading", { name: "成果" })).toBeTruthy();
+    // Default scope shows finalized deliverables first; switch to 全部作品 to inspect all 4 items
+    expect(screen.getByText("已定稿 1 项 · 共 4 项")).toBeTruthy();
+    expect(screen.getByText("封面打样核对单")).toBeTruthy();
+    fireEvent.click(screen.getByRole("tab", { name: /全部作品/ }));
     expect(screen.getByText("共 4 项")).toBeTruthy();
     expect(screen.getByText("封面打样核对单")).toBeTruthy();
     expect(screen.getByText("采购预算测算表")).toBeTruthy();
@@ -239,7 +243,7 @@ describe("ArtifactsLibraryView", () => {
     expect(onOpenNote).toHaveBeenCalledWith("sp_alpha", "note_pinned_1");
 
     // Switch back to 全部 and filter by Space via Combobox
-    fireEvent.click(screen.getByRole("tab", { name: /全部/ }));
+    fireEvent.click(within(screen.getByRole("tablist", { name: "成果类型筛选" })).getByRole("tab", { name: /^全部/ }));
     const spaceCombo = screen.getByLabelText("按空间筛选");
     fireEvent.focus(spaceCombo);
     fireEvent.click(screen.getByLabelText("展开建议列表"));

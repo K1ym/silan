@@ -23,6 +23,8 @@ export interface MemoryGovernancePanelProps {
 
 type MemorySubTab = "ledger" | "conflicts" | "suppressions" | "consolidation";
 type ScopeFilterValue = "all" | MemoryScope;
+type LayerFilterValue = "all" | MemoryLayer;
+type StatusFilterValue = "active_only" | "include_archived";
 
 interface MemoryFormDraft {
   readonly scope: MemoryScope; readonly spaceId: string; readonly botId: string; readonly convId: string;
@@ -31,7 +33,7 @@ interface MemoryFormDraft {
 }
 
 const SCOPE_LABELS: Readonly<Record<MemoryScope, string>> = {
-  global: "全局", space: "空间", conversation: "对话", bot: "协作者私有", botInSpace: "协作者空间",
+  global: "全局", space: "空间", conversation: "对话", bot: "助手私有", botInSpace: "助手空间",
 };
 const SCOPE_OPTIONS = Object.entries(SCOPE_LABELS).map(([value, label]) => ({ value, label }));
 const LAYER_LABELS: Readonly<Record<MemoryLayer, string>> = {
@@ -94,6 +96,7 @@ export function MemoryGovernancePanel({ spaces, activeSpaceId, onToast, onMemory
   const defaultSpaceId = activeSpaceId ?? spaces[0]?.id ?? "";
   const [subTab, setSubTab] = useState<MemorySubTab>("ledger");
   const [scopeFilter, setScopeFilter] = useState<ScopeFilterValue>("all");
+  const [layerFilter, setLayerFilter] = useState<LayerFilterValue>("all");
   const [includeArchived, setIncludeArchived] = useState(false);
 
   const [memories, setMemories] = useState<MemoryItemView[]>([]);
@@ -154,13 +157,20 @@ export function MemoryGovernancePanel({ spaces, activeSpaceId, onToast, onMemory
     setLedgerError(null);
     try {
       const page = await cognitionApi.listMemories({
-        allowCrossSpace: true, includeArchived, scope: scopeFilter === "all" ? undefined : scopeFilter, limit: 100,
+        allowCrossSpace: true,
+        includeArchived,
+        scope: scopeFilter === "all" ? undefined : scopeFilter,
+        layer: layerFilter === "all" ? undefined : layerFilter,
+        limit: 100,
       });
-      setMemories(page.entries);
-      if (scopeFilter === "all" && !includeArchived) onMemoryCountChange?.(page.total);
+      const entries = Array.isArray(page?.entries) ? page.entries : [];
+      setMemories(entries);
+      if (scopeFilter === "all" && layerFilter === "all" && !includeArchived) {
+        onMemoryCountChange?.(typeof page?.total === "number" ? page.total : entries.length);
+      }
     } catch (err) { setLedgerError(errMsg(err, "读取记忆账本失败")); }
     finally { setLoadingLedger(false); }
-  }, [includeArchived, onMemoryCountChange, scopeFilter]);
+  }, [includeArchived, layerFilter, onMemoryCountChange, scopeFilter]);
 
   const loadGovernanceMeta = useCallback(async () => {
     setLoadingConflicts(true);
@@ -180,7 +190,7 @@ export function MemoryGovernancePanel({ spaces, activeSpaceId, onToast, onMemory
         setDraft((p) => (p.botId ? p : { ...p, botId: firstId }));
         setSupForm((p) => (p.botId ? p : { ...p, botId: firstId }));
       }
-      if (budget) {
+      if (budget?.policy) {
         setBudgetInfo(budget);
         setBudgetForm({
           daily: budget.policy.dailyReminderLimitUsd !== null ? String(budget.policy.dailyReminderLimitUsd) : "",
@@ -409,13 +419,15 @@ export function MemoryGovernancePanel({ spaces, activeSpaceId, onToast, onMemory
   }, [conflictEntries, memories]);
 
   const displayedMemories: MemoryItemView[] = useMemo(() => {
-    if (!hybridResult) return memories;
-    return hybridResult.hits.map((h) => ({
-      id: h.memoryId, title: h.title, content: h.content, scope: h.scope, layer: h.layer, spaceId: h.spaceId,
-      evidenceQuote: h.evidenceQuote, provenance: h.provenance, lifecycleState: "active", pinned: h.pinned,
-      updatedAtMs: h.recordedAtMs, createdAtMs: h.recordedAtMs, recordedAtMs: h.recordedAtMs, tags: h.tags, confidence: h.confidence, sourceRef: h.sourceRef,
-    }));
-  }, [hybridResult, memories]);
+    const base = !hybridResult
+      ? memories
+      : hybridResult.hits.map((h) => ({
+          id: h.memoryId, title: h.title, content: h.content, scope: h.scope, layer: h.layer, spaceId: h.spaceId,
+          evidenceQuote: h.evidenceQuote, provenance: h.provenance, lifecycleState: "active" as const, pinned: h.pinned,
+          updatedAtMs: h.recordedAtMs, createdAtMs: h.recordedAtMs, recordedAtMs: h.recordedAtMs, tags: h.tags, confidence: h.confidence, sourceRef: h.sourceRef,
+        }));
+    return layerFilter === "all" ? base : base.filter((m) => m.layer === layerFilter);
+  }, [hybridResult, layerFilter, memories]);
 
   return (
     <div className="space-y-6">
@@ -443,38 +455,83 @@ export function MemoryGovernancePanel({ spaces, activeSpaceId, onToast, onMemory
 
       {subTab === "ledger" ? (
         <div className="space-y-4">
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <div className="sm:hidden flex-1 min-w-[160px] max-w-[208px]">
-              <SelectField
-                ariaLabel="选择记忆作用域"
-                value={scopeFilter}
-                onValueChange={(v) => { setScopeFilter(v as ScopeFilterValue); setHybridResult(null); }}
-                options={[{ value: "all", label: "全部作用域" }, ...SCOPE_OPTIONS]}
-              />
+          {/* Single-row compact filter toolbar: search input + scope + layer + status dropdowns */}
+          <form
+            onSubmit={(e) => void handleHybridSearch(e)}
+            data-testid="memory-filter-toolbar"
+            className="flex flex-wrap lg:flex-nowrap items-center gap-2"
+          >
+            <div className="flex-1 min-w-[200px] flex items-center gap-2">
+              <div className="flex-1 min-w-0">
+                <Input
+                  size="sm"
+                  prefixIcon="search"
+                  clearable
+                  aria-label="搜索记忆内容"
+                  value={searchInput}
+                  onValueChange={(val) => {
+                    setSearchInput(val);
+                    if (!val.trim()) setHybridResult(null);
+                  }}
+                  placeholder="搜索记忆内容…"
+                />
+              </div>
+              <Button type="submit" variant="secondary" size="sm" disabled={searching || !searchInput.trim()}>
+                {searching ? "搜索中…" : "搜索记忆"}
+              </Button>
+              {hybridResult ? (
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  onClick={() => {
+                    setSearchInput("");
+                    setHybridResult(null);
+                  }}
+                >
+                  返回全部
+                </Button>
+              ) : null}
             </div>
-            <div className="hidden sm:block min-w-0 overflow-x-auto pb-1">
-              <Tabs
-                ariaLabel="按作用域筛选记忆"
-                variant="pill"
-                size="sm"
-                className="shrink-0 whitespace-nowrap"
-                value={scopeFilter}
-                onValueChange={(v) => { setScopeFilter(v as ScopeFilterValue); setHybridResult(null); }}
-                items={[{ value: "all", label: "全部" }, ...SCOPE_OPTIONS]}
-              />
-            </div>
-            <div className="flex items-center gap-2 shrink-0">
-              <Switch checked={includeArchived} onCheckedChange={setIncludeArchived} ariaLabel="显示已归档记忆" />
-              <span className="text-caption text-ink-secondary whitespace-nowrap">包含已归档</span>
-            </div>
-          </div>
 
-          <form onSubmit={(e) => void handleHybridSearch(e)} className="flex flex-col sm:flex-row gap-2">
-            <div className="flex-1 min-w-0">
-              <Input size="sm" prefixIcon="search" clearable aria-label="搜索记忆内容" value={searchInput} onValueChange={(val) => { setSearchInput(val); if (!val.trim()) setHybridResult(null); }} placeholder="搜索记忆内容…" />
+            <div className="flex flex-wrap sm:flex-nowrap items-center gap-2 shrink-0">
+              <div className="w-[132px]">
+                <SelectField
+                  ariaLabel="选择记忆作用域"
+                  value={scopeFilter}
+                  onValueChange={(v) => {
+                    setScopeFilter(v as ScopeFilterValue);
+                    setHybridResult(null);
+                  }}
+                  options={[{ value: "all", label: "全部作用域" }, ...SCOPE_OPTIONS]}
+                />
+              </div>
+              <div className="w-[124px]">
+                <SelectField
+                  ariaLabel="按层级筛选记忆"
+                  value={layerFilter}
+                  onValueChange={(v) => setLayerFilter(v as LayerFilterValue)}
+                  options={[
+                    { value: "all", label: "全部层级" },
+                    { value: "L0", label: "核心（L0）" },
+                    { value: "L1", label: "常用（L1）" },
+                    { value: "L2", label: "归档（L2）" },
+                  ]}
+                />
+              </div>
+              <div className="w-[128px]">
+                <SelectField
+                  ariaLabel="按状态筛选记忆"
+                  value={includeArchived ? "include_archived" : "active_only"}
+                  onValueChange={(v) =>
+                    setIncludeArchived((v as StatusFilterValue) === "include_archived")
+                  }
+                  options={[
+                    { value: "active_only", label: "仅活跃记忆" },
+                    { value: "include_archived", label: "包含已归档" },
+                  ]}
+                />
+              </div>
             </div>
-            <Button type="submit" variant="secondary" size="sm" disabled={searching || !searchInput.trim()}>{searching ? "搜索中…" : "搜索记忆"}</Button>
-            {hybridResult ? <Button variant="ghost" size="sm" onClick={() => { setSearchInput(""); setHybridResult(null); }}>返回全部</Button> : null}
           </form>
 
           {hybridResult ? (
@@ -509,15 +566,15 @@ export function MemoryGovernancePanel({ spaces, activeSpaceId, onToast, onMemory
                       <p className="text-caption text-ink-secondary line-clamp-3 break-words">{m.content}</p>
                       <div className="flex flex-wrap items-center gap-2 text-micro text-ink-muted">
                         <span>来源：{formatProvenance(m.provenance)}</span>
-                        {m.botId ? <span>· 协作者：{botNameMap.get(m.botId) ?? m.botId}</span> : null}
+                        {m.botId ? <span>· AI 助手：{botNameMap.get(m.botId) ?? m.botId}</span> : null}
                         {m.revision ? <span>· 第 {m.revision} 版</span> : null}
                         {m.updatedAtMs > 0 ? <span>· {formatRelativeTime(m.updatedAtMs)}</span> : null}
                       </div>
                     </div>
-                    <div className="flex flex-wrap items-center gap-1 shrink-0">
+                    <div className="flex flex-wrap items-center gap-1.5 shrink-0">
                       {isConfirmingForget ? (
-                        <div className="flex flex-wrap items-center gap-2 rounded-control bg-danger-surface px-3 py-1">
-                          <span className="text-micro font-medium text-danger">永久删除且不可恢复？</span>
+                        <div className="flex flex-wrap items-center gap-2 rounded-control border border-hairline bg-danger-surface px-3 py-1.5">
+                          <span className="text-micro font-medium text-danger">永久销毁且不可恢复？</span>
                           <Button
                             variant="danger"
                             size="xs"
@@ -539,14 +596,15 @@ export function MemoryGovernancePanel({ spaces, activeSpaceId, onToast, onMemory
                         <>
                           <Button variant="ghost" size="xs" onClick={() => void openEvidenceViewer(m)}><Icon name="quote" size="sm" />依据</Button>
                           {m.lifecycleState !== "archived" ? <Button variant="ghost" size="xs" onClick={() => openEditDialog(m)}><Icon name="pencil" size="sm" />修订</Button> : null}
-                          <Button variant="ghost" size="xs" onClick={() => void handleArchiveToggle(m)}>{m.lifecycleState === "archived" ? "唤醒" : "归档"}</Button>
+                          <Button variant="secondary" size="xs" onClick={() => void handleArchiveToggle(m)}>{m.lifecycleState === "archived" ? "唤醒" : "归档"}</Button>
                           <Button
                             variant="ghost"
                             size="xs"
                             disabled={isForgetting}
                             onClick={() => setConfirmingForgetId(m.id)}
-                            className="text-ink-muted hover:text-danger hover:bg-danger-surface"
+                            className="text-danger hover:text-danger hover:bg-danger-surface"
                           >
+                            <Icon name="trash" size="sm" />
                             彻底遗忘
                           </Button>
                         </>
