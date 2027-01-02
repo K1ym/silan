@@ -344,6 +344,7 @@ export async function runDetachedS2ResumeContinuation(params: {
   spaceScopedAuth: DaemonAuthContext;
   space: Space;
   liveSpace: Space;
+  personalContextSpace?: Space | null;
   fiberId: string;
   approved: boolean;
   actorId: string;
@@ -407,7 +408,7 @@ export async function runDetachedS2ResumeContinuation(params: {
   now: () => number;
 }): Promise<RunS2FiberResumeOutcome> {
   const {
-    deps, auth, spaceScopedAuth, space, liveSpace, fiberId, approved, actorId, snapshot, snapshotHandle,
+    deps, auth, spaceScopedAuth, space, liveSpace, personalContextSpace, fiberId, approved, actorId, snapshot, snapshotHandle,
     s2RunConfig, rulesUpdate, liveCtx, resumedHistory, safeInitialVault, liveMountedNames, liveAuthorizedNames,
     toolsRemoved, liveCap, remainingSteps, remainingCostUsd, apiKey, turnRedactor: detachedRedactor,
     callerScanner, spaceLeakFirewall, registry, continuationOwnerGrantEligible, createdGrantRef, createdMountRoot,
@@ -477,13 +478,13 @@ export async function runDetachedS2ResumeContinuation(params: {
     ...(liveCtx.externalActiveConstraintsBlock ? { externalActiveConstraintsBlock: liveCtx.externalActiveConstraintsBlock } : {}),
     prompt: "", turnKind: "space_runtime", conversationId: snapshot.conversationId, thinkingEffort: snapshot.thinkingEffort,
     explicitWeight: snapshot.turnWeight, allowedTools: liveMountedNames, authorizedTools: liveAuthorizedNames, initialMountedTools: liveMountedNames,
-    capCeiling: liveCap, mountedFolders: liveSpace.mountedFolders, maxTokens: snapshot.maxTokens, ...(liveCtx.effectiveS2ContextWindowOverride !== undefined ? { s2ContextWindowOverride: liveCtx.effectiveS2ContextWindowOverride } : {}), maxToolSteps: remainingSteps,
+    capCeiling: liveCap, mountedFolders: (personalContextSpace ?? liveSpace).mountedFolders, maxTokens: snapshot.maxTokens, ...(liveCtx.effectiveS2ContextWindowOverride !== undefined ? { s2ContextWindowOverride: liveCtx.effectiveS2ContextWindowOverride } : {}), maxToolSteps: remainingSteps,
     maxCostUsd: remainingCostUsd, apiKey, redactor: detachedRedactor.executorRedactor, outboundRedactor: deps.redactor,
     scanner: callerScanner, s2ToolRegistry: registry, s2InitialHistory: resumedHistory, s2InitialVaultEntries: safeInitialVault,
     s2SteerQueue: detachedSteerQueue,
     ...(continuationOwnerGrantEligible ? { s2ExtraGuidelines: buildExplicitDirectoryGrantGuidelines() } : {}),
     s2Backend: createS2ToolBackend({
-      deps, auth: spaceScopedAuth, ownerGrantEligible: continuationOwnerGrantEligible, space: liveSpace, bot: null,
+      deps, auth: spaceScopedAuth, ownerGrantEligible: continuationOwnerGrantEligible, space: liveSpace, ...(personalContextSpace ? { contextSpace: personalContextSpace, personalContextSpace, requiredContextSpaceId: personalContextSpace.id } : {}), bot: null,
       actorId: snapshot.actorId, actorScope: snapshot.actorScope, runId: snapshot.runId,
       memoryCtx: liveCtx.memoryCtx, redactor: detachedRedactor.executorRedactor,
       leakFirewall: spaceLeakFirewall, validateRunBasis: validateResumeBasis,

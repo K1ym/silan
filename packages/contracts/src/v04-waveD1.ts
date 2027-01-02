@@ -339,6 +339,7 @@ export const CapabilityCellSchema = z
     expiresAtMs: NonNegativeEpochMsSchema.nullable().default(null),
     lastUsedAtMs: NonNegativeEpochMsSchema.nullable().default(null),
     revokedReason: z.string().max(1000).nullable().default(null),
+    plainReason: z.string().max(1000).nullable().optional(),
     createdAtMs: NonNegativeEpochMsSchema,
     updatedAtMs: NonNegativeEpochMsSchema,
   })

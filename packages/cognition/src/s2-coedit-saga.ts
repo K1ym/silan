@@ -345,7 +345,9 @@ export async function stageOrExecuteCoEditBatch(params: {
         metrics,
         nowMs: evalNow,
       });
-      if (evalRes.transition && existingCell) {
+      // Out-of-envelope S2 co-edit batches (e.g. 2 files while trial/standing cell limit is 1 file)
+      // simply fall back to one-time human confirmation (ASK) without revoking an active standing privilege.
+      if (evalRes.transition && existingCell && evalRes.transition.eventKind !== "drift_revoked") {
         trustCellStore.applyTransition(existingCell.id, evalRes.transition, metrics, authorityEpoch);
       }
       if (!params.forceAsk && evalRes.decision === "AUTO_EXECUTE" && existingCell) {

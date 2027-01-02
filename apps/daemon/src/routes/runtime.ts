@@ -20,6 +20,7 @@ import { buildStaleRunBasisPayload, captureRunBasis, isSpaceCompartmentShredded,
 import { buildTurnRedactor, canCallProviderModel, formatSseFrame, getCallerSpaceScanner, resolveProviderApiKey, scrubSecretPatterns, SILAN_TURN_TOOLS, STATIC_SILAN_SYSTEM_PREFIX } from "../runtime/tools.ts";
 import { collectDisclosedCompartmentIds, collectExcludedTensionCompartmentIds, createLinkedTurnAbort, prepareSpaceTurnSpeaker } from "../runtime/bot-turn.ts";
 import { buildLocalSpaceContextReply, ensureNonEmptySingleTurnResult } from "../runtime/single-turn-fallback.ts";
+import { resolveLivePersonalContextSpace, resolveUnifiedTurnContextSpace } from "../s2/context-space.ts";
 import { buildRuntimeS2RunConfig, isPersonalChatSpaceAlias, resolveOrProvisionPersonalInboxSpace } from "../s2/space-instructions.ts";
 import { discoverSpaceMcpS2Tools } from "../s2/mcp-plugin.ts";
 import { getAuthorizedSpaceNodeTurnTools, registerPreDiscoveredRunExtraTools, withSpaceNodeToolsDeps } from "../s2/node-tools-plugin.ts";
@@ -199,6 +200,12 @@ export function registerRuntimeRoutes(app: Hono<{ Variables: DaemonVariables }>,
     if (space.lifecycleState === "archived") {
       return c.json({ error: `SpaceArchived: wake space '${space.id}' before starting new turns` }, 409);
     }
+    const { contextSpace, personalContextSpace } = resolveUnifiedTurnContextSpace(
+      deps,
+      auth,
+      space,
+      body.contextSpaceId,
+    );
 
     // 1. Parse optional multimodal attachments (`F-03.01`) & pre-send secret scan (ZERO echo, ZERO persistence)
     let parsedAttachments: Awaited<ReturnType<typeof parseRuntimeAttachments>> | null = null;
@@ -333,9 +340,12 @@ export function registerRuntimeRoutes(app: Hono<{ Variables: DaemonVariables }>,
         })
       : null;
     const runBasis = captureRunBasis(deps, space);
+    const contextSpaceBasis = personalContextSpace ? captureRunBasis(deps, personalContextSpace) : null;
     const authorityEpoch = runBasis.authorityEpoch;
     const speakerRes = prepareSpaceTurnSpeaker(deps, {
       space,
+      contextSpace: personalContextSpace,
+      contextSpaceId: body.contextSpaceId ?? null,
       prompt: body.prompt,
       conversationId,
       actorId,
@@ -403,7 +413,7 @@ export function registerRuntimeRoutes(app: Hono<{ Variables: DaemonVariables }>,
     }
     prepared.speaker = { ...prepared.speaker, harness: harnessRes.speakerHarness };
     const s2RunConfig = buildRuntimeS2RunConfig({
-      registry: deps.s2AssetRegistry, dataDir: deps.dataDir, space, botId: prepared.bot?.id ?? null,
+      registry: deps.s2AssetRegistry, dataDir: deps.dataDir, space, ...(personalContextSpace ? { contextSpace: personalContextSpace } : {}), botId: prepared.bot?.id ?? null,
       seamsStore: deps.seamsStore, turnProfile: body.profile, turnTargetRef: prepared.memoryCtx.targetRef ?? null, provider, modelId,
       redactor: auth.isHuman && space.spaceKind !== "shared" ? deps.getRedactorForAuth(auth) : deps.getRedactorForSpace(space.id),
       scanner: scannerToUse,
@@ -441,7 +451,7 @@ export function registerRuntimeRoutes(app: Hono<{ Variables: DaemonVariables }>,
     const situationFrame = buildSituationFrame({
       spaceId: space.id,
       nowMs: now,
-      mountedFolders: space.mountedFolders,
+      mountedFolders: personalContextSpace ? personalContextSpace.mountedFolders : space.mountedFolders,
       folderProvider: deps.folderSnapshotProvider,
       mandates: spaceMandates,
       commitments: spaceCommitments,
@@ -692,7 +702,12 @@ export function registerRuntimeRoutes(app: Hono<{ Variables: DaemonVariables }>,
 
     const checkSpaceBasis = () => {
       const check = validateRunBasis(deps, runBasis);
-      return check.ok ? ({ ok: true } as const) : ({ ok: false, status: 409, payload: buildStaleRunBasisPayload(runBasis, check) } as const);
+      if (!check.ok) return { ok: false, status: 409, payload: buildStaleRunBasisPayload(runBasis, check) } as const;
+      if (contextSpaceBasis && personalContextSpace) {
+        const ctxCheck = validateRunBasis(deps, contextSpaceBasis);
+        if (!ctxCheck.ok) return { ok: false, status: 409, payload: buildStaleRunBasisPayload(contextSpaceBasis, ctxCheck) } as const;
+      }
+      return { ok: true } as const;
     };
     const turnReq = {
       provider: provider!,
@@ -718,7 +733,7 @@ export function registerRuntimeRoutes(app: Hono<{ Variables: DaemonVariables }>,
       let bridged!: ReturnType<typeof startStandaloneExecutorTurn>;
       bridged = startStandaloneExecutorTurn({
         deps: turnDeps, auth, executedHarness: harnessRes.executedHarness, explicitHarnessRequested: body.harness !== undefined, turnKind: "space_runtime",
-        turnId, space, bot: prepared.bot, spaceBot: prepared.spaceBot, actorId, conversationId,
+        turnId, space, ...(contextSpace ? { contextSpace } : {}), ...(personalContextSpace ? { personalContextSpace } : {}), bot: prepared.bot, spaceBot: prepared.spaceBot, actorId, conversationId,
         taskId: body.taskId, provider: provider ?? harnessRes.executedHarness, modelId: modelId ?? harnessRes.executedHarness,
         fallbackCandidates: body.fallbackCandidates, sourceCompartmentIds: runBasis.disclosedCompartmentIds,
         staticSystemPrefix: turnReq.staticSystemPrefix, dynamicContext, ...(attachmentDynamicSegment ? { attachmentDynamicSegment } : {}), prompt: body.prompt, history, priorHistoryWindow,
@@ -731,7 +746,14 @@ export function registerRuntimeRoutes(app: Hono<{ Variables: DaemonVariables }>,
         s2RunConfig, memoryCtx: prepared.memoryCtx, abortController: turnAbort.controller,
         validateRunBasis: () => {
           const check = validateRunBasis(deps, runBasis);
-          return check.ok ? { ok: true } : { ok: false, reason: check.reason };
+          if (!check.ok) return { ok: false, reason: check.reason };
+          if (contextSpaceBasis && personalContextSpace) {
+            const ctxCheck = validateRunBasis(deps, contextSpaceBasis);
+            if (!ctxCheck.ok) return { ok: false, reason: ctxCheck.reason };
+            const liveCtx = resolveLivePersonalContextSpace(deps, space, personalContextSpace.id);
+            if (!liveCtx.ok) return { ok: false, reason: liveCtx.reason ?? "context_space_inactive" };
+          }
+          return { ok: true };
         },
         ...(acceptedAttemptId
           ? buildDetachedRuntimeTurnHooks({

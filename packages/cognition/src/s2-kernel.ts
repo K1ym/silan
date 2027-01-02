@@ -277,6 +277,7 @@ export async function runS2ExecutionLoop(params: RunS2ExecutionLoopParams): Prom
     l2CompactionsTriggered: 0,
     compactionDiagnostics: [],
   };
+  let totalThinkingDurationMs = 0;
 
   const loopProgram = loopBounded<LoopState>(maxTotalIterations, initialState, (state, iter) => {
     return async (ctx) => {
@@ -365,7 +366,12 @@ export async function runS2ExecutionLoop(params: RunS2ExecutionLoopParams): Prom
                 }
               }
               folder.markAllObserved();
+              const callStartMs = now();
               const res = await params.callModel(stepInput);
+              const callElapsedMs = Math.max(0, Math.round(now() - callStartMs));
+              if (typeof res.thinking === "string" && res.thinking.trim().length > 0) {
+                totalThinkingDurationMs += callElapsedMs;
+              }
               return { value: res, taint: foldS2TaintToVmLevel(state.s2TaintState) };
             },
           )(ctx);
@@ -617,6 +623,12 @@ export async function runS2ExecutionLoop(params: RunS2ExecutionLoopParams): Prom
     const foldStats = folder.getStats();
     const finalS2Taint = finalTagged.value.s2TaintState;
     const finalPcTaint = joinTaint(finalTagged.taint, foldS2TaintToVmLevel(finalS2Taint));
+    const hasAnyThinking =
+      totalThinkingDurationMs > 0 ||
+      finalTagged.value.finalThinking.trim().length > 0 ||
+      finalTagged.value.history.some(
+        (m) => m.role === "assistant" && typeof m.thinking === "string" && m.thinking.trim().length > 0,
+      );
     const trace = S2ExecutionTraceSchema.parse({
       runId,
       stepsExecuted: finalTagged.value.stepsExecuted,
@@ -636,6 +648,7 @@ export async function runS2ExecutionLoop(params: RunS2ExecutionLoopParams): Prom
       l2CompactionsTriggered: recoveryCounters.l2CompactionsTriggered,
       steeringDeliveredCount: finalTagged.value.steeringDeliveredCount,
       followUpsDeliveredCount: finalTagged.value.followUpsDeliveredCount,
+      ...(hasAnyThinking ? { thinkingDurationMs: totalThinkingDurationMs } : {}),
     });
 
     const result: RunS2ExecutionLoopResult = {

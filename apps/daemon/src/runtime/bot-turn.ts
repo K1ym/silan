@@ -6,6 +6,10 @@ import {
 } from "../../../../packages/cognition/src/index.ts";
 import {
   attenuateBotDisclosurePolicy,
+  PERSONAL_CHAT_SPACE_ALIAS,
+  PERSONAL_INBOX_COMPARTMENT_ID,
+  PERSONAL_INBOX_SPACE_ID,
+  PERSONAL_INBOX_SYSTEM_TAG,
   type Bot,
   type BotDisclosurePolicy,
   type MemoryCallerMode,
@@ -20,7 +24,7 @@ import {
 import { scrubSecretPatterns } from "../../../../packages/secrets/src/index.ts";
 import { deriveActorId, isReservedCompartmentId, isUnrestrictedHuman, resolveAuthorizedSpaceId } from "../routes/helpers.ts";
 import { resolveCognitionQueries } from "../stores/cognition-queries.ts";
-import { isBotCompartmentShredded, isSpaceCompartmentShredded } from "./basis.ts";
+import { isBotCompartmentShredded, isCompartmentShreddedAnywhere, isSpaceCompartmentShredded } from "./basis.ts";
 import { getCallerSpaceScanner } from "./tools.ts";
 import { enforceSharedSpacePolicy, getSharedSpaceStrictCompartment } from "../security/shared-space-policy.ts";
 import type {
@@ -123,6 +127,109 @@ export function collectExcludedTensionCompartmentIds(
   return [...excluded];
 }
 
+function isGlobalChatMemorySharingEnabled(deps: Pick<RouteStorageCoreDeps, "store">): boolean {
+  if (typeof deps.store.readRuntimeModelSettings !== "function") return true;
+  try {
+    return deps.store.readRuntimeModelSettings().shareGlobalChatMemoryWithSpaces !== false;
+  } catch {
+    return true;
+  }
+}
+
+function applyPersonalGlobalChatMemoryPolicy(params: {
+  readonly deps: ExclusionDeps;
+  readonly unrestricted: boolean;
+  readonly isBotCaller: boolean;
+  readonly space: Space | null;
+  readonly spaceId: string | null;
+  readonly contextSpace?: Space | null;
+  readonly contextSpaceId?: string | null;
+  readonly baseExcludedCompartmentIds?: readonly string[];
+  readonly baseDisclosedCompartmentIds?: readonly string[];
+}): {
+  readonly excludedCompartmentIds?: string[];
+  readonly grantedCompartmentIds?: readonly string[];
+} {
+  const excludedSet = new Set<string>(params.baseExcludedCompartmentIds ?? []);
+  if (!params.unrestricted) {
+    return {
+      excludedCompartmentIds: excludedSet.size > 0 ? [...excludedSet] : undefined,
+      grantedCompartmentIds: undefined,
+    };
+  }
+  const grantedSet = new Set<string>(params.baseDisclosedCompartmentIds ?? []);
+  const isShared = params.space?.spaceKind === "shared";
+  if (isShared || params.isBotCaller || !params.spaceId) {
+    return {
+      excludedCompartmentIds: excludedSet.size > 0 ? [...excludedSet] : undefined,
+      grantedCompartmentIds: grantedSet.size > 0 ? [...grantedSet] : undefined,
+    };
+  }
+  const isPersonalTarget =
+    params.space !== null
+      ? params.space.spaceKind === "personal" &&
+        params.space.lifecycleState === "active" &&
+        params.space.status === "active" &&
+        !isSpaceCompartmentShredded(params.deps, params.space)
+      : params.spaceId === PERSONAL_INBOX_SPACE_ID &&
+        !isCompartmentShreddedAnywhere(params.deps, PERSONAL_INBOX_COMPARTMENT_ID);
+  if (!isPersonalTarget) {
+    return {
+      excludedCompartmentIds: excludedSet.size > 0 ? [...excludedSet] : undefined,
+      grantedCompartmentIds: grantedSet.size > 0 ? [...grantedSet] : undefined,
+    };
+  }
+
+  const shareGlobalChatMemory = isGlobalChatMemorySharingEnabled(params.deps);
+  const isInboxTurn =
+    params.spaceId === PERSONAL_INBOX_SPACE_ID || Boolean(params.space?.tags.includes(PERSONAL_INBOX_SYSTEM_TAG));
+  const inboxSpace = params.deps.store.getSpace(PERSONAL_INBOX_SPACE_ID);
+  const inboxShredded =
+    excludedSet.has(PERSONAL_INBOX_COMPARTMENT_ID) ||
+    isCompartmentShreddedAnywhere(params.deps, PERSONAL_INBOX_COMPARTMENT_ID) ||
+    Boolean(inboxSpace && isSpaceCompartmentShredded(params.deps, inboxSpace));
+
+  if (!shareGlobalChatMemory) {
+    if (!isInboxTurn && !(params.baseDisclosedCompartmentIds ?? []).includes(PERSONAL_INBOX_COMPARTMENT_ID)) {
+      excludedSet.add(PERSONAL_INBOX_COMPARTMENT_ID);
+    }
+    return {
+      excludedCompartmentIds: excludedSet.size > 0 ? [...excludedSet] : undefined,
+      grantedCompartmentIds: grantedSet.size > 0 ? [...grantedSet] : undefined,
+    };
+  }
+
+  if (!isInboxTurn) {
+    if (!inboxShredded) {
+      grantedSet.add(PERSONAL_INBOX_COMPARTMENT_ID);
+    }
+  } else {
+    const candidateCtx =
+      params.contextSpace ??
+      (params.contextSpaceId && params.contextSpaceId !== PERSONAL_CHAT_SPACE_ALIAS && params.contextSpaceId !== PERSONAL_INBOX_SPACE_ID
+        ? (params.deps.store.getSpace(params.contextSpaceId) ?? null)
+        : null);
+    if (
+      candidateCtx &&
+      candidateCtx.id !== PERSONAL_INBOX_SPACE_ID &&
+      !candidateCtx.tags.includes(PERSONAL_INBOX_SYSTEM_TAG) &&
+      candidateCtx.spaceKind === "personal" &&
+      candidateCtx.lifecycleState === "active" &&
+      candidateCtx.status === "active" &&
+      candidateCtx.archivedAtMs === null &&
+      !isSpaceCompartmentShredded(params.deps, candidateCtx) &&
+      !excludedSet.has(candidateCtx.compartmentId)
+    ) {
+      grantedSet.add(candidateCtx.compartmentId);
+    }
+  }
+
+  return {
+    excludedCompartmentIds: excludedSet.size > 0 ? [...excludedSet] : undefined,
+    grantedCompartmentIds: grantedSet.size > 0 ? [...grantedSet] : undefined,
+  };
+}
+
 /**
  * Shared fail-closed authorization & disclosure builder for all memory read endpoints
  * (`GET/POST /api/memory/window`, `POST /api/memory/search`, `GET /api/memory/:id`, `/evidence`).
@@ -132,6 +239,7 @@ export function resolveMemoryReadAccess(
   auth: DaemonAuthContext,
   params: {
     spaceId?: string | null;
+    contextSpaceId?: string | null;
     conversationId?: string | null;
     botId?: string | null;
     callerMode?: MemoryCallerMode;
@@ -183,16 +291,31 @@ export function resolveMemoryReadAccess(
     return { ok: false, status: 400, error: "BotIdRequired: callerMode 'bot' requires a botId" };
   }
 
-  const scopeCheck = resolveAuthorizedSpaceId(auth, params.spaceId);
+  const normalizedSpaceId =
+    unrestricted &&
+    params.spaceId === PERSONAL_CHAT_SPACE_ALIAS &&
+    deps.store.getSpace(PERSONAL_CHAT_SPACE_ALIAS) === undefined
+      ? PERSONAL_INBOX_SPACE_ID
+      : params.spaceId;
+  const scopeCheck = resolveAuthorizedSpaceId(auth, normalizedSpaceId);
   if (!scopeCheck.ok) return scopeCheck;
 
+  let resolvedSpace: Space | null = null;
   if (scopeCheck.spaceId) {
-    const space = deps.store.getSpace(scopeCheck.spaceId);
+    const space = deps.store.getSpace(scopeCheck.spaceId) ?? null;
+    resolvedSpace = space;
     if (space && isSpaceCompartmentShredded(deps, space)) {
       return {
         ok: false,
         status: 410,
         error: `CompartmentShredded: space '${space.id}' was crypto-shredded`,
+      };
+    }
+    if (!space && scopeCheck.spaceId === PERSONAL_INBOX_SPACE_ID && isCompartmentShreddedAnywhere(deps, PERSONAL_INBOX_COMPARTMENT_ID)) {
+      return {
+        ok: false,
+        status: 410,
+        error: `CompartmentShredded: compartment '${PERSONAL_INBOX_COMPARTMENT_ID}' was crypto-shredded`,
       };
     }
   }
@@ -243,6 +366,16 @@ export function resolveMemoryReadAccess(
   }
 
   const exclusions = collectLiveMemoryExclusions(deps, { callerMode: params.callerMode });
+  const globalChatGrants = applyPersonalGlobalChatMemoryPolicy({
+    deps,
+    unrestricted,
+    isBotCaller: Boolean(params.botId || params.callerMode === "bot"),
+    space: resolvedSpace,
+    spaceId: scopeCheck.spaceId,
+    contextSpaceId: params.contextSpaceId,
+    baseExcludedCompartmentIds: exclusions.excludedCompartmentIds,
+    baseDisclosedCompartmentIds: params.disclosedCompartmentIds,
+  });
   const ctx: MemoryAccessContext = enforceSharedSpacePolicy(deps, {
     actorId: deriveActorId(auth),
     spaceId: scopeCheck.spaceId,
@@ -257,10 +390,10 @@ export function resolveMemoryReadAccess(
     includeArchived: Boolean(params.includeArchived),
     targetSpaceIds: params.targetSpaceIds,
     shareOwnPrivateInSpaces,
-    excludedCompartmentIds: exclusions.excludedCompartmentIds,
+    excludedCompartmentIds: globalChatGrants.excludedCompartmentIds,
     excludedBotIds: exclusions.excludedBotIds,
     grantedMemoryIds: unrestricted ? params.disclosedMemoryIds : undefined,
-    grantedCompartmentIds: unrestricted ? params.disclosedCompartmentIds : undefined,
+    grantedCompartmentIds: globalChatGrants.grantedCompartmentIds,
     validAtMs: params.validAtMs,
     asOfRecordedMs: params.asOfRecordedMs,
     ...(normalizedTargetRef !== undefined ? { targetRef: normalizedTargetRef } : {}),
@@ -278,6 +411,8 @@ export function prepareSpaceTurnSpeaker(
   deps: PrepareSpeakerDeps,
   params: {
     space: Space;
+    contextSpace?: Space | null;
+    contextSpaceId?: string | null;
     prompt: string;
     conversationId: string;
     actorId: string;
@@ -424,6 +559,17 @@ export function prepareSpaceTurnSpeaker(
     const exclusions = collectLiveMemoryExclusions(deps, {
       callerMode: unrestricted ? "silan_brain" : undefined,
     });
+    const globalChatGrants = applyPersonalGlobalChatMemoryPolicy({
+      deps,
+      unrestricted,
+      isBotCaller: false,
+      space: params.space,
+      spaceId: params.space.id,
+      contextSpace: params.contextSpace,
+      contextSpaceId: params.contextSpaceId,
+      baseExcludedCompartmentIds: exclusions.excludedCompartmentIds,
+      baseDisclosedCompartmentIds: !isShared && unrestricted ? params.disclosedCompartmentIds : undefined,
+    });
     const memoryCtx: MemoryAccessContext = enforceSharedSpacePolicy(deps, {
       actorId: params.actorId,
       spaceId: params.space.id,
@@ -434,10 +580,10 @@ export function prepareSpaceTurnSpeaker(
       includeAllBots: !isShared && unrestricted,
       allowCrossSpace: Boolean(!isShared && params.allowCrossSpace && unrestricted),
       includeArchived: Boolean(params.includeArchived),
-      excludedCompartmentIds: exclusions.excludedCompartmentIds,
+      excludedCompartmentIds: globalChatGrants.excludedCompartmentIds,
       excludedBotIds: exclusions.excludedBotIds,
       grantedMemoryIds: !isShared && unrestricted ? params.disclosedMemoryIds : undefined,
-      grantedCompartmentIds: !isShared && unrestricted ? params.disclosedCompartmentIds : undefined,
+      grantedCompartmentIds: !isShared && unrestricted ? globalChatGrants.grantedCompartmentIds : undefined,
       strictCompartmentId: getSharedSpaceStrictCompartment(deps, params.space.id),
       ...(params.validAtMs !== undefined ? { validAtMs: params.validAtMs } : {}),
       ...(normalizedTargetRef !== undefined ? { targetRef: normalizedTargetRef } : {}),

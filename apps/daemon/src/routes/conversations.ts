@@ -23,6 +23,7 @@ import { flushConversationOutboxAtTurnBoundary, isIdentifiedHumanOwner } from ".
 import { composeSafeDeliveredTurnUserPrompt } from "../runtime/executor-turn-bridge.ts";
 import type { buildTurnRedactor } from "../runtime/tools.ts";
 import { buildDetachedRunStatus } from "../s2/run-status.ts";
+import { sanitizeUnmountedFolderReplyText } from "../s2/context-space.ts";
 import { resolveOrProvisionPersonalInboxSpace, type RuntimeS2RunConfig } from "../s2/space-instructions.ts";
 import { purgeConversationS2Artifacts } from "../s2/trajectory-store.ts";
 import { inspectExecutorOutputPayload, resolveSensitiveWriteFirewall } from "../security/sensitive-write-guard.ts";
@@ -588,7 +589,7 @@ export function commitSpaceRuntimeTurnIfBasisValid(params: {
     scanner: scannerToUse,
   });
   const recordedUserPrompt = composedUserTurn.userPrompt;
-  let safeReply = turnRedactor.redactText(replyText);
+  let safeReply = sanitizeUnmountedFolderReplyText(turnRedactor.redactText(replyText));
   const replyGuard = inspectExecutorOutputPayload({
     firewall: writeFirewall,
     scanner: scannerToUse,
