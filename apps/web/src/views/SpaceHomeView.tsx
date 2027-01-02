@@ -1,46 +1,20 @@
 import { useEffect, useMemo, useState, type DragEvent } from "react";
-import type { CanvasDocument, NoteDocument, Space } from "@silan/contracts";
+import type { CanvasDocument, NoteBlock, NoteDocument, Space } from "@silan/contracts";
 import {
-  ArtifactCard,
-  Badge,
-  Button,
-  ContextMenu,
-  DropdownMenu,
-  EmptyState,
-  ErrorBanner,
-  Icon,
-  InlineRenameInput,
-  MobileGlassButton,
-  Tooltip,
-  toast,
-  type ArtifactCoverToken,
+  ArtifactCard, Badge, Button, ContextMenu, DropdownMenu, EmptyState, ErrorBanner,
+  Icon, InlineRenameInput, MobileGlassButton, Tooltip, toast, type ArtifactCoverToken,
 } from "@silan/ui/components";
-import {
-  NOTE_VIEW_PREFS_EVENT,
-  normalizePaperToneId,
-  type PaperToneId,
-} from "../hooks/usePaperEditor.ts";
+import { NOTE_VIEW_PREFS_EVENT, normalizePaperToneId, type PaperToneId } from "../hooks/usePaperEditor.ts";
 import { isCustomCoverUrl, type DocumentCoverId } from "../lib/covers.ts";
-import { extractNoteSnippet, formatRelativeTime } from "../lib/note-ops.ts";
+import { formatRelativeTime } from "../lib/note-ops.ts";
 import { markdownToNotePayload } from "../lib/shell-layout.ts";
+import { silanApi, type SpaceActivityViewModel, type SpaceContentsView } from "../transport/api.ts";
 import {
-  silanApi,
-  type SpaceActivityViewModel,
-  type SpaceContentsView,
-} from "../transport/api.ts";
-import {
-  buildCanvasContextMenuItems,
-  buildNoteContextMenuItems,
-  renameCanvasTitle,
-  renameNoteTitle,
+  buildCanvasContextMenuItems, buildNoteContextMenuItems, renameCanvasTitle, renameNoteTitle,
   type ArtifactMutationBridge,
 } from "./ArtifactContextMenuHelper.ts";
 import { useRightRailShellChrome } from "./RightRailPortal.tsx";
-import {
-  SpaceInviteUpgradeDialog,
-  SpaceMountedBrowserSection,
-  SpaceMountFolderDialog,
-} from "./SpaceFolderDialogs.tsx";
+import { SpaceInviteUpgradeDialog, SpaceMountedBrowserSection, SpaceMountFolderDialog } from "./SpaceFolderDialogs.tsx";
 import type { SpaceDrawerKind } from "./SpaceGovernanceDrawers.tsx";
 
 const SPACE_VIEW_MODE_KEY = "silan.space.view-mode.v1";
@@ -48,18 +22,98 @@ const COVER_STORAGE_KEY = "silan.note.covers.v1";
 const VIEW_PREFS_STORAGE_KEY = "silan.note.view-prefs.v1";
 
 const CURATED_COVER_TOKENS = new Set<ArtifactCoverToken>([
-  "storm-cobalt",
-  "collab-cobalt",
-  "memory-cobalt",
-  "hero-cobalt",
-  "sainte-adresse",
-  "vantage",
-  "ionian",
-  "chalk-cliffs",
-  "monk-cobalt",
+  "storm-cobalt", "collab-cobalt", "memory-cobalt", "hero-cobalt", "sainte-adresse",
+  "vantage", "ionian", "chalk-cliffs", "monk-cobalt",
 ]);
 
 type SpaceSortMode = "updated" | "title";
+
+interface SpaceDirectFileEntry {
+  readonly name?: string;
+  readonly path: string;
+  readonly sizeBytes?: number | null;
+}
+
+function cleanExcerptSyntax(raw: string): string {
+  return raw
+    .replace(/\[\[([^\]|]+)(?:\|([^\]]+))?\]\]/g, (_, target: string, alias?: string) =>
+      (alias || target).trim(),
+    )
+    .replace(/\[\[|\]\]/g, "")
+    .replace(/!\[([^\]]*)\]\([^)]*\)/g, "$1")
+    .replace(/\[([^\]]+)\]\([^)]*\)/g, "$1")
+    .replace(/`+([^`]*)`+/g, "$1")
+    .replace(/\*\*\*([^*]+)\*\*\*/g, "$1")
+    .replace(/\*\*([^*]+)\*\*/g, "$1")
+    .replace(/\*([^*]+)\*/g, "$1")
+    .replace(/___([^_]+)___/g, "$1")
+    .replace(/__([^_]+)__/g, "$1")
+    .replace(/~~([^~]+)~~/g, "$1")
+    .replace(/[*`#]/g, "")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+function cleanBlockProse(raw: string, kind: NoteBlock["kind"]): string {
+  if (kind === "divider") return "";
+  if (kind === "surface") {
+    try {
+      const parsed = JSON.parse(raw) as { title?: string; summary?: string };
+      if (parsed.title) {
+        return parsed.summary ? `交互工具：${parsed.title} — ${parsed.summary}` : `交互工具：${parsed.title}`;
+      }
+    } catch {
+      return "包含交互工具块";
+    }
+  }
+  const lines = raw
+    .split(/\r?\n/)
+    .map((l) => l.trim())
+    .filter((l) => l.length > 0);
+  const parts: string[] = [];
+  for (const line of lines) {
+    if (/^\|?(?:\s*:?-{2,}:?\s*\|)+\s*:?-{2,}:?\s*\|?$/.test(line)) continue;
+    if (kind === "table" || /^\|.+\|$/.test(line)) {
+      const cells = line
+        .replace(/^\|/, "")
+        .replace(/\|$/, "")
+        .split("|")
+        .map((c) => cleanExcerptSyntax(c))
+        .filter((c) => c.length > 0 && !/^:?-{2,}:?$/.test(c));
+      if (cells.length > 0) parts.push(cells.join(" · "));
+    } else {
+      const prose = cleanExcerptSyntax(
+        line
+          .replace(/^#{1,6}\s+/, "")
+          .replace(/^>\s?/, "")
+          .replace(/^(?:[-*+]\s+\[[ xX]\]\s+|[-*+]\s+|\d+\.\s+)/, ""),
+      );
+      if (prose.length > 0) parts.push(prose);
+    }
+  }
+  return parts.join(" ").trim();
+}
+
+/**
+ * Builds rich 160–220 character plain-text prose excerpts across `note.blocks`,
+ * stripping Markdown `#`, `**`, `[[wiki]]` brackets, and empty lines.
+ */
+export function buildRichNoteExcerpt(note: NoteDocument, maxChars = 200): string {
+  const ordered = [...(note.blocks ?? [])].sort((a, b) => a.position - b.position);
+  const segments: string[] = [];
+  let totalLen = 0;
+  for (const blk of ordered) {
+    const cleaned = cleanBlockProse(blk.content, blk.kind);
+    if (!cleaned) continue;
+    segments.push(cleaned);
+    totalLen += cleaned.length + 1;
+    if (totalLen >= maxChars + 20) break;
+  }
+  if (segments.length === 0) return "";
+  const joined = segments.join(" ").replace(/\s+/g, " ").trim();
+  if (joined.length <= maxChars) return joined;
+  return `${joined.slice(0, maxChars).trimEnd()}…`;
+}
 
 function loadSavedViewMode(): "grid" | "list" {
   try {
@@ -149,31 +203,11 @@ export interface SpaceHomeViewProps {
 }
 
 export function SpaceHomeView({
-  space,
-  contents,
-  activity,
-  loading,
-  error,
-  mutationBridge,
-  externalMountOpenTick = 0,
-  externalInviteOpenTick = 0,
-  onOpenNote,
-  onOpenCanvas,
-  onOpenSplitWithSilan,
-  onOpenFile,
-  onCreateNote,
-  onCreateCanvas,
-  onRenameSpace,
-  onNoteImported,
-  onMountFolder,
-  onRefresh,
-  onInspectApproval,
-  onOpenSpaceDetails,
-  onSpaceUpgraded,
-  onToast,
-  onOpenDrawer,
-  onOpenSpacesDrawer,
-  onMobileBackHome,
+  space, contents, activity, loading, error, mutationBridge,
+  externalMountOpenTick = 0, externalInviteOpenTick = 0,
+  onOpenNote, onOpenCanvas, onOpenSplitWithSilan, onOpenFile, onCreateNote, onCreateCanvas,
+  onRenameSpace, onNoteImported, onMountFolder, onRefresh, onInspectApproval,
+  onOpenSpaceDetails, onSpaceUpgraded, onToast, onOpenDrawer, onOpenSpacesDrawer, onMobileBackHome,
 }: SpaceHomeViewProps) {
   const shellChrome = useRightRailShellChrome();
   const [viewMode, setViewMode] = useState<"grid" | "list">(loadSavedViewMode);
@@ -304,10 +338,19 @@ export function SpaceHomeView({
   }, [contents?.canvases, sortMode]);
 
   const mounts = contents?.mounts ?? [];
+  const directFiles =
+    ((contents as (SpaceContentsView & { readonly files?: readonly SpaceDirectFileEntry[] }) | null)
+      ?.files ?? []);
+  const mountedFolderPaths = space.mountedFolders ?? [];
+  const totalMountedCount = Math.max(mounts.length, mountedFolderPaths.length);
   const pendingApprovals = activity?.pendingApprovals ?? [];
   const unverifiedEffects = activity?.unverifiedEffects ?? [];
+  const activeRunCount = activity?.activeRuns?.length ?? 0;
   const isFolderEmpty =
-    sortedNotes.length === 0 && sortedCanvases.length === 0 && mounts.length === 0;
+    sortedNotes.length === 0 &&
+    sortedCanvases.length === 0 &&
+    mounts.length === 0 &&
+    directFiles.length === 0;
   const effectiveSpaceName = localSpaceTitle ?? space.name;
 
   return (
@@ -336,7 +379,7 @@ export function SpaceHomeView({
         </div>
       ) : null}
 
-      {/* Integrated 40px Top Drag-Region Toolbar */}
+      {/* Integrated 40px Top Drag-Region Toolbar with Clear Labeled Controls */}
       <div
         data-tauri-drag-region=""
         className={`h-10 px-4 border-b border-hairline flex items-center justify-between gap-2 shrink-0 select-none ${
@@ -428,51 +471,21 @@ export function SpaceHomeView({
             }
           />
 
-          <Tooltip content="关联本地文件夹" side="bottom">
+          <Button variant="ghost" size="xs" aria-label="关联文件夹" onClick={() => setMounting(true)}>
+            <Icon name="folderOpen" size="sm" /><span className="hidden lg:inline">关联文件夹</span>
+          </Button>
+          <Button variant="ghost" size="xs" aria-label="邀请成员" onClick={() => setInviteOpen(true)}>
+            <Icon name="users" size="sm" />
+            <span className="hidden lg:inline">{space.spaceKind === "shared" ? "邀请共享" : "邀请成员"}</span>
+          </Button>
+          <Button variant="ghost" size="xs" aria-label="空间详情" onClick={handleOpenSpaceDetails}>
+            <Icon name="sliders" size="sm" /><span className="hidden lg:inline">空间详情</span>
+          </Button>
+          <Tooltip content={shellChrome.rightRailEffectiveOpen ? "收起右侧栏" : "展开右侧协作栏"} side="bottom">
             <Button
-              variant="ghost"
-              size="iconSm"
-              aria-label="关联文件夹"
-              onClick={() => setMounting(true)}
-            >
-              <Icon name="folderOpen" size="sm" />
-            </Button>
-          </Tooltip>
-
-          <Tooltip content="邀请成员协作" side="bottom">
-            <Button
-              variant="ghost"
-              size="iconSm"
-              aria-label="邀请成员"
-              onClick={() => setInviteOpen(true)}
-            >
-              <Icon name="users" size="sm" />
-            </Button>
-          </Tooltip>
-
-          <Tooltip content="空间详情" side="bottom">
-            <Button
-              variant="ghost"
-              size="iconSm"
-              aria-label="空间详情"
-              onClick={handleOpenSpaceDetails}
-            >
-              <Icon name="sliders" size="sm" />
-            </Button>
-          </Tooltip>
-
-          <Tooltip
-            content={shellChrome.rightRailEffectiveOpen ? "收起右侧栏" : "展开右侧协作栏"}
-            side="bottom"
-          >
-            <Button
-              variant="ghost"
-              size="iconSm"
-              aria-label={
-                shellChrome.rightRailEffectiveOpen ? "收起右侧协作栏" : "展开右侧协作栏"
-              }
-              onClick={shellChrome.toggleRightRail}
-              className="hidden md:inline-flex"
+              variant="ghost" size="iconSm"
+              aria-label={shellChrome.rightRailEffectiveOpen ? "收起右侧协作栏" : "展开右侧协作栏"}
+              onClick={shellChrome.toggleRightRail} className="hidden md:inline-flex"
             >
               <Icon name="panelRight" size="sm" />
             </Button>
@@ -480,59 +493,65 @@ export function SpaceHomeView({
         </div>
       </div>
 
-      {/* Main Scrollable Folder Stage */}
+      {/* Main Scrollable Space Stage — Shared Left Alignment Rail */}
       <div className="flex-1 min-h-0 overflow-y-auto">
-        <div className="@container max-w-[1120px] mx-auto px-4 sm:px-8 pt-6 pb-24 md:pb-28 space-y-6">
-          {/* Clean Hero Header: Inline-Renameable Space Title + Strictly 2 Action Buttons */}
+        <div className="@container w-full max-w-[1080px] mx-auto px-6 md:px-10 pt-7 pb-12 space-y-6">
           <header className="flex flex-wrap items-center justify-between gap-3">
             <div className="min-w-0 flex-1">
-              {renamingSpaceTitle ? (
-                <div className="max-w-[360px]">
-                  <InlineRenameInput
-                    value={effectiveSpaceName}
-                    ariaLabel="重命名空间标题"
-                    className="text-title font-semibold py-1"
-                    onCommit={(nextName) => {
-                      setRenamingSpaceTitle(false);
-                      setLocalSpaceTitle(nextName);
-                      if (onRenameSpace) {
-                        void onRenameSpace(space.id, nextName);
-                      } else {
-                        void silanApi
-                          .patchSpace(space.id, { name: nextName })
-                          .then(() => onRefresh())
-                          .catch(() => undefined);
+              <div className="flex flex-wrap items-center gap-2.5 min-w-0">
+                {renamingSpaceTitle ? (
+                  <div className="max-w-[360px]">
+                    <InlineRenameInput
+                      value={effectiveSpaceName}
+                      ariaLabel="重命名空间标题"
+                      className="text-title font-semibold py-1"
+                      onCommit={(nextName) => {
+                        setRenamingSpaceTitle(false);
+                        setLocalSpaceTitle(nextName);
+                        if (onRenameSpace) {
+                          void onRenameSpace(space.id, nextName);
+                        } else {
+                          void silanApi
+                            .patchSpace(space.id, { name: nextName })
+                            .then(() => onRefresh())
+                            .catch(() => undefined);
+                        }
+                      }}
+                      onCancel={() => setRenamingSpaceTitle(false)}
+                    />
+                  </div>
+                ) : (
+                  <h1
+                    tabIndex={0}
+                    onClick={() => {
+                      if (
+                        onOpenSpacesDrawer &&
+                        typeof window !== "undefined" &&
+                        window.innerWidth < 768
+                      ) {
+                        onOpenSpacesDrawer();
+                        return;
+                      }
+                      setRenamingSpaceTitle(true);
+                    }}
+                    onKeyDown={(e) => {
+                      if (e.key === "F2" || e.key === "Enter") {
+                        e.preventDefault();
+                        setRenamingSpaceTitle(true);
                       }
                     }}
-                    onCancel={() => setRenamingSpaceTitle(false)}
-                  />
-                </div>
-              ) : (
-                <h1
-                  tabIndex={0}
-                  onClick={() => {
-                    if (
-                      onOpenSpacesDrawer &&
-                      typeof window !== "undefined" &&
-                      window.innerWidth < 768
-                    ) {
-                      onOpenSpacesDrawer();
-                      return;
-                    }
-                    setRenamingSpaceTitle(true);
-                  }}
-                  onKeyDown={(e) => {
-                    if (e.key === "F2" || e.key === "Enter") {
-                      e.preventDefault();
-                      setRenamingSpaceTitle(true);
-                    }
-                  }}
-                  title="点击或按 F2 重命名空间"
-                  className="font-editorial text-display font-semibold tracking-tight text-ink truncate cursor-text outline-none focus-visible:ring-1 focus-visible:ring-accent rounded-xs inline-block max-w-full"
-                >
-                  {effectiveSpaceName}
-                </h1>
-              )}
+                    title="点击或按 F2 重命名空间"
+                    className="font-editorial text-display font-semibold tracking-tight text-ink truncate cursor-text outline-none focus-visible:ring-1 focus-visible:ring-accent rounded-xs inline-block max-w-full"
+                  >
+                    {effectiveSpaceName}
+                  </h1>
+                )}
+                {space.spaceKind === "shared" ? (
+                  <Badge tone="accent" size="xs">
+                    共享空间
+                  </Badge>
+                ) : null}
+              </div>
               {space.description ? (
                 <p className="hidden md:block text-caption text-ink-muted mt-0.5 line-clamp-1">
                   {space.description}
@@ -594,27 +613,122 @@ export function SpaceHomeView({
             </section>
           ) : null}
 
-          {/* Unified Folder Contents */}
-          <section aria-label="文件夹内容" className="@container space-y-5">
-            <SpaceMountedBrowserSection
-              spaceId={space.id}
-              mounts={mounts}
-              unavailableMountCount={contents?.unavailableMountCount ?? 0}
-              onOpenFile={onOpenFile}
-              onRefresh={onRefresh}
-            />
+          {/* Contextual Space Conversation Entry Card */}
+          <section
+            aria-label="空间对话入口"
+            className="rounded-card border border-hairline bg-surface px-4 py-3 flex flex-wrap items-center justify-between gap-3"
+          >
+            <div className="flex items-center gap-2.5 min-w-0">
+              <Icon name="sparkles" size="sm" className="text-accent shrink-0" />
+              <span className="text-caption font-medium text-ink">
+                {activeRunCount > 0
+                  ? `思岚正在处理本空间的 ${activeRunCount} 项任务`
+                  : "结合本空间的笔记、画布与本地文件夹与思岚推进工作"}
+              </span>
+            </div>
+            <Button
+              variant="secondary"
+              size="xs"
+              onClick={() => shellChrome.openRightRail({ miniChat: true })}
+            >
+              <Icon name="message" size="sm" />
+              <span>在此空间对话</span>
+            </Button>
+          </section>
 
+          {/* First-Class Mounted Local Folders Section */}
+          <section aria-label="关联的本地文件夹" className="space-y-3">
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <h2 className="text-caption font-semibold text-ink">关联的本地文件夹</h2>
+                {totalMountedCount > 0 ? (
+                  <Badge tone="neutral" size="xs" className="tabular-nums">
+                    {totalMountedCount}
+                  </Badge>
+                ) : null}
+              </div>
+              <Button variant="secondary" size="xs" onClick={() => setMounting(true)}>
+                <Icon name="folderOpen" size="sm" />
+                <span>关联本地文件夹</span>
+              </Button>
+            </div>
+
+            {mounts.length > 0 ? (
+              <SpaceMountedBrowserSection
+                spaceId={space.id}
+                mounts={mounts}
+                unavailableMountCount={contents?.unavailableMountCount ?? 0}
+                onOpenFile={onOpenFile}
+                onRefresh={onRefresh}
+              />
+            ) : mountedFolderPaths.length > 0 ? (
+              <div className="rounded-card border border-hairline bg-surface divide-y divide-hairline">
+                {mountedFolderPaths.map((folderPath) => (
+                  <div
+                    key={folderPath}
+                    className="px-4 py-2.5 flex items-center justify-between gap-3 text-caption"
+                  >
+                    <span className="inline-flex items-center gap-2 min-w-0 text-ink">
+                      <Icon name="folder" size="sm" className="text-ink-muted shrink-0" />
+                      <span className="font-mono text-micro truncate">{folderPath}</span>
+                    </span>
+                    <Button variant="ghost" size="xs" onClick={onRefresh}>
+                      刷新目录
+                    </Button>
+                  </div>
+                ))}
+              </div>
+            ) : directFiles.length === 0 ? (
+              <div className="rounded-card border border-hairline bg-surface px-4 py-3 flex flex-wrap items-center justify-between gap-3">
+                <span className="text-caption text-ink-secondary">
+                  将本机文件夹关联到此空间，原文件保持留在磁盘原处，随时点击预览原件。
+                </span>
+                <Button variant="ghost" size="xs" onClick={() => setMounting(true)}>
+                  选择本机目录 →
+                </Button>
+              </div>
+            ) : null}
+
+            {directFiles.length > 0 ? (
+              <div className="rounded-card border border-hairline bg-surface divide-y divide-hairline">
+                {directFiles.map((file) => {
+                  const displayName = file.name ?? file.path.split("/").pop() ?? file.path;
+                  return (
+                    <button
+                      key={file.path}
+                      type="button"
+                      onClick={() => onOpenFile(file.path)}
+                      className="w-full px-4 py-2.5 flex items-center justify-between gap-3 text-left hover:bg-surface-hover transition-colors cursor-pointer"
+                    >
+                      <span className="inline-flex items-center gap-2.5 min-w-0 text-caption text-ink">
+                        <Icon name="file" size="sm" className="text-ink-muted shrink-0" />
+                        <span className="truncate">{displayName}</span>
+                      </span>
+                      <span className="text-micro text-ink-muted tabular-nums shrink-0">
+                        {typeof file.sizeBytes === "number"
+                          ? `${Math.max(1, Math.round(file.sizeBytes / 1024))} KB`
+                          : "查看原件"}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            ) : null}
+          </section>
+
+          {/* Space Notes & Canvases */}
+          <section aria-label="文件夹内容" className="@container space-y-4">
             {loading ? (
               <div className="py-8 text-caption text-ink-muted">正在加载文件夹内容…</div>
             ) : isFolderEmpty ? (
-              <div className="rounded-card border border-hairline bg-inspector">
+              <div className="rounded-card border border-hairline bg-surface">
                 <EmptyState
                   icon="folderOpen"
                   title="这个文件夹还是空的"
                   description="新建笔记、画布，或直接将本机 .md / .txt 文稿拖入此处。"
                 />
               </div>
-            ) : (
+            ) : sortedNotes.length === 0 && sortedCanvases.length === 0 ? null : (
               <div
                 data-testid="space-artifacts-container"
                 data-view-mode={viewMode}
@@ -628,6 +742,7 @@ export function SpaceHomeView({
                   const key = `note:${note.id}`;
                   const tone = stationery.tones[note.id] ?? "pure";
                   const coverVisual = resolveCardCoverVisual(stationery.covers[note.id]);
+                  const richExcerpt = buildRichNoteExcerpt(note);
                   if (renamingArtifactKey === key) {
                     return (
                       <div
@@ -675,10 +790,10 @@ export function SpaceHomeView({
                       >
                         <ArtifactCard
                           title={note.title}
-                          snippet={extractNoteSnippet(note)}
+                          snippet={richExcerpt || undefined}
                           kindLabel={
                             isWikiNote(note)
-                              ? "Wiki 词条"
+                              ? "知识词条"
                               : note.pageKind === "daily" || note.tags?.includes("daily")
                                 ? "每日页"
                                 : "笔记"

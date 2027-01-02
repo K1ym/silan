@@ -7,9 +7,10 @@ interface SilanNavProps {
   copy: SilanSiteCopy;
   lang: SiteLang;
   onToggleLang: () => void;
+  isDownloadPage?: boolean;
 }
 
-export function SilanNav({ copy, lang, onToggleLang }: SilanNavProps) {
+export function SilanNav({ copy, lang, onToggleLang, isDownloadPage = false }: SilanNavProps) {
   const [scrolled, setScrolled] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
 
@@ -31,8 +32,14 @@ export function SilanNav({ copy, lang, onToggleLang }: SilanNavProps) {
     return () => window.removeEventListener('keydown', onKey);
   }, [menuOpen]);
 
+  const homeHref = lang === 'en' ? '/en' : '/';
+
   const jumpToScene = (idx: number) => {
     setMenuOpen(false);
+    if (isDownloadPage) {
+      window.location.href = homeHref;
+      return;
+    }
     window.dispatchEvent(new CustomEvent('silan:jump-scene', { detail: idx }));
   };
 
@@ -50,25 +57,32 @@ export function SilanNav({ copy, lang, onToggleLang }: SilanNavProps) {
         ];
 
   const downloadHref = lang === 'en' ? '/en/download' : '/download';
+  const brandHref = isDownloadPage ? homeHref : '#top';
 
   return (
-    <header className={`sl-nav${scrolled || menuOpen ? ' is-scrolled' : ''}`}>
+    <header className={`sl-nav${scrolled || menuOpen || isDownloadPage ? ' is-scrolled' : ''}`}>
       <div className="sl-nav-inner">
         <nav className="sl-nav-left" aria-label={lang === 'zh' ? '主导航' : 'Primary navigation'}>
-          {navItems.map((item) => (
-            <button
-              key={item.label}
-              type="button"
-              className="sl-nav-link"
-              onClick={() => jumpToScene(item.idx)}
-            >
-              {item.label}
-            </button>
-          ))}
+          {isDownloadPage ? (
+            <a href={homeHref} className="sl-nav-link">
+              {lang === 'zh' ? '返回首页' : 'Back to Home'}
+            </a>
+          ) : (
+            navItems.map((item) => (
+              <button
+                key={item.label}
+                type="button"
+                className="sl-nav-link"
+                onClick={() => jumpToScene(item.idx)}
+              >
+                {item.label}
+              </button>
+            ))
+          )}
         </nav>
 
         <a
-          href="#top"
+          href={brandHref}
           className="sl-nav-brand"
           aria-label="Silan"
           onClick={() => setMenuOpen(false)}

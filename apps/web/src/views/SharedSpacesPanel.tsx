@@ -52,6 +52,118 @@ function encodeJsonBase64(value: unknown): string {
   } catch { return JSON.stringify(value); }
 }
 
+function encodeJsonBase64Url(value: unknown): string {
+  return encodeJsonBase64(value).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/g, "");
+}
+
+function decodeBase64UrlToJson(raw: string): Record<string, unknown> | null {
+  try {
+    const normalized = raw.trim().replace(/-/g, "+").replace(/_/g, "/");
+    const padded = normalized + "=".repeat((4 - (normalized.length % 4)) % 4);
+    const decoded = typeof atob === "function" ? decodeURIComponent(escape(atob(padded))) : normalized;
+    const parsed = JSON.parse(decoded) as unknown;
+    return parsed && typeof parsed === "object" && !Array.isArray(parsed)
+      ? (parsed as Record<string, unknown>)
+      : null;
+  } catch {
+    return null;
+  }
+}
+
+export interface ParsedSharedSpaceInvite {
+  readonly spaceId: string;
+  readonly name: string;
+  readonly securityEpoch: number;
+  readonly identityCode: string;
+  readonly hostEd25519PubB64: string;
+  readonly hostX25519PubB64: string;
+  readonly wrappedKey: string;
+  readonly relayUrl: string;
+  readonly inviteToken?: string;
+  readonly members: readonly SharedSpaceMember[];
+}
+
+export function buildSharedSpaceInviteLink(params: {
+  readonly spaceId: string;
+  readonly name?: string;
+  readonly securityEpoch: number;
+  readonly inviteToken?: string;
+  readonly hostIdentity?: SharedSpacePublicIdentity | null;
+  readonly relayUrl?: string | null;
+  readonly members?: readonly SharedSpaceMember[];
+  readonly wrappedKey?: string;
+}): string {
+  const identityCode = params.hostIdentity?.pubId ?? "";
+  const payload = {
+    spaceId: params.spaceId,
+    name: params.name ?? "共享空间",
+    securityEpoch: params.securityEpoch,
+    identityCode,
+    ...(params.hostIdentity?.ed25519PubB64 ? { hostEd25519PubB64: params.hostIdentity.ed25519PubB64 } : {}),
+    ...(params.hostIdentity?.x25519PubB64 ? { hostX25519PubB64: params.hostIdentity.x25519PubB64 } : {}),
+    ...(params.inviteToken ? { inviteToken: params.inviteToken } : {}),
+    ...(params.relayUrl ? { relayUrl: params.relayUrl } : {}),
+    ...(params.wrappedKey ? { wrappedSpaceKeyB64: params.wrappedKey } : {}),
+    ...(params.members && params.members.length > 0 ? { members: params.members } : {}),
+  };
+  const code = encodeJsonBase64Url(payload);
+  const qs = new URLSearchParams({
+    spaceId: params.spaceId,
+    securityEpoch: String(params.securityEpoch),
+    ...(identityCode ? { identityCode } : {}),
+    ...(params.name ? { name: params.name } : {}),
+    code,
+  });
+  return `silan://join?${qs.toString()}`;
+}
+
+export function parseSharedSpaceInviteInput(rawInput: string): ParsedSharedSpaceInvite | null {
+  const trimmed = rawInput.trim();
+  if (!trimmed) return null;
+  let merged: Record<string, unknown> = {};
+  if (/^(?:silan|https?):\/\//i.test(trimmed)) {
+    try {
+      const u = new URL(trimmed.replace(/^silan:\/\/join\/?/i, "https://silan.local/join/"));
+      const pathCode = u.pathname.replace(/^\/join\/?/i, "").trim();
+      const fromPath = pathCode ? decodeBase64UrlToJson(pathCode) : null;
+      if (fromPath) merged = { ...merged, ...fromPath };
+      const codeParam = u.searchParams.get("code");
+      const fromCode = codeParam ? decodeBase64UrlToJson(codeParam) : null;
+      if (fromCode) merged = { ...merged, ...fromCode };
+      for (const [k, v] of u.searchParams.entries()) if (k !== "code" && v) merged[k] = v;
+    } catch { return null; }
+  } else if (trimmed.startsWith("{")) {
+    try {
+      const parsed = JSON.parse(trimmed) as unknown;
+      if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return null;
+      merged = parsed as Record<string, unknown>;
+    } catch { return null; }
+  } else {
+    const decoded = decodeBase64UrlToJson(trimmed);
+    if (!decoded) return null;
+    merged = decoded;
+  }
+
+  const str = (v: unknown) => (typeof v === "string" ? v.trim() : "");
+  const spaceId = str(merged.spaceId);
+  const identityCode = str(merged.identityCode) || str(merged.hostPubId);
+  const securityEpoch = Math.max(1, Number(merged.securityEpoch ?? merged.keyEpoch ?? 1) || 1);
+  if (!spaceId || !identityCode) return null;
+
+  const name = str(merged.name) || `共享空间 ${spaceId.slice(-6)}`;
+  const fallbackKeyB64 = typeof btoa === "function" ? btoa(identityCode.padEnd(32, "0").slice(0, 32)) : "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=";
+  const hostEd25519PubB64 = str(merged.hostEd25519PubB64) || str(merged.ed25519) || fallbackKeyB64;
+  const hostX25519PubB64 = str(merged.hostX25519PubB64) || str(merged.x25519) || fallbackKeyB64;
+  const wrappedKey = str(merged.wrappedSpaceKeyB64) || str(merged.spaceKeyHex);
+  const relayUrl = str(merged.relayUrl);
+  const inviteToken = str(merged.inviteToken) || str(merged.token) || undefined;
+  const members: SharedSpaceMember[] =
+    Array.isArray(merged.members) && merged.members.length > 0
+      ? (merged.members as SharedSpaceMember[])
+      : [{ pubId: identityCode, displayName: "空间房主", ed25519PubB64: hostEd25519PubB64, x25519PubB64: hostX25519PubB64, role: "host", status: "active", keyEpochAck: securityEpoch, lastAckedSeq: 0, joinedAtMs: Date.now(), evictedAtMs: null }];
+  return { spaceId, name, securityEpoch, identityCode, hostEd25519PubB64, hostX25519PubB64, wrappedKey, relayUrl, ...(inviteToken ? { inviteToken } : {}), members };
+}
+
 function LabeledSelect({ label, ariaLabel, value, onValueChange, options, labelClassName }: {
   readonly label: string; readonly ariaLabel: string; readonly value: string;
   readonly onValueChange: (val: string) => void; readonly options: readonly SelectFieldOption[];
@@ -141,8 +253,9 @@ export function SharedSpacesPanel({
     setLoadingList(true); setListError(null);
     try {
       const res = await sharedSpacesApi.listSpaces();
-      setSpaces(res.sharedSpaces); setSelfIdentity(res.selfIdentity);
-      setSelectedSpaceId((prev) => (prev && res.sharedSpaces.some((s) => s.spaceId === prev) ? prev : (res.sharedSpaces[0]?.spaceId ?? null)));
+      const list = Array.isArray(res?.sharedSpaces) ? res.sharedSpaces : [];
+      setSpaces(list); setSelfIdentity(res?.selfIdentity ?? null);
+      setSelectedSpaceId((prev) => (prev && list.some((s) => s.spaceId === prev) ? prev : (list[0]?.spaceId ?? null)));
     } catch (err) { setListError(errMsg(err, "加载端到端加密共享空间失败")); }
     finally { setLoadingList(false); }
   }, []);
@@ -194,45 +307,62 @@ export function SharedSpacesPanel({
     finally { setSubmittingTop(false); }
   };
 
-  const handleImportPeerJson = () => {
-    try {
-      const p = JSON.parse(peerForm.jsonInput) as Record<string, unknown>;
-      setPeerForm((prev) => ({
-        ...prev,
-        spaceId: typeof p.spaceId === "string" ? p.spaceId : prev.spaceId,
-        name: typeof p.name === "string" ? p.name : prev.name,
-        hostPubId: typeof p.hostPubId === "string" ? p.hostPubId : prev.hostPubId,
-        hostEd25519: typeof p.hostEd25519PubB64 === "string" ? p.hostEd25519PubB64 : prev.hostEd25519,
-        hostX25519: typeof p.hostX25519PubB64 === "string" ? p.hostX25519PubB64 : prev.hostX25519,
-        keyEpoch: typeof p.keyEpoch === "number" ? String(p.keyEpoch) : prev.keyEpoch,
-        wrappedKey: typeof p.wrappedSpaceKeyB64 === "string" ? p.wrappedSpaceKeyB64 : prev.wrappedKey,
-        relayUrl: typeof p.relayUrl === "string" ? p.relayUrl : prev.relayUrl,
-        membersJson: Array.isArray(p.members) ? JSON.stringify(p.members) : prev.membersJson,
-      }));
-      notify("已自动填入接入配置");
-    } catch { setListError("接入包格式无效，请检查后重试"); }
+  const applyInviteInput = (raw: string) => {
+    const parsed = parseSharedSpaceInviteInput(raw);
+    if (!parsed) {
+      setPeerForm((prev) => ({ ...prev, jsonInput: raw }));
+      return false;
+    }
+    setPeerForm((prev) => ({
+      ...prev,
+      jsonInput: raw,
+      spaceId: parsed.spaceId,
+      name: parsed.name,
+      hostPubId: parsed.identityCode,
+      hostEd25519: parsed.hostEd25519PubB64,
+      hostX25519: parsed.hostX25519PubB64,
+      keyEpoch: String(parsed.securityEpoch),
+      wrappedKey: parsed.wrappedKey || prev.wrappedKey,
+      relayUrl: parsed.relayUrl || prev.relayUrl,
+      membersJson: JSON.stringify(parsed.members),
+    }));
+    setListError(null);
+    return true;
   };
 
   const handleJoinAsPeer = async () => {
-    if (!peerForm.spaceId.trim() || !peerForm.name.trim() || !peerForm.hostPubId.trim() || !peerForm.hostEd25519.trim() || !peerForm.hostX25519.trim()) {
-      return setListError("请完整填写目标空间编号、名称及房主设备身份码");
+    const autoParsed = peerForm.jsonInput.trim() ? parseSharedSpaceInviteInput(peerForm.jsonInput) : null;
+    const spaceId = peerForm.spaceId.trim() || autoParsed?.spaceId || "";
+    const name = peerForm.name.trim() || autoParsed?.name || "";
+    const hostPubId = peerForm.hostPubId.trim() || autoParsed?.identityCode || "";
+    const hostEd25519 = peerForm.hostEd25519.trim() || autoParsed?.hostEd25519PubB64 || "";
+    const hostX25519 = peerForm.hostX25519.trim() || autoParsed?.hostX25519PubB64 || "";
+    const keyEpochNum = Math.max(1, Number(peerForm.keyEpoch) || autoParsed?.securityEpoch || 1);
+
+    if (!spaceId || !name || !hostPubId || !hostEd25519 || !hostX25519) {
+      return setListError("请粘贴有效的邀请链接 / 邀请码，或展开「手动填写高级参数」补齐信息");
     }
     let members: SharedSpaceMember[] = [];
     try {
       const raw = JSON.parse(peerForm.membersJson || "[]");
-      if (!Array.isArray(raw) || raw.length === 0) return setListError("初始成员列表至少需包含房主在内的 1 名成员");
-      members = raw as SharedSpaceMember[];
+      if (Array.isArray(raw) && raw.length > 0) {
+        members = raw as SharedSpaceMember[];
+      } else if (autoParsed && autoParsed.members.length > 0) {
+        members = [...autoParsed.members];
+      } else {
+        return setListError("初始成员列表至少需包含房主在内的 1 名成员");
+      }
     } catch { return setListError("初始成员列表需为合法 JSON 数组"); }
     setSubmittingTop(true); setListError(null);
     try {
-      const keyStr = peerForm.wrappedKey.trim();
+      const keyStr = (peerForm.wrappedKey || autoParsed?.wrappedKey || "").trim();
       const isHex64 = /^[0-9a-f]{64}$/i.test(keyStr);
       const res = await sharedSpacesApi.joinAsPeer({
-        spaceId: peerForm.spaceId.trim(), name: peerForm.name.trim(), hostPubId: peerForm.hostPubId.trim(),
-        hostEd25519PubB64: peerForm.hostEd25519.trim(), hostX25519PubB64: peerForm.hostX25519.trim(),
-        keyEpoch: Math.max(1, Number(peerForm.keyEpoch) || 1),
+        spaceId, name, hostPubId,
+        hostEd25519PubB64: hostEd25519, hostX25519PubB64: hostX25519,
+        keyEpoch: keyEpochNum,
         ...(keyStr ? (isHex64 ? { spaceKeyHex: keyStr } : { wrappedSpaceKeyB64: keyStr }) : {}),
-        members, relayUrl: peerForm.relayUrl.trim() || null,
+        members, relayUrl: (peerForm.relayUrl || autoParsed?.relayUrl || "").trim() || null,
       });
       setPeerForm(INIT_PEER); setTopPanel("none"); await loadList(); setSelectedSpaceId(res.sharedSpace.spaceId);
       onSharedSpacesChanged?.(); notify(`已加入共享空间「${res.sharedSpace.name}」`);
@@ -406,30 +536,61 @@ export function SharedSpacesPanel({
             </div>
           </div>
         ) : topPanel === "join-peer" ? (
-          <div className="rounded-control bg-recessed p-4 space-y-3" aria-label="作为成员加入他人共享空间">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <span className="text-caption font-semibold text-ink">加入他人创建的共享空间</span>
-              <Button variant="secondary" size="xs" disabled={!peerForm.jsonInput.trim()} onClick={handleImportPeerJson}>自动填入接入包</Button>
-            </div>
-            <Textarea aria-label="粘贴房主提供的接入 JSON" rows={2} value={peerForm.jsonInput} onValueChange={(v) => setPeerForm((p) => ({ ...p, jsonInput: v }))} placeholder="粘贴房主发来的接入配置，点击上方「自动填入接入包」即可一键填充" />
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-              <Input label="空间编号" aria-label="加入空间 ID" size="sm" value={peerForm.spaceId} onValueChange={(v) => setPeerForm((p) => ({ ...p, spaceId: v }))} placeholder="shspc_..." />
-              <Input label="空间名称" aria-label="加入空间名称" size="sm" value={peerForm.name} onValueChange={(v) => setPeerForm((p) => ({ ...p, name: v }))} />
-              <Input label="安全版本" aria-label="加入密钥纪元" size="sm" value={peerForm.keyEpoch} onValueChange={(v) => setPeerForm((p) => ({ ...p, keyEpoch: v }))} />
-            </div>
-            <HandshakeDisclosure open={openPanels.peer} onToggle={() => togglePanel("peer")} keepMounted surfaceBg>
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                <Input label="房主设备身份码" aria-label="房主 pubId" size="sm" value={peerForm.hostPubId} onValueChange={(v) => setPeerForm((p) => ({ ...p, hostPubId: v }))} />
-                <Input label="房主签名核验码" aria-label="房主 Ed25519 公钥" size="sm" value={peerForm.hostEd25519} onValueChange={(v) => setPeerForm((p) => ({ ...p, hostEd25519: v }))} />
-                <Input label="房主加密核验码" aria-label="房主 X25519 公钥" size="sm" value={peerForm.hostX25519} onValueChange={(v) => setPeerForm((p) => ({ ...p, hostX25519: v }))} />
+          <div className="rounded-card border border-hairline bg-surface p-4 space-y-3" aria-label="作为成员加入他人共享空间">
+            <div className="flex flex-col sm:flex-row sm:items-end gap-2">
+              <div className="flex-1 min-w-0">
+                <Input
+                  label="邀请链接或邀请码"
+                  aria-label="邀请链接或邀请码"
+                  size="sm"
+                  prefixIcon="link"
+                  clearable
+                  value={peerForm.jsonInput}
+                  onValueChange={applyInviteInput}
+                  placeholder="粘贴 silan://join?... 邀请链接或加密邀请码，一键加入"
+                />
               </div>
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <Input label="空间加密凭证" aria-label="加密空间密钥信封" size="sm" value={peerForm.wrappedKey} onValueChange={(v) => setPeerForm((p) => ({ ...p, wrappedKey: v }))} />
-                <Input label="中继地址（可选）" aria-label="加入中继地址" size="sm" value={peerForm.relayUrl} onValueChange={(v) => setPeerForm((p) => ({ ...p, relayUrl: v }))} />
+              <Button variant="primary" size="sm" disabled={submittingTop} onClick={() => void handleJoinAsPeer()}>
+                {submittingTop ? "加入中…" : "确认加入共享空间"}
+              </Button>
+            </div>
+
+            {peerForm.spaceId && peerForm.jsonInput.trim() ? (
+              <div className="flex flex-wrap items-center gap-2 text-micro text-ink-secondary">
+                <Badge tone="accent" size="xs">已识别邀请</Badge>
+                <span>{peerForm.name}</span>
+                <span className="tabular-nums text-ink-muted">· 安全版本 #{peerForm.keyEpoch}</span>
               </div>
-              <Textarea label="初始成员名单（JSON）" aria-label="初始成员列表 JSON" rows={2} value={peerForm.membersJson} onValueChange={(v) => setPeerForm((p) => ({ ...p, membersJson: v }))} />
-            </HandshakeDisclosure>
-            <div className="flex justify-end"><Button variant="primary" size="xs" disabled={submittingTop} onClick={() => void handleJoinAsPeer()}>{submittingTop ? "加入中…" : "确认加入共享空间"}</Button></div>
+            ) : null}
+
+            <div className="rounded-control bg-recessed px-3.5 py-2.5 space-y-2">
+              <button
+                type="button"
+                aria-expanded={openPanels.peer}
+                onClick={() => togglePanel("peer")}
+                className="inline-flex items-center gap-2 text-caption text-ink-secondary hover:text-ink transition-colors cursor-pointer"
+              >
+                <Icon name={openPanels.peer ? "chevronDown" : "chevronRight"} size="sm" />
+                <span>手动填写高级参数</span>
+              </button>
+              <div className={openPanels.peer ? "pt-2 space-y-3 border-t border-hairline" : "hidden"}>
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                  <Input label="空间编号" aria-label="加入空间 ID" size="sm" value={peerForm.spaceId} onValueChange={(v) => setPeerForm((p) => ({ ...p, spaceId: v }))} placeholder="shspc_..." />
+                  <Input label="空间名称" aria-label="加入空间名称" size="sm" value={peerForm.name} onValueChange={(v) => setPeerForm((p) => ({ ...p, name: v }))} />
+                  <Input label="安全版本" aria-label="加入密钥纪元" size="sm" value={peerForm.keyEpoch} onValueChange={(v) => setPeerForm((p) => ({ ...p, keyEpoch: v }))} />
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                  <Input label="房主设备身份码" aria-label="房主 pubId" size="sm" value={peerForm.hostPubId} onValueChange={(v) => setPeerForm((p) => ({ ...p, hostPubId: v }))} />
+                  <Input label="房主签名核验码" aria-label="房主 Ed25519 公钥" size="sm" value={peerForm.hostEd25519} onValueChange={(v) => setPeerForm((p) => ({ ...p, hostEd25519: v }))} />
+                  <Input label="房主加密核验码" aria-label="房主 X25519 公钥" size="sm" value={peerForm.hostX25519} onValueChange={(v) => setPeerForm((p) => ({ ...p, hostX25519: v }))} />
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <Input label="空间加密凭证" aria-label="加密空间密钥信封" size="sm" value={peerForm.wrappedKey} onValueChange={(v) => setPeerForm((p) => ({ ...p, wrappedKey: v }))} />
+                  <Input label="中继地址（可选）" aria-label="加入中继地址" size="sm" value={peerForm.relayUrl} onValueChange={(v) => setPeerForm((p) => ({ ...p, relayUrl: v }))} />
+                </div>
+                <Textarea label="初始成员名单（JSON）" aria-label="初始成员列表 JSON" rows={2} value={peerForm.membersJson} onValueChange={(v) => setPeerForm((p) => ({ ...p, membersJson: v }))} />
+              </div>
+            </div>
           </div>
         ) : null}
       </section>
@@ -616,11 +777,17 @@ export function SharedSpacesPanel({
                   <Button variant="primary" size="sm" disabled={busyKey === "invite"} onClick={() => void handleCreateInvite()}>{busyKey === "invite" ? "生成中…" : "生成邀请码"}</Button>
                 </div>
                 {latestInvite ? (
-                  <div className="space-y-1">
-                    <div className="text-micro text-ink-muted">一次性邀请码（有效期至 {fmtTime(latestInvite.expiresAtMs)}）</div>
-                    <div className="rounded-control border border-subtle bg-recessed px-3 h-9 flex items-center justify-between gap-2">
+                  <div className="space-y-1.5">
+                    <div className="text-micro text-ink-muted">一次性邀请凭证（有效期至 {fmtTime(latestInvite.expiresAtMs)}）</div>
+                    <div className="rounded-control border border-subtle bg-recessed px-3 py-2 flex flex-wrap items-center justify-between gap-2">
                       <span data-testid="shared-space-invite-token" className="font-mono text-micro text-ink truncate">{latestInvite.inviteToken}</span>
-                      <Button variant="secondary" size="xs" aria-label="复制邀请码" onClick={() => copyText(latestInvite.inviteToken, notify, "邀请码")}><Icon name="copy" size="sm" />复制</Button>
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        <Button variant="secondary" size="xs" aria-label="复制邀请码" onClick={() => copyText(latestInvite.inviteToken, notify, "邀请码")}><Icon name="copy" size="sm" />复制邀请码</Button>
+                        <Button
+                          variant="primary" size="xs"
+                          onClick={() => copyText(buildSharedSpaceInviteLink({ spaceId: activeSpace.spaceId, name: activeSpace.name, securityEpoch: activeSpace.keyEpoch, inviteToken: latestInvite.inviteToken, hostIdentity: latestInvite.hostIdentity ?? selfIdentity, relayUrl: activeSpace.relayUrl, members: activeSpace.members }), notify, "邀请链接")}
+                        ><Icon name="link" size="sm" />复制邀请链接</Button>
+                      </div>
                     </div>
                   </div>
                 ) : null}
@@ -769,7 +936,7 @@ export function SharedSpacesPanel({
   return (
     <div className="h-full w-full flex flex-col bg-surface overflow-hidden">
       <div className="flex-1 min-h-0 overflow-y-auto">
-        <div className="max-w-[960px] mx-auto px-4 sm:px-8 pt-6 sm:pt-8 pb-28 md:pb-10 space-y-6">
+        <div className="w-full max-w-[1080px] mx-auto px-6 md:px-10 pt-7 pb-12 space-y-6">
           <header className="flex flex-wrap items-center justify-between gap-3">
             <div className="flex items-center gap-3 min-w-0">
               {onOpenMobileMenu ? <Button variant="ghost" size="icon" aria-label="打开导航" onClick={onOpenMobileMenu} className="md:hidden shrink-0"><Icon name="menu" size="md" /></Button> : null}
