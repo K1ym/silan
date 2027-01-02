@@ -383,6 +383,17 @@ export const TurnRecoveryHintSchema = z
   .strict();
 export type TurnRecoveryHint = z.infer<typeof TurnRecoveryHintSchema>;
 
+export const RecoveredToolCallSummarySchema = z
+  .object({
+    callId: z.string().trim().min(1).max(128),
+    toolName: z.string().trim().min(1).max(64),
+    effectClass: z.enum(["pure_read", "reversible", "irreversible"]),
+    status: z.enum(["ok", "error", "blocked", "suspended"]),
+    durationMs: z.number().int().nonnegative(),
+  })
+  .strict();
+export type RecoveredToolCallSummary = z.infer<typeof RecoveredToolCallSummarySchema>;
+
 export const ConversationTurnItemSchema = z
   .object({
     id: IdSchema,
@@ -398,6 +409,9 @@ export const ConversationTurnItemSchema = z
     createdAtMs: NonNegativeEpochMsSchema,
     recovery: TurnRecoveryHintSchema.optional(),
     touchedNotes: z.array(S2TouchedNoteRefSchema).optional(),
+    thinking: z.string().optional(),
+    thinkingDurationMs: z.number().int().nonnegative().optional(),
+    toolCalls: z.array(RecoveredToolCallSummarySchema).optional(),
   })
   .strict();
 export type ConversationTurnItem = z.infer<typeof ConversationTurnItemSchema>;

@@ -141,14 +141,19 @@ export function verifyTouchedNoteCandidates(
       continue;
     }
 
-    const ownerRedactor = owningSpace.id === space.id ? baseSpaceRedactor : deps.getRedactorForSpace?.(owningSpace.id);
+    const crossSpace = owningSpace.id !== space.id;
+    const ownerRedactor = crossSpace ? deps.getRedactorForSpace?.(owningSpace.id) : baseSpaceRedactor;
     const safeTitle = redactWith(note.title, ownerRedactor);
-    const safeSpaceName = redactWith(owningSpace.name, ownerRedactor);
+    const safeSpaceName = crossSpace ? redactWith(owningSpace.name, ownerRedactor) : "";
     verified.push({
       noteId: note.id,
       ...(safeTitle ? { title: safeTitle } : {}),
-      spaceId: owningSpace.id,
-      ...(safeSpaceName ? { spaceName: safeSpaceName } : {}),
+      ...(crossSpace
+        ? {
+            spaceId: owningSpace.id,
+            ...(safeSpaceName ? { spaceName: safeSpaceName } : {}),
+          }
+        : {}),
       ...(candidate.revision !== undefined ? { revision: candidate.revision } : {}),
       source: candidate.source,
     });
@@ -376,6 +381,7 @@ export function collectDetachedRunTouchedNotes(params: {
 export function withTurnRecovery(
   deps: RecoveryDeps, space: Space, conversationId: string, actorId: string,
   turns: Turn[], exclusions: Exclusions,
+  opts?: { readonly includeTrace?: boolean },
 ): (Turn & {
   recovery?: RecoveryHint;
   touchedNotes?: S2TouchedNoteRef[];
@@ -384,6 +390,7 @@ export function withTurnRecovery(
   toolCalls?: RecoveredToolCallSummary[];
 })[] {
   const cmp = space.compartmentId;
+  const includeTrace = opts?.includeTrace ?? isPersonalInboxSpace(space);
   if (space.spaceKind !== "personal" || space.status !== "active" || space.lifecycleState !== "active" ||
       space.archivedAtMs !== null || exclusions.excludedCompartmentIds.has(cmp) ||
       deps.kernel.isClockTrapped() || !turns.length) return turns;
@@ -727,32 +734,34 @@ export function withTurnRecovery(
         } catch {
           touchedNotes = undefined;
         }
-        const thinkingBlocks: string[] = [];
-        for (const msg of trajectory.messages) {
-          if (msg.role === "assistant" && msg.isCurrentTurn !== false && typeof msg.thinking === "string") {
-            const rawBlock = msg.thinking.trim();
-            if (!rawBlock) continue;
-            const redactedBlock =
-              spaceRedactor || deps.redactor
-                ? redactOutboundWireText(rawBlock, spaceRedactor, deps.redactor).trim()
-                : rawBlock;
-            if (redactedBlock) thinkingBlocks.push(redactedBlock);
+        if (includeTrace) {
+          const thinkingBlocks: string[] = [];
+          for (const msg of trajectory.messages) {
+            if (msg.role === "assistant" && msg.isCurrentTurn !== false && typeof msg.thinking === "string") {
+              const rawBlock = msg.thinking.trim();
+              if (!rawBlock) continue;
+              const redactedBlock =
+                spaceRedactor || deps.redactor
+                  ? redactOutboundWireText(rawBlock, spaceRedactor, deps.redactor).trim()
+                  : rawBlock;
+              if (redactedBlock) thinkingBlocks.push(redactedBlock);
+            }
           }
-        }
-        if (thinkingBlocks.length > 0) {
-          thinking = thinkingBlocks.join("\n\n");
-        }
-        if (typeof trajectory.trace.thinkingDurationMs === "number") {
-          thinkingDurationMs = trajectory.trace.thinkingDurationMs;
-        }
-        if (trajectory.trace.toolCalls.length > 0) {
-          toolCalls = trajectory.trace.toolCalls.map((tc) => ({
-            callId: tc.callId,
-            toolName: tc.toolName,
-            effectClass: tc.effectClass,
-            status: tc.status,
-            durationMs: tc.durationMs,
-          }));
+          if (thinkingBlocks.length > 0) {
+            thinking = thinkingBlocks.join("\n\n");
+          }
+          if (typeof trajectory.trace.thinkingDurationMs === "number") {
+            thinkingDurationMs = trajectory.trace.thinkingDurationMs;
+          }
+          if (trajectory.trace.toolCalls.length > 0) {
+            toolCalls = trajectory.trace.toolCalls.map((tc) => ({
+              callId: tc.callId,
+              toolName: tc.toolName,
+              effectClass: tc.effectClass,
+              status: tc.status,
+              durationMs: tc.durationMs,
+            }));
+          }
         }
       }
       try {

@@ -16,7 +16,8 @@ export interface PersistedTouchedNoteRef {
   readonly source?: S2TouchedNoteSource | string;
 }
 
-export interface PersistedTurnHistoryItem extends Omit<ConversationTurnItem, "touchedNotes"> {
+export interface PersistedTurnHistoryItem
+  extends Omit<ConversationTurnItem, "touchedNotes" | "toolCalls"> {
   readonly thinking?: string;
   readonly thinkingDurationMs?: number;
   readonly toolCalls?: readonly TurnToolCallView[];

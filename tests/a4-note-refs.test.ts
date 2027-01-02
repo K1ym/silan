@@ -346,8 +346,8 @@ test("A4-BE-2: direct note_patch_blocks multi-write -> edit preserving surface -
   // Re-entry with includeRecovery=1 returns deduplicated order-preserved touchedNotes with latest revision
   const recovered = (await api("/api/spaces/winter/turns?conversationId=issue&includeRecovery=1")).turns[0];
   assert.deepEqual(recovered.touchedNotes, [
-    { noteId: noteA.id, title: "封面核对稿", spaceId: "winter", spaceName: "冬季刊", revision: 3, source: "note_patch_blocks" },
-    { noteId: noteB.id, title: "印厂对比", spaceId: "winter", spaceName: "冬季刊", revision: 2, source: "note_patch_blocks" },
+    { noteId: noteA.id, title: "封面核对稿", revision: 3, source: "note_patch_blocks" },
+    { noteId: noteB.id, title: "印厂对比", revision: 2, source: "note_patch_blocks" },
   ]);
 
   // Unauthorized / non-owner callers NEVER receive touchedNotes
@@ -371,8 +371,8 @@ test("A4-BE-2: direct note_patch_blocks multi-write -> edit preserving surface -
   await h.restart();
   const afterRestart = (await api("/api/spaces/winter/turns?conversationId=issue&includeRecovery=1")).turns[0];
   assert.deepEqual(afterRestart.touchedNotes, [
-    { noteId: noteA.id, title: "封面核对稿", spaceId: "winter", spaceName: "冬季刊", revision: 3, source: "note_patch_blocks" },
-    { noteId: noteB.id, title: "印厂对比", spaceId: "winter", spaceName: "冬季刊", revision: 2, source: "note_patch_blocks" },
+    { noteId: noteA.id, title: "封面核对稿", revision: 3, source: "note_patch_blocks" },
+    { noteId: noteB.id, title: "印厂对比", revision: 2, source: "note_patch_blocks" },
   ]);
 
   // Turn 2 re-reads noteA via doc_read_window and sees revision 4 ("周一打样")
@@ -456,7 +456,7 @@ test("A4-BE-3: batch commit/undo filtering and strict server verification agains
   const afterCommit = (await api("/api/spaces/winter/turns?conversationId=batch-conv&includeRecovery=1")).turns[0];
   assert.equal(afterCommit.recovery, undefined);
   assert.deepEqual(afterCommit.touchedNotes, [
-    { noteId: batchNote.id, title: "批次稿件", spaceId: "winter", spaceName: "冬季刊", revision: 2, source: "batch_coedit" },
+    { noteId: batchNote.id, title: "批次稿件", revision: 2, source: "batch_coedit" },
   ]);
 
   // If batch manifest has ambiguousEffectIds > 0, touchedNotes MUST omit it
@@ -477,7 +477,7 @@ test("A4-BE-3: batch commit/undo filtering and strict server verification agains
   assert.equal(undoRes.status, "undone");
   const afterUndo = (await api("/api/spaces/winter/turns?conversationId=batch-conv&includeRecovery=1")).turns[0];
   assert.deepEqual(afterUndo.touchedNotes, [
-    { noteId: batchNote.id, title: "批次稿件", spaceId: "winter", spaceName: "冬季刊", revision: 3, source: "batch_coedit" },
+    { noteId: batchNote.id, title: "批次稿件", revision: 3, source: "batch_coedit" },
   ]);
 
   // Create negative-boundary notes:
@@ -541,7 +541,7 @@ test("A4-BE-3: batch commit/undo filtering and strict server verification agains
   const boundaryChecked = (await api("/api/spaces/winter/turns?conversationId=batch-conv&includeRecovery=1")).turns[0];
   // ONLY batchNote survives (at rev 3 from batch, NOT rev 99 from error call); zero leaked IDs or titles!
   assert.deepEqual(boundaryChecked.touchedNotes, [
-    { noteId: batchNote.id, title: "批次稿件", spaceId: "winter", spaceName: "冬季刊", revision: 3, source: "batch_coedit" },
+    { noteId: batchNote.id, title: "批次稿件", revision: 3, source: "batch_coedit" },
   ]);
   const serialized = JSON.stringify(boundaryChecked);
   assert.equal(serialized.includes("note_deleted_404"), false);
@@ -667,7 +667,7 @@ test("A4-BE-4: continueRun: true preserves prior committed notes across A+B->emp
   const preResumeAB = (await api("/api/spaces/winter/turns?conversationId=conv-ab&includeRecovery=1")).turns[0];
   assert.deepEqual(preResumeAB.recovery, { batchId: turnAB.batchIds[0], suspendedFiberId: turnAB.suspendedFiberId });
   assert.deepEqual(preResumeAB.touchedNotes, [
-    { noteId: noteA.id, title: "选题总纲 A", spaceId: "winter", spaceName: "冬季刊", revision: 2, source: "note_patch_blocks" },
+    { noteId: noteA.id, title: "选题总纲 A", revision: 2, source: "note_patch_blocks" },
   ]);
 
   // Approve with continueRun: true -> continuation does zero tool calls -> s2_trace_<turnId> MUST preserve A + B and clear suspendedFiberId
@@ -690,8 +690,8 @@ test("A4-BE-4: continueRun: true preserves prior committed notes across A+B->emp
   const postRestartAB = (await api("/api/spaces/winter/turns?conversationId=conv-ab&includeRecovery=1")).turns[0];
   assert.equal(postRestartAB.recovery, undefined);
   assert.deepEqual(postRestartAB.touchedNotes, [
-    { noteId: noteA.id, title: "选题总纲 A", spaceId: "winter", spaceName: "冬季刊", revision: 2, source: "note_patch_blocks" },
-    { noteId: noteB.id, title: "批次稿件 B", spaceId: "winter", spaceName: "冬季刊", revision: 2, source: "batch_coedit" },
+    { noteId: noteA.id, title: "选题总纲 A", revision: 2, source: "note_patch_blocks" },
+    { noteId: noteB.id, title: "批次稿件 B", revision: 2, source: "batch_coedit" },
   ]);
 
   // Case 2: Same turn B (files_patch_batch rev 2->3) -> approve with continueRun: true -> C (note_patch_blocks rev 1->2) + B again (rev 3->4)
@@ -763,8 +763,8 @@ test("A4-BE-4: continueRun: true preserves prior committed notes across A+B->emp
   const postBC = (await api("/api/spaces/winter/turns?conversationId=conv-bc&includeRecovery=1")).turns[0];
   assert.equal(postBC.recovery, undefined);
   assert.deepEqual(postBC.touchedNotes, [
-    { noteId: noteB.id, title: "批次稿件 B", spaceId: "winter", spaceName: "冬季刊", revision: 4, source: "note_patch_blocks" },
-    { noteId: noteC.id, title: "续跑补充 C", spaceId: "winter", spaceName: "冬季刊", revision: 2, source: "note_patch_blocks" },
+    { noteId: noteB.id, title: "批次稿件 B", revision: 4, source: "note_patch_blocks" },
+    { noteId: noteC.id, title: "续跑补充 C", revision: 2, source: "note_patch_blocks" },
   ]);
 
   // Permissions still enforced for non-owner callers after continueRun: true
@@ -786,12 +786,12 @@ test("A4-BE-4: continueRun: true preserves prior committed notes across A+B->emp
   });
   const abAfterArchive = (await api("/api/spaces/winter/turns?conversationId=conv-ab&includeRecovery=1")).turns[0];
   assert.deepEqual(abAfterArchive.touchedNotes, [
-    { noteId: noteA.id, title: "选题总纲 A", spaceId: "winter", spaceName: "冬季刊", revision: 2, source: "note_patch_blocks" },
+    { noteId: noteA.id, title: "选题总纲 A", revision: 2, source: "note_patch_blocks" },
   ]);
   assert.equal(JSON.stringify(abAfterArchive).includes(noteB.id), false);
   const bcAfterArchive = (await api("/api/spaces/winter/turns?conversationId=conv-bc&includeRecovery=1")).turns[0];
   assert.deepEqual(bcAfterArchive.touchedNotes, [
-    { noteId: noteC.id, title: "续跑补充 C", spaceId: "winter", spaceName: "冬季刊", revision: 2, source: "note_patch_blocks" },
+    { noteId: noteC.id, title: "续跑补充 C", revision: 2, source: "note_patch_blocks" },
   ]);
   assert.equal(JSON.stringify(bcAfterArchive).includes(noteB.id), false);
 
@@ -846,7 +846,7 @@ test("A4-BE-4: continueRun: true preserves prior committed notes across A+B->emp
   const afterRej = (await api("/api/spaces/winter/turns?conversationId=conv-rej&includeRecovery=1")).turns[0];
   assert.equal(afterRej.recovery, undefined);
   assert.deepEqual(afterRej.touchedNotes, [
-    { noteId: noteA.id, title: "选题总纲 A", spaceId: "winter", spaceName: "冬季刊", revision: 3, source: "note_patch_blocks" },
+    { noteId: noteA.id, title: "选题总纲 A", revision: 3, source: "note_patch_blocks" },
   ]);
   assert.equal(JSON.stringify(afterRej).includes(noteC.id), false);
 });

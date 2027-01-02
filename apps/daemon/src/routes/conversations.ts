@@ -337,12 +337,16 @@ export function registerConversationRoutes(
             ),
           )
       : undefined;
+    const includeTrace =
+      c.req.query("includeTrace") === "1" ||
+      c.req.query("includeRunStatus") === "1" ||
+      space.id === PERSONAL_INBOX_SPACE_ID;
     return c.json({
       spaceId: space.id,
       conversationId: q.conversationId ?? null,
       snapshotCursor: deps.store.getLatestCursor(),
       turns: recover && q.conversationId
-        ? withTurnRecovery(deps, space, q.conversationId, actor, turns, exclusions)
+        ? withTurnRecovery(deps, space, q.conversationId, actor, turns, exclusions, { includeTrace })
         : turns,
       ...(runs !== undefined ? { runs } : {}),
     });
