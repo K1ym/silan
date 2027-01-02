@@ -1,21 +1,23 @@
 import type {
   ApprovalTimeHorizon,
-  ConversationTurnsResponse,
   DaemonEventBatch,
   DetachedRunStatusView,
   MemoryLayer,
   MemoryScope,
   S2ResumeResponse,
   S2RunStopResponse,
-  WorkspaceConversationSummary,
   WorkspaceGrantProposal,
   WorkspaceGrantRevokeProposal,
 } from "@silan/contracts";
+import {
+  createConversationsApi,
+} from "./conversations-api.ts";
 import { SilanApiError, buildQueryString, clampInt, type SilanHttpClient } from "./http.ts";
 import {
   executeRuntimeTurnStream,
   type ExtendedTurnStreamEvent,
   type RuntimeTurnAttachmentPayload,
+  type RuntimeTurnInput,
 } from "./runtime-stream.ts";
 import type {
   ListMemoriesParams,
@@ -252,6 +254,8 @@ export function createRuntimeApi(http: SilanHttpClient) {
     };
   }
 
+  const convClient = createConversationsApi(http);
+
   return {
     // --- Daemon Event Stream Catch-Up ---
     getEvents(afterCursor = 0, limit = 100): Promise<DaemonEventBatch> {
@@ -263,79 +267,13 @@ export function createRuntimeApi(http: SilanHttpClient) {
     },
 
     // --- Conversations & Persisted Turns ---
-    listConversations(spaceId: string): Promise<{
-      spaceId: string;
-      conversations: WorkspaceConversationSummary[];
-    }> {
-      return http.fetchJson(`/api/spaces/${encodeURIComponent(spaceId)}/conversations`);
-    },
-
-    listTurns(
-      spaceId: string,
-      conversationId?: string,
-      opts?: {
-        includeRecovery?: boolean;
-        includeRunStatus?: boolean;
-        limit?: number;
-        beforeMs?: number;
-      },
-    ): Promise<ConversationTurnsResponse> {
-      const qs = buildQueryString({
-        conversationId,
-        includeRecovery: opts?.includeRecovery ? "1" : undefined,
-        includeRunStatus: opts?.includeRunStatus ? "1" : undefined,
-        limit: opts?.limit,
-        beforeMs: opts?.beforeMs,
-      });
-      return http.fetchJson<ConversationTurnsResponse>(
-        `/api/spaces/${encodeURIComponent(spaceId)}/turns${qs}`,
-      );
-    },
-
-    deleteConversation(
-      spaceId: string,
-      conversationId: string,
-    ): Promise<{ deleted: true; spaceId: string; conversationId: string; deletedTurns: number }> {
-      return http.fetchJson(
-        `/api/spaces/${encodeURIComponent(spaceId)}/conversations/${encodeURIComponent(conversationId)}`,
-        { method: "DELETE" },
-      );
-    },
-
-    truncateConversationTurns(
-      spaceId: string,
-      conversationId: string,
-      fromTurnId: string,
-    ): Promise<{
-      truncated: true;
-      spaceId: string;
-      conversationId: string;
-      fromTurnId: string;
-      deletedTurns: number;
-      remainingTurns: number;
-    }> {
-      const qs = buildQueryString({ fromTurnId: fromTurnId.replace(/:user$/, "").trim() });
-      return http.fetchJson(
-        `/api/spaces/${encodeURIComponent(spaceId)}/conversations/${encodeURIComponent(conversationId)}/turns${qs}`,
-        { method: "DELETE" },
-      );
-    },
+    listConversations: convClient.listConversations,
+    listTurns: convClient.listTurns,
+    deleteConversation: convClient.deleteConversation,
+    truncateConversationTurns: convClient.truncateConversationTurns,
 
     // --- Runtime Turn & S2 Control ---
-    runTurn(input: {
-      spaceId: string;
-      conversationId?: string;
-      prompt: string;
-      provider?: string;
-      providerId?: string;
-      modelId?: string;
-      thinkingEffort?: "off" | "low" | "medium" | "high";
-      attachments?: readonly RuntimeTurnAttachmentPayload[];
-      detachOnDisconnect?: boolean;
-      clientRequestId?: string;
-      signal?: AbortSignal;
-      onStreamEvent?: (ev: ExtendedTurnStreamEvent) => void;
-    }): Promise<TurnExecutionResult> {
+    runTurn(input: RuntimeTurnInput): Promise<TurnExecutionResult> {
       return executeRuntimeTurnStream({
         ...input,
         url: http.resolveUrl("/api/runtime/turn"),

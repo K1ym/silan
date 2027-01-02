@@ -581,7 +581,8 @@ describe("SettingsDialogView left-rail architecture, HTTP 400 guard & Lab Mode g
       expect(screen.getByText("运行与持续托付策略")).toBeTruthy();
       expect(screen.getByText("立即锁定工作区")).toBeTruthy();
       expect(screen.getByText("隐私访问审计")).toBeTruthy();
-      expect(screen.getByText("彻底遗忘当前空间")).toBeTruthy();
+      expect(screen.getByText("在个人空间中共享全局对话记忆")).toBeTruthy();
+      expect(screen.queryByText("彻底遗忘当前空间")).toBeNull();
     });
     fireEvent.click(screen.getByRole("button", { name: "立即锁定" }));
     fireEvent.click(screen.getByRole("button", { name: "确认锁定" }));

@@ -403,7 +403,7 @@ export function VaultBudgetSettingsPanel({
               variant="surface"
               value={newName}
               onValueChange={setNewName}
-              placeholder="例如 CUSTOM_API_KEY"
+              placeholder="例如：OPENAI_RELAY_KEY"
             />
             <div className="space-y-1">
               <span className="text-caption font-medium text-ink-secondary block">类型</span>

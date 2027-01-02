@@ -2,8 +2,8 @@ import { SurfaceSpecV1Schema, type MarginNote, type SurfaceSpecV1 } from "@silan
 import { fetchJson } from "../transport/http.ts";
 
 /**
- * Lightweight online, procedural SVG & tonal cover catalog for Notes Studio (`0` bytes of bundled base64 raster paintings).
- * New notes default to `"none"` (clean, coverless Notion-style page).
+ * Curated online oil-painting gallery & pure museum-light tonal cover catalog for Notes Studio.
+ * Zero procedural geometric SVG wireframes; offline presets use smooth atmospheric CSS gradients.
  */
 export type PresetDocumentCoverId =
   | "none"
@@ -23,7 +23,11 @@ export type PresetDocumentCoverId =
   | "parasol-sky"
   | "parasol";
 
-export type DocumentCoverId = PresetDocumentCoverId | `https://${string}` | `http://${string}` | (string & {});
+export type DocumentCoverId =
+  | PresetDocumentCoverId
+  | `https://${string}`
+  | `http://${string}`
+  | (string & {});
 
 export const DEFAULT_DOCUMENT_COVER_ID: DocumentCoverId = "none";
 
@@ -168,42 +172,11 @@ export const DOCUMENT_COVER_OPTIONS: readonly DocumentCoverOption[] = [
 ];
 
 /**
- * Ultra-light (< 1.2 KB each) offline procedural SVG oil-light & horizon compositions
- * for the 9 curated masterpieces. Uses pure `currentColor` opacity geometry (zero raw colors,
- * zero feTurbulence, zero raster bytes) layered over each cover's bespoke Cobalt CSS palette.
+ * Deprecated procedural SVG overlay slot — intentionally returns `null` so offline cover
+ * fallbacks render pure atmospheric museum-light CSS gradients without geometric wireframe SVG slop.
  */
-const CURATED_ARTWORK_BODIES: Readonly<Record<string, string>> = {
-  "storm-cobalt":
-    "<defs><radialGradient id='g' cx='76%' cy='18%' r='64%'><stop offset='0%' stop-color='currentColor' stop-opacity='0.62'/><stop offset='100%' stop-color='currentColor' stop-opacity='0'/></radialGradient></defs><rect width='800' height='200' fill='url(#g)'/><path d='M520 0L760 0L430 200L270 200Z' fill='currentColor' fill-opacity='0.18'/><path d='M0 148Q190 106 390 138T800 118L800 200L0 200Z' fill='currentColor' fill-opacity='0.28'/><path d='M0 172Q230 136 450 166T800 148L800 200L0 200Z' fill='currentColor' fill-opacity='0.36'/><path d='M358 42L334 146M358 48L416 132L340 138Z' stroke='currentColor' stroke-opacity='0.34' stroke-width='2' fill='currentColor' fill-opacity='0.16'/>",
-  "collab-cobalt":
-    "<defs><radialGradient id='g' cx='62%' cy='36%' r='58%'><stop offset='0%' stop-color='currentColor' stop-opacity='0.58'/><stop offset='100%' stop-color='currentColor' stop-opacity='0'/></radialGradient></defs><rect width='800' height='200' fill='url(#g)'/><circle cx='504' cy='76' r='54' fill='currentColor' fill-opacity='0.2'/><path d='M0 152C210 118 420 118 800 156L800 200L0 200Z' fill='currentColor' fill-opacity='0.22'/><g fill='currentColor' fill-opacity='0.44'><circle cx='486' cy='78' r='9'/><circle cx='504' cy='65' r='9'/><circle cx='520' cy='78' r='9'/><circle cx='513' cy='96' r='9'/><circle cx='493' cy='96' r='9'/><circle cx='612' cy='58' r='6'/><circle cx='624' cy='50' r='6'/><circle cx='634' cy='59' r='6'/></g>",
-  "memory-cobalt":
-    "<defs><radialGradient id='g' cx='34%' cy='26%' r='62%'><stop offset='0%' stop-color='currentColor' stop-opacity='0.52'/><stop offset='100%' stop-color='currentColor' stop-opacity='0'/></radialGradient></defs><rect width='800' height='200' fill='url(#g)'/><ellipse cx='276' cy='54' rx='92' ry='36' fill='currentColor' fill-opacity='0.18'/><path d='M0 134Q260 112 520 132T800 124L800 200L0 200Z' fill='currentColor' fill-opacity='0.2'/><g fill='currentColor' fill-opacity='0.42'><ellipse cx='214' cy='68' rx='11' ry='6' transform='rotate(-22 214 68)'/><ellipse cx='318' cy='92' rx='10' ry='5' transform='rotate(18 318 92)'/><ellipse cx='432' cy='116' rx='12' ry='5' transform='rotate(-14 432 116)'/><ellipse cx='558' cy='138' rx='9' ry='4' transform='rotate(24 558 138)'/></g>",
-  "hero-cobalt":
-    "<defs><linearGradient id='g' x1='0%' y1='0%' x2='85%' y2='100%'><stop offset='0%' stop-color='currentColor' stop-opacity='0.56'/><stop offset='58%' stop-color='currentColor' stop-opacity='0.12'/><stop offset='100%' stop-color='currentColor' stop-opacity='0.34'/></linearGradient></defs><path d='M0 0L460 0L720 200L0 200Z' fill='url(#g)'/><path d='M168 200C168 78 256 18 364 18C472 18 560 78 560 200' fill='none' stroke='currentColor' stroke-opacity='0.3' stroke-width='2'/><circle cx='364' cy='86' r='38' fill='currentColor' fill-opacity='0.22'/><path d='M180 200Q364 124 548 200Z' fill='currentColor' fill-opacity='0.26'/>",
-  "sainte-adresse":
-    "<defs><linearGradient id='g' x1='0%' y1='0%' x2='0%' y2='100%'><stop offset='0%' stop-color='currentColor' stop-opacity='0.48'/><stop offset='58%' stop-color='currentColor' stop-opacity='0.14'/><stop offset='100%' stop-color='currentColor' stop-opacity='0.36'/></linearGradient></defs><rect width='800' height='116' fill='url(#g)'/><rect y='116' width='800' height='84' fill='currentColor' fill-opacity='0.22'/><line x1='0' y1='116' x2='800' y2='116' stroke='currentColor' stroke-opacity='0.45' stroke-width='1.5'/><path d='M242 112L254 82L264 112ZM534 112L544 88L552 112Z' fill='currentColor' fill-opacity='0.44'/><path d='M0 166L800 166M80 166L80 200M220 166L220 200M360 166L360 200M500 166L500 200M640 166L640 200' stroke='currentColor' stroke-opacity='0.28' stroke-width='2'/>",
-  vantage:
-    "<defs><radialGradient id='g' cx='68%' cy='30%' r='60%'><stop offset='0%' stop-color='currentColor' stop-opacity='0.52'/><stop offset='100%' stop-color='currentColor' stop-opacity='0'/></radialGradient></defs><rect width='800' height='200' fill='url(#g)'/><rect y='112' width='800' height='42' fill='currentColor' fill-opacity='0.18'/><rect y='154' width='800' height='46' fill='currentColor' fill-opacity='0.3'/><rect x='88' y='0' width='26' height='154' fill='currentColor' fill-opacity='0.28'/><rect x='216' y='0' width='20' height='154' fill='currentColor' fill-opacity='0.22'/><line x1='0' y1='154' x2='800' y2='154' stroke='currentColor' stroke-opacity='0.44' stroke-width='2'/>",
-  ionian:
-    "<defs><radialGradient id='g' cx='56%' cy='38%' r='52%'><stop offset='0%' stop-color='currentColor' stop-opacity='0.6'/><stop offset='100%' stop-color='currentColor' stop-opacity='0'/></radialGradient></defs><rect width='800' height='200' fill='url(#g)'/><circle cx='448' cy='72' r='28' fill='currentColor' fill-opacity='0.36'/><path d='M0 120L320 120Q240 96 140 98L0 104Z' fill='currentColor' fill-opacity='0.22'/><rect y='120' width='800' height='80' fill='currentColor' fill-opacity='0.18'/><path d='M390 134L506 134M406 148L490 148M420 162L476 162' stroke='currentColor' stroke-opacity='0.46' stroke-width='2' stroke-linecap='round'/>",
-  "chalk-cliffs":
-    "<defs><linearGradient id='g' x1='0%' y1='0%' x2='0%' y2='100%'><stop offset='0%' stop-color='currentColor' stop-opacity='0.38'/><stop offset='100%' stop-color='currentColor' stop-opacity='0.08'/></linearGradient></defs><rect width='800' height='200' fill='url(#g)'/><rect y='108' width='800' height='92' fill='currentColor' fill-opacity='0.2'/><path d='M0 0L188 0C162 56 176 98 224 148L178 200L0 200Z' fill='currentColor' fill-opacity='0.42'/><path d='M800 0L616 0C642 48 622 104 584 156L626 200L800 200Z' fill='currentColor' fill-opacity='0.42'/><path d='M392 104L400 82L407 104Z' fill='currentColor' fill-opacity='0.46'/>",
-  "monk-cobalt":
-    "<defs><linearGradient id='g' x1='0%' y1='0%' x2='0%' y2='100%'><stop offset='0%' stop-color='currentColor' stop-opacity='0.46'/><stop offset='72%' stop-color='currentColor' stop-opacity='0.12'/><stop offset='100%' stop-color='currentColor' stop-opacity='0.42'/></linearGradient></defs><rect width='800' height='152' fill='url(#g)'/><ellipse cx='420' cy='134' rx='340' ry='22' fill='currentColor' fill-opacity='0.2'/><rect y='148' width='800' height='22' fill='currentColor' fill-opacity='0.3'/><path d='M0 168Q260 156 540 168T800 164L800 200L0 200Z' fill='currentColor' fill-opacity='0.44'/><rect x='294' y='146' width='4' height='18' rx='2' fill='currentColor' fill-opacity='0.58'/>",
-};
-
-export function getCuratedCoverArtworkDataUri(id: string | null | undefined): string | null {
-  if (!id) return null;
-  const normalizedId = id === "parasol" || id === "parasol-sky" ? "collab-cobalt" : id.trim();
-  const body = CURATED_ARTWORK_BODIES[normalizedId];
-  if (!body) return null;
-  const svg = `<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 800 200' preserveAspectRatio='none'>${body}</svg>`;
-  const encoded = encodeURIComponent(svg)
-    .replace(/'/g, "%27")
-    .replace(/\(/g, "%28")
-    .replace(/\)/g, "%29");
-  return `data:image/svg+xml;utf8,${encoded}`;
+export function getCuratedCoverArtworkDataUri(_id: string | null | undefined): string | null {
+  return null;
 }
 
 export function buildCompactCoverTiles(
@@ -224,10 +197,6 @@ export function buildCompactCoverTiles(
   return ordered;
 }
 
-/**
- * Pure Scroll-Spy resolver: picks the active heading ID whose top edge has crossed
- * `activationOffsetPx` inside the note scroll viewport, falling back to the first heading near top.
- */
 export function computeActiveOutlineHeadingId(
   headingIds: readonly string[],
   getRelativeTop: (headingId: string) => number | null,
@@ -254,7 +223,9 @@ export function resolveActiveHeadingInScrollContainer(
     const el = container.querySelector<HTMLElement>(`[data-block-id="${id}"]`);
     if (!el) return null;
     const rect = el.getBoundingClientRect();
-    if (rect.top !== 0 || rect.height !== 0 || containerRect.top !== 0) return rect.top - containerRect.top;
+    if (rect.top !== 0 || rect.height !== 0 || containerRect.top !== 0) {
+      return rect.top - containerRect.top;
+    }
     if (el.offsetTop !== 0 || container.scrollTop !== 0) return el.offsetTop - container.scrollTop;
     return 0;
   });
@@ -350,7 +321,7 @@ export function resolveDocumentCover(
         found.previewGradient ??
         fallbackMatch?.previewGradient ??
         (found.tonalCssVar ? `var(${found.tonalCssVar})` : "var(--color-cover-collab-cobalt)"),
-      artworkDataUri: getCuratedCoverArtworkDataUri(normalizedId),
+      artworkDataUri: null,
       label: found.label,
       credit: found.credit,
     };
@@ -461,10 +432,6 @@ export function resetCoverGalleryCache(): void {
   inflightGalleryPromise = null;
 }
 
-/**
- * Fetches online cover options from `GET /api/system/cover-gallery` and merges them with
- * calm offline tonal strips. Gracefully degrades when offline or when endpoint is absent.
- */
 export async function fetchCoverGallery(): Promise<readonly DocumentCoverOption[]> {
   if (cachedRemoteGallery) return cachedRemoteGallery;
   if (inflightGalleryPromise) return inflightGalleryPromise;

@@ -18,7 +18,11 @@ import { installDiagnosticsCollector, setDiagnosticsRouteTag } from "./lib/diagn
 import { applyThemeChoice, buildDockContext, loadThemeChoice } from "./lib/dock-context.ts";
 import { useLabMode } from "./lib/lab-mode.ts";
 import { useShellResizableLayout } from "./lib/shell-layout.ts";
-import { readPersistedWorkspaceRoute, resolveRouteLabel } from "./lib/workspace-route.ts";
+import {
+  readPersistedWorkspaceRoute,
+  readWorkspaceRouteFromLocation,
+  resolveRouteLabel,
+} from "./lib/workspace-route.ts";
 import { silanApi, type WorkQueueWaitingItem } from "./transport/api.ts";
 import { AppShellOverlays } from "./views/AppShellOverlays.tsx";
 import { AppSidebar, type PrimaryDestination } from "./views/AppSidebar.tsx";
@@ -106,9 +110,6 @@ export function App() {
   }, []);
   const openSpaceGovernanceInRightSidebar = useCallback((drawer: SpaceDrawerKind | null) => {
     setActiveDrawer(drawer);
-    setRightSidebarOpen(true);
-    setRightUpperOpen(true);
-    setRightUpperTab("space");
   }, []);
   const showToast = useCallback((msg: string) => toast(msg), []);
 
@@ -187,13 +188,13 @@ export function App() {
   );
 
   const isStudioMode = Boolean(editor.note || workspace.activeCanvasId || workspace.activeFilePath);
-  const usePersonalGlobalChat =
-    workspace.spaces.length === 0 ||
-    splitFromChatActive ||
-    (destination === "chat" && !isStudioMode);
+  // ONE unified conversation stream across all destinations and Studio modes.
+  const usePersonalGlobalChat = true;
 
   const dock = useSilanDock({
     activeSpaceId: workspace.activeSpaceId,
+    contextSpaceId: workspace.activeSpaceId,
+    spaces: workspace.spaces,
     usePersonalGlobalChat,
     authReady: workspace.authReady,
     defaultThinkingEffort: workspace.defaultThinkingEffort,
@@ -251,6 +252,7 @@ export function App() {
     handleOpenArtifact,
     openMountedFile,
     clearStudioViews,
+    restoreRouteFromPopstate,
     handleCreateSpace,
     handleSelectSpace,
     handleCreateNote,
@@ -269,6 +271,16 @@ export function App() {
     workspace,
     editor,
   });
+
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const handlePopState = () => {
+      const route = readWorkspaceRouteFromLocation();
+      void restoreRouteFromPopstate(route);
+    };
+    window.addEventListener("popstate", handlePopState);
+    return () => window.removeEventListener("popstate", handlePopState);
+  }, [restoreRouteFromPopstate]);
 
   const returnToFullChat = useCallback(() => {
     clearStudioViews();
@@ -291,12 +303,13 @@ export function App() {
     setRightSidebarOpen(true);
     if (!rightUpperOpen && !miniChatOpen && !hasRightPortalContext) {
       setRightUpperOpen(true);
-      setRightUpperTab(destination === "space" ? "space" : "queue");
+      setRightUpperTab(hasRightPortalContext ? "context" : "queue");
     }
   }, [
     activeDrawer,
     destination,
     hasRightPortalContext,
+    isStudioMode,
     miniChatOpen,
     rightRailEffectiveOpen,
     rightUpperOpen,
@@ -355,16 +368,29 @@ export function App() {
   );
 
   const handleSaveTurnAsNote = useCallback(
-    (markdown: string) => {
+    (markdown: string, turnId?: string) => {
+      const targetSpaceId = workspace.activeSpaceId ?? workspace.spaces[0]?.id;
+      const targetSpaceName =
+        workspace.spaces.find((s) => s.id === targetSpaceId)?.name ?? null;
       void saveTurnMarkdownAsNote({
         markdown,
-        targetSpaceId: workspace.activeSpaceId ?? workspace.spaces[0]?.id,
+        targetSpaceId,
+        targetSpaceName,
+        turnId,
         upsertNote: workspace.upsertNote,
         onOpenArtifact: handleOpenArtifact,
+        onNoteSavedReceipt: dock.attachSavedNoteReceiptToTurn,
         showToast,
       });
     },
-    [handleOpenArtifact, showToast, workspace.activeSpaceId, workspace.spaces, workspace.upsertNote],
+    [
+      dock.attachSavedNoteReceiptToTurn,
+      handleOpenArtifact,
+      showToast,
+      workspace.activeSpaceId,
+      workspace.spaces,
+      workspace.upsertNote,
+    ],
   );
 
   const { paletteOpen, setPaletteOpen, paletteItems, handlePaletteQueryChange } =
@@ -451,6 +477,27 @@ export function App() {
     [clearStudioViews, workspace],
   );
 
+  const pendingCount = useMemo(() => {
+    const ids = new Set<string>();
+    for (const p of workspace.spaceActivity?.pendingApprovals ?? []) {
+      const rec = p as unknown as {
+        readonly id?: string;
+        readonly entryId?: string;
+        readonly fiberId?: string;
+        readonly outcome?: string;
+      };
+      if (!rec.outcome || rec.outcome === "pending_approval" || rec.outcome === "pending") {
+        const key = String(rec.fiberId ?? rec.id ?? rec.entryId ?? "").trim();
+        if (key) ids.add(key);
+      }
+    }
+    if (dock.activeApproval && dock.activeApproval.status === "pending") {
+      const key = String(dock.activeApproval.id ?? "").trim();
+      if (key) ids.add(key);
+    }
+    return ids.size;
+  }, [dock.activeApproval, workspace.spaceActivity?.pendingApprovals]);
+
   if (workspace.booting || workspace.needsAuth) {
     return (
       <TooltipProvider>
@@ -476,8 +523,6 @@ export function App() {
     );
   }
 
-  const pendingCount =
-    (workspace.spaceActivity?.pendingApprovals.length ?? 0) + (dock.activeApproval ? 1 : 0);
   const isFirstSpaceOnboarding =
     !workspace.activeSpace && !workspace.startupError && workspace.spaces.length === 0;
   const suppressBottomDock =
@@ -501,6 +546,10 @@ export function App() {
     onOpenNoteId: openNoteById,
     onSpaceUpdated: handleSpaceLifecycleUpdated,
     onSpaceImported: handleSpaceRecipeImported,
+    onForgetSpace: async (spaceId) => {
+      setActiveDrawer(null);
+      await handleForgetSpace(spaceId);
+    },
     showToast,
   });
 
@@ -508,8 +557,15 @@ export function App() {
     <TooltipProvider>
       <div
         style={shellCssVars}
-        className="h-full w-full flex overflow-hidden text-ink bg-surface md:bg-studio"
+        data-testid="floating-trio-desk"
+        className="h-full w-full flex overflow-hidden text-ink bg-surface md:bg-studio md:p-2.5 relative"
       >
+        {/* Frameless window top drag strip across the studio margin */}
+        <div
+          data-tauri-drag-region=""
+          aria-hidden="true"
+          className="hidden md:block fixed top-0 left-0 right-[138px] h-2.5 z-20"
+        />
         <DesktopWindowControls />
         <Toaster position="bottom-right" />
         <RightRailHostProvider value={rightRailHost}>
@@ -603,6 +659,9 @@ export function App() {
                   setDestination("artifacts");
                   clearStudioViews();
                 }}
+                onSpacesChanged={() =>
+                  void workspace.bootstrapWorkspace(workspace.activeSpaceId ?? undefined)
+                }
                 mutationBridge={mutationBridge}
                 onOpenSearch={() => setPaletteOpen(true)}
                 onOpenSettings={() => openSettings("models")}
@@ -615,208 +674,204 @@ export function App() {
                 <ResizeHandle
                   orientation="vertical"
                   ariaLabel="调整左侧栏宽度"
-                  className="hidden md:flex"
+                  className="hidden md:flex md:mx-1"
                   {...leftSplitterHandlers}
                 />
               ) : null}
 
-              {/* Single Inset Sheet: The ONE Elevated Pure-White Surface in the Window */}
+              {/* Detached Center Floating Stage (`DESIGN.md §4` Three-Column Floating Trio) */}
               <div
-                data-testid="single-inset-sheet"
-                className={`flex-1 min-w-0 flex overflow-hidden bg-surface md:my-1.5 md:mr-1.5 md:rounded-card md:border md:border-frame relative ${
-                  sidebarCollapsed ? "md:ml-0" : ""
-                }`}
+                data-testid="center-floating-stage"
+                className="flex-1 min-w-0 h-full flex flex-col relative overflow-hidden bg-surface md:rounded-card md:shadow-[var(--shadow-card)] md:border md:border-hairline"
               >
-                <div className="flex-1 min-w-0 h-full flex flex-col relative overflow-hidden">
-                  {workspace.startupError && workspace.spaces.length > 0 ? (
-                    <div className="px-4 pt-3 shrink-0">
-                      <ErrorBanner
-                        title="无法连接工作区"
-                        message={workspace.startupError}
-                        onRetry={() =>
-                          void workspace.bootstrapWorkspace(workspace.activeSpaceId ?? undefined)
-                        }
-                        onDismiss={() => workspace.setStartupError(null)}
-                      />
-                    </div>
-                  ) : null}
-
-                  <main className="flex-1 min-h-0 overflow-hidden relative">
-                    <AppWorkspaceStage
-                      isStudioMode={isStudioMode}
-                      isMobileViewport={isMobileViewport}
-                      mobileSpaceDrilled={mobileSpaceDrilled}
-                      destination={destination}
-                      returnDest={returnDest}
-                      todayInitialTab={todayInitialTab}
-                      knowledgeInitialTab={knowledgeInitialTab}
-                      artifactsSpaceId={artifactsSpaceId}
-                      pendingCount={pendingCount}
-                      labMode={labMode}
-                      splitFromChatActive={splitFromChatActive}
-                      externalMountOpenTick={externalMountOpenTick}
-                      externalInviteOpenTick={externalInviteOpenTick}
-                      activeDrawer={activeDrawer}
-                      workspace={workspace}
-                      editor={editor}
-                      hosted={hosted}
-                      mutationBridge={mutationBridge}
-                      fullPageChatElement={fullPageChatElement}
-                      onReturnToFullChat={returnToFullChat}
-                      onSetDestination={setDestination}
-                      onSetReturnDest={setReturnDest}
-                      onSetArtifactsSpaceId={setArtifactsSpaceId}
-                      onSetMobileSpaceDrilled={setMobileSpaceDrilled}
-                      onSetMobileNavOpen={setMobileNavOpen}
-                      onSetBotWorkbenchOpen={setBotWorkbenchOpen}
-                      onOpenNote={openNote}
-                      onOpenNoteById={openNoteById}
-                      onOpenCanvas={openCanvas}
-                      onOpenCanvasById={openCanvasById}
-                      onOpenMountedFile={openMountedFile}
-                      onOpenSplitWithSilan={(kind, id, spId) => {
-                        if (kind === "canvas") openCanvasById(id, spId);
-                        else openNoteById(id, spId);
-                        setRightSidebarOpen(true);
-                        setMiniChatOpen(true);
-                      }}
-                      onSelectSpace={handleSelectSpace}
-                      onCreateSpace={handleCreateSpace}
-                      onCreateNote={handleCreateNote}
-                      onCreateCanvas={handleCreateCanvas}
-                      onTogglePinNote={handleTogglePinNote}
-                      onOpenSpaceDetails={() => {
-                        setRightSidebarOpen(true);
-                        setRightUpperOpen(true);
-                        setRightUpperTab("space");
-                      }}
-                      onOpenGovernanceDrawer={(drawer) => openSpaceGovernanceInRightSidebar(drawer)}
-                      onOpenSearch={() => setPaletteOpen(true)}
-                      onOpenSettings={() => openSettings("models")}
-                      onSummonBot={(bot) => dock.askAboutSelection(`@${bot.handle} `)}
-                      onAskSilan={dock.askAboutSelection}
-                      onEditorFocus={() => {
-                        if (dock.mode === "sheet" && dock.status === "idle") dock.setMode("pill");
-                      }}
-                      onInspectApprovalOnSpace={() => {
-                        if (isMobileViewport) {
-                          setReturnDest("space");
-                          setDestination("chat");
-                        } else dock.setMode("sheet");
-                      }}
-                      showToast={showToast}
+                {workspace.startupError && workspace.spaces.length > 0 ? (
+                  <div className="px-4 pt-3 shrink-0">
+                    <ErrorBanner
+                      title="无法连接工作区"
+                      message={workspace.startupError}
+                      onRetry={() =>
+                        void workspace.bootstrapWorkspace(workspace.activeSpaceId ?? undefined)
+                      }
+                      onDismiss={() => workspace.setStartupError(null)}
                     />
-                  </main>
-
-                  {!isStudioMode && destination !== "chat" ? (
-                    <MobileBottomNav
-                      destination={destination}
-                      activeSpaceName={workspace.activeSpace?.name}
-                      pendingCount={pendingCount}
-                      silanStatus={dock.status}
-                      onSelectDestination={(dest) => {
-                        if (dest !== "chat") setReturnDest(dest);
-                        if (dest === "space") setMobileSpaceDrilled(false);
-                        if (dest === "artifacts") setArtifactsSpaceId(null);
-                        setDestination(dest);
-                        clearStudioViews();
-                      }}
-                      onOpenSpacesDrawer={() => setMobileSpaceDrilled(false)}
-                      onOpenSilan={() => {
-                        setReturnDest(destination);
-                        setDestination("chat");
-                        clearStudioViews();
-                      }}
-                    />
-                  ) : null}
-                  {!suppressBottomDock ? bottomSilanDock : null}
-                </div>
-
-                {rightRailEffectiveOpen ? (
-                  <ResizeHandle
-                    orientation="vertical"
-                    ariaLabel="调整右侧栏宽度"
-                    className="hidden md:flex"
-                    {...rightSplitterHandlers}
-                  />
+                  </div>
                 ) : null}
 
-                <UnifiedRightSidebar
-                  open={rightSidebarOpen}
-                  onOpenChange={setRightSidebarOpen}
-                  upperOpen={rightUpperOpen}
-                  onUpperOpenChange={setRightUpperOpen}
-                  upperTab={rightUpperTab}
-                  onUpperTabChange={setRightUpperTab}
-                  miniChatOpen={miniChatOpen}
-                  onMiniChatOpenChange={setMiniChatOpen}
-                  splitRatioPct={rightSplitPct}
-                  onSplitRatioChange={handleSplitRatioChange}
-                  onSplitRatioReset={handleSplitRatioReset}
-                  suppressCollapsedTrigger={centerViewHasOwnRightRailButton}
-                  onPortalPresenceChange={setRightRailHasPortalChildren}
-                  destination={destination}
-                  isStudioMode={isStudioMode}
-                  authReady={workspace.authReady}
-                  portalTabs={rightRailPortalTabs}
-                  activeSpace={workspace.activeSpace}
-                  spaceActivity={workspace.spaceActivity}
-                  activeDrawer={activeDrawer}
-                  onSelectSpaceGovernance={(drawer) => setActiveDrawer(drawer)}
-                  dockStatus={dock.status}
-                  dockStatusSummary={dock.statusSummary}
-                  dockTasks={dock.tasks}
-                  activeApproval={normalizedActiveApproval}
-                  workQueueRefreshTick={workQueueRefreshTick}
-                  onStopRun={(runId) => {
-                    dock.stop();
-                    const spId = workspace.activeSpaceId ?? "personal";
-                    if (runId !== "foreground_turn" && !runId.startsWith("tsk_")) {
-                      void silanApi.stopRun(spId, runId).catch(() => undefined);
-                    }
-                    setWorkQueueRefreshTick((v) => v + 1);
-                  }}
-                  onApproveWaitingItem={(item: WorkQueueWaitingItem) => {
-                    const targetFiberId = item.fiberId ?? item.id;
-                    if (dock.activeApproval?.id === targetFiberId) {
-                      void dock.decideApproval(targetFiberId, true, { continueRun: true });
-                    } else {
-                      const spId = item.spaceId ?? workspace.activeSpaceId ?? "personal";
-                      void silanApi
-                        .resumeFiber(spId, targetFiberId, { approved: true, continueRun: true })
-                        .then(() => {
-                          showToast("已批准该操作");
-                          setWorkQueueRefreshTick((v) => v + 1);
-                        })
-                        .catch((err) =>
-                          showToast(`批准失败：${err instanceof Error ? err.message : "未知错误"}`),
-                        );
-                    }
-                  }}
-                  onFocusChat={() => {
-                    if (destination === "chat" && !isStudioMode) return;
-                    setRightSidebarOpen(true);
-                    setMiniChatOpen(true);
-                  }}
-                  onInspectApproval={() => {
-                    if (destination !== "chat" && !miniChatOpen) dock.setMode("sheet");
-                  }}
-                  onOpenNoteById={openNoteById}
-                  onOpenCanvasById={openCanvasById}
-                  onRightRailHostRef={setRightRailHost}
-                  governanceContent={inlineGovernanceNode}
-                  dockedChatElement={embeddedRightMiniChat}
-                />
+                <main className="flex-1 min-h-0 overflow-hidden relative">
+                  <AppWorkspaceStage
+                    isStudioMode={isStudioMode}
+                    isMobileViewport={isMobileViewport}
+                    mobileSpaceDrilled={mobileSpaceDrilled}
+                    destination={destination}
+                    returnDest={returnDest}
+                    todayInitialTab={todayInitialTab}
+                    knowledgeInitialTab={knowledgeInitialTab}
+                    artifactsSpaceId={artifactsSpaceId}
+                    pendingCount={pendingCount}
+                    labMode={labMode}
+                    splitFromChatActive={splitFromChatActive}
+                    externalMountOpenTick={externalMountOpenTick}
+                    externalInviteOpenTick={externalInviteOpenTick}
+                    activeDrawer={activeDrawer}
+                    workspace={workspace}
+                    editor={editor}
+                    hosted={hosted}
+                    mutationBridge={mutationBridge}
+                    fullPageChatElement={fullPageChatElement}
+                    onReturnToFullChat={returnToFullChat}
+                    onSetDestination={setDestination}
+                    onSetReturnDest={setReturnDest}
+                    onSetArtifactsSpaceId={setArtifactsSpaceId}
+                    onSetMobileSpaceDrilled={setMobileSpaceDrilled}
+                    onSetMobileNavOpen={setMobileNavOpen}
+                    onSetBotWorkbenchOpen={setBotWorkbenchOpen}
+                    onOpenNote={openNote}
+                    onOpenNoteById={openNoteById}
+                    onOpenCanvas={openCanvas}
+                    onOpenCanvasById={openCanvasById}
+                    onOpenMountedFile={openMountedFile}
+                    onOpenSplitWithSilan={(kind, id, spId) => {
+                      if (kind === "canvas") openCanvasById(id, spId);
+                      else openNoteById(id, spId);
+                      setRightSidebarOpen(true);
+                      setMiniChatOpen(true);
+                    }}
+                    onSelectSpace={handleSelectSpace}
+                    onCreateSpace={handleCreateSpace}
+                    onCreateNote={handleCreateNote}
+                    onCreateCanvas={handleCreateCanvas}
+                    onTogglePinNote={handleTogglePinNote}
+                    onOpenSpaceDetails={() => setActiveDrawer("details")}
+                    onOpenGovernanceDrawer={(drawer) => openSpaceGovernanceInRightSidebar(drawer)}
+                    onOpenSearch={() => setPaletteOpen(true)}
+                    onOpenSettings={() => openSettings("models")}
+                    onSummonBot={(bot) => dock.askAboutSelection(`@${bot.handle} `)}
+                    onAskSilan={dock.askAboutSelection}
+                    onEditorFocus={() => {
+                      if (dock.mode === "sheet" && dock.status === "idle") dock.setMode("pill");
+                    }}
+                    onInspectApprovalOnSpace={() => {
+                      if (isMobileViewport) {
+                        setReturnDest("space");
+                        setDestination("chat");
+                      } else dock.setMode("sheet");
+                    }}
+                    showToast={showToast}
+                  />
+                </main>
+
+                {!isStudioMode && destination !== "chat" ? (
+                  <MobileBottomNav
+                    destination={destination}
+                    activeSpaceName={workspace.activeSpace?.name}
+                    pendingCount={pendingCount}
+                    silanStatus={dock.status}
+                    onSelectDestination={(dest) => {
+                      if (dest !== "chat") setReturnDest(dest);
+                      if (dest === "space") setMobileSpaceDrilled(false);
+                      if (dest === "artifacts") setArtifactsSpaceId(null);
+                      setDestination(dest);
+                      clearStudioViews();
+                    }}
+                    onOpenSpacesDrawer={() => setMobileSpaceDrilled(false)}
+                    onOpenSilan={() => {
+                      setReturnDest(destination);
+                      setDestination("chat");
+                      clearStudioViews();
+                    }}
+                  />
+                ) : null}
+                {!suppressBottomDock ? bottomSilanDock : null}
               </div>
+
+              {rightRailEffectiveOpen ? (
+                <ResizeHandle
+                  orientation="vertical"
+                  ariaLabel="调整右侧栏宽度"
+                  className="hidden md:flex md:mx-1"
+                  {...rightSplitterHandlers}
+                />
+              ) : null}
+
+              {/* Detached Floating Right Companion (`DESIGN.md §4` Three-Column Floating Trio) */}
+              <UnifiedRightSidebar
+                open={rightSidebarOpen}
+                onOpenChange={setRightSidebarOpen}
+                upperOpen={rightUpperOpen}
+                onUpperOpenChange={setRightUpperOpen}
+                upperTab={rightUpperTab}
+                onUpperTabChange={setRightUpperTab}
+                miniChatOpen={miniChatOpen}
+                onMiniChatOpenChange={setMiniChatOpen}
+                splitRatioPct={rightSplitPct}
+                onSplitRatioChange={handleSplitRatioChange}
+                onSplitRatioReset={handleSplitRatioReset}
+                suppressCollapsedTrigger={centerViewHasOwnRightRailButton}
+                onPortalPresenceChange={setRightRailHasPortalChildren}
+                destination={destination}
+                isStudioMode={isStudioMode}
+                authReady={workspace.authReady}
+                portalTabs={rightRailPortalTabs}
+                activeSpace={workspace.activeSpace}
+                spaceActivity={workspace.spaceActivity}
+                activeDrawer={activeDrawer}
+                onSelectSpaceGovernance={(drawer) => setActiveDrawer(drawer)}
+                onForgetSpace={handleForgetSpace}
+                dockStatus={dock.status}
+                dockStatusSummary={dock.statusSummary}
+                dockTasks={dock.tasks}
+                activeApproval={normalizedActiveApproval}
+                workQueueRefreshTick={workQueueRefreshTick}
+                onStopRun={(runId) => {
+                  dock.stop();
+                  const spId = workspace.activeSpaceId ?? "personal";
+                  if (runId !== "foreground_turn" && !runId.startsWith("tsk_")) {
+                    void silanApi.stopRun(spId, runId).catch(() => undefined);
+                  }
+                  setWorkQueueRefreshTick((v) => v + 1);
+                }}
+                onApproveWaitingItem={(item: WorkQueueWaitingItem) => {
+                  const targetFiberId = item.fiberId ?? item.id;
+                  if (dock.activeApproval?.id === targetFiberId) {
+                    void dock.decideApproval(targetFiberId, true, { continueRun: true });
+                  } else {
+                    const spId = item.spaceId ?? workspace.activeSpaceId ?? "personal";
+                    void silanApi
+                      .resumeFiber(spId, targetFiberId, { approved: true, continueRun: true })
+                      .then(() => {
+                        showToast("已批准该操作");
+                        setWorkQueueRefreshTick((v) => v + 1);
+                      })
+                      .catch((err) =>
+                        showToast(
+                          `批准失败：${err instanceof Error ? err.message : "未知错误"}`,
+                        ),
+                      );
+                  }
+                }}
+                onFocusChat={() => {
+                  if (destination === "chat" && !isStudioMode) return;
+                  setRightSidebarOpen(true);
+                  setMiniChatOpen(true);
+                }}
+                onInspectApproval={() => {
+                  if (destination !== "chat" && !miniChatOpen) dock.setMode("sheet");
+                }}
+                onOpenNoteById={openNoteById}
+                onOpenCanvasById={openCanvasById}
+                onRightRailHostRef={setRightRailHost}
+                governanceContent={inlineGovernanceNode}
+                dockedChatElement={embeddedRightMiniChat}
+              />
 
               <AppShellOverlays
                 activeSpace={workspace.activeSpace}
                 activeSpaceId={workspace.activeSpaceId}
                 spaces={workspace.spaces}
                 labMode={labMode}
-                renderMobileGovernanceDrawers={isMobileViewport}
                 activeDrawer={activeDrawer}
                 onCloseDrawer={() => setActiveDrawer(null)}
+                onSelectDrawer={setActiveDrawer}
                 activeConversationId={dock.activeConversationId ?? null}
                 onSelectConversation={(convId) => {
                   void dock.selectConversation(convId);

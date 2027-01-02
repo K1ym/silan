@@ -28,6 +28,7 @@ export interface SpaceAuthorityDrawerProps {
   readonly space: Space | null;
   readonly defaultTab?: SpaceAuthorityTab;
   readonly onSpaceUpdated?: (updatedSpace: Space) => void;
+  readonly onForgetSpace?: (spaceId: string) => Promise<void>;
   readonly onToast?: (message: string) => void;
 }
 
@@ -39,10 +40,16 @@ const CELL_STATE_META: Readonly<Record<CapabilityCell["state"], { readonly label
 };
 
 const CELL_EVENT_LABELS: Readonly<Record<CapabilityCellEvent["eventKind"], string>> = {
-  human_confirm: "人工确认", human_reject: "人工拒绝 / 吊销", human_undo: "人工撤回",
-  auto_exec: "自动执行", drift_revoked: "漂移失效", epoch_revoked: "权限代际失效",
-  mandate_flip_revoked: "指令翻转失效", ttl_expired: "授权过期",
-  user_freeze: "用户冻结", user_unfreeze: "解除冻结",
+  human_confirm: "人工确认",
+  human_reject: "人工拒绝",
+  human_undo: "人工撤回",
+  auto_exec: "自动执行",
+  drift_revoked: "超出单次限额（转为人工确认）",
+  epoch_revoked: "权限版本更新（转为人工确认）",
+  mandate_flip_revoked: "空间约定变更（转为人工确认）",
+  ttl_expired: "授权有效期结束",
+  user_freeze: "手动冻结",
+  user_unfreeze: "解除冻结",
 };
 
 const GRANT_STATUS_META: Readonly<Record<WorkspaceGrantStatus, { readonly label: string; readonly tone: BadgeTone }>> = {
@@ -57,6 +64,139 @@ const GRANT_FILTER_OPTIONS: readonly SelectFieldOption[] = [
   { value: "revoked", label: "已撤销" },
   { value: "expired", label: "已过期" },
 ];
+
+export interface TranslatedAuthorityReason {
+  readonly kind: "single_use" | "limit_fallback" | "expired" | "user_revoked";
+  readonly text: string;
+}
+
+export function translateAuthorityReason(rawReason: string | null | undefined): TranslatedAuthorityReason | null {
+  const clean = rawReason?.trim();
+  if (!clean) return null;
+
+  if (/\b(once|once_this_turn|single_use|single-use|one_time|one-time|consumed)\b|单次授权|单次放行/i.test(clean)) {
+    return { kind: "single_use", text: "单次授权已完成本次操作" };
+  }
+  if (/Files count\s*\(\d+\)\s*exceeded cell limit\s*\(\d+\)/i.test(clean)) {
+    return { kind: "limit_fallback", text: "超出单次自动放行文件数上限，已转为人工确认" };
+  }
+  if (/Changed bytes\s*\(\d+\)\s*exceeded cell limit\s*\(\d+\)/i.test(clean)) {
+    return { kind: "limit_fallback", text: "超出单次自动放行改动大小上限，已转为人工确认" };
+  }
+  if (/Cost\s*\([^)]+\)\s*exceeded cell limit\s*\([^)]+\)/i.test(clean)) {
+    return { kind: "limit_fallback", text: "超出单次自动放行费用上限，已转为人工确认" };
+  }
+  if (/Hourly ops\s*\(\d+\)\s*exceeded cell limit\s*\(\d+\)/i.test(clean)) {
+    return { kind: "limit_fallback", text: "超出每小时自动放行次数上限，已转为人工确认" };
+  }
+  if (/exceeded cell limit/i.test(clean)) {
+    return { kind: "limit_fallback", text: "超出单次自动放行安全上限，已转为人工确认" };
+  }
+  if (/Authority epoch advanced/i.test(clean)) {
+    return { kind: "limit_fallback", text: "空间权限版本已更新，已转为人工确认" };
+  }
+  if (/Space mandates changed/i.test(clean)) {
+    return { kind: "limit_fallback", text: "空间约定已变更，已转为人工确认" };
+  }
+  if (/^(ttl_expired|expired)$/i.test(clean)) {
+    return { kind: "expired", text: "授权有效期已结束，后续操作需重新确认" };
+  }
+  if (/^(Frozen by user)$/i.test(clean)) {
+    return { kind: "limit_fallback", text: "已由你手动暂停自动放行" };
+  }
+  if (/^(Revoked by user|user_revoked|Revoked)$/i.test(clean)) {
+    return { kind: "user_revoked", text: "已由你手动撤销" };
+  }
+  return { kind: "user_revoked", text: clean };
+}
+
+export function resolveTrustCellStatusDisplay(cell: CapabilityCell): {
+  readonly label: string;
+  readonly tone: BadgeTone;
+  readonly reasonPrefix: string;
+  readonly reasonText: string | null;
+  readonly isCalmFallback: boolean;
+} {
+  const translated = translateAuthorityReason(cell.revokedReason);
+  if (cell.state === "revoked" && translated) {
+    if (translated.kind === "single_use") {
+      return {
+        label: "已使用（单次授权）",
+        tone: "neutral",
+        reasonPrefix: "说明：",
+        reasonText: translated.text,
+        isCalmFallback: true,
+      };
+    }
+    if (translated.kind === "limit_fallback") {
+      return {
+        label: "已转为人工确认",
+        tone: "confirm",
+        reasonPrefix: "状态说明：",
+        reasonText: translated.text,
+        isCalmFallback: true,
+      };
+    }
+    if (translated.kind === "expired") {
+      return {
+        label: "已到期",
+        tone: "neutral",
+        reasonPrefix: "状态说明：",
+        reasonText: translated.text,
+        isCalmFallback: true,
+      };
+    }
+  }
+  const base = CELL_STATE_META[cell.state];
+  return {
+    label: base.label,
+    tone: base.tone,
+    reasonPrefix: "吊销原因：",
+    reasonText: translated?.text ?? null,
+    isCalmFallback: false,
+  };
+}
+
+export function resolveWorkspaceGrantStatusDisplay(grant: WorkspaceGrant): {
+  readonly label: string;
+  readonly tone: BadgeTone;
+  readonly reasonText: string | null;
+  readonly isCalmFallback: boolean;
+} {
+  const translated = translateAuthorityReason(grant.revokedReason);
+  if ((grant.status === "revoked" || grant.status === "expired") && translated?.kind === "single_use") {
+    return {
+      label: "已使用（单次授权）",
+      tone: "neutral",
+      reasonText: translated.text,
+      isCalmFallback: true,
+    };
+  }
+  if (grant.status === "revoked" && translated?.kind === "limit_fallback") {
+    return {
+      label: "已转为人工确认",
+      tone: "confirm",
+      reasonText: translated.text,
+      isCalmFallback: true,
+    };
+  }
+  const base = GRANT_STATUS_META[grant.status];
+  return {
+    label: base.label,
+    tone: base.tone,
+    reasonText: translated?.text ?? null,
+    isCalmFallback: false,
+  };
+}
+
+function formatActorScopeLabel(actorScope: string): string {
+  if (actorScope === "silan" || actorScope === "silan:brain") return "思岚";
+  if (actorScope === "human" || actorScope === "human:owner" || actorScope === "human:local-session") {
+    return "本机本人";
+  }
+  if (actorScope.startsWith("bot:")) return `AI 助手 · ${actorScope.slice(4)}`;
+  return actorScope;
+}
 
 type PendingCellConfirm = { readonly cellId: string; readonly action: "freeze" | "unfreeze" | "revoke" | "reset"; readonly reason: string };
 interface EnvelopeDraft { readonly cellId: string; readonly maxFilesPerAction: string; readonly maxBytesChanged: string; readonly maxOpsPerHour: string }
@@ -77,7 +217,7 @@ function formatGrantTerm(grant: WorkspaceGrant): string {
 }
 
 export function SpaceAuthorityDrawer({
-  open, onOpenChange, space, defaultTab = "trust_cells", onSpaceUpdated, onToast,
+  open, onOpenChange, space, defaultTab = "trust_cells", onSpaceUpdated, onForgetSpace, onToast,
 }: SpaceAuthorityDrawerProps) {
   const spaceId = space?.id ?? null;
   const [activeTab, setActiveTab] = useState<SpaceAuthorityTab>(defaultTab);
@@ -114,6 +254,8 @@ export function SpaceAuthorityDrawer({
   const [confirmLifecycle, setConfirmLifecycle] = useState<"archive" | "wake" | null>(null);
   const [lifecycleBusy, setLifecycleBusy] = useState(false);
   const [lastLifecycleNote, setLastLifecycleNote] = useState<string | null>(null);
+  const [confirmForget, setConfirmForget] = useState(false);
+  const [forgettingSpace, setForgettingSpace] = useState(false);
 
   const loadTrustCells = useCallback(async (targetSpaceId: string) => {
     setLoadingCells(true);
@@ -173,6 +315,7 @@ export function SpaceAuthorityDrawer({
 
   useEffect(() => {
     if (!open || !spaceId) return;
+    setConfirmForget(false);
     if (activeTab === "trust_cells") void loadTrustCells(spaceId);
     else if (activeTab === "grants") void loadGrantsAndHealth(spaceId, grantsFilter);
     else void loadLocalOnlyPolicy(spaceId);
@@ -335,6 +478,21 @@ export function SpaceAuthorityDrawer({
     }
   };
 
+  const handleConfirmForgetSpace = async () => {
+    if (!spaceId || !onForgetSpace) return;
+    setForgettingSpace(true);
+    setLifecycleError(null);
+    try {
+      await onForgetSpace(spaceId);
+      setConfirmForget(false);
+      onOpenChange(false);
+    } catch (err) {
+      setLifecycleError(errMsg(err, "彻底遗忘空间失败"));
+    } finally {
+      setForgettingSpace(false);
+    }
+  };
+
   const isDefaultBEnabled =
     health?.authorizationMode === "explicit_default_b" &&
     (health.capabilities ? health.capabilities.workspaceGrantsEnabled : true);
@@ -397,7 +555,7 @@ export function SpaceAuthorityDrawer({
               ) : (
                 <div className="divide-y divide-hairline">
                   {cells.map((cell) => {
-                    const stateMeta = CELL_STATE_META[cell.state];
+                    const stateMeta = resolveTrustCellStatusDisplay(cell);
                     const isFrozen = cell.state === "frozen_by_user";
                     const isConfirming = pendingCellConfirm?.cellId === cell.id;
                     const isEditingEnv = envelopeDraft?.cellId === cell.id;
@@ -413,11 +571,15 @@ export function SpaceAuthorityDrawer({
                           <Badge tone={stateMeta.tone} size="xs">{stateMeta.label}</Badge>
                         </div>
                         <div className="flex flex-wrap gap-2">
-                          <Badge tone="neutral" size="xs">主体：{cell.actorScope}</Badge>
+                          <Badge tone="neutral" size="xs">主体：{formatActorScopeLabel(cell.actorScope)}</Badge>
                           <Badge tone="neutral" size="xs" className="tabular-nums">连续确认 {cell.consecutiveConfirmations}/{cell.requiredConfirmations}</Badge>
                           <Badge tone="neutral" size="xs" className="tabular-nums">单次 ≤ {cell.envelope.maxFilesPerAction} 文件 · {cell.envelope.maxOpsPerHour} 次/时</Badge>
                         </div>
-                        {cell.revokedReason ? <p className="text-micro text-danger break-words">吊销原因：{cell.revokedReason}</p> : null}
+                        {stateMeta.reasonText ? (
+                          <p className={`text-micro break-words ${stateMeta.isCalmFallback ? "text-ink-secondary" : "text-danger"}`}>
+                            {stateMeta.reasonPrefix}{stateMeta.reasonText}
+                          </p>
+                        ) : null}
                         <div className="flex flex-wrap items-center gap-2">
                           <Button variant="secondary" size="xs" disabled={cellActionBusy} onClick={() => setPendingCellConfirm({ cellId: cell.id, action: isFrozen ? "unfreeze" : "freeze", reason: "" })}>
                             <Icon name="lock" size="sm" />
@@ -540,7 +702,7 @@ export function SpaceAuthorityDrawer({
                     <div className="rounded-control bg-recessed p-3 space-y-1 text-micro text-ink-secondary">
                       <div className="font-semibold text-ink">最近撤销回执</div>
                       <p>
-                        已撤销目录授权（版本 v{lastRevokeOutcome.grant.grantVersion}）：中止执行 {lastRevokeOutcome.abortedRunCount} 项，失效挂起确认 {lastRevokeOutcome.staledFiberIds.length} 项，同步吊销旧版单元 {lastRevokeOutcome.revokedTrustCellIds.length} 项。
+                        已撤销目录授权（版本 v{lastRevokeOutcome.grant.grantVersion}）：中止执行 {lastRevokeOutcome.abortedRunCount} 项，失效挂起确认 {lastRevokeOutcome.staledFiberIds.length} 项，同步失效关联单元 {lastRevokeOutcome.revokedTrustCellIds.length} 项。
                       </p>
                     </div>
                   ) : null}
@@ -551,7 +713,7 @@ export function SpaceAuthorityDrawer({
                   ) : (
                     <div className="divide-y divide-hairline">
                       {grants.map((grant) => {
-                        const meta = GRANT_STATUS_META[grant.status];
+                        const meta = resolveWorkspaceGrantStatusDisplay(grant);
                         const isConfirmingRevoke = pendingGrantRevoke?.grantId === grant.id;
                         return (
                           <div key={grant.id} className="py-4 space-y-2">
@@ -564,10 +726,14 @@ export function SpaceAuthorityDrawer({
                             </div>
                             <div className="flex flex-wrap gap-2">
                               <Badge tone="neutral" size="xs" className="tabular-nums">v{grant.grantVersion}</Badge>
-                              <Badge tone="neutral" size="xs">{grant.ownerActorId}</Badge>
+                              <Badge tone="neutral" size="xs">{formatActorScopeLabel(grant.ownerActorId)}</Badge>
                               <Badge tone="neutral" size="xs">{grant.actionClass}</Badge>
                             </div>
-                            {grant.revokedReason ? <p className="text-micro text-danger break-words">撤销说明：{grant.revokedReason}</p> : null}
+                            {meta.reasonText ? (
+                              <p className={`text-micro break-words ${meta.isCalmFallback ? "text-ink-secondary" : "text-danger"}`}>
+                                {meta.isCalmFallback ? "说明：" : "撤销说明："}{meta.reasonText}
+                              </p>
+                            ) : null}
                             {grant.status === "active" ? (
                               isConfirmingRevoke && pendingGrantRevoke ? (
                                 <div className="rounded-control bg-recessed p-3 space-y-2">
@@ -669,6 +835,37 @@ export function SpaceAuthorityDrawer({
                   <Button variant="danger" size="sm" className="w-full" onClick={() => setConfirmLifecycle("archive")}>归档空间</Button>
                 )}
               </section>
+
+              {onForgetSpace ? (
+                <section aria-label="彻底遗忘当前空间" className="rounded-control bg-recessed p-3 space-y-2.5">
+                  <div>
+                    <div className="text-caption font-semibold text-danger">彻底遗忘当前空间</div>
+                    <p className="text-micro text-ink-muted mt-0.5">
+                      销毁「{space.name}」的加密密钥并清除关联记忆，不可恢复。关联的本地文件夹原文件不会被删除。
+                    </p>
+                  </div>
+                  {!confirmForget ? (
+                    <Button variant="danger" size="xs" onClick={() => setConfirmForget(true)}>
+                      <Icon name="trash" size="sm" />
+                      彻底遗忘
+                    </Button>
+                  ) : (
+                    <div className="flex items-center gap-2">
+                      <Button
+                        variant="danger"
+                        size="xs"
+                        disabled={forgettingSpace}
+                        onClick={() => void handleConfirmForgetSpace()}
+                      >
+                        {forgettingSpace ? "销毁中…" : "确认彻底销毁"}
+                      </Button>
+                      <Button variant="ghost" size="xs" disabled={forgettingSpace} onClick={() => setConfirmForget(false)}>
+                        取消
+                      </Button>
+                    </div>
+                  )}
+                </section>
+              ) : null}
             </div>
           )}
         </div>

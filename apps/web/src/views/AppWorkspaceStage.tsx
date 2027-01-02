@@ -418,7 +418,13 @@ export function AppWorkspaceStage({
 
   return (
     <Suspense fallback={<div className="h-full w-full bg-surface" />}>
-      <LazyFirstSpaceOnboarding onCreateSpace={onCreateSpace} />
+      <LazyFirstSpaceOnboarding
+        onCreateSpace={onCreateSpace}
+        modelConfigured={workspace.modelConfigured}
+        onModelConnected={() => workspace.refreshModelSummary()}
+        onOpenModelSettings={onOpenSettings}
+        onToast={showToast}
+      />
     </Suspense>
   );
 }

@@ -124,6 +124,16 @@ export function useShellCommandPalette({
           onSetArtifactsSpaceId(null);
           onSetDestination("artifacts");
         },
+        onOpenChat: () => {
+          onClearStudioViews();
+          onClearSplitFromChat();
+          onSetDestination("chat");
+        },
+        onOpenBots: () => {
+          onClearStudioViews();
+          onClearSplitFromChat();
+          onSetDestination("bots");
+        },
         onSummonSilan: () => dock.setMode("sheet"),
         onOpenConversationHistory: () => {
           onClearStudioViews();

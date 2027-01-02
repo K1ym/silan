@@ -26,7 +26,6 @@ import {
   type NodeRelayStatusResponse,
   type StandbyInboxItemView,
 } from "../transport/system-api.ts";
-import { CloudConnectCard } from "./CloudConnectCard.tsx";
 import { PairingQrCodeSvg } from "./PairingQrCodeSvg.tsx";
 
 export interface ImeDevicesSettingsPanelProps {
@@ -333,7 +332,6 @@ export function ImeDevicesSettingsPanel({
 
   return (
     <div className="space-y-6">
-      <CloudConnectCard open={open} onToast={onToast} />
       <section className="space-y-4" aria-label="配对新输入法设备">
         <h3 className="text-ui font-semibold text-ink">连接 Silan 输入法（扫码配对）</h3>
 

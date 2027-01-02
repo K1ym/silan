@@ -33,11 +33,28 @@ import {
   type WorkQueueSnapshot,
   type WorkQueueWaitingItem,
 } from "./runtime-api.ts";
-import type {
-  ExtendedTurnStreamEvent,
-  RuntimeAllowedImageMime,
-  RuntimeSubAgentStreamUpdate,
-  RuntimeTurnAttachmentPayload,
+import {
+  conversationsApi,
+  createConversationsApi,
+  type ListConversationTurnsOptions,
+  type PersistedConversationTurnsResponse,
+  type PersistedTouchedNoteRef,
+  type PersistedTurnHistoryItem,
+} from "./conversations-api.ts";
+import {
+  createNotesApi,
+  moveNoteToSpace,
+  notesApi,
+  type MoveNoteToSpaceResponse,
+} from "./notes-api.ts";
+import {
+  executeRuntimeTurnStream,
+  streamRuntimeTurn,
+  type ExtendedTurnStreamEvent,
+  type RuntimeAllowedImageMime,
+  type RuntimeSubAgentStreamUpdate,
+  type RuntimeTurnAttachmentPayload,
+  type RuntimeTurnInput,
 } from "./runtime-stream.ts";
 import { createWorkspaceApi } from "./workspace-api.ts";
 
@@ -146,6 +163,22 @@ export type {
   WsTicketResponse,
 } from "./types.ts";
 
+export {
+  conversationsApi,
+  createConversationsApi,
+  createNotesApi,
+  executeRuntimeTurnStream,
+  moveNoteToSpace,
+  notesApi,
+  streamRuntimeTurn,
+  type ListConversationTurnsOptions,
+  type MoveNoteToSpaceResponse,
+  type PersistedConversationTurnsResponse,
+  type PersistedTouchedNoteRef,
+  type PersistedTurnHistoryItem,
+  type RuntimeTurnInput,
+};
+
 export type {
   ExtendedTurnStreamEvent,
   FeedbackBundleSubmissionInput,
@@ -167,6 +200,7 @@ export type {
 export const silanApi = {
   ...createAuthApi(defaultHttpClient),
   ...createWorkspaceApi(defaultHttpClient),
+  ...createNotesApi(defaultHttpClient),
   ...createCanvasApi(defaultHttpClient),
   ...createRuntimeApi(defaultHttpClient),
 };

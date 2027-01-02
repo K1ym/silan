@@ -29,6 +29,8 @@ export interface MobileSidebarSheetProps {
   readonly onOpenNote: (noteId: string) => void;
   readonly onOpenCanvas: (canvasId: string) => void;
   readonly onViewAllSpaceArtifacts?: (spaceId: string) => void;
+  readonly onOpenSharedSpaces?: () => void;
+  readonly onSpacesChanged?: () => void;
   readonly onOpenSearch: () => void;
   readonly onOpenSettings: () => void;
   readonly onOpenFeedback: () => void;
@@ -60,6 +62,8 @@ export function MobileSidebarSheet({
   onOpenNote,
   onOpenCanvas,
   onViewAllSpaceArtifacts,
+  onOpenSharedSpaces,
+  onSpacesChanged,
   onOpenSearch,
   onOpenSettings,
   onOpenFeedback,
@@ -70,7 +74,6 @@ export function MobileSidebarSheet({
   const isTodayActive = destination === "today" && !inStudio;
   const isArtifactsActive = destination === "artifacts" && !inStudio;
   const isKnowledgeActive = destination === "knowledge" && !inStudio;
-  const isSharedActive = destination === "shared-spaces" && !inStudio;
 
   const selectFromSheet = (dest: PrimaryDestination) => {
     onSelectDestination(dest);
@@ -80,7 +83,7 @@ export function MobileSidebarSheet({
   const cellClass = (active: boolean) =>
     `min-h-11 px-3 rounded-control flex items-center justify-between gap-2 text-left text-caption transition-colors cursor-pointer ${
       active
-        ? "bg-nav-active text-ink font-semibold"
+        ? "bg-accent-soft text-accent-text font-semibold"
         : "bg-recessed text-ink hover:bg-surface-hover"
     }`;
 
@@ -122,10 +125,14 @@ export function MobileSidebarSheet({
 
         <div className="flex-1 min-h-0 overflow-y-auto px-4 pb-3 space-y-4">
           <nav aria-label="快捷导航" className="grid grid-cols-2 gap-2">
-            <button type="button" onClick={() => selectFromSheet("chat")} className={cellClass(isChatActive)}>
+            <button
+              type="button"
+              onClick={() => selectFromSheet("chat")}
+              className={cellClass(isChatActive)}
+            >
               <span className="inline-flex items-center gap-2 min-w-0">
                 <SilanLogo variant="cobalt" size={16} decorative className="shrink-0" />
-                <span className="truncate">思岚对话</span>
+                <span className="truncate">对话</span>
               </span>
               {pendingCount > 0 ? (
                 <Badge tone="confirm" size="xs" dot className="tabular-nums">
@@ -134,21 +141,33 @@ export function MobileSidebarSheet({
               ) : null}
             </button>
 
-            <button type="button" onClick={() => selectFromSheet("bots")} className={cellClass(isBotsActive)}>
+            <button
+              type="button"
+              onClick={() => selectFromSheet("bots")}
+              className={cellClass(isBotsActive)}
+            >
               <span className="inline-flex items-center gap-2 min-w-0">
-                <Icon name="bot" size="sm" className="text-ink-secondary shrink-0" />
-                <span className="truncate">协作</span>
+                <Icon
+                  name="bot"
+                  size="sm"
+                  className={isBotsActive ? "text-accent-text shrink-0" : "text-ink-secondary shrink-0"}
+                />
+                <span className="truncate">AI 助手</span>
               </span>
             </button>
 
-            <button type="button" onClick={() => selectFromSheet("today")} className={cellClass(isTodayActive)}>
+            <button
+              type="button"
+              onClick={() => selectFromSheet("today")}
+              className={cellClass(isTodayActive)}
+            >
               <span className="inline-flex items-center gap-2 min-w-0">
                 <span
                   aria-hidden="true"
-                  className={`size-5 rounded-xs inline-flex items-center justify-center text-micro font-medium tabular-nums shrink-0 ${
+                  className={`size-5 rounded-xs inline-flex items-center justify-center text-micro font-semibold tabular-nums shrink-0 ${
                     isTodayActive
                       ? "bg-accent text-accent-fg"
-                      : "border border-subtle text-ink-secondary"
+                      : "bg-accent-soft text-accent-text"
                   }`}
                 >
                   {todayDayNum}
@@ -157,24 +176,37 @@ export function MobileSidebarSheet({
               </span>
             </button>
 
-            <button type="button" onClick={() => selectFromSheet("artifacts")} className={cellClass(isArtifactsActive)}>
+            <button
+              type="button"
+              onClick={() => selectFromSheet("artifacts")}
+              className={cellClass(isArtifactsActive)}
+            >
               <span className="inline-flex items-center gap-2 min-w-0">
-                <Icon name="layoutGrid" size="sm" className="text-ink-secondary shrink-0" />
+                <Icon
+                  name="layoutGrid"
+                  size="sm"
+                  className={
+                    isArtifactsActive ? "text-accent-text shrink-0" : "text-ink-secondary shrink-0"
+                  }
+                />
                 <span className="truncate">成果</span>
               </span>
             </button>
 
-            <button type="button" onClick={() => selectFromSheet("knowledge")} className={cellClass(isKnowledgeActive)}>
+            <button
+              type="button"
+              onClick={() => selectFromSheet("knowledge")}
+              className={cellClass(isKnowledgeActive)}
+            >
               <span className="inline-flex items-center gap-2 min-w-0">
-                <Icon name="bookMarked" size="sm" className="text-ink-secondary shrink-0" />
+                <Icon
+                  name="bookMarked"
+                  size="sm"
+                  className={
+                    isKnowledgeActive ? "text-accent-text shrink-0" : "text-ink-secondary shrink-0"
+                  }
+                />
                 <span className="truncate">知识库</span>
-              </span>
-            </button>
-
-            <button type="button" onClick={() => selectFromSheet("shared-spaces")} className={cellClass(isSharedActive)}>
-              <span className="inline-flex items-center gap-2 min-w-0">
-                <Icon name="users" size="sm" className="text-ink-secondary shrink-0" />
-                <span className="truncate">共享空间</span>
               </span>
             </button>
           </nav>
@@ -195,6 +227,10 @@ export function MobileSidebarSheet({
             onOpenNote={onOpenNote}
             onOpenCanvas={onOpenCanvas}
             onViewAllSpaceArtifacts={onViewAllSpaceArtifacts}
+            onOpenSharedSpaces={
+              onOpenSharedSpaces ?? (() => selectFromSheet("shared-spaces"))
+            }
+            onSpacesChanged={onSpacesChanged}
             onCloseSheet={() => onOpenChange(false)}
           />
         </div>

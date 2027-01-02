@@ -29,7 +29,7 @@ export function MobileBottomNav({
     { id: "space", label: "首页", icon: "home" },
     { id: "today", label: "今天", icon: "calendar" },
     { id: "knowledge", label: "知识库", icon: "bookMarked" },
-    { id: "bots", label: "协作者", icon: "bot" },
+    { id: "bots", label: "AI 助手", icon: "bot" },
   ];
 
   const actionStatus =
@@ -51,7 +51,7 @@ export function MobileBottomNav({
           onSelectDestination(next);
         }
       }}
-      actionAriaLabel={pendingCount > 0 ? `思岚对话（${pendingCount} 项待确认）` : "思岚对话"}
+      actionAriaLabel={pendingCount > 0 ? `对话（${pendingCount} 项待确认）` : "对话"}
       actionContent={
         <BotAvatar
           role="core"

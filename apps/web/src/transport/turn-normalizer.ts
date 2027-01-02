@@ -297,6 +297,7 @@ function extractTouchedArtifacts(
           ? art.title
           : prev.title,
       spaceId: art.spaceId ?? prev.spaceId,
+      spaceName: art.spaceName ?? prev.spaceName,
     });
   };
 
@@ -311,6 +312,7 @@ function extractTouchedArtifacts(
         kind: "note",
         title: readStringField(rec, "title", "label") ?? "笔记",
         spaceId: readStringField(rec, "spaceId") ?? defaultSpaceId,
+        spaceName: readStringField(rec, "spaceName"),
       });
     }
   }
@@ -326,6 +328,7 @@ function extractTouchedArtifacts(
         kind: "canvas",
         title: readStringField(rec, "title", "label") ?? "画布",
         spaceId: readStringField(rec, "spaceId") ?? defaultSpaceId,
+        spaceName: readStringField(rec, "spaceName"),
       });
     }
   }
@@ -618,7 +621,9 @@ export function normalizeTurnPayload(
   const thinkingDurationMs =
     typeof raw.thinkingDurationMs === "number"
       ? raw.thinkingDurationMs
-      : streamed?.thinkingDurationMs;
+      : typeof s2Trace?.thinkingDurationMs === "number"
+        ? s2Trace.thinkingDurationMs
+        : streamed?.thinkingDurationMs;
 
   const conversationId =
     typeof raw.conversationId === "string"

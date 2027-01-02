@@ -11,7 +11,6 @@ import {
   Badge,
   ContextMenu,
   Icon,
-  Kbd,
   Tooltip,
 } from "@silan/ui/components";
 import type { SilanLiveStatus } from "@silan/ui/foundation";
@@ -117,6 +116,7 @@ export interface AppSidebarProps {
   readonly onOpenCanvas: (canvasId: string) => void;
   readonly onOpenSplitWithSilan?: (kind: "note" | "canvas", id: string, spaceId: string) => void;
   readonly onViewAllSpaceArtifacts?: (spaceId: string) => void;
+  readonly onSpacesChanged?: () => void;
   readonly mutationBridge?: ArtifactMutationBridge;
   readonly onOpenSearch: () => void;
   readonly onOpenSettings: () => void;
@@ -182,6 +182,7 @@ export function AppSidebar({
   onOpenCanvas,
   onOpenSplitWithSilan,
   onViewAllSpaceArtifacts,
+  onSpacesChanged,
   mutationBridge,
   onOpenSearch,
   onOpenSettings,
@@ -197,6 +198,7 @@ export function AppSidebar({
       setChatHistoryOpen(true);
     }
   }, [conversations.length]);
+
   const [showBotsInSidebar, setShowBotsInSidebar] = useState(() =>
     loadStoredBoolean(SHOW_BOTS_STORAGE_KEY, true),
   );
@@ -229,7 +231,6 @@ export function AppSidebar({
   const isTodayActive = destination === "today" && !inStudio;
   const isArtifactsActive = destination === "artifacts" && !inStudio;
   const isKnowledgeActive = destination === "knowledge" && !inStudio;
-  const isSharedActive = destination === "shared-spaces" && !inStudio;
 
   const modelStatusLabel = modelConfigured ? formatShortModel(modelLabel) : "未配置模型";
 
@@ -266,14 +267,14 @@ export function AppSidebar({
   };
 
   const navBtnClass = (active: boolean) =>
-    `w-full h-7 px-2 rounded-sm flex items-center justify-between gap-2 text-caption transition-colors cursor-pointer ${
+    `w-full h-8 px-2.5 rounded-sm flex items-center justify-between gap-2 text-caption transition-colors cursor-pointer ${
       active
-        ? "bg-nav-active text-ink font-medium"
-        : "text-ink-secondary hover:bg-nav-hover hover:text-ink"
+        ? "bg-accent-soft text-accent-text font-medium"
+        : "text-ink-secondary hover:bg-surface-hover hover:text-ink"
     }`;
 
   const navIconClass = (active: boolean) =>
-    active ? "text-ink shrink-0" : "text-ink-muted shrink-0";
+    active ? "text-accent-text shrink-0" : "text-ink-muted shrink-0";
 
   const renderChatTrailing = () => {
     if (silanStatus === "running") {
@@ -307,12 +308,12 @@ export function AppSidebar({
           e.preventDefault();
         }
       }}
-      className="h-full w-full flex flex-col bg-studio select-none"
+      className="h-full w-full flex flex-col bg-surface select-none"
     >
-      {/* Top 40px Brand & Drag Region Header */}
+      {/* Top 44px Brand & Drag Region Header */}
       <div
         data-tauri-drag-region=""
-        className="h-10 px-3 flex items-center justify-between gap-2 shrink-0"
+        className="h-11 px-3 flex items-center justify-between gap-2 shrink-0"
       >
         <button
           type="button"
@@ -329,7 +330,7 @@ export function AppSidebar({
               type="button"
               aria-label="收起侧栏"
               onClick={onToggleDesktopCollapse}
-              className="w-7 h-7 min-w-[28px] min-h-[28px] rounded-sm text-ink-muted hover:text-ink hover:bg-nav-hover inline-flex items-center justify-center transition-colors cursor-pointer"
+              className="w-7 h-7 min-w-[28px] min-h-[28px] rounded-sm text-ink-muted hover:text-ink hover:bg-surface-hover inline-flex items-center justify-center transition-colors cursor-pointer"
             >
               <Icon name="panelLeft" size="sm" />
             </button>
@@ -337,30 +338,30 @@ export function AppSidebar({
         ) : null}
       </div>
 
-      {/* Quiet 28px Search & Command Trigger */}
+      {/* Quiet Tonal Search Trigger (Zero harsh border-b divider, zero boxy bordered kbd) */}
       <div className="px-2.5 pb-2 shrink-0">
         <button
           type="button"
           aria-label="全局搜索"
           onClick={onOpenSearch}
-          className="w-full h-7 px-2.5 rounded-sm bg-surface border border-hairline hover:bg-surface-hover flex items-center justify-between gap-2 text-caption text-ink-muted hover:text-ink transition-colors cursor-pointer"
+          className="w-full h-8 px-3 rounded-control bg-recessed hover:bg-surface-hover flex items-center justify-between gap-2 text-caption text-ink-muted hover:text-ink transition-colors cursor-pointer"
         >
           <span className="inline-flex items-center gap-2 min-w-0">
             <Icon name="search" size="sm" className="shrink-0" />
             <span className="truncate">搜索…</span>
           </span>
-          <Kbd>{searchShortcut}</Kbd>
+          <span className="text-micro text-ink-muted shrink-0">{searchShortcut}</span>
         </button>
       </div>
 
-      {/* Zone 1: Primary OS Destinations (Quiet 28px Rows, Zero Static Count Noise) */}
+      {/* Zone 1: Primary OS Destinations (Velvet Forget-Me-Not Active Discipline) */}
       <nav aria-label="主导航" className="px-2.5 pb-2 space-y-0.5 shrink-0">
         <div className="space-y-0.5">
           <div
-            className={`group/chat w-full h-7 px-2 rounded-sm flex items-center justify-between gap-1 text-caption transition-colors ${
+            className={`group/chat w-full h-8 px-2.5 rounded-sm flex items-center justify-between gap-1 text-caption transition-colors ${
               isChatActive
-                ? "bg-nav-active text-ink font-medium"
-                : "text-ink-secondary hover:bg-nav-hover hover:text-ink"
+                ? "bg-accent-soft text-accent-text font-medium"
+                : "text-ink-secondary hover:bg-surface-hover hover:text-ink"
             }`}
           >
             <button
@@ -368,15 +369,15 @@ export function AppSidebar({
               onClick={() => onSelectDestination("chat")}
               className="flex-1 min-w-0 h-full flex items-center gap-2 text-left cursor-pointer"
             >
-              <span className="size-4 inline-flex items-center justify-center shrink-0">
+              <span className="w-[22px] h-[22px] inline-flex items-center justify-center shrink-0">
                 <BotAvatar
                   role="core"
-                  size={16}
+                  size={17}
                   status={silanStatus === "running" ? "running" : "idle"}
                   decorative
                 />
               </span>
-              <span className="truncate">思岚对话</span>
+              <span className="truncate">对话</span>
             </button>
 
             <div className="flex items-center gap-0.5 shrink-0">
@@ -391,7 +392,7 @@ export function AppSidebar({
                       onStartNewConversation();
                       onSelectDestination("chat");
                     }}
-                    className="opacity-0 group-hover/chat:opacity-100 focus-visible:opacity-100 size-5 rounded-xs text-ink-muted hover:text-ink hover:bg-nav-active inline-flex items-center justify-center transition-opacity cursor-pointer"
+                    className="opacity-0 group-hover/chat:opacity-100 focus-visible:opacity-100 size-5 rounded-xs text-ink-muted hover:text-ink hover:bg-surface-active inline-flex items-center justify-center transition-opacity cursor-pointer"
                   >
                     <Icon name="plus" size={13} />
                   </button>
@@ -410,7 +411,7 @@ export function AppSidebar({
                     chatHistoryOpen
                       ? "opacity-100"
                       : "opacity-0 group-hover/chat:opacity-100 focus-visible:opacity-100"
-                  } size-5 rounded-xs text-ink-muted hover:text-ink hover:bg-nav-active inline-flex items-center justify-center transition-opacity cursor-pointer`}
+                  } size-5 rounded-xs text-ink-muted hover:text-ink hover:bg-surface-active inline-flex items-center justify-center transition-opacity cursor-pointer`}
                 >
                   <Icon name={chatHistoryOpen ? "chevronUp" : "chevronDown"} size={13} />
                 </button>
@@ -430,19 +431,19 @@ export function AppSidebar({
           ) : null}
         </div>
 
-        {/* 2. 协作 (Bots) — Zero static count badge, zero eye button; visibility toggle lives in ContextMenu */}
+        {/* 2. AI 助手 (Bots) */}
         <div className="space-y-0.5">
           <ContextMenu
             items={[
               {
                 id: "open-bots",
-                label: "打开协作者目录",
+                label: "打开 AI 助手目录",
                 icon: "bot",
                 onSelect: () => onSelectDestination("bots"),
               },
               {
                 id: "toggle-bots-sidebar",
-                label: showBotsInSidebar ? "隐藏侧栏协作者列表" : "显示侧栏协作者列表",
+                label: showBotsInSidebar ? "隐藏侧栏 AI 助手列表" : "显示侧栏 AI 助手列表",
                 icon: showBotsInSidebar ? "eyeOff" : "eye",
                 checked: showBotsInSidebar,
                 separatorBefore: true,
@@ -456,15 +457,17 @@ export function AppSidebar({
               className={navBtnClass(isBotsActive)}
             >
               <span className="flex items-center gap-2 min-w-0">
-                <Icon name="bot" size="md" className={navIconClass(isBotsActive)} />
-                <span className="truncate">协作</span>
+                <span className="w-[22px] h-[22px] inline-flex items-center justify-center shrink-0">
+                  <Icon name="bot" size="md" className={navIconClass(isBotsActive)} />
+                </span>
+                <span className="truncate">AI 助手</span>
               </span>
             </button>
           </ContextMenu>
 
           {showBotsInSidebar && bots.length > 0 ? (
             <div
-              aria-label="侧栏协作者快捷列表"
+              aria-label="侧栏 AI 助手快捷列表"
               className="ml-3 pl-2.5 border-l border-hairline space-y-0.5"
             >
               {bots.slice(0, 8).map((bot) => {
@@ -472,7 +475,7 @@ export function AppSidebar({
                 return (
                   <div
                     key={bot.id}
-                    className="group/botrow h-7 px-2 rounded-sm flex items-center justify-between gap-1 text-caption text-ink-muted hover:bg-nav-hover hover:text-ink transition-colors"
+                    className="group/botrow h-7 px-2 rounded-sm flex items-center justify-between gap-1 text-caption text-ink-muted hover:bg-surface-hover hover:text-ink transition-colors"
                   >
                     <button
                       type="button"
@@ -488,7 +491,7 @@ export function AppSidebar({
                     <button
                       type="button"
                       aria-label={
-                        pinned ? `取消置顶协作者 ${bot.name}` : `置顶协作者 ${bot.name}`
+                        pinned ? `取消置顶 AI 助手 ${bot.name}` : `置顶 AI 助手 ${bot.name}`
                       }
                       title={pinned ? "取消置顶" : "置顶到侧栏"}
                       onClick={(e) => {
@@ -510,7 +513,7 @@ export function AppSidebar({
           ) : null}
         </div>
 
-        {/* 3. 今天 — Clean monochrome 16×16px bordered micro-calendar badge (accent ONLY when active) */}
+        {/* 3. 今天 — 22×22px Velvet Forget-Me-Not tinted date squircle */}
         <button
           type="button"
           onClick={() => onSelectDestination("today")}
@@ -519,10 +522,10 @@ export function AppSidebar({
           <span className="flex items-center gap-2 min-w-0">
             <span
               aria-hidden="true"
-              className={`size-4 rounded-xs inline-flex items-center justify-center text-micro leading-none font-medium tabular-nums shrink-0 ${
+              className={`w-[22px] h-[22px] rounded-xs inline-flex items-center justify-center text-micro leading-none font-semibold tabular-nums shrink-0 ${
                 isTodayActive
                   ? "bg-accent text-accent-fg"
-                  : "border border-subtle text-ink-secondary"
+                  : "bg-accent-soft text-accent-text"
               }`}
             >
               {todayDayNum}
@@ -531,44 +534,36 @@ export function AppSidebar({
           </span>
         </button>
 
-        {/* 4. 成果 — Zero static inventory badge */}
+        {/* 4. 成果 */}
         <button
           type="button"
           onClick={() => onSelectDestination("artifacts")}
           className={navBtnClass(isArtifactsActive)}
         >
           <span className="flex items-center gap-2 min-w-0">
-            <Icon name="layoutGrid" size="md" className={navIconClass(isArtifactsActive)} />
+            <span className="w-[22px] h-[22px] inline-flex items-center justify-center shrink-0">
+              <Icon name="layoutGrid" size="md" className={navIconClass(isArtifactsActive)} />
+            </span>
             <span className="truncate">成果</span>
           </span>
         </button>
 
-        {/* 5. 知识库 — Zero static inventory badge */}
+        {/* 5. 知识库 */}
         <button
           type="button"
           onClick={() => onSelectDestination("knowledge")}
           className={navBtnClass(isKnowledgeActive)}
         >
           <span className="flex items-center gap-2 min-w-0">
-            <Icon name="bookMarked" size="md" className={navIconClass(isKnowledgeActive)} />
+            <span className="w-[22px] h-[22px] inline-flex items-center justify-center shrink-0">
+              <Icon name="bookMarked" size="md" className={navIconClass(isKnowledgeActive)} />
+            </span>
             <span className="truncate">知识库</span>
-          </span>
-        </button>
-
-        {/* 6. 共享空间 */}
-        <button
-          type="button"
-          onClick={() => onSelectDestination("shared-spaces")}
-          className={navBtnClass(isSharedActive)}
-        >
-          <span className="flex items-center gap-2 min-w-0">
-            <Icon name="users" size="md" className={navIconClass(isSharedActive)} />
-            <span className="truncate">共享空间</span>
           </span>
         </button>
       </nav>
 
-      {/* Scrollable Middle: Pinned Quick-Return + Expandable Spaces */}
+      {/* Scrollable Middle: Pinned Quick-Return + Expandable Spaces (integrating Shared Spaces) */}
       <div className="flex-1 min-h-0 overflow-y-auto px-2.5 pb-2 space-y-3">
         <SidebarPinnedSection
           pinnedBots={pinnedBots}
@@ -615,6 +610,8 @@ export function AppSidebar({
           onOpenCanvas={onOpenCanvas}
           onOpenSplitWithSilan={onOpenSplitWithSilan}
           onViewAllSpaceArtifacts={onViewAllSpaceArtifacts}
+          onOpenSharedSpaces={() => onSelectDestination("shared-spaces")}
+          onSpacesChanged={onSpacesChanged}
         />
       </div>
 
@@ -673,7 +670,7 @@ export function AppSidebar({
       ) : (
         <aside
           aria-label="主侧栏"
-          className="hidden md:flex shrink-0 self-stretch w-[var(--left-rail-w)] bg-studio overflow-hidden flex-col"
+          className="hidden md:flex shrink-0 self-stretch w-[var(--left-rail-w)] rounded-card bg-surface shadow-[var(--shadow-card)] border border-hairline overflow-hidden flex-col"
         >
           {desktopExpandedRail}
         </aside>
@@ -704,6 +701,8 @@ export function AppSidebar({
         onOpenNote={onOpenNote}
         onOpenCanvas={onOpenCanvas}
         onViewAllSpaceArtifacts={onViewAllSpaceArtifacts}
+        onOpenSharedSpaces={() => onSelectDestination("shared-spaces")}
+        onSpacesChanged={onSpacesChanged}
         onOpenSearch={onOpenSearch}
         onOpenSettings={onOpenSettings}
         onOpenFeedback={onOpenFeedback}

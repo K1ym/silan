@@ -29,6 +29,33 @@ function readEventPayload(ev: DaemonEvent): Record<string, unknown> {
     : {};
 }
 
+function resolveApprovalEntityKey(ev: DaemonEvent, payload: Record<string, unknown>): string | null {
+  return (
+    readNonEmptyString(ev.entityId) ??
+    readNonEmptyString(payload.fiberId) ??
+    readNonEmptyString(payload.effectId) ??
+    readNonEmptyString(payload.id) ??
+    null
+  );
+}
+
+function isPayloadAlreadySettled(payload: Record<string, unknown>): boolean {
+  const status = readNonEmptyString(payload.status)?.toLowerCase();
+  const outcome = readNonEmptyString(payload.outcome)?.toLowerCase();
+  const settledTokens = new Set([
+    "resumed",
+    "approved",
+    "rejected",
+    "cancelled",
+    "committed",
+    "settled",
+    "applied",
+    "stale",
+    "expired",
+  ]);
+  return Boolean((status && settledTokens.has(status)) || (outcome && settledTokens.has(outcome)));
+}
+
 function dispatchTransclusionSyncForNoteUpdate(
   ev: DaemonEvent,
   payload: Record<string, unknown>,
@@ -119,8 +146,8 @@ export interface UseWorkspaceRealtimeOptions {
 
 /**
  * Ticket-authenticated WebSocket realtime event subscription (`SilanRealtimeClient`).
- * Keeps latest state & handlers in a ref so the socket connection never tears down
- * on local view transitions or space/note selection changes.
+ * Suppresses historical catch-up replay approval toasts (toasting only genuinely new live
+ * pending events after initial WS sync completes, deduplicated by entityId).
  */
 export function useWorkspaceRealtime(options: UseWorkspaceRealtimeOptions): void {
   const optionsRef = useRef(options);
@@ -131,6 +158,10 @@ export function useWorkspaceRealtime(options: UseWorkspaceRealtimeOptions): void
     if (typeof WebSocket !== "function") return;
 
     let refreshTimer: ReturnType<typeof setTimeout> | null = null;
+    let initialCatchUpComplete = false;
+    const toastedApprovalEntityIds = new Set<string>();
+    const settledApprovalEntityIds = new Set<string>();
+
     const scheduleSpaceRefresh = () => {
       if (refreshTimer !== null) return;
       refreshTimer = setTimeout(() => {
@@ -153,19 +184,30 @@ export function useWorkspaceRealtime(options: UseWorkspaceRealtimeOptions): void
       },
     });
 
+    const unsubState = client.onStateChange((state) => {
+      if (state === "connected") {
+        initialCatchUpComplete = true;
+      }
+    });
+
     const handleRealtimeEvent = (ev: DaemonEvent) => {
       const cur = optionsRef.current;
+      const payload = readEventPayload(ev);
 
       if (ev.type === "system.locked") {
         cur.onLockWorkspace();
-        cur.onToast("工作区已锁定，请重新验证访问令牌");
+        if (initialCatchUpComplete) {
+          cur.onToast("工作区已锁定，请重新验证访问令牌");
+        }
         return;
       }
 
       if (ev.type === "compartment.shredded") {
         if (ev.spaceId && cur.activeSpace?.id === ev.spaceId) {
           cur.onActiveSpaceShredded();
-          cur.onToast("当前空间已被彻底遗忘并销毁");
+          if (initialCatchUpComplete) {
+            cur.onToast("当前空间已被彻底遗忘并销毁");
+          }
         }
         void cur.onRefreshWorkspace();
         return;
@@ -178,7 +220,6 @@ export function useWorkspaceRealtime(options: UseWorkspaceRealtimeOptions): void
 
       if (ev.type === "note.updated" || ev.type === "note.created" || ev.type === "note.deleted") {
         if (ev.type === "note.updated") {
-          const payload = readEventPayload(ev);
           const updatedNoteId =
             readNonEmptyString(ev.entityId) ?? readNonEmptyString(payload.noteId);
           if (updatedNoteId && cur.activeNoteId === updatedNoteId) {
@@ -187,7 +228,7 @@ export function useWorkspaceRealtime(options: UseWorkspaceRealtimeOptions): void
           dispatchTransclusionSyncForNoteUpdate(ev, payload, cur.activeSpace?.id, cur.activeCanvas);
         } else if (ev.type === "note.deleted" && ev.entityId && cur.activeNoteId === ev.entityId) {
           cur.onActiveNoteDeleted();
-          cur.onToast("当前笔记已被删除");
+          if (initialCatchUpComplete) cur.onToast("当前笔记已被删除");
         }
         if (!ev.spaceId || cur.activeSpace?.id === ev.spaceId) {
           scheduleSpaceRefresh();
@@ -202,7 +243,7 @@ export function useWorkspaceRealtime(options: UseWorkspaceRealtimeOptions): void
         const openCv = cur.activeCanvas;
         if (ev.type === "canvas.deleted" && ev.entityId && openCv?.id === ev.entityId) {
           cur.onActiveCanvasDeleted();
-          cur.onToast("当前画布已被删除");
+          if (initialCatchUpComplete) cur.onToast("当前画布已被删除");
         } else if (ev.type === "canvas.updated" && ev.entityId && openCv?.id === ev.entityId) {
           void silanApi
             .getCanvas(openCv.spaceId, openCv.id)
@@ -245,10 +286,26 @@ export function useWorkspaceRealtime(options: UseWorkspaceRealtimeOptions): void
         ev.type === "s2.run_settled"
       ) {
         cur.onWorkQueueEvent?.(ev);
-        if (ev.type === "s2.run_settled" && (!ev.spaceId || cur.activeSpace?.id === ev.spaceId)) {
-          scheduleSpaceRefresh();
+        if (ev.type === "s2.run_settled") {
+          const fiberKey = readNonEmptyString(payload.suspendedFiberId) ?? readNonEmptyString(payload.fiberId);
+          if (fiberKey) settledApprovalEntityIds.add(fiberKey);
+          if (!ev.spaceId || cur.activeSpace?.id === ev.spaceId) {
+            scheduleSpaceRefresh();
+          }
         }
         return;
+      }
+
+      const rawEventType = ev.type as string;
+      if (
+        rawEventType === "s2.fiber_resumed" ||
+        rawEventType === "effect.settled" ||
+        rawEventType === "effect.committed" ||
+        rawEventType === "effect.cancelled" ||
+        rawEventType === "batch_coedit.committed"
+      ) {
+        const entityKey = resolveApprovalEntityKey(ev, payload);
+        if (entityKey) settledApprovalEntityIds.add(entityKey);
       }
 
       if (
@@ -262,7 +319,26 @@ export function useWorkspaceRealtime(options: UseWorkspaceRealtimeOptions): void
       ) {
         cur.onWorkQueueEvent?.(ev);
         if (ev.type === "effect.prepared" || ev.type === "s2.fiber_suspended") {
-          cur.onToast("有新的操作等待你确认");
+          const approvalKey = resolveApprovalEntityKey(ev, payload);
+          const isLiveConnected = initialCatchUpComplete && client.getState() === "connected";
+          const alreadySettled =
+            isPayloadAlreadySettled(payload) ||
+            Boolean(approvalKey && settledApprovalEntityIds.has(approvalKey));
+          const alreadyToasted = Boolean(
+            approvalKey && toastedApprovalEntityIds.has(approvalKey),
+          );
+
+          if (approvalKey) {
+            // Even during catch-up, record seen historical IDs so reconnect catch-up never re-toasts them.
+            if (!isLiveConnected) {
+              toastedApprovalEntityIds.add(approvalKey);
+            }
+          }
+
+          if (isLiveConnected && !alreadySettled && !alreadyToasted) {
+            if (approvalKey) toastedApprovalEntityIds.add(approvalKey);
+            cur.onToast("有新的操作等待你确认");
+          }
         }
         if (!ev.spaceId || cur.activeSpace?.id === ev.spaceId) {
           scheduleSpaceRefresh();
@@ -274,6 +350,7 @@ export function useWorkspaceRealtime(options: UseWorkspaceRealtimeOptions): void
     void client.connect();
 
     return () => {
+      unsubState();
       unsub();
       if (refreshTimer !== null) clearTimeout(refreshTimer);
       client.disconnect();

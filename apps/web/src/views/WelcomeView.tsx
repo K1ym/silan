@@ -1,9 +1,9 @@
 import { useEffect, useState, type FormEvent } from "react";
-import type { AuthMethodsResponse, Space } from "@silan/contracts";
-import { Button, ErrorBanner, Icon, Input } from "@silan/ui/components";
+import type { AuthMethodsResponse, RuntimeModelSettings, Space } from "@silan/contracts";
+import { Badge, Button, ErrorBanner, Icon, Input, ProviderGlyph } from "@silan/ui/components";
 import { SilanLogo } from "@silan/ui/brand";
 import { COVER_WELCOME_VELVET } from "../lib/welcome-cover.ts";
-import { SilanApiError, automationApi, silanApi } from "../transport/api.ts";
+import { SilanApiError, automationApi, silanApi, systemApi } from "../transport/api.ts";
 import type { HostedConnectionController } from "../hooks/useHostedConnection.ts";
 import { HostedConnectPanel } from "./HostedConnectPanel.tsx";
 
@@ -220,11 +220,12 @@ export function WelcomeView({ onSignedIn, hosted }: WelcomeViewProps) {
 
       {/* Left-Aligned Editorial Entry Column in Open Velvet Sky (Zero Modal Box, Zero Glass Pill) */}
       <main className="relative z-10 flex-1 flex items-end md:items-center px-6 pb-8 md:px-16 md:pb-12 overflow-y-auto">
-        <div className={isHostedMode && hosted?.cloudSignedIn ? "w-full max-w-[460px]" : "w-full max-w-[400px]"}>
-          <p className="silan-welcome-kicker">THE AGENTIC OS</p>
-          <h1 className="silan-welcome-heading mt-3 text-balance">
-            去触碰你本该拥有的一切。
-          </h1>
+        <div
+          className={
+            isHostedMode && hosted?.cloudSignedIn ? "w-full max-w-[460px]" : "w-full max-w-[400px]"
+          }
+        >
+          <h1 className="silan-welcome-heading text-balance">去触碰你本该拥有的一切。</h1>
 
           {desktopBootstrapping ? (
             <div
@@ -260,7 +261,9 @@ export function WelcomeView({ onSignedIn, hosted }: WelcomeViewProps) {
                       setToken(next);
                       if (errorMessage) setErrorMessage(null);
                     }}
-                    placeholder={entryMode === "cloud" ? "粘贴 slnc_... 一次性连接凭据" : "粘贴或输入令牌"}
+                    placeholder={
+                      entryMode === "cloud" ? "粘贴 slnc_... 一次性连接凭据" : "粘贴或输入令牌"
+                    }
                     hint={
                       entryMode === "cloud"
                         ? "由 Silan Connect 账号中继签发（单次有效、5 分钟过期），或从 app.silan.io 一键跳转免手贴"
@@ -366,6 +369,40 @@ const HUMAN_FIRST_SPACE_PRESETS: readonly HumanFirstSpacePreset[] = [
   },
 ];
 
+export type QuickOnboardingProviderId = "deepseek" | "openai" | "anthropic" | "openrouter";
+
+const QUICK_ONBOARDING_PROVIDERS: ReadonlyArray<{
+  readonly id: QuickOnboardingProviderId;
+  readonly label: string;
+  readonly secretName: string;
+  readonly defaultModelId: string;
+}> = [
+  {
+    id: "deepseek",
+    label: "DeepSeek",
+    secretName: "DEEPSEEK_API_KEY",
+    defaultModelId: "deepseek-chat",
+  },
+  {
+    id: "openai",
+    label: "OpenAI",
+    secretName: "OPENAI_API_KEY",
+    defaultModelId: "gpt-4.1",
+  },
+  {
+    id: "anthropic",
+    label: "Anthropic",
+    secretName: "ANTHROPIC_API_KEY",
+    defaultModelId: "claude-sonnet-4-5",
+  },
+  {
+    id: "openrouter",
+    label: "OpenRouter",
+    secretName: "OPENROUTER_API_KEY",
+    defaultModelId: "openai/gpt-4.1",
+  },
+];
+
 function hasChineseText(text: string): boolean {
   return /[\u4e00-\u9fff]/.test(text);
 }
@@ -373,12 +410,23 @@ function hasChineseText(text: string): boolean {
 export interface FirstSpaceOnboardingProps {
   readonly onCreateSpace: (name: string) => Promise<void>;
   readonly onSpaceImported?: (space: Space) => void;
+  readonly modelConfigured?: boolean;
+  readonly onSaveQuickApiKey?: (
+    providerId: QuickOnboardingProviderId,
+    apiKey: string,
+  ) => Promise<void>;
+  readonly onModelConnected?: () => Promise<void> | void;
+  readonly onOpenModelSettings?: () => void;
   readonly onToast?: (msg: string) => void;
 }
 
 export function FirstSpaceOnboarding({
   onCreateSpace,
   onSpaceImported,
+  modelConfigured = true,
+  onSaveQuickApiKey,
+  onModelConnected,
+  onOpenModelSettings,
   onToast,
 }: FirstSpaceOnboardingProps) {
   const [name, setName] = useState("");
@@ -389,6 +437,11 @@ export function FirstSpaceOnboarding({
   const [presets, setPresets] = useState<readonly HumanFirstSpacePreset[]>(
     HUMAN_FIRST_SPACE_PRESETS,
   );
+
+  const [selectedProvider, setSelectedProvider] = useState<QuickOnboardingProviderId>("deepseek");
+  const [apiKeyDraft, setApiKeyDraft] = useState("");
+  const [savingKey, setSavingKey] = useState(false);
+  const [connectedProviderLabel, setConnectedProviderLabel] = useState<string | null>(null);
 
   useEffect(() => {
     if (!onSpaceImported) {
@@ -454,12 +507,98 @@ export function FirstSpaceOnboarding({
     setName(preset.label);
   };
 
+  const handleConnectQuickKey = async () => {
+    const cleanKey = apiKeyDraft.trim();
+    const prov =
+      QUICK_ONBOARDING_PROVIDERS.find((p) => p.id === selectedProvider) ??
+      QUICK_ONBOARDING_PROVIDERS[0]!;
+    if (!cleanKey || savingKey) return;
+
+    setSavingKey(true);
+    setErrorMessage(null);
+    try {
+      if (onSaveQuickApiKey) {
+        await onSaveQuickApiKey(prov.id, cleanKey);
+      } else {
+        const existingSecrets = await systemApi
+          .listSecrets({ includeGlobal: true, includeRevoked: false })
+          .catch(() => []);
+        const matched = existingSecrets.find(
+          (s) => !s.revoked && s.name.toUpperCase() === prov.secretName,
+        );
+        if (matched) {
+          await systemApi.rotateSecret(matched.id, {
+            value: cleanKey,
+            callerSpaceId: matched.spaceId,
+          });
+        } else {
+          await systemApi.storeSecret({
+            name: prov.secretName,
+            value: cleanKey,
+            spaceId: null,
+            kind: "api_key",
+          });
+        }
+        const currentModelRes = await systemApi.getModelSettings().catch(() => null);
+        const baseSettings: RuntimeModelSettings = currentModelRes?.settings ?? {
+          defaultProvider: null,
+          defaultModelId: null,
+          defaultThinkingEffort: "medium",
+          customGateways: [],
+        };
+        if (!baseSettings.defaultProvider || !baseSettings.defaultModelId) {
+          await systemApi.saveModelSettings({
+            ...baseSettings,
+            defaultProvider: prov.id,
+            defaultModelId: prov.defaultModelId,
+            defaultThinkingEffort:
+              baseSettings.defaultThinkingEffort === "off"
+                ? "medium"
+                : baseSettings.defaultThinkingEffort,
+          });
+        }
+      }
+      setApiKeyDraft("");
+      setConnectedProviderLabel(prov.label);
+      await onModelConnected?.();
+      onToast?.(`已连接 ${prov.label}`);
+    } catch (err) {
+      setErrorMessage(err instanceof Error ? err.message : "连接模型密钥未成功，请检查后重试");
+    } finally {
+      setSavingKey(false);
+    }
+  };
+
+  const handleSkipAndEnterWorkbench = () => {
+    if (creating || importingId) return;
+    const chosenName = name.trim() || HUMAN_FIRST_SPACE_PRESETS[0]!.label;
+    setCreating(true);
+    setNameError(null);
+    setErrorMessage(null);
+    void onCreateSpace(chosenName)
+      .then(() => setName(""))
+      .catch((err) => {
+        setErrorMessage(err instanceof Error ? err.message : "创建空间失败，请重试");
+      })
+      .finally(() => setCreating(false));
+  };
+
+  const showInlineModelConnect = !modelConfigured && !connectedProviderLabel;
+  const activeProvMeta =
+    QUICK_ONBOARDING_PROVIDERS.find((p) => p.id === selectedProvider) ??
+    QUICK_ONBOARDING_PROVIDERS[0]!;
+
   return (
     <div className="h-full overflow-y-auto bg-surface flex items-center justify-center p-6">
-      <div className="w-full max-w-[520px] rounded-card border border-hairline bg-surface p-7 space-y-5">
-        <h1 className="font-editorial text-display font-semibold tracking-tight text-ink">
-          创建你的第一个空间
-        </h1>
+      <div className="w-full max-w-[540px] rounded-card border border-hairline bg-surface p-7 space-y-6">
+        <div className="space-y-1.5">
+          <h1 className="font-editorial text-display font-semibold tracking-tight text-ink">
+            创建你的第一个空间
+          </h1>
+          <p className="text-caption text-ink-secondary">
+            给正在做的事安放一个空间，你与 Silan 的笔记、画布和本地文件夹都会保存在本机。
+          </p>
+        </div>
 
         {errorMessage ? (
           <ErrorBanner message={errorMessage} onDismiss={() => setErrorMessage(null)} />
@@ -537,7 +676,9 @@ export function FirstSpaceOnboarding({
                     <Icon
                       name={busy ? "loader" : "arrowRight"}
                       size="sm"
-                      className={busy ? "animate-spin text-accent-text shrink-0" : "text-ink-muted shrink-0"}
+                      className={
+                        busy ? "animate-spin text-accent-text shrink-0" : "text-ink-muted shrink-0"
+                      }
                     />
                   </div>
                   <p className="text-micro text-ink-secondary line-clamp-1">{preset.summary}</p>
@@ -546,6 +687,99 @@ export function FirstSpaceOnboarding({
             })}
           </div>
         </section>
+
+        {connectedProviderLabel ? (
+          <div className="pt-4 border-t border-hairline flex items-center justify-between gap-2">
+            <span className="inline-flex items-center gap-2 text-caption text-ink">
+              <Badge tone="success" size="xs" dot>
+                模型已就绪
+              </Badge>
+              <span>已连接 {connectedProviderLabel}</span>
+            </span>
+            {onOpenModelSettings ? (
+              <Button variant="ghost" size="xs" onClick={onOpenModelSettings}>
+                调整模型设置
+              </Button>
+            ) : null}
+          </div>
+        ) : showInlineModelConnect ? (
+          <section
+            aria-label="连接对话模型"
+            className="pt-4 border-t border-hairline space-y-3"
+          >
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="text-caption font-medium text-ink">连接一个常用模型（可选）</span>
+              {onOpenModelSettings ? (
+                <button
+                  type="button"
+                  onClick={onOpenModelSettings}
+                  className="text-micro text-accent-text hover:underline cursor-pointer bg-transparent border-0 p-0"
+                >
+                  本地 Ollama 或更多服务商…
+                </button>
+              ) : null}
+            </div>
+
+            <div className="flex flex-wrap items-center gap-1.5">
+              {QUICK_ONBOARDING_PROVIDERS.map((prov) => {
+                const active = prov.id === selectedProvider;
+                return (
+                  <button
+                    key={prov.id}
+                    type="button"
+                    aria-pressed={active}
+                    onClick={() => setSelectedProvider(prov.id)}
+                    className={`h-7 px-2.5 rounded-pill text-micro font-medium inline-flex items-center gap-1.5 transition-colors cursor-pointer ${
+                      active
+                        ? "bg-accent-soft text-accent-text"
+                        : "bg-recessed text-ink-secondary hover:text-ink"
+                    }`}
+                  >
+                    <ProviderGlyph provider={prov.id} size={13} />
+                    <span>{prov.label}</span>
+                  </button>
+                );
+              })}
+            </div>
+
+            <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2">
+              <div className="flex-1 min-w-0">
+                <Input
+                  aria-label={`${activeProvMeta.label} API Key`}
+                  size="sm"
+                  variant="surface"
+                  type="password"
+                  revealable
+                  autoComplete="off"
+                  value={apiKeyDraft}
+                  onValueChange={setApiKeyDraft}
+                  placeholder={`粘贴 ${activeProvMeta.label} API Key（仅加密保存在本机）`}
+                />
+              </div>
+              <Button
+                variant="secondary"
+                size="sm"
+                disabled={savingKey || !apiKeyDraft.trim()}
+                onClick={() => void handleConnectQuickKey()}
+                className="shrink-0 whitespace-nowrap"
+              >
+                {savingKey ? "连接中…" : "连接模型"}
+              </Button>
+            </div>
+
+            <div className="flex items-center justify-between gap-2 pt-0.5">
+              <span className="text-micro text-ink-muted">不配置也可先离线写笔记与整理资料</span>
+              <button
+                type="button"
+                disabled={creating || importingId !== null}
+                onClick={handleSkipAndEnterWorkbench}
+                className="text-micro font-medium text-ink-secondary hover:text-ink underline underline-offset-4 cursor-pointer bg-transparent border-0 p-0 disabled:opacity-50"
+              >
+                稍后再配，先进入工作台
+              </button>
+            </div>
+          </section>
+        ) : null}
       </div>
     </div>
   );

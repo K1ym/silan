@@ -346,11 +346,11 @@ export function QuickCaptureModal({
   };
 
   return (
-    <Dialog open={open} onOpenChange={onOpenChange} title="快速收集" width="md">
+    <Dialog open={open} onOpenChange={onOpenChange} title="快速录入" width="md">
       <div className="p-6 space-y-6">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <Tabs
-            ariaLabel="快速收集模式" variant="pill" size="sm"
+            ariaLabel="快速录入模式" variant="pill" size="sm"
             value={activeTab} onValueChange={(next) => setActiveTab(next as QuickCaptureTab)}
             items={[
               { value: "voice", label: "语音快记", icon: "rss" },

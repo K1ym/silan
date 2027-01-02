@@ -102,7 +102,10 @@ function pickAvatarImageImperatively(): Promise<string | null> {
 function deriveMonogram(profile: UserProfileData, fallbackName?: string | null): string {
   const explicit = profile.monogram.trim();
   if (explicit) return explicit.slice(0, 2).toUpperCase();
-  const source = (profile.displayName.trim() || fallbackName?.trim() || "我").replace(/^human:/i, "");
+  const source = (profile.displayName.trim() || fallbackName?.trim() || "我").replace(
+    /^human:/i,
+    "",
+  );
   return source.slice(0, 1).toUpperCase() || "我";
 }
 
@@ -327,7 +330,7 @@ export function UserAvatarProfileMenu({
       <>
         <div
           aria-label="个人资料与设置"
-          className="w-10 py-1.5 rounded-sheet bg-surface border border-hairline flex flex-col items-center gap-1"
+          className="w-11 py-1.5 rounded-card bg-surface shadow-[var(--shadow-card)] flex flex-col items-center gap-1"
         >
           <DropdownMenu
             side="right"
@@ -338,12 +341,24 @@ export function UserAvatarProfileMenu({
                 type="button"
                 aria-label="个人菜单与内测反馈"
                 title={`${effectiveDisplayName} · ${statusTooltipText}`}
-                className="w-8 h-8 min-w-[32px] min-h-[32px] rounded-sm hover:bg-nav-hover inline-flex items-center justify-center transition-colors cursor-pointer"
+                className="w-8 h-8 min-w-[32px] min-h-[32px] rounded-control hover:bg-surface-hover inline-flex items-center justify-center transition-colors cursor-pointer"
               >
                 <UserAvatarBadge profile={profile} fallbackName={principalName} size={24} />
               </button>
             }
           />
+          {onToggleTheme ? (
+            <Tooltip content={isDark ? "切换到浅色主题" : "切换到深色主题"} side="right">
+              <Button
+                variant="ghost"
+                size="iconSm"
+                aria-label={isDark ? "切换到浅色主题" : "切换到深色主题"}
+                onClick={onToggleTheme}
+              >
+                <Icon name={isDark ? "sun" : "moon"} size="sm" />
+              </Button>
+            </Tooltip>
+          ) : null}
           <Tooltip content="设置" side="right">
             <Button variant="ghost" size="iconSm" aria-label="设置" onClick={onOpenSettings}>
               <Icon name="settings" size="sm" />
@@ -357,7 +372,7 @@ export function UserAvatarProfileMenu({
 
   return (
     <>
-      <div className="h-10 px-2.5 border-t border-hairline flex items-center justify-between gap-2 shrink-0">
+      <div className="h-11 px-2.5 border-t border-hairline flex items-center justify-between gap-1.5 shrink-0">
         <Tooltip content={statusTooltipText} side="top">
           <div className="min-w-0 flex-1">
             <DropdownMenu
@@ -368,7 +383,7 @@ export function UserAvatarProfileMenu({
                 <button
                   type="button"
                   aria-label="个人菜单与内测反馈"
-                  className="max-w-full h-7 px-1.5 rounded-sm hover:bg-nav-hover inline-flex items-center gap-2 min-w-0 text-left transition-colors cursor-pointer"
+                  className="max-w-full h-8 px-1.5 rounded-sm hover:bg-surface-hover inline-flex items-center gap-2 min-w-0 text-left transition-colors cursor-pointer"
                 >
                   <UserAvatarBadge profile={profile} fallbackName={principalName} size={24} />
                   <span className="text-caption font-medium text-ink truncate">
@@ -389,11 +404,25 @@ export function UserAvatarProfileMenu({
           </div>
         </Tooltip>
 
-        <Tooltip content="设置" side="top">
-          <Button variant="ghost" size="iconSm" aria-label="设置" onClick={onOpenSettings}>
-            <Icon name="settings" size="sm" />
-          </Button>
-        </Tooltip>
+        <div className="flex items-center gap-0.5 shrink-0">
+          {onToggleTheme ? (
+            <Tooltip content={isDark ? "切换到浅色主题" : "切换到深色主题"} side="top">
+              <Button
+                variant="ghost"
+                size="iconSm"
+                aria-label={isDark ? "切换到浅色主题" : "切换到深色主题"}
+                onClick={onToggleTheme}
+              >
+                <Icon name={isDark ? "sun" : "moon"} size="sm" />
+              </Button>
+            </Tooltip>
+          ) : null}
+          <Tooltip content="设置" side="top">
+            <Button variant="ghost" size="iconSm" aria-label="设置" onClick={onOpenSettings}>
+              <Icon name="settings" size="sm" />
+            </Button>
+          </Tooltip>
+        </div>
       </div>
       {profileEditorDialog}
     </>
