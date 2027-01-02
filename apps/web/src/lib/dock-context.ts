@@ -1,6 +1,5 @@
 import type {
   CanvasDocument,
-  ConversationTurnItem,
   DaemonEvent,
   NoteDocument,
   Space,
@@ -14,24 +13,30 @@ import type {
   ApprovalSlipDiff,
   SilanDockApproval,
   SilanDockProps,
-  SilanDockReceipt,
-  SilanDockReceiptArtifact,
   SilanDockTurn,
   ToolCallStepItem,
 } from "@silan/ui/ai";
 import {
-  deriveSubAgentFromToolStep,
-  stripRawToolJsonFromProse,
   type ExtendedTurnStreamEvent,
   type ReadFileView,
   type RuntimeAllowedImageMime,
   type RuntimeTurnAttachmentPayload,
   type S2FiberDetail,
-  type S2ResumeResult,
-  type TurnExecutionResult,
 } from "../transport/api.ts";
 import type { PrimaryDestination } from "../views/AppSidebar.tsx";
 import type { ThemeChoice } from "../views/SettingsDialogView.tsx";
+
+export {
+  buildFiberResumeOutcome,
+  buildTurnExecutionReceipt,
+  isGenericArtifactTitle,
+  mergeUnifiedConversationSummaries,
+  normalizePersistedToolCalls,
+  patchReceiptArtifactSpace,
+  persistedTurnsToDockTurns,
+  resolveTurnArtifactChips,
+  type PersistedTurnsToDockOptions,
+} from "./dock-rehydrate.ts";
 
 export interface SilanDockApprovalDetail extends SilanDockApproval {
   readonly batchId?: string | null;
@@ -90,7 +95,7 @@ function buildUiGrantProposal(detail: S2FiberDetail): ApprovalGrantProposal | un
           : ["once", defaultHorizon];
     return {
       scopeLabel: detail.grantProposal.canonicalMountRoot,
-      description: "允许 Silan 对此挂载目录执行可逆批量文件改稿，随时可在权限面板撤销。",
+      description: "允许 Silan 对此本地文件夹执行可逆批量文件改稿，随时可在权限面板撤销。",
       defaultHorizon,
       allowedPresets,
     };
@@ -268,248 +273,6 @@ export function cleanConversationPreviewTitle(raw: string): string {
   return fallbackMention?.[1]?.trim() || withoutInternal.replace(/\s+/g, " ").trim();
 }
 
-const GENERIC_TITLES = new Set(["", "笔记", "画布", "协作者", "打开", "打开已更新笔记", "打开笔记", "已更新笔记"]);
-
-function isGenericArtifactTitle(title: string | undefined): boolean {
-  return !title || GENERIC_TITLES.has(title.trim());
-}
-
-function parseJsonRecord(raw: string | undefined): Record<string, unknown> | null {
-  if (!raw) return null;
-  const trimmed = raw.trim();
-  const tryParse = (str: string) => {
-    try {
-      const parsed = JSON.parse(str) as unknown;
-      return parsed && typeof parsed === "object" && !Array.isArray(parsed)
-        ? (parsed as Record<string, unknown>)
-        : null;
-    } catch {
-      return null;
-    }
-  };
-  const direct = tryParse(trimmed);
-  if (direct) return direct;
-  const firstBrace = trimmed.indexOf("{");
-  const lastBrace = trimmed.lastIndexOf("}");
-  return firstBrace !== -1 && lastBrace > firstBrace
-    ? tryParse(trimmed.slice(firstBrace, lastBrace + 1))
-    : null;
-}
-
-function pickStr(rec: Record<string, unknown> | null | undefined, ...keys: string[]): string | undefined {
-  if (!rec) return undefined;
-  for (const k of keys) {
-    const v = rec[k];
-    if (typeof v === "string" && v.trim()) return v.trim();
-  }
-  return undefined;
-}
-
-function nestedObj(parent: Record<string, unknown> | null, ...keys: string[]): Record<string, unknown> | null {
-  for (const k of keys) {
-    const val = parent?.[k];
-    if (val && typeof val === "object" && !Array.isArray(val)) return val as Record<string, unknown>;
-  }
-  return null;
-}
-
-const TOOL_ARTIFACT_KIND: Readonly<Record<string, "note" | "canvas" | "bot">> = {
-  note_create: "note",
-  create_note: "note",
-  note_patch_blocks: "note",
-  note_append: "note",
-  note_update: "note",
-  edit_note: "note",
-  batch_coedit: "note",
-  canvas_create: "canvas",
-  create_canvas: "canvas",
-  canvas_patch: "canvas",
-  patch_canvas: "canvas",
-  canvas_update: "canvas",
-  bot_create: "bot",
-  create_bot: "bot",
-  bot_update: "bot",
-};
-
-const KIND_DEFAULT_TITLE: Readonly<Record<"note" | "canvas" | "bot", string>> = {
-  note: "笔记",
-  canvas: "画布",
-  bot: "协作者",
-};
-
-export function resolveTurnArtifactChips(params: {
-  readonly seedArtifacts?: readonly SilanDockReceiptArtifact[];
-  readonly toolCalls?: readonly ToolCallStepItem[];
-  readonly modifiedNoteIds?: readonly string[];
-  readonly fallbackSpaceId?: string;
-}): SilanDockReceiptArtifact[] {
-  const { seedArtifacts = [], toolCalls = [], modifiedNoteIds = [], fallbackSpaceId } = params;
-  const byKey = new Map<string, SilanDockReceiptArtifact>();
-
-  const upsert = (cand: SilanDockReceiptArtifact) => {
-    const key = `${cand.kind}:${cand.id}`;
-    const prev = byKey.get(key);
-    const spaceId = cand.spaceId ?? prev?.spaceId ?? (cand.kind !== "bot" ? fallbackSpaceId : undefined);
-    const title = prev ? (!isGenericArtifactTitle(cand.title) ? cand.title : prev.title) : cand.title;
-    byKey.set(key, { id: cand.id, kind: cand.kind, title, ...(spaceId ? { spaceId } : {}) });
-  };
-
-  for (const seed of seedArtifacts) {
-    if (seed.id) upsert(seed);
-  }
-
-  const orphanNoteTitles: string[] = [];
-  for (const tc of toolCalls) {
-    const kind = tc.status === "ok" ? TOOL_ARTIFACT_KIND[tc.toolName] : undefined;
-    if (!kind) continue;
-    const args = tc.arguments;
-    const out = parseJsonRecord(tc.outputPreview);
-    const inner = nestedObj(out, kind, "data", "result");
-    const idKey = kind === "note" ? "noteId" : kind === "canvas" ? "canvasId" : "botId";
-    const id = pickStr(inner, idKey, "id") ?? pickStr(out, idKey, "id") ?? pickStr(args, idKey, "id");
-    const realTitle =
-      pickStr(inner, "title", "name", "noteTitle", "canvasTitle", "botName") ??
-      pickStr(out, "title", "name", "noteTitle", "canvasTitle", "botName") ??
-      pickStr(args, "title", "name", "noteTitle", "canvasTitle", "botName");
-    const spaceId =
-      pickStr(inner, "spaceId") ??
-      pickStr(out, "spaceId") ??
-      pickStr(args, "spaceId") ??
-      (kind !== "bot" ? fallbackSpaceId : undefined);
-
-    if (id) {
-      upsert({
-        id,
-        kind,
-        title: realTitle && !isGenericArtifactTitle(realTitle) ? realTitle : KIND_DEFAULT_TITLE[kind],
-        ...(spaceId ? { spaceId } : {}),
-      });
-    } else if (kind === "note" && realTitle && !isGenericArtifactTitle(realTitle)) {
-      orphanNoteTitles.push(realTitle);
-    } else if ((kind === "canvas" || kind === "bot") && realTitle && !isGenericArtifactTitle(realTitle)) {
-      upsert({
-        id: `title:${realTitle}`,
-        kind,
-        title: realTitle,
-        ...(spaceId ? { spaceId } : {}),
-      });
-    }
-  }
-
-  modifiedNoteIds.forEach((noteId, idx) => {
-    if (!noteId) return;
-    const title =
-      (modifiedNoteIds.length === 1 && orphanNoteTitles.length === 1 ? orphanNoteTitles[0] : orphanNoteTitles[idx]) ??
-      "笔记";
-    upsert({ id: noteId, kind: "note", title, ...(fallbackSpaceId ? { spaceId: fallbackSpaceId } : {}) });
-  });
-
-  if (orphanNoteTitles.length === 1) {
-    const notes = [...byKey.values()].filter((a) => a.kind === "note");
-    if (notes.length === 1 && isGenericArtifactTitle(notes[0]!.title)) {
-      upsert({ ...notes[0]!, title: orphanNoteTitles[0]! });
-    }
-  }
-
-  return [...byKey.values()];
-}
-
-export function persistedTurnsToDockTurns(
-  items: readonly ConversationTurnItem[],
-  resolveModelLabel?: (raw?: string) => string | undefined,
-  recoveredApproval?: { readonly turnId?: string; readonly approval: SilanDockApprovalDetail } | null,
-): SilanDockTurn[] {
-  const out: SilanDockTurn[] = [];
-  items.forEach((turn, idx) => {
-    const ext = turn as ConversationTurnItem & {
-      readonly thinking?: string;
-      readonly thinkingDurationMs?: number;
-      readonly toolCalls?: readonly ToolCallStepItem[];
-      readonly subAgents?: SilanDockTurn["subAgents"];
-    };
-    const userId = `${turn.id}:user`;
-    out.push({ id: userId, renderKey: userId, role: "user", content: stripInternalPromptFraming(turn.userPrompt) });
-    const isRecoveredTurn =
-      recoveredApproval && (recoveredApproval.turnId ? recoveredApproval.turnId === turn.id : idx === items.length - 1);
-
-    const seedArtifacts: SilanDockReceiptArtifact[] = (turn.touchedNotes ?? []).map((n) => {
-      const rec = n as unknown as { readonly noteId: string; readonly title?: string; readonly spaceId?: string };
-      return {
-        id: rec.noteId,
-        kind: "note" as const,
-        title: typeof rec.title === "string" && !isGenericArtifactTitle(rec.title) ? rec.title.trim() : "笔记",
-        ...(typeof rec.spaceId === "string" && rec.spaceId.trim() ? { spaceId: rec.spaceId.trim() } : {}),
-      };
-    });
-    const artifacts = resolveTurnArtifactChips({ seedArtifacts, toolCalls: ext.toolCalls });
-    const first = artifacts[0];
-    const receipt: SilanDockReceipt | undefined =
-      !isRecoveredTurn && first
-        ? {
-            id: `rcpt_${turn.id}`,
-            status: "done",
-            headline: `已更新 ${artifacts.length} 份内容`,
-            detail: "已保存至本机。",
-            artifactId: first.id,
-            artifactKind: first.kind,
-            artifactSpaceId: first.spaceId,
-            artifactLabel: !isGenericArtifactTitle(first.title) ? first.title : "打开",
-            artifacts,
-          }
-        : undefined;
-
-    let derivedSubAgents: DockSubAgentItem[] = [];
-    if (ext.subAgents && ext.subAgents.length > 0) {
-      for (const item of ext.subAgents) derivedSubAgents = upsertDockSubAgent(derivedSubAgents, item);
-    } else {
-      for (const tc of ext.toolCalls ?? []) {
-        const sub = deriveSubAgentFromToolStep(
-          tc.callId,
-          tc.toolName,
-          tc.status,
-          tc.arguments,
-          tc.outputPreview,
-          tc.durationMs,
-        );
-        if (sub) {
-          derivedSubAgents = upsertDockSubAgent(derivedSubAgents, {
-            id: sub.id,
-            runId: sub.runId,
-            agentName: sub.agentName,
-            role: sub.role,
-            objective: sub.objective,
-            status: sub.status,
-            summary: sub.summary,
-            durationMs: sub.durationMs,
-          });
-        }
-      }
-    }
-
-    out.push({
-      id: turn.id,
-      renderKey: turn.id,
-      role: "assistant",
-      content: stripRawToolJsonFromProse(stripInternalPromptFraming(turn.assistantReply)),
-      ...(ext.thinking ? { thinking: ext.thinking } : {}),
-      ...(typeof ext.thinkingDurationMs === "number" ? { thinkingDurationMs: ext.thinkingDurationMs } : {}),
-      ...(ext.toolCalls && ext.toolCalls.length > 0 ? { toolCalls: ext.toolCalls } : {}),
-      ...(derivedSubAgents.length > 0 ? { subAgents: derivedSubAgents } : {}),
-      citations: (turn.citations ?? []).map((c) => ({
-        id: c.id,
-        title: c.title,
-        scope: c.scope,
-        evidenceQuote: c.evidenceQuote,
-      })),
-      modelLabel: resolveModelLabel?.(turn.modelId ?? undefined) ?? turn.modelId ?? undefined,
-      isLocalFallback: turn.mode === "local_context_only",
-      ...(isRecoveredTurn ? { approval: recoveredApproval.approval } : {}),
-      ...(receipt ? { receipt } : {}),
-    });
-  });
-  return out;
-}
-
 const THEME_STORAGE_KEY = "silan.theme.v1";
 
 export function loadThemeChoice(): ThemeChoice {
@@ -573,7 +336,7 @@ export function buildDockContext({
   activeCanvas,
   activeFilePath,
   fileView,
-  activeSpace: _activeSpace,
+  activeSpace,
   destination,
 }: DockContextInput): DockContextValue {
   if (activeNote) {
@@ -591,13 +354,19 @@ export function buildDockContext({
   }
   if (activeFilePath && fileView) {
     const name = fileView.path.split("/").pop() ?? fileView.path;
-    return { label: `本机原件 · ${name}`, prefix: `[当前正在只读浏览本机挂载原件「${fileView.path}」]` };
+    return {
+      label: `本地文件夹原件 · ${name}`,
+      prefix: `[当前正在只读浏览本地文件夹原件「${fileView.path}」]`,
+    };
+  }
+  if (destination === "space" && activeSpace) {
+    return { label: `当前空间 · ${activeSpace.name}`, prefix: null };
   }
   const destLabel: Partial<Record<PrimaryDestination, string>> = {
     today: "今天",
     artifacts: "成果",
     knowledge: "知识库",
-    bots: "协作",
+    bots: "AI 助手",
     "shared-spaces": "共享空间",
   };
   return { label: destLabel[destination], prefix: null };
@@ -738,9 +507,9 @@ function isRealtimeCollabId(id: string): boolean {
 function cleanCollaboratorName(raw: string | undefined): string {
   const cleaned = (raw ?? "")
     .replace(/\[(?:sub_[A-Za-z0-9_-]+|col_[A-Za-z0-9_-]+|S2|internal|subagent)\]/gi, "")
-    .replace(/子智能体协作者|异步子代理|子智能体/g, "协作者")
+    .replace(/子智能体协作者|异步子代理|子智能体/g, "AI 助手")
     .trim();
-  return cleaned || "协作者";
+  return cleaned || "AI 助手";
 }
 
 export function upsertDockSubAgent(
@@ -764,7 +533,12 @@ export function upsertDockSubAgent(
       if (incomingIsCollab === existingIsCollab) return false;
       if (x.runId && normalizedItem.runId && x.runId !== normalizedItem.runId) return false;
       if (x.agentName === normalizedItem.agentName) return true;
-      return next.length === 1 && (x.agentName === "协作者" || normalizedItem.agentName === "协作者");
+      return (
+        next.length === 1 &&
+        (x.agentName === "AI 助手" ||
+          x.agentName === "协作者" ||
+          normalizedItem.agentName === "AI 助手")
+      );
     });
   }
 
@@ -788,7 +562,7 @@ export function upsertDockSubAgent(
     ...normalizedItem,
     id: prev.id,
     runId: normalizedItem.runId ?? prev.runId,
-    agentName: normalizedItem.agentName !== "协作者" ? normalizedItem.agentName : prev.agentName,
+    agentName: normalizedItem.agentName !== "AI 助手" ? normalizedItem.agentName : prev.agentName,
     objective:
       normalizedItem.objective &&
       normalizedItem.objective !== "执行协作任务" &&
@@ -802,11 +576,20 @@ export function upsertDockSubAgent(
   return next;
 }
 
+function pickPayloadStr(rec: Record<string, unknown>, ...keys: string[]): string | undefined {
+  for (const k of keys) {
+    const v = rec[k];
+    if (typeof v === "string" && v.trim()) return v.trim();
+  }
+  return undefined;
+}
+
 export function parseRealtimeCollaborationSubAgent(ev: DaemonEvent): DockSubAgentItem | null {
   if (!ev.type.startsWith("collaboration.")) return null;
-  const payload = ev.payload && typeof ev.payload === "object" ? (ev.payload as Record<string, unknown>) : {};
+  const payload =
+    ev.payload && typeof ev.payload === "object" ? (ev.payload as Record<string, unknown>) : {};
   const runId =
-    pickStr(payload, "runId", "subtaskId", "collaborationId") ??
+    pickPayloadStr(payload, "runId", "subtaskId", "collaborationId") ??
     (typeof ev.entityId === "string" && ev.entityId.trim() ? ev.entityId.trim() : undefined);
   const id = runId || `collab_${ev.cursor}`;
   const status: DockSubAgentItem["status"] =
@@ -821,135 +604,10 @@ export function parseRealtimeCollaborationSubAgent(ev: DaemonEvent): DockSubAgen
   return {
     id,
     ...(runId ? { runId } : {}),
-    agentName: cleanCollaboratorName(pickStr(payload, "botName", "agentName") ?? "协作者"),
+    agentName: cleanCollaboratorName(pickPayloadStr(payload, "botName", "agentName") ?? "AI 助手"),
     role: typeof payload.role === "string" ? payload.role : undefined,
-    objective: pickStr(payload, "objective", "goal", "topic") ?? "执行协作任务",
+    objective: pickPayloadStr(payload, "objective", "goal", "topic") ?? "执行协作任务",
     status,
-    summary: pickStr(payload, "summary", "outcomeSummary"),
+    summary: pickPayloadStr(payload, "summary", "outcomeSummary"),
   };
-}
-
-export function buildTurnExecutionReceipt(
-  res: TurnExecutionResult,
-  fallbackSpaceId?: string,
-): SilanDockReceipt | null {
-  const seedArtifacts: SilanDockReceiptArtifact[] = (res.touchedArtifacts ?? []).map((art) => {
-    const resolvedSpaceId = art.spaceId ?? (art.kind !== "bot" ? fallbackSpaceId : undefined);
-    return {
-      id: art.id,
-      kind: art.kind,
-      title: art.title,
-      ...(resolvedSpaceId ? { spaceId: resolvedSpaceId } : {}),
-    };
-  });
-
-  const artifacts = resolveTurnArtifactChips({
-    seedArtifacts,
-    toolCalls: res.toolCalls,
-    modifiedNoteIds: res.modifiedNoteIds,
-    fallbackSpaceId,
-  });
-
-  if (artifacts.length > 0) {
-    const first = artifacts[0]!;
-    return {
-      id: res.batchId ?? `rcpt_${Date.now().toString(36)}`,
-      status: "done",
-      headline: `已更新 ${artifacts.length} 份内容`,
-      detail: "已保存至本机。",
-      artifactId: first.id,
-      artifactKind: first.kind,
-      artifactSpaceId: first.spaceId,
-      artifactLabel: !isGenericArtifactTitle(first.title) ? first.title : "打开",
-      artifacts,
-      undoable: Boolean(res.batchId),
-    };
-  }
-  if (res.isLocalFallback) {
-    return { id: `rcpt_${Date.now().toString(36)}`, status: "unknown", headline: "仅整理了本机上下文", detail: "未配置云端模型密钥，原稿未被修改。" };
-  }
-  if (res.status === "waiting") {
-    return { id: `rcpt_${Date.now().toString(36)}`, status: "done", headline: "等待你确认后继续", detail: "确认前不会写入磁盘或外发。" };
-  }
-  if (res.status === "interrupted" || res.status === "unknown") {
-    return {
-      id: `rcpt_${Date.now().toString(36)}`,
-      status: res.status === "interrupted" ? "interrupted" : "unknown",
-      headline: res.status === "interrupted" ? "处理已中断" : "结果待核实",
-      detail: "本次处理未完成，原稿保持不变。",
-    };
-  }
-  return null;
-}
-
-export function buildFiberResumeOutcome(
-  approve: boolean,
-  res: S2ResumeResult,
-  fallbackSpaceId?: string,
-): {
-  readonly receipt: SilanDockReceipt;
-  readonly approvalStatus: SilanDockApproval["status"];
-} {
-  const failedStatus =
-    res.status === "action_failed" ||
-    res.status === "rolled_back" ||
-    res.status === "wake_rejected" ||
-    res.actionStatus === "failed" ||
-    res.actionStatus === "revoked";
-
-  const resumeArtifacts = (res.touchedNotes ?? []).map((n) => {
-    const rec = n as unknown as { readonly noteId: string; readonly title?: string; readonly spaceId?: string };
-    const title = typeof rec.title === "string" && !isGenericArtifactTitle(rec.title) ? rec.title.trim() : "笔记";
-    return {
-      id: rec.noteId,
-      kind: "note" as const,
-      title,
-      ...(rec.spaceId ?? fallbackSpaceId ? { spaceId: rec.spaceId ?? fallbackSpaceId } : {}),
-    };
-  });
-
-  const first = resumeArtifacts[0];
-  const receipt: SilanDockReceipt = !approve
-    ? {
-        id: `res_${Date.now().toString(36)}`,
-        status: "interrupted",
-        headline: "已暂缓该操作",
-        detail: res.twoLineReceipt?.actionLine ?? "未写入或外发，原稿保持不变。",
-      }
-    : res.applied
-      ? {
-          id: res.batchId ?? `res_${Date.now().toString(36)}`,
-          status: "done",
-          headline: res.twoLineReceipt?.actionLine ?? "已按确认执行",
-          detail: res.twoLineReceipt?.remainingLine ?? "动作已提交并刷新原稿。",
-          artifactId: first?.id,
-          artifactKind: first?.kind,
-          artifactSpaceId: first?.spaceId,
-          artifactLabel: first ? (!isGenericArtifactTitle(first.title) ? first.title : "打开") : undefined,
-          ...(resumeArtifacts.length > 0 ? { artifacts: resumeArtifacts } : {}),
-          undoable: Boolean(res.batchId),
-        }
-      : failedStatus
-        ? {
-            id: `res_${Date.now().toString(36)}`,
-            status: "interrupted",
-            headline: "确认执行未完成",
-            detail: res.actionError ?? res.error ?? res.reason ?? "操作未能完成，请检查最新状态。",
-          }
-        : {
-            id: `res_${Date.now().toString(36)}`,
-            status: "unknown",
-            headline: "已提交确认（结果待核实）",
-            detail: res.twoLineReceipt?.actionLine ?? "动作已派发但尚未核实最终结果，未自动重放。",
-          };
-
-  const approvalStatus: SilanDockApproval["status"] = !approve
-    ? "rejected"
-    : res.applied
-      ? "approved"
-      : failedStatus
-        ? "rejected"
-        : "unknown";
-
-  return { receipt, approvalStatus };
 }

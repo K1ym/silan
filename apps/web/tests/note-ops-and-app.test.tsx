@@ -104,20 +104,21 @@ describe("App shell", () => {
       expect(screen.getByText("创建你的第一个空间")).toBeTruthy();
     });
     const sidebar = within(screen.getByLabelText("主侧栏"));
-    expect(sidebar.getByText("思岚对话")).toBeTruthy();
-    expect(sidebar.getByText("协作")).toBeTruthy();
+    expect(sidebar.getByText("对话")).toBeTruthy();
+    expect(sidebar.getByText("AI 助手")).toBeTruthy();
     expect(sidebar.getByText("今天")).toBeTruthy();
     expect(sidebar.getByText("成果")).toBeTruthy();
     expect(sidebar.getByText("知识库")).toBeTruthy();
-    expect(sidebar.getByText("共享空间")).toBeTruthy();
+    expect(sidebar.queryByText("共享空间")).toBeNull();
+    expect(sidebar.getByRole("button", { name: /加入共享空间/ })).toBeTruthy();
     expect(sidebar.getByText("未配置模型")).toBeTruthy();
 
     const mobileNav = within(screen.getByLabelText("移动端底部切换栏"));
     expect(mobileNav.getByRole("button", { name: "首页" })).toBeTruthy();
     expect(mobileNav.getByRole("button", { name: "今天" })).toBeTruthy();
     expect(mobileNav.getByRole("button", { name: "知识库" })).toBeTruthy();
-    expect(mobileNav.getByRole("button", { name: "协作者" })).toBeTruthy();
-    expect(mobileNav.getByRole("button", { name: "思岚对话" })).toBeTruthy();
+    expect(mobileNav.getByRole("button", { name: "AI 助手" })).toBeTruthy();
+    expect(mobileNav.getByRole("button", { name: "对话" })).toBeTruthy();
     expect(screen.queryByText("解锁工作区")).toBeNull();
   });
 

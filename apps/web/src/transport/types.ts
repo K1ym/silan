@@ -282,6 +282,7 @@ export interface TurnTouchedArtifactView {
   readonly kind: "note" | "canvas" | "bot";
   readonly title: string;
   readonly spaceId?: string;
+  readonly spaceName?: string;
 }
 
 export interface TurnExecutionResult {

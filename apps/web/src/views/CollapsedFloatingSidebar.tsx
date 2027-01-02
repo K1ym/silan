@@ -31,10 +31,10 @@ export interface CollapsedFloatingSidebarProps {
 }
 
 /**
- * Lev's 3-Part Physically Separated Collapsed Left Sidebar (`56px` rail, `8px` top/bottom breathing room):
- * 1. Top-Left Anchor: `40×40px` `rounded-sheet` `bg-surface border border-hairline` SilanLogo expand button.
- * 2. Center Floating Island Dock: `w-10 py-1.5 rounded-sheet bg-surface border border-hairline` with `32×32px` `rounded-sm` icon buttons.
- * 3. Bottom-Left Anchor: `w-10 py-1.5 rounded-sheet bg-surface border border-hairline` User Avatar + `[⚙]` Settings island.
+ * 3-Part Physically Separated Collapsed Left Sidebar (`DESIGN.md §4` Three-Column Floating Trio):
+ * 1. Top-Left Anchor: `44×44px` `rounded-card bg-surface shadow-[var(--shadow-card)]` SilanLogo expand button.
+ * 2. Center Floating Island Dock: `w-11 py-2 rounded-card bg-surface shadow-[var(--shadow-card)]` with Velvet Forget-Me-Not active icons.
+ * 3. Bottom-Left Anchor: Standalone User Avatar + Theme Toggle + Settings floating island.
  */
 export function CollapsedFloatingSidebar({
   destination,
@@ -67,10 +67,10 @@ export function CollapsedFloatingSidebar({
   const isSpaceActive = (destination === "space" || destination === "shared-spaces") && !inStudio;
 
   const iconBtnClass = (active: boolean) =>
-    `w-8 h-8 min-w-[32px] min-h-[32px] rounded-sm inline-flex items-center justify-center transition-colors cursor-pointer ${
+    `w-8 h-8 min-w-[32px] min-h-[32px] rounded-control inline-flex items-center justify-center transition-colors cursor-pointer ${
       active
-        ? "bg-nav-active text-ink font-medium"
-        : "text-ink-muted hover:bg-nav-hover hover:text-ink"
+        ? "bg-accent-soft text-accent-text font-medium"
+        : "text-ink-muted hover:bg-surface-hover hover:text-ink"
     }`;
 
   return (
@@ -78,56 +78,56 @@ export function CollapsedFloatingSidebar({
       aria-label="主侧栏"
       data-tauri-drag-region=""
       onContextMenu={(e) => e.preventDefault()}
-      className="hidden md:flex shrink-0 self-stretch w-[56px] py-2 flex-col items-center justify-between select-none"
+      className="hidden md:flex shrink-0 self-stretch w-11 md:mr-2.5 flex-col items-center justify-between select-none"
     >
-      {/* Anchor 1: Top-Left 40×40px Standalone Silan Logo */}
+      {/* Anchor 1: Top-Left Standalone Silan Logo */}
       <Tooltip content="展开侧栏" shortcut={toggleShortcut} side="right">
         <button
           type="button"
           aria-label="展开侧栏"
           onClick={onExpandSidebar}
-          className="w-10 h-10 rounded-sheet bg-surface border border-hairline hover:bg-surface-hover inline-flex items-center justify-center transition-colors cursor-pointer shrink-0"
+          className="w-11 h-11 rounded-card bg-surface shadow-[var(--shadow-card)] border border-hairline hover:bg-surface-hover inline-flex items-center justify-center transition-colors cursor-pointer shrink-0"
         >
-          <SilanLogo variant="cobalt" size={18} decorative />
+          <SilanLogo variant="cobalt" size={20} decorative />
         </button>
       </Tooltip>
 
-      {/* Anchor 2: Center Floating Island Dock */}
+      {/* Anchor 2: Center Floating Capsule Island */}
       <nav
         aria-label="主导航"
-        className="w-10 py-1.5 rounded-sheet bg-surface border border-hairline flex flex-col items-center gap-1"
+        className="w-11 py-2 rounded-card bg-surface shadow-[var(--shadow-card)] border border-hairline flex flex-col items-center gap-1"
       >
-        <Tooltip content="思岚对话" side="right">
+        <Tooltip content="对话" side="right">
           <button
             type="button"
-            aria-label="思岚对话"
+            aria-label="对话"
             onClick={() => onSelectDestination("chat")}
             className={`relative ${iconBtnClass(isChatActive)}`}
           >
             <BotAvatar
               role="core"
-              size={16}
+              size={18}
               status={silanStatus === "running" ? "running" : "idle"}
               decorative
             />
             {pendingCount > 0 || silanStatus === "waiting" ? (
               <span
                 aria-hidden="true"
-                className="absolute top-1 right-1 size-1.5 rounded-pill bg-confirm-dot"
+                className="absolute top-1 right-1 size-2 rounded-pill bg-confirm-dot"
               />
             ) : silanStatus === "running" ? (
               <span
                 aria-hidden="true"
-                className="absolute top-1 right-1 size-1.5 rounded-pill bg-accent"
+                className="absolute top-1 right-1 size-2 rounded-pill bg-accent"
               />
             ) : null}
           </button>
         </Tooltip>
 
-        <Tooltip content="协作" side="right">
+        <Tooltip content="AI 助手" side="right">
           <button
             type="button"
-            aria-label="协作"
+            aria-label="AI 助手"
             onClick={() => onSelectDestination("bots")}
             className={iconBtnClass(isBotsActive)}
           >
@@ -144,10 +144,10 @@ export function CollapsedFloatingSidebar({
           >
             <span
               aria-hidden="true"
-              className={`size-4 rounded-xs inline-flex items-center justify-center text-micro leading-none font-medium tabular-nums ${
+              className={`w-[22px] h-[22px] rounded-xs inline-flex items-center justify-center text-micro leading-none font-semibold tabular-nums ${
                 isTodayActive
                   ? "bg-accent text-accent-fg"
-                  : "border border-subtle text-ink-secondary"
+                  : "bg-accent-soft text-accent-text"
               }`}
             >
               {todayDayNum}
@@ -215,7 +215,7 @@ export function CollapsedFloatingSidebar({
         </Tooltip>
       </nav>
 
-      {/* Anchor 3: Bottom-Left Standalone User Avatar + Settings Island */}
+      {/* Anchor 3: Bottom-Left Standalone User Avatar + Theme Toggle + Settings Island */}
       <UserAvatarProfileMenu
         variant="collapsed"
         principalName={principalName}

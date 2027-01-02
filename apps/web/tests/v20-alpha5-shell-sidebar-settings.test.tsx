@@ -188,12 +188,16 @@ describe("v2.0.0-alpha.5 Track 2 — Penetrating Frameless Shell, Single Inset S
         expect(screen.getAllByText("独立出版工作室").length).toBeGreaterThan(0);
       });
 
-      const singleSheet = screen.getByTestId("single-inset-sheet");
-      expect(singleSheet.className).toContain("md:rounded-card");
-      expect(singleSheet.className).toContain("md:border-frame");
+      const trioDesk = screen.getByTestId("floating-trio-desk");
+      expect(trioDesk.className).toContain("md:bg-studio");
+      expect(trioDesk.className).toContain("md:p-2.5");
+
+      const centerStage = screen.getByTestId("center-floating-stage");
+      expect(centerStage.className).toContain("md:rounded-card");
+      expect(centerStage.className).toContain("bg-surface");
 
       // Right rail starts closed -> SpaceHomeView's 40px top toolbar reserves md:pr-[140px]
-      const spaceToolbar = singleSheet.querySelector("[data-tauri-drag-region]") as HTMLElement;
+      const spaceToolbar = centerStage.querySelector("[data-tauri-drag-region]") as HTMLElement;
       expect(spaceToolbar.className).toContain("md:pr-[140px]");
 
       // Left vertical splitter: drag to 300px, double-click resets to 248px, drag < 132px snaps collapsed
@@ -479,9 +483,9 @@ describe("v2.0.0-alpha.5 Track 2 — Penetrating Frameless Shell, Single Inset S
         expect(screen.getAllByText("独立出版工作室").length).toBeGreaterThan(0);
       });
 
-      // Switch to main 思岚对话 and wait for active personal conversation conv_claude_split_1 to hydrate
+      // Switch to main 对话 and wait for active personal conversation conv_claude_split_1 to hydrate
       const sidebar = screen.getByLabelText("主侧栏");
-      fireEvent.click(within(sidebar).getByText("思岚对话"));
+      fireEvent.click(within(sidebar).getByText("对话"));
       await within(sidebar).findByRole("button", { name: "装帧成本测算对话" });
       await waitFor(() => {
         expect(screen.getByText("帮我整理特种纸方案")).toBeTruthy();
@@ -611,9 +615,9 @@ describe("v2.0.0-alpha.5 Track 2 — Penetrating Frameless Shell, Single Inset S
       });
 
       const sidebar = screen.getByLabelText("主侧栏");
-      // Inactive 今天 row has NO blue bg-accent-soft background
+      // 今天 row renders its 22x22 date squircle with Velvet Forget-Me-Not bg-accent-soft tint (DESIGN.md §2)
       const todayBtn = within(sidebar).getByRole("button", { name: /今天/ });
-      expect(todayBtn.innerHTML).not.toContain("bg-accent-soft");
+      expect(todayBtn.innerHTML).toContain("bg-accent-soft");
 
       // Zero static count badges on 成果 and 知识库
       expect(within(sidebar).getByRole("button", { name: "成果" }).textContent).toBe("成果");

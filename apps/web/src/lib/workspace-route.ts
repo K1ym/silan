@@ -5,6 +5,7 @@ export interface PersistedWorkspaceRoute {
   readonly spaceId?: string | null;
   readonly noteId?: string | null;
   readonly canvasId?: string | null;
+  readonly filePath?: string | null;
 }
 
 interface StoredSessionRoute extends PersistedWorkspaceRoute {
@@ -30,6 +31,37 @@ function parseDestination(raw: string | null | undefined): PrimaryDestination | 
     : undefined;
 }
 
+export function buildWorkspaceRouteKey(route: PersistedWorkspaceRoute): string {
+  const dest = route.destination ?? "space";
+  const spaceId = route.spaceId ?? "";
+  const noteId = route.noteId ?? "";
+  const canvasId = !noteId ? (route.canvasId ?? "") : "";
+  const filePath = !noteId && !canvasId ? (route.filePath ?? "") : "";
+  return `${dest}|${spaceId}|${noteId}|${canvasId}|${filePath}`;
+}
+
+export function readWorkspaceRouteFromLocation(searchOverride?: string): PersistedWorkspaceRoute {
+  const rawSearch =
+    searchOverride !== undefined
+      ? searchOverride
+      : typeof window !== "undefined"
+        ? (window.location.search ?? "")
+        : "";
+  const params = new URLSearchParams(rawSearch);
+  const destination = parseDestination(params.get("view")) ?? "space";
+  const spaceId = params.get("space")?.trim() || null;
+  const noteId = params.get("note")?.trim() || null;
+  const canvasId = params.get("canvas")?.trim() || null;
+  const filePath = params.get("file")?.trim() || null;
+  return {
+    destination,
+    spaceId,
+    noteId,
+    canvasId: noteId ? null : canvasId,
+    filePath: noteId || canvasId ? null : filePath,
+  };
+}
+
 export function readPersistedWorkspaceRoute(): PersistedWorkspaceRoute | null {
   if (typeof window === "undefined") return null;
 
@@ -40,8 +72,9 @@ export function readPersistedWorkspaceRoute(): PersistedWorkspaceRoute | null {
     const spaceId = params.get("space")?.trim() || null;
     const noteId = params.get("note")?.trim() || null;
     const canvasId = params.get("canvas")?.trim() || null;
-    if (destination || spaceId || noteId || canvasId) {
-      return { destination, spaceId, noteId, canvasId };
+    const filePath = params.get("file")?.trim() || null;
+    if (destination || spaceId || noteId || canvasId || filePath) {
+      return { destination, spaceId, noteId, canvasId, filePath };
     }
   }
 
@@ -54,23 +87,36 @@ export function readPersistedWorkspaceRoute(): PersistedWorkspaceRoute | null {
       return null;
     }
     const destination = parseDestination(parsed.destination);
-    const spaceId = typeof parsed.spaceId === "string" && parsed.spaceId.trim() ? parsed.spaceId.trim() : null;
-    const noteId = typeof parsed.noteId === "string" && parsed.noteId.trim() ? parsed.noteId.trim() : null;
-    const canvasId = typeof parsed.canvasId === "string" && parsed.canvasId.trim() ? parsed.canvasId.trim() : null;
-    if (!destination && !spaceId && !noteId && !canvasId) return null;
-    return { destination, spaceId, noteId, canvasId };
+    const spaceId =
+      typeof parsed.spaceId === "string" && parsed.spaceId.trim() ? parsed.spaceId.trim() : null;
+    const noteId =
+      typeof parsed.noteId === "string" && parsed.noteId.trim() ? parsed.noteId.trim() : null;
+    const canvasId =
+      typeof parsed.canvasId === "string" && parsed.canvasId.trim()
+        ? parsed.canvasId.trim()
+        : null;
+    const filePath =
+      typeof parsed.filePath === "string" && parsed.filePath.trim()
+        ? parsed.filePath.trim()
+        : null;
+    if (!destination && !spaceId && !noteId && !canvasId && !filePath) return null;
+    return { destination, spaceId, noteId, canvasId, filePath };
   } catch {
     return null;
   }
 }
 
-export function persistWorkspaceRoute(route: PersistedWorkspaceRoute): void {
+export function persistWorkspaceRoute(
+  route: PersistedWorkspaceRoute,
+  opts?: { readonly replace?: boolean },
+): void {
   if (typeof window === "undefined") return;
   const params = new URLSearchParams(window.location.search);
   params.delete("view");
   params.delete("space");
   params.delete("note");
   params.delete("canvas");
+  params.delete("file");
 
   if (route.destination && route.destination !== "space") {
     params.set("view", route.destination);
@@ -82,6 +128,8 @@ export function persistWorkspaceRoute(route: PersistedWorkspaceRoute): void {
     params.set("note", route.noteId);
   } else if (route.canvasId) {
     params.set("canvas", route.canvasId);
+  } else if (route.filePath) {
+    params.set("file", route.filePath);
   }
 
   const queryStr = params.toString();
@@ -89,7 +137,11 @@ export function persistWorkspaceRoute(route: PersistedWorkspaceRoute): void {
   const nextUrl = `${window.location.pathname}${nextSearch}${window.location.hash}`;
   const currentUrl = `${window.location.pathname}${window.location.search}${window.location.hash}`;
   if (nextUrl !== currentUrl) {
-    window.history.replaceState(null, "", nextUrl);
+    if (opts?.replace) {
+      window.history.replaceState(route, "", nextUrl);
+    } else {
+      window.history.pushState(route, "", nextUrl);
+    }
   }
 
   try {
@@ -114,11 +166,11 @@ export function resolveRouteLabel(input: {
   if (input.hasNote) return "笔记";
   if (input.hasCanvas) return "画布";
   if (input.hasFile) return "原件预览";
-  if (input.destination === "chat") return "思岚对话";
-  if (input.destination === "bots") return "协作";
+  if (input.destination === "chat") return "对话";
+  if (input.destination === "bots") return "AI 助手";
   if (input.destination === "today") return "今天";
   if (input.destination === "artifacts") return "成果";
   if (input.destination === "knowledge") return "知识库";
   if (input.destination === "shared-spaces") return "共享空间";
-  return "空间文件夹";
+  return "空间";
 }

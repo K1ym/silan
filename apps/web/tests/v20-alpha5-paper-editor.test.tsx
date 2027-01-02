@@ -465,13 +465,14 @@ describe("Silan v2.0.0-alpha.5 Track 3 — PaperBlockEditor Micro-Interactions &
 
 describe("Silan v2.0.0-alpha.5 Track 3 — PaperStudioView Single-Sheet Studio, Offline SVG Masterpiece Covers & Scroll-Spy Inspector", () => {
   it("delivers <= 1.5KB offline SVG artwork for all 9 curated covers, 40px scroll-hairline top bar, shell chrome integration, Scroll-Spy outline & 3-column compact page inspector", async () => {
-    // 1. Verify all 9 curated covers resolve <= 1.5KB procedural SVG data-URIs completely offline
+    // 1. Verify all 9 curated covers use pure atmospheric CSS museum-light gradients (zero procedural SVG wireframes per DESIGN.md §4)
     expect(REMOTE_COVER_FALLBACK_OPTIONS).toHaveLength(9);
     for (const opt of REMOTE_COVER_FALLBACK_OPTIONS) {
       const uri = getCuratedCoverArtworkDataUri(opt.id);
-      expect(uri, `expected SVG data-URI for ${opt.id}`).toMatch(/^data:image\/svg\+xml;utf8,/);
-      expect(new TextEncoder().encode(uri!).byteLength).toBeLessThanOrEqual(1536);
-      expect(resolveDocumentCover(opt.id).artworkDataUri).toBe(uri);
+      expect(uri).toBeNull();
+      const resolved = resolveDocumentCover(opt.id);
+      expect(resolved.artworkDataUri).toBeNull();
+      expect(resolved.previewGradient).toContain("--color-cover-");
     }
 
     // Pure Scroll-Spy unit check
@@ -554,12 +555,10 @@ describe("Silan v2.0.0-alpha.5 Track 3 — PaperStudioView Single-Sheet Studio, 
       fireEvent.click(within(topbar).getByRole("button", { name: "页面大纲与设置" }));
       expect(toggleRightRail).toHaveBeenCalledTimes(1);
 
-      // Cover banner uses compact 160px height, renders offline SVG artwork, and uses bg-cover-scrim hover controls
+      // Cover banner uses compact 160px height, pure museum-light gradient (zero procedural SVG wireframe), and bg-cover-scrim hover controls
       const banner = screen.getByTestId("paper-cover-banner");
       expect(banner.className).toContain("sm:h-[160px]");
-      expect(screen.getByTestId("paper-cover-artwork").getAttribute("style")).toContain(
-        "data:image/svg+xml",
-      );
+      expect(screen.queryByTestId("paper-cover-artwork")).toBeNull();
       const changeCoverBtn = screen.getByRole("button", { name: "更换封面" });
       expect(changeCoverBtn.className).toContain("bg-cover-scrim");
 

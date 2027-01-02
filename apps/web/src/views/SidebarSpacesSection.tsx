@@ -1,16 +1,18 @@
 import { useMemo, useState } from "react";
-import type { CanvasDocument, NoteDocument, Space } from "@silan/contracts";
+import type { CanvasDocument, NoteDocument, SharedSpaceMember, Space } from "@silan/contracts";
 import {
   Badge,
   Button,
   CollapsibleSection,
   ContextMenu,
+  Dialog,
+  ErrorBanner,
   Icon,
   InlineRenameInput,
   Input,
   Tooltip,
 } from "@silan/ui/components";
-import { silanApi, spaceGovernanceApi } from "../transport/api.ts";
+import { sharedSpacesApi, silanApi, spaceGovernanceApi } from "../transport/api.ts";
 import type { PrimaryDestination } from "./AppSidebar.tsx";
 import {
   buildCanvasContextMenuItems,
@@ -47,6 +49,8 @@ export interface SidebarSpacesSectionProps {
   readonly onOpenCanvas: (canvasId: string) => void;
   readonly onOpenSplitWithSilan?: (kind: "note" | "canvas", id: string, spaceId: string) => void;
   readonly onViewAllSpaceArtifacts?: (spaceId: string) => void;
+  readonly onOpenSharedSpaces?: () => void;
+  readonly onSpacesChanged?: () => void;
   readonly onCloseSheet?: () => void;
 }
 
@@ -54,6 +58,33 @@ function isWikiNote(note: NoteDocument): boolean {
   return Boolean(
     note.tags?.includes("wiki") || note.pageKind === "wiki" || note.spaceId === "personal",
   );
+}
+
+function tryParseInvitePacket(raw: string): Record<string, unknown> | null {
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+  const candidate = trimmed.replace(/^silan:\/\/join\//i, "").trim();
+  try {
+    const parsed = JSON.parse(candidate) as unknown;
+    if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+      return parsed as Record<string, unknown>;
+    }
+  } catch {
+    // Try base64 JSON packet
+  }
+  try {
+    if (typeof atob === "function" && /^[A-Za-z0-9+/=_-]+$/.test(candidate) && candidate.length > 24) {
+      const norm = candidate.replace(/-/g, "+").replace(/_/g, "/");
+      const decoded = decodeURIComponent(escape(atob(norm)));
+      const parsed = JSON.parse(decoded) as unknown;
+      if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+        return parsed as Record<string, unknown>;
+      }
+    }
+  } catch {
+    // Not a base64 JSON packet
+  }
+  return null;
 }
 
 export function SidebarSpacesSection({
@@ -82,6 +113,8 @@ export function SidebarSpacesSection({
   onOpenCanvas,
   onOpenSplitWithSilan,
   onViewAllSpaceArtifacts,
+  onOpenSharedSpaces,
+  onSpacesChanged,
   onCloseSheet,
 }: SidebarSpacesSectionProps) {
   const [spacesExpanded, setSpacesExpanded] = useState(true);
@@ -94,6 +127,11 @@ export function SidebarSpacesSection({
   const [newSpaceName, setNewSpaceName] = useState("");
   const [spaceNameError, setSpaceNameError] = useState<string | null>(null);
   const [submittingSpace, setSubmittingSpace] = useState(false);
+
+  const [joinDialogOpen, setJoinDialogOpen] = useState(false);
+  const [inviteInput, setInviteInput] = useState("");
+  const [joiningShared, setJoiningShared] = useState(false);
+  const [joinError, setJoinError] = useState<string | null>(null);
 
   const [renamingKey, setRenamingKey] = useState<string | null>(null);
   const [localTitleOverrides, setLocalTitleOverrides] = useState<Record<string, string>>({});
@@ -181,6 +219,68 @@ export function SidebarSpacesSection({
     }
   };
 
+  const handleJoinSharedSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const clean = inviteInput.trim();
+    if (!clean) {
+      setJoinError("请粘贴共享空间邀请链接或邀请码");
+      return;
+    }
+    setJoinError(null);
+    const packet = tryParseInvitePacket(clean);
+    if (
+      packet &&
+      typeof packet.spaceId === "string" &&
+      typeof packet.name === "string" &&
+      typeof packet.hostPubId === "string" &&
+      typeof packet.hostEd25519PubB64 === "string" &&
+      typeof packet.hostX25519PubB64 === "string" &&
+      Array.isArray(packet.members)
+    ) {
+      setJoiningShared(true);
+      try {
+        const keyStr =
+          typeof packet.wrappedSpaceKeyB64 === "string"
+            ? packet.wrappedSpaceKeyB64.trim()
+            : typeof packet.spaceKeyHex === "string"
+              ? packet.spaceKeyHex.trim()
+              : "";
+        const isHex64 = /^[0-9a-f]{64}$/i.test(keyStr);
+        const res = await sharedSpacesApi.joinAsPeer({
+          spaceId: packet.spaceId.trim(),
+          name: packet.name.trim(),
+          hostPubId: packet.hostPubId.trim(),
+          hostEd25519PubB64: packet.hostEd25519PubB64.trim(),
+          hostX25519PubB64: packet.hostX25519PubB64.trim(),
+          keyEpoch: typeof packet.keyEpoch === "number" ? Math.max(1, packet.keyEpoch) : 1,
+          ...(keyStr ? (isHex64 ? { spaceKeyHex: keyStr } : { wrappedSpaceKeyB64: keyStr }) : {}),
+          members: packet.members as SharedSpaceMember[],
+          relayUrl: typeof packet.relayUrl === "string" ? packet.relayUrl.trim() : null,
+        });
+        setInviteInput("");
+        setJoinDialogOpen(false);
+        onSpacesChanged?.();
+        onSelectSpace(res.space.id);
+        fallbackBridge.onToast(`已加入共享空间「${res.sharedSpace.name}」`);
+        onCloseSheet?.();
+      } catch (err) {
+        setJoinError(err instanceof Error ? err.message : "加入共享空间失败");
+      } finally {
+        setJoiningShared(false);
+      }
+      return;
+    }
+
+    if (onOpenSharedSpaces) {
+      setJoinDialogOpen(false);
+      setInviteInput("");
+      onOpenSharedSpaces();
+      onCloseSheet?.();
+      return;
+    }
+    setJoinError("无法识别该邀请码，请核对完整的共享邀请链接或接入包");
+  };
+
   const handleWake = async (spaceId: string) => {
     if (!onWakeSpace) return;
     setWakingId(spaceId);
@@ -191,6 +291,62 @@ export function SidebarSpacesSection({
       setWakingId(null);
     }
   };
+
+  const joinSharedDialog = (
+    <Dialog
+      open={joinDialogOpen}
+      onOpenChange={(next) => {
+        setJoinDialogOpen(next);
+        if (!next) setJoinError(null);
+      }}
+      title="加入共享空间"
+      width="sm"
+    >
+      <form onSubmit={(e) => void handleJoinSharedSubmit(e)} className="p-5 space-y-4">
+        {joinError ? (
+          <ErrorBanner message={joinError} onDismiss={() => setJoinError(null)} />
+        ) : null}
+        <Input
+          label="邀请链接或邀请码"
+          aria-label="邀请链接或邀请码"
+          size="sm"
+          variant="surface"
+          value={inviteInput}
+          onValueChange={(v) => {
+            setInviteInput(v);
+            if (joinError) setJoinError(null);
+          }}
+          placeholder="粘贴 silan://join/... 链接、邀请码或接入包"
+          autoFocus
+        />
+        <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+          {onOpenSharedSpaces ? (
+            <button
+              type="button"
+              onClick={() => {
+                setJoinDialogOpen(false);
+                onOpenSharedSpaces();
+                onCloseSheet?.();
+              }}
+              className="text-micro text-accent-text hover:underline cursor-pointer bg-transparent border-0 p-0"
+            >
+              管理与创建共享空间…
+            </button>
+          ) : (
+            <span />
+          )}
+          <div className="flex items-center gap-2">
+            <Button variant="ghost" size="sm" onClick={() => setJoinDialogOpen(false)}>
+              取消
+            </Button>
+            <Button type="submit" variant="primary" size="sm" disabled={joiningShared}>
+              {joiningShared ? "加入中…" : "加入"}
+            </Button>
+          </div>
+        </div>
+      </form>
+    </Dialog>
+  );
 
   const renderArchivedSection = () => {
     if (archivedSpaces.length === 0) return null;
@@ -294,14 +450,14 @@ export function SidebarSpacesSection({
                 isSheet ? "min-h-10 px-3" : "h-7"
               } ${
                 active
-                  ? "bg-nav-active text-ink font-medium"
-                  : "text-ink-muted hover:bg-nav-hover hover:text-ink"
+                  ? "bg-accent-soft text-accent-text font-medium"
+                  : "text-ink-muted hover:bg-surface-hover hover:text-ink"
               }`}
             >
               <Icon
                 name={isWikiNote(note) ? "bookOpen" : "fileText"}
                 size={14}
-                className={active ? "shrink-0 text-ink" : "shrink-0 text-ink-muted"}
+                className={active ? "shrink-0 text-accent-text" : "shrink-0 text-ink-muted"}
               />
               <span className="truncate">{displayTitle}</span>
             </button>
@@ -354,8 +510,8 @@ export function SidebarSpacesSection({
                 isSheet ? "min-h-10 px-3" : "h-7 px-2"
               } ${
                 active
-                  ? "bg-nav-active text-ink font-medium"
-                  : "text-ink-muted hover:bg-nav-hover hover:text-ink"
+                  ? "bg-accent-soft text-accent-text font-medium"
+                  : "text-ink-muted hover:bg-surface-hover hover:text-ink"
               }`}
             >
               <button
@@ -376,14 +532,16 @@ export function SidebarSpacesSection({
                 <Icon
                   name="layers"
                   size={14}
-                  className={active ? "shrink-0 text-ink" : "shrink-0 text-ink-muted"}
+                  className={active ? "shrink-0 text-accent-text" : "shrink-0 text-ink-muted"}
                 />
                 <span className="truncate">{displayTitle}</span>
               </button>
               {onTogglePinCanvas && !isSheet ? (
                 <button
                   type="button"
-                  aria-label={isPinned ? `取消置顶画布 ${canvas.title}` : `置顶画布 ${canvas.title}`}
+                  aria-label={
+                    isPinned ? `取消置顶画布 ${canvas.title}` : `置顶画布 ${canvas.title}`
+                  }
                   title={isPinned ? "取消置顶" : "置顶到侧栏"}
                   onClick={(e) => {
                     e.stopPropagation();
@@ -434,7 +592,7 @@ export function SidebarSpacesSection({
               }
               onCloseSheet?.();
             }}
-            className={`w-full px-2 rounded-sm flex items-center justify-between text-left text-micro font-medium text-accent-text hover:bg-nav-hover transition-colors cursor-pointer ${
+            className={`w-full px-2 rounded-sm flex items-center justify-between text-left text-micro font-medium text-accent-text hover:bg-surface-hover transition-colors cursor-pointer ${
               isSheet ? "min-h-9 px-3" : "h-7"
             }`}
           >
@@ -448,16 +606,29 @@ export function SidebarSpacesSection({
   if (isSheet) {
     return (
       <div className="space-y-2">
-        <div className="flex items-center justify-between">
+        <div className="flex items-center justify-between gap-2">
           <span className="text-micro font-semibold text-ink-muted">空间</span>
-          <button
-            type="button"
-            onClick={() => setCreatingSpace((v) => !v)}
-            className="inline-flex items-center gap-1 h-8 px-3 rounded-pill bg-recessed text-micro font-medium text-ink-secondary hover:text-ink transition-colors cursor-pointer"
-          >
-            <Icon name="plus" size="sm" />
-            <span>新建空间</span>
-          </button>
+          <div className="flex items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() => {
+                setJoinError(null);
+                setJoinDialogOpen(true);
+              }}
+              className="inline-flex items-center gap-1 h-8 px-2.5 rounded-pill bg-recessed text-micro font-medium text-ink-secondary hover:text-ink transition-colors cursor-pointer"
+            >
+              <Icon name="users" size="sm" />
+              <span>加入共享空间…</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setCreatingSpace((v) => !v)}
+              className="inline-flex items-center gap-1 h-8 px-3 rounded-pill bg-recessed text-micro font-medium text-ink-secondary hover:text-ink transition-colors cursor-pointer"
+            >
+              <Icon name="plus" size="sm" />
+              <span>新建空间</span>
+            </button>
+          </div>
         </div>
 
         {creatingSpace ? (
@@ -520,7 +691,9 @@ export function SidebarSpacesSection({
                     <Icon
                       name={space.spaceKind === "shared" ? "users" : "folder"}
                       size="md"
-                      className="shrink-0 text-ink-secondary"
+                      className={
+                        isActiveSpace ? "shrink-0 text-accent-text" : "shrink-0 text-ink-secondary"
+                      }
                     />
                     <span className="text-body truncate flex-1">{space.name}</span>
                     {space.spaceKind === "shared" ? (
@@ -553,13 +726,13 @@ export function SidebarSpacesSection({
         </div>
 
         {renderArchivedSection()}
+        {joinSharedDialog}
       </div>
     );
   }
 
   return (
     <div className="pt-2 border-t border-hairline space-y-0.5">
-      {/* Non-nested sibling buttons header */}
       <div className="px-2 h-6 flex items-center justify-between gap-1">
         <button
           type="button"
@@ -579,7 +752,7 @@ export function SidebarSpacesSection({
               setSpaceNameError(null);
               setCreatingSpace((v) => !v);
             }}
-            className="size-5 rounded-xs inline-flex items-center justify-center text-ink-muted hover:text-ink hover:bg-nav-hover transition-colors cursor-pointer shrink-0"
+            className="size-5 rounded-xs inline-flex items-center justify-center text-ink-muted hover:text-ink hover:bg-surface-hover transition-colors cursor-pointer shrink-0"
           >
             <Icon name="plus" size="sm" />
           </button>
@@ -659,11 +832,10 @@ export function SidebarSpacesSection({
               <div
                 className={`group/space flex items-center h-7 px-1.5 rounded-sm transition-colors ${
                   isActiveSpace
-                    ? "bg-nav-active text-ink font-medium"
-                    : "text-ink-secondary hover:bg-nav-hover hover:text-ink"
+                    ? "bg-accent-soft text-accent-text font-medium"
+                    : "text-ink-secondary hover:bg-surface-hover hover:text-ink"
                 }`}
               >
-                {/* Single 18×18px leading slot: folder/users icon at rest -> morphs to chevron on hover */}
                 <button
                   type="button"
                   aria-label={`展开或收起 ${displaySpaceName}`}
@@ -674,7 +846,7 @@ export function SidebarSpacesSection({
                     <Icon
                       name={space.spaceKind === "shared" ? "users" : "folder"}
                       size={15}
-                      className={isActiveSpace ? "text-ink" : "text-ink-muted"}
+                      className={isActiveSpace ? "text-accent-text" : "text-ink-muted"}
                     />
                   </span>
                   <span className="hidden group-hover/space:inline-flex">
@@ -721,7 +893,7 @@ export function SidebarSpacesSection({
                         e.stopPropagation();
                         onCreateNote(space.id);
                       }}
-                      className="opacity-0 group-hover/space:opacity-100 focus-visible:opacity-100 size-5 rounded-xs inline-flex items-center justify-center text-ink-muted hover:text-ink hover:bg-nav-active transition-opacity cursor-pointer shrink-0"
+                      className="opacity-0 group-hover/space:opacity-100 focus-visible:opacity-100 size-5 rounded-xs inline-flex items-center justify-center text-ink-muted hover:text-ink hover:bg-surface-active transition-opacity cursor-pointer shrink-0"
                     >
                       <Icon name="plus" size={13} />
                     </button>
@@ -768,9 +940,22 @@ export function SidebarSpacesSection({
             );
           })}
 
+          <button
+            type="button"
+            onClick={() => {
+              setJoinError(null);
+              setJoinDialogOpen(true);
+            }}
+            className="w-full h-7 px-2 rounded-sm flex items-center gap-1.5 text-left text-micro text-ink-muted hover:text-ink hover:bg-surface-hover transition-colors cursor-pointer"
+          >
+            <Icon name="users" size={13} className="shrink-0" />
+            <span className="truncate">加入共享空间…</span>
+          </button>
+
           {renderArchivedSection()}
         </div>
       ) : null}
+      {joinSharedDialog}
     </div>
   );
 }

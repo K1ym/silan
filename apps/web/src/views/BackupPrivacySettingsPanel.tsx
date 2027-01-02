@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import type { OpenExportSummary } from "@silan/contracts";
+import type { OpenExportSummary, RuntimeModelSettings } from "@silan/contracts";
 import {
   Badge,
   Button,
@@ -23,6 +23,12 @@ export interface BackupPrivacySettingsPanelProps {
 }
 
 const AUDIT_OPERATION_LABELS: Readonly<Record<string, string>> = {
+  assemble_l0: "记忆摘要装配",
+  assemble_l1: "记忆目录装配",
+  open_memory: "打开记忆详情",
+  read_evidence: "调取记忆原证",
+  mcp_memory_read: "外部工具读取记忆",
+  mcp_memory_propose: "外部工具提议记忆",
   list_memory: "查看记忆列表",
   read_memory: "读取记忆",
   search_memory: "搜索记忆",
@@ -50,7 +56,7 @@ function formatAuditActor(actorId: string): string {
     return "本机本人";
   }
   if (actorId === "silan" || actorId === "silan:brain") return "Silan";
-  if (actorId.startsWith("bot:")) return `协作者 · ${actorId.slice(4)}`;
+  if (actorId.startsWith("bot:")) return `AI 助手 · ${actorId.slice(4)}`;
   return actorId;
 }
 
@@ -113,6 +119,9 @@ export function BackupPrivacySettingsPanel({
   const [audit, setAudit] = useState<PrivacyAuditResponse | null>(null);
   const [loadingAudit, setLoadingAudit] = useState(false);
   const [auditError, setAuditError] = useState<string | null>(null);
+  const [modelSettings, setModelSettings] = useState<RuntimeModelSettings | null>(null);
+  const [shareGlobalChatMemory, setShareGlobalChatMemory] = useState(true);
+  const [savingMemoryShare, setSavingMemoryShare] = useState(false);
 
   const [backupPassphrase, setBackupPassphrase] = useState("");
   const [backupConfirmPassphrase, setBackupConfirmPassphrase] = useState("");
@@ -169,12 +178,59 @@ export function BackupPrivacySettingsPanel({
     }
   }, []);
 
+  const loadModelMemorySetting = useCallback(async () => {
+    try {
+      const res = await systemApi.getModelSettings();
+      if (res?.settings) {
+        setModelSettings(res.settings);
+        setShareGlobalChatMemory(res.settings.shareGlobalChatMemoryWithSpaces ?? true);
+      }
+    } catch {
+      // Keep default true when model settings endpoint is unavailable
+    }
+  }, []);
+
   useEffect(() => {
     if (!open) return;
     setConfirmRollbackId(null);
     void loadAudit();
+    void loadModelMemorySetting();
     if (labMode) void loadSnapshots();
-  }, [open, labMode, loadAudit, loadSnapshots]);
+  }, [open, labMode, loadAudit, loadModelMemorySetting, loadSnapshots]);
+
+  const handleToggleShareGlobalMemory = async (nextChecked: boolean) => {
+    const prevChecked = shareGlobalChatMemory;
+    setShareGlobalChatMemory(nextChecked);
+    setSavingMemoryShare(true);
+    try {
+      const base: RuntimeModelSettings = modelSettings ?? {
+        defaultProvider: null,
+        defaultModelId: null,
+        defaultThinkingEffort: "off",
+        customGateways: [],
+      };
+      const saved = await systemApi.saveModelSettings({
+        ...base,
+        shareGlobalChatMemoryWithSpaces: nextChecked,
+      });
+      if (saved?.settings) {
+        setModelSettings(saved.settings);
+        setShareGlobalChatMemory(
+          saved.settings.shareGlobalChatMemoryWithSpaces ?? nextChecked,
+        );
+      }
+      onToast(
+        nextChecked
+          ? "已开启在个人空间中共享全局对话记忆"
+          : "已关闭在个人空间中共享全局对话记忆",
+      );
+    } catch (err) {
+      setShareGlobalChatMemory(prevChecked);
+      onToast(`保存记忆共享设置失败：${err instanceof Error ? err.message : "未知错误"}`);
+    } finally {
+      setSavingMemoryShare(false);
+    }
+  };
 
   const handleDownloadBackup = async () => {
     setBackupError(null);
@@ -281,6 +337,25 @@ export function BackupPrivacySettingsPanel({
 
   return (
     <div className="space-y-6">
+      {/* Section 0: Global Chat Memory Sharing Across Personal Spaces */}
+      <section
+        aria-label="跨空间对话记忆共享"
+        className="rounded-card border border-hairline bg-surface px-4 py-3 flex items-center justify-between gap-4"
+      >
+        <div className="min-w-0 space-y-0.5">
+          <div className="text-caption font-medium text-ink">在个人空间中共享全局对话记忆</div>
+          <p className="text-micro text-ink-muted">
+            开启后，统一对话流中沉淀的长期偏好与背景记忆可在各个人空间中按需引用。
+          </p>
+        </div>
+        <Switch
+          ariaLabel="在个人空间中共享全局对话记忆"
+          checked={shareGlobalChatMemory}
+          disabled={savingMemoryShare}
+          onCheckedChange={(next) => void handleToggleShareGlobalMemory(next)}
+        />
+      </section>
+
       {/* Section 1: Privacy Access Audit & Integrity */}
       <section className="space-y-4" aria-label="隐私访问审计">
         <div className="flex flex-wrap items-center justify-between gap-2">

@@ -1154,7 +1154,10 @@ describe("useSilanDock persistence & A2 approval recovery", () => {
           ],
         });
       }
-      if (url === "/api/spaces/sp_1/turns?conversationId=conv_sp1&includeRecovery=1" && method === "GET") {
+      if (
+        url.startsWith("/api/spaces/sp_1/turns?conversationId=conv_sp1&includeRecovery=1") &&
+        method === "GET"
+      ) {
         return jsonResponse({
           spaceId: "sp_1",
           conversationId: "conv_sp1",

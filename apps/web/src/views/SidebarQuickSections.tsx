@@ -81,8 +81,8 @@ export function SidebarRecentConversationsList({
               <div
                 className={`group/conv h-7 px-2 rounded-sm flex items-center justify-between gap-1 text-caption transition-colors ${
                   isCurrent
-                    ? "bg-nav-active text-ink font-medium"
-                    : "text-ink-muted hover:bg-nav-hover hover:text-ink"
+                    ? "bg-accent-soft text-accent-text font-medium"
+                    : "text-ink-muted hover:bg-surface-hover hover:text-ink"
                 }`}
               >
                 <button
@@ -169,7 +169,7 @@ export function SidebarRecentConversationsList({
               trigger={
                 <button
                   type="button"
-                  className="w-full h-7 px-2 rounded-sm flex items-center justify-between text-micro text-ink-muted hover:bg-nav-hover hover:text-ink transition-colors cursor-pointer"
+                  className="w-full h-7 px-2 rounded-sm flex items-center justify-between text-micro text-ink-muted hover:bg-surface-hover hover:text-ink transition-colors cursor-pointer"
                 >
                   <span>更多对话…</span>
                   <span className="tabular-nums">{overflowConversations.length}</span>
@@ -227,7 +227,7 @@ export function SidebarPinnedSection({
       {pinnedBots.map((bot) => (
         <div
           key={`pin_bot_${bot.id}`}
-          className="group/pin w-full h-7 px-2 rounded-sm flex items-center justify-between gap-1 text-caption text-ink-secondary hover:bg-nav-hover hover:text-ink transition-colors"
+          className="group/pin w-full h-7 px-2 rounded-sm flex items-center justify-between gap-1 text-caption text-ink-secondary hover:bg-surface-hover hover:text-ink transition-colors"
         >
           <button
             type="button"
@@ -279,14 +279,14 @@ export function SidebarPinnedSection({
               }}
               className={`w-full h-7 px-2 rounded-sm flex items-center gap-2 text-left text-caption transition-colors cursor-pointer ${
                 active
-                  ? "bg-nav-active text-ink font-medium"
-                  : "text-ink-secondary hover:bg-nav-hover hover:text-ink"
+                  ? "bg-accent-soft text-accent-text font-medium"
+                  : "text-ink-secondary hover:bg-surface-hover hover:text-ink"
               }`}
             >
               <Icon
                 name={isWikiNote(note) ? "bookOpen" : "pin"}
                 size={14}
-                className={active ? "text-ink shrink-0" : "text-ink-muted shrink-0"}
+                className={active ? "text-accent-text shrink-0" : "text-ink-muted shrink-0"}
               />
               <span className="truncate">{note.title || "未命名笔记"}</span>
             </button>
@@ -335,8 +335,8 @@ export function SidebarPinnedSection({
             <div
               className={`group/pincv w-full h-7 px-2 rounded-sm flex items-center justify-between gap-1 text-caption transition-colors ${
                 active
-                  ? "bg-nav-active text-ink font-medium"
-                  : "text-ink-secondary hover:bg-nav-hover hover:text-ink"
+                  ? "bg-accent-soft text-accent-text font-medium"
+                  : "text-ink-secondary hover:bg-surface-hover hover:text-ink"
               }`}
             >
               <button
@@ -354,7 +354,7 @@ export function SidebarPinnedSection({
                 <Icon
                   name="layers"
                   size={14}
-                  className={active ? "text-ink shrink-0" : "text-ink-muted shrink-0"}
+                  className={active ? "text-accent-text shrink-0" : "text-ink-muted shrink-0"}
                 />
                 <span className="truncate">{canvas.title || "未命名画布"}</span>
               </button>

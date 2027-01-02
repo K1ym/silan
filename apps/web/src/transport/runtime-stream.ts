@@ -60,8 +60,9 @@ export type RuntimeTurnAttachmentPayload =
 
 export type ExtendedTurnStreamEvent = TurnStreamEvent | RuntimeSubAgentStreamUpdate;
 
-export interface RuntimeTurnRequest {
+export interface RuntimeTurnInput {
   readonly spaceId: string;
+  readonly contextSpaceId?: string;
   readonly conversationId?: string;
   readonly prompt: string;
   readonly provider?: string;
@@ -72,10 +73,13 @@ export interface RuntimeTurnRequest {
   readonly detachOnDisconnect?: boolean;
   readonly clientRequestId?: string;
   readonly signal?: AbortSignal;
+  readonly onStreamEvent?: (ev: ExtendedTurnStreamEvent) => void;
+}
+
+export interface RuntimeTurnRequest extends RuntimeTurnInput {
   readonly url?: string;
   readonly credentials?: RequestCredentials;
   readonly headers: HeadersInit;
-  readonly onStreamEvent?: (ev: ExtendedTurnStreamEvent) => void;
   readonly createError: (message: string, status: number, code?: string, body?: unknown) => Error;
 }
 
@@ -88,6 +92,7 @@ export async function executeRuntimeTurnStream(input: RuntimeTurnRequest): Promi
   const targetUrl = input.url ?? "/api/runtime/turn";
   const resolvedProvider = (input.provider ?? input.providerId)?.trim();
   const resolvedModelId = input.modelId?.trim();
+  const resolvedContextSpaceId = input.contextSpaceId?.trim();
   const hasAttachments = Boolean(input.attachments && input.attachments.length > 0);
 
   const res = await fetch(targetUrl, {
@@ -97,6 +102,7 @@ export async function executeRuntimeTurnStream(input: RuntimeTurnRequest): Promi
     headers: input.headers,
     body: JSON.stringify({
       spaceId: input.spaceId,
+      ...(resolvedContextSpaceId ? { contextSpaceId: resolvedContextSpaceId } : {}),
       ...(input.conversationId ? { conversationId: input.conversationId } : {}),
       ...(resolvedProvider ? { provider: resolvedProvider } : {}),
       ...(resolvedModelId ? { modelId: resolvedModelId } : {}),
@@ -378,3 +384,5 @@ export async function executeRuntimeTurnStream(input: RuntimeTurnRequest): Promi
     citations: streamedCitations,
   });
 }
+
+export const streamRuntimeTurn = executeRuntimeTurnStream;

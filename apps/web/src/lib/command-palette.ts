@@ -2,6 +2,25 @@ import type { CanvasDocument, GlobalSearchEntityKind, NoteDocument, Space } from
 import type { CommandPaletteItem, IconName } from "@silan/ui";
 import type { GlobalSearchHit } from "../transport/api.ts";
 
+export function isMacPlatform(platformOverride?: string): boolean {
+  const source =
+    platformOverride ??
+    (typeof navigator !== "undefined" ? navigator.platform || navigator.userAgent || "" : "");
+  return /mac|iphone|ipad|ipod/i.test(source);
+}
+
+export function formatPlatformShortcut(key: string, platformOverride?: string): string {
+  const cleanKey = key.trim().toUpperCase();
+  return isMacPlatform(platformOverride) ? `⌘${cleanKey}` : `Ctrl+${cleanKey}`;
+}
+
+export function stripWikiLinkBrackets(raw: string | undefined | null): string {
+  if (!raw) return "";
+  return raw
+    .replace(/\[\[([^[\]|]+)\|([^[\]]+)\]\]/g, (_match, _target, alias: string) => alias.trim())
+    .replace(/\[\[([^[\]]+)\]\]/g, (_match, target: string) => target.trim());
+}
+
 export interface BuildCommandPaletteInput {
   readonly activeSpace: Space | null;
   readonly spaces: readonly Space[];
@@ -10,11 +29,14 @@ export interface BuildCommandPaletteInput {
   readonly searchHits: readonly GlobalSearchHit[];
   readonly query?: string;
   readonly labMode?: boolean;
+  readonly platform?: string;
   readonly onSelectSpace?: (spaceId: string) => void;
   readonly onCreateNote: () => void;
   readonly onCreateCanvas: () => void;
   readonly onOpenQuickCapture?: () => void;
   readonly onOpenArtifacts?: () => void;
+  readonly onOpenChat?: () => void;
+  readonly onOpenBots?: () => void;
   readonly onSummonSilan: () => void;
   readonly onOpenConversationHistory?: () => void;
   readonly onOpenSpaceCognition?: () => void;
@@ -55,11 +77,14 @@ export function buildCommandPaletteItems({
   searchHits,
   query = "",
   labMode = false,
+  platform,
   onSelectSpace,
   onCreateNote,
   onCreateCanvas,
   onOpenQuickCapture,
   onOpenArtifacts,
+  onOpenChat,
+  onOpenBots,
   onSummonSilan,
   onOpenConversationHistory,
   onOpenSpaceCognition,
@@ -78,9 +103,34 @@ export function buildCommandPaletteItems({
   onOpenKnowledge,
 }: BuildCommandPaletteInput): CommandPaletteItem[] {
   const spaceNameMap = new Map(spaces.map((s) => [s.id, s.name]));
-  const normalizedQuery = query.trim().toLowerCase();
+  const normalizedQuery = stripWikiLinkBrackets(query).trim().toLowerCase();
+  const summonShortcut = formatPlatformShortcut("J", platform);
 
   const items: CommandPaletteItem[] = [
+    ...(onOpenChat
+      ? [
+          {
+            id: "cmd:chat",
+            label: "对话",
+            subtitle: "进入统一对话流",
+            group: "常用操作",
+            icon: "message" as IconName,
+            onSelect: onOpenChat,
+          },
+        ]
+      : []),
+    ...(onOpenBots
+      ? [
+          {
+            id: "cmd:bots",
+            label: "AI 助手",
+            subtitle: "查看与配置专属 AI 助手",
+            group: "常用操作",
+            icon: "bot" as IconName,
+            onSelect: onOpenBots,
+          },
+        ]
+      : []),
     {
       id: "cmd:new-note",
       label: "新建笔记",
@@ -124,7 +174,7 @@ export function buildCommandPaletteItems({
     {
       id: "cmd:silan",
       label: "呼出 Silan",
-      subtitle: "输入指令或展开对话队列（⌘J）",
+      subtitle: `输入指令或展开对话队列（${summonShortcut}）`,
       group: "常用操作",
       icon: "message",
       onSelect: onSummonSilan,
@@ -191,7 +241,7 @@ export function buildCommandPaletteItems({
             id: "cmd:connectors-mcp",
             label: "连接与扩展",
             subtitle: "邮箱、日历连接器与本机扩展工具",
-            group: "系统与协作",
+            group: "系统与 AI 助手",
             icon: "wrench" as IconName,
             onSelect: onOpenConnectorsMcp,
           },
@@ -203,7 +253,7 @@ export function buildCommandPaletteItems({
             id: "cmd:shared-spaces",
             label: "共享空间",
             subtitle: "3–5 人端到端加密共享空间与选定片段发布",
-            group: "系统与协作",
+            group: "系统与 AI 助手",
             icon: "users" as IconName,
             onSelect: onOpenSharedSpaces,
           },
@@ -227,27 +277,39 @@ export function buildCommandPaletteItems({
         subtitle:
           sp.id === activeSpace?.id
             ? "当前空间"
-            : sp.description || "切换到该空间",
+            : sp.description || (sp.spaceKind === "shared" ? "切换到该共享空间" : "切换到该空间"),
         group: "切换空间",
-        icon: sp.id === activeSpace?.id ? "folderOpen" : "folder",
+        icon: sp.id === activeSpace?.id ? "folderOpen" : sp.spaceKind === "shared" ? "users" : "folder",
         onSelect: () => onSelectSpace(sp.id),
       });
     }
   }
 
-  for (const hit of searchHits.slice(0, 12)) {
+  const seenNoteIds = new Set<string>();
+  const seenHitKeys = new Set<string>();
+
+  for (const hit of searchHits.slice(0, 16)) {
     const entityKind = hit.entityKind ?? hit.kind;
     const entityId = hit.entityId ?? hit.id;
+    const hitKey = `${entityKind}:${entityId}`;
+    if (seenHitKeys.has(hitKey)) continue;
+    seenHitKeys.add(hitKey);
+    if (entityKind === "note") {
+      if (seenNoteIds.has(entityId)) continue;
+      seenNoteIds.add(entityId);
+    }
+
     const kindLabel = SEARCH_KIND_LABEL[entityKind] ?? "搜索结果";
     const spaceLabel = hit.spaceId ? spaceNameMap.get(hit.spaceId) : undefined;
-    const cleanSnippet = hit.snippet?.trim();
+    const cleanTitle = stripWikiLinkBrackets(hit.title).trim() || "未命名条目";
+    const cleanSnippet = stripWikiLinkBrackets(hit.snippet).trim();
     const subtitleParts = [kindLabel, spaceLabel, cleanSnippet].filter(
       (part): part is string => Boolean(part && part.length > 0),
     );
 
     items.push({
       id: `hit:${entityKind}:${entityId}`,
-      label: hit.title,
+      label: cleanTitle,
       subtitle: subtitleParts.join(" · "),
       group: "搜索结果",
       icon: SEARCH_KIND_ICON[entityKind] ?? "search",
@@ -268,20 +330,27 @@ export function buildCommandPaletteItems({
     });
   }
 
-  const matchedNotes = normalizedQuery
-    ? allNotes.filter((n) => {
-        const spaceName = spaceNameMap.get(n.spaceId) ?? "";
-        return (
-          n.title.toLowerCase().includes(normalizedQuery) ||
-          spaceName.toLowerCase().includes(normalizedQuery)
-        );
-      })
-    : allNotes.slice(0, 12);
+  const deduplicatedNotes: NoteDocument[] = [];
+  for (const note of allNotes) {
+    if (seenNoteIds.has(note.id)) continue;
+    const cleanTitle = stripWikiLinkBrackets(note.title);
+    const spaceName = spaceNameMap.get(note.spaceId) ?? "";
+    if (
+      normalizedQuery &&
+      !cleanTitle.toLowerCase().includes(normalizedQuery) &&
+      !spaceName.toLowerCase().includes(normalizedQuery)
+    ) {
+      continue;
+    }
+    seenNoteIds.add(note.id);
+    deduplicatedNotes.push(note);
+    if (!normalizedQuery && deduplicatedNotes.length >= 12) break;
+  }
 
-  for (const n of matchedNotes) {
+  for (const n of deduplicatedNotes) {
     items.push({
       id: `note:${n.id}`,
-      label: n.title || "未命名笔记",
+      label: stripWikiLinkBrackets(n.title).trim() || "未命名笔记",
       subtitle: spaceNameMap.get(n.spaceId),
       group: "笔记",
       icon: "fileText",
@@ -289,20 +358,28 @@ export function buildCommandPaletteItems({
     });
   }
 
-  const matchedCanvases = normalizedQuery
-    ? allCanvases.filter((c) => {
-        const spaceName = spaceNameMap.get(c.spaceId) ?? "";
-        return (
-          c.title.toLowerCase().includes(normalizedQuery) ||
-          spaceName.toLowerCase().includes(normalizedQuery)
-        );
-      })
-    : allCanvases.slice(0, 8);
+  const seenCanvasIds = new Set<string>();
+  const matchedCanvases: CanvasDocument[] = [];
+  for (const c of allCanvases) {
+    if (seenCanvasIds.has(c.id)) continue;
+    const cleanTitle = stripWikiLinkBrackets(c.title);
+    const spaceName = spaceNameMap.get(c.spaceId) ?? "";
+    if (
+      normalizedQuery &&
+      !cleanTitle.toLowerCase().includes(normalizedQuery) &&
+      !spaceName.toLowerCase().includes(normalizedQuery)
+    ) {
+      continue;
+    }
+    seenCanvasIds.add(c.id);
+    matchedCanvases.push(c);
+    if (!normalizedQuery && matchedCanvases.length >= 8) break;
+  }
 
   for (const c of matchedCanvases) {
     items.push({
       id: `canvas:${c.id}`,
-      label: c.title || "未命名画布",
+      label: stripWikiLinkBrackets(c.title).trim() || "未命名画布",
       subtitle: spaceNameMap.get(c.spaceId),
       group: "画布",
       icon: "layers",

@@ -3,6 +3,8 @@ import type { NoteDocument, Space, WorkspaceConversationSummary } from "@silan/c
 import {
   SilanDock,
   type ApprovalGrantDecision,
+  type HonestReceiptArtifactChip,
+  type HonestReceiptMoveSpaceOption,
   type SilanDockApproval,
   type SilanDockTurn,
 } from "@silan/ui/ai";
@@ -18,17 +20,24 @@ import {
   buildSilanMentionItems,
   markdownToNotePayload,
 } from "../lib/shell-layout.ts";
-import { silanApi } from "../transport/api.ts";
+import { moveNoteToSpace, silanApi } from "../transport/api.ts";
 import { SpaceGovernanceDrawers, type SpaceDrawerKind } from "./SpaceGovernanceDrawers.tsx";
 
 export async function saveTurnMarkdownAsNote(input: {
   readonly markdown: string;
   readonly targetSpaceId: string | null | undefined;
+  readonly targetSpaceName?: string | null;
+  readonly turnId?: string;
   readonly upsertNote: (note: NoteDocument) => void;
   readonly onOpenArtifact: (
     artifactId: string,
     kind?: "note" | "canvas" | "bot",
     spaceId?: string,
+  ) => void;
+  readonly onNoteSavedReceipt?: (
+    turnId: string | undefined,
+    note: NoteDocument,
+    spaceName?: string,
   ) => void;
   readonly showToast: (msg: string) => void;
 }): Promise<NoteDocument | null> {
@@ -43,8 +52,11 @@ export async function saveTurnMarkdownAsNote(input: {
       blocks: parsed.blocks,
     });
     input.upsertNote(res.note);
+    const spaceName = input.targetSpaceName?.trim() || undefined;
+    input.onNoteSavedReceipt?.(input.turnId, res.note, spaceName);
+    const toastTitle = spaceName ? `已存到「${spaceName}」` : "已沉淀为笔记";
     toast({
-      title: "已沉淀为笔记",
+      title: toastTitle,
       description: res.note.title,
       tone: "success",
       action: {
@@ -138,6 +150,7 @@ export interface BuildInlineGovernanceNodeOptions {
   readonly onOpenNoteId: (noteId: string) => void;
   readonly onSpaceUpdated: (updated: Space) => void;
   readonly onSpaceImported: (imported: Space) => void;
+  readonly onForgetSpace?: (spaceId: string) => Promise<void>;
   readonly showToast: (msg: string) => void;
 }
 
@@ -150,6 +163,7 @@ export function buildInlineGovernanceNode({
   onOpenNoteId,
   onSpaceUpdated,
   onSpaceImported,
+  onForgetSpace,
   showToast,
 }: BuildInlineGovernanceNodeOptions): ReactNode {
   if (!activeDrawer) return null;
@@ -180,6 +194,7 @@ export function buildInlineGovernanceNode({
       onApplyDelegationPrompt={(prompt) => dock.askAboutSelection(prompt)}
       onSpaceUpdated={onSpaceUpdated}
       onSpaceImported={onSpaceImported}
+      onForgetSpace={onForgetSpace}
       onToast={showToast}
     />
   );
@@ -228,7 +243,7 @@ export function useSilanDockSurfaces({
   isTauriDesktop,
   rightRailEffectiveOpen,
   miniChatOpen,
-  splitFromChatActive,
+  splitFromChatActive: _splitFromChatActive,
   onToggleRightRail,
   onSetMiniChatOpen,
   onOpenRightSidebar,
@@ -280,6 +295,34 @@ export function useSilanDockSurfaces({
         activeSpaceName: workspace.activeSpace?.name,
       }),
     [hasActiveCanvas, hasActiveNote, workspace.activeSpace?.name],
+  );
+
+  const moveSpaceOptions = useMemo<readonly HonestReceiptMoveSpaceOption[]>(
+    () => workspace.spaces.map((s) => ({ id: s.id, name: s.name })),
+    [workspace.spaces],
+  );
+
+  const handleMoveArtifactSpace = useCallback(
+    async (artifact: HonestReceiptArtifactChip, targetSpaceId: string) => {
+      if (artifact.kind !== "note" || !targetSpaceId) return;
+      const sourceSpaceId =
+        artifact.spaceId ??
+        workspace.allNotes.find((n) => n.id === artifact.id)?.spaceId ??
+        workspace.activeSpaceId ??
+        "personal";
+      if (sourceSpaceId === targetSpaceId) return;
+      const targetSpace = workspace.spaces.find((s) => s.id === targetSpaceId);
+      const targetSpaceName = targetSpace?.name ?? targetSpaceId;
+      try {
+        const moved = await moveNoteToSpace(sourceSpaceId, artifact.id, targetSpaceId);
+        workspace.upsertNote(moved.note);
+        dock.updateArtifactReceiptSpace(artifact.id, moved.targetSpaceId, targetSpaceName);
+        showToast(`已移至「${targetSpaceName}」`);
+      } catch (err) {
+        showToast(`移动笔记失败：${err instanceof Error ? err.message : "未知错误"}`);
+      }
+    },
+    [dock, showToast, workspace],
   );
 
   const handleDockModeChange = (nextMode: typeof dock.mode) => {
@@ -334,6 +377,10 @@ export function useSilanDockSurfaces({
     onExpandToFullChat: onReturnToFullChat,
     mentionItems,
     quickPrompts,
+    moveSpaceOptions,
+    onMoveArtifactSpace: (artifact: HonestReceiptArtifactChip, targetSpaceId: string) => {
+      void handleMoveArtifactSpace(artifact, targetSpaceId);
+    },
     onSubmit: (p: string) => void dock.submitPrompt(p),
     onSteer: (instruction: string) => void dock.steer(instruction),
     onStop: dock.stop,
@@ -378,6 +425,7 @@ export function useSilanDockSurfaces({
     <SilanDock
       {...sharedDockProps}
       mode="page"
+      pageHeaderSpaceLabel={workspace.activeSpace?.name}
       conversationTitle={
         dock.conversations.find((c) => c.conversationId === dock.activeConversationId)?.preview ||
         undefined
@@ -394,11 +442,7 @@ export function useSilanDockSurfaces({
       onModeChange={(next) => {
         if (next === "pill") onSetMiniChatOpen(false);
         else if (next === "full") {
-          if (splitFromChatActive) onReturnToFullChat();
-          else {
-            onSetMiniChatOpen(false);
-            dock.setMode("full");
-          }
+          onReturnToFullChat();
         }
       }}
     />

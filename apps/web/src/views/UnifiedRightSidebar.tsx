@@ -18,7 +18,7 @@ import {
 } from "../transport/api.ts";
 import type { PrimaryDestination } from "./AppSidebar.tsx";
 import { isTauriDesktopRuntime } from "./DesktopWindowControls.tsx";
-import { useRightRailShellChrome, type RightRailPortalRegistration } from "./RightRailPortal.tsx";
+import type { RightRailPortalRegistration } from "./RightRailPortal.tsx";
 import type { SpaceDrawerKind } from "./SpaceGovernanceDrawers.tsx";
 
 export type UnifiedRightUpperTab = "context" | "queue" | "space";
@@ -43,8 +43,9 @@ export interface UnifiedRightSidebarProps {
   readonly portalTabs?: RightRailPortalRegistration | null;
   readonly activeSpace: Space | null;
   readonly spaceActivity: SpaceActivityViewModel | null;
-  readonly activeDrawer: SpaceDrawerKind | null;
-  readonly onSelectSpaceGovernance: (drawer: SpaceDrawerKind | null) => void;
+  readonly activeDrawer?: SpaceDrawerKind | null;
+  readonly onSelectSpaceGovernance?: (drawer: SpaceDrawerKind | null) => void;
+  readonly onForgetSpace?: (spaceId: string) => Promise<void>;
   readonly dockStatus: SilanDockStatus;
   readonly dockStatusSummary?: string;
   readonly dockTasks: readonly SilanDockTask[];
@@ -70,10 +71,11 @@ function formatElapsedSeconds(startedAtMs: number, nowMs: number): string {
 }
 
 /**
- * Global Unified Composite Right Sidebar:
- * - Embedded inside the Single Inset Sheet (`bg-inspector border-l border-hairline`, zero competing card shadow).
+ * Detached Floating Right Companion (`DESIGN.md §4` Three-Column Floating Trio):
+ * - Independent `rounded-card bg-surface shadow-[var(--shadow-card)] border border-hairline` panel.
+ * - Shallow top tabs: `对话` and `动态` (plus editor inspector tab ONLY when Note/Canvas/Today mounts `rightRailContent`).
  * - `40px` top drag-region header reserving `pr-[140px]` when `isTauriDesktopRuntime()` is true.
- * - Resizable Top / Bottom split via `<ResizeHandle orientation="horizontal" />` (`[24%, 76%]`),
+ * - Resizable Top / Bottom split via `<ResizeHandle orientation="horizontal" />`,
  *   with automatic `< 460px` short-window mutually-exclusive accordion fallback.
  */
 export function UnifiedRightSidebar({
@@ -96,8 +98,6 @@ export function UnifiedRightSidebar({
   portalTabs = null,
   activeSpace,
   spaceActivity,
-  activeDrawer,
-  onSelectSpaceGovernance,
   dockStatus,
   dockStatusSummary,
   dockTasks,
@@ -110,10 +110,8 @@ export function UnifiedRightSidebar({
   onOpenNoteById,
   onOpenCanvasById,
   onRightRailHostRef,
-  governanceContent,
   dockedChatElement,
 }: UnifiedRightSidebarProps) {
-  const shellChrome = useRightRailShellChrome();
   const isTauriDesktop = isTauriDesktopRuntime();
 
   const asideRef = useRef<HTMLElement | null>(null);
@@ -218,23 +216,38 @@ export function UnifiedRightSidebar({
 
   const mergedWaiting = useMemo<readonly WorkQueueWaitingItem[]>(() => {
     const map = new Map<string, WorkQueueWaitingItem>();
-    for (const item of workQueue?.waitingConfirmation ?? []) map.set(item.id, item);
-    if (activeApproval && activeApproval.status === "pending" && !map.has(activeApproval.id)) {
-      map.set(activeApproval.id, {
-        id: activeApproval.id,
-        fiberId: activeApproval.id,
-        title: activeApproval.title,
-        scopeText: activeApproval.summary,
-        updatedAtMs: Date.now(),
-      });
+    for (const item of workQueue?.waitingConfirmation ?? []) {
+      const key = String(item.fiberId ?? item.id ?? "").trim();
+      if (key) map.set(key, item);
+    }
+    if (activeApproval && activeApproval.status === "pending") {
+      const key = String(activeApproval.id ?? "").trim();
+      if (key && !map.has(key)) {
+        map.set(key, {
+          id: activeApproval.id,
+          fiberId: activeApproval.id,
+          title: activeApproval.title,
+          scopeText: activeApproval.summary,
+          updatedAtMs: Date.now(),
+        });
+      }
     }
     for (const p of spaceActivity?.pendingApprovals ?? []) {
-      if (!map.has(p.id)) {
-        map.set(p.id, {
-          id: p.id,
-          fiberId: p.fiberId,
-          title: p.label,
-          updatedAtMs: p.updatedAtMs,
+      const rec = p as unknown as {
+        readonly id?: string;
+        readonly entryId?: string;
+        readonly fiberId?: string;
+        readonly label?: string;
+        readonly updatedAtMs?: number;
+      };
+      const fallbackId = rec.id ?? rec.entryId ?? rec.fiberId ?? "";
+      const key = String(rec.fiberId ?? fallbackId).trim();
+      if (key && !map.has(key)) {
+        map.set(key, {
+          id: fallbackId || key,
+          fiberId: rec.fiberId,
+          title: rec.label ?? "有操作待确认",
+          updatedAtMs: rec.updatedAtMs ?? Date.now(),
         });
       }
     }
@@ -276,12 +289,15 @@ export function UnifiedRightSidebar({
 
   const liveBadgeCount = mergedRunning.length + mergedWaiting.length;
   const hasPortalContext = hasPortalChildren || Boolean(portalTabs);
-  const effectiveOpen =
-    open && (upperOpen || miniChatOpen || hasPortalContext || activeDrawer !== null);
-  const contextSectionActive = upperOpen || activeDrawer !== null || (!miniChatOpen && hasPortalContext);
+  const canShowChatTab = destination !== "chat" || isStudioMode;
+  const effectiveOpen = open && (upperOpen || miniChatOpen || hasPortalContext);
+  const contextSectionActive = upperOpen || (!miniChatOpen && hasPortalContext);
   const bothZonesOpen = contextSectionActive && miniChatOpen;
   const isShortWindowAccordion = bothZonesOpen && containerHeightPx < SHORT_WINDOW_ACCORDION_HEIGHT;
-  const showSpaceTab = Boolean(activeSpace && !portalTabs?.suppressSpaceTab);
+
+  const isQueueActive =
+    contextSectionActive && (upperTab === "queue" || upperTab === "space" || !hasPortalContext);
+  const isChatTabActive = miniChatOpen && !contextSectionActive;
 
   const renderWorkQueueZone = () => {
     const isEmpty =
@@ -304,7 +320,7 @@ export function UnifiedRightSidebar({
             {mergedRunning.length > 0 ? (
               <section className="space-y-1.5" aria-label="正在执行">
                 <div className="text-micro font-medium text-ink-muted">正在执行</div>
-                <div className="rounded-card border border-hairline bg-surface divide-y divide-hairline">
+                <div className="rounded-control border border-hairline bg-recessed divide-y divide-hairline">
                   {mergedRunning.map((item) => (
                     <div key={item.id} className="p-2.5 space-y-1.5">
                       <div className="flex items-center justify-between gap-2">
@@ -343,7 +359,7 @@ export function UnifiedRightSidebar({
             {mergedWaiting.length > 0 ? (
               <section className="space-y-1.5" aria-label="等待你确认">
                 <div className="text-micro font-medium text-confirm">等待你确认</div>
-                <div className="rounded-card border border-hairline bg-confirm-surface divide-y divide-hairline">
+                <div className="rounded-control border border-hairline bg-confirm-surface divide-y divide-hairline">
                   {mergedWaiting.map((item) => (
                     <div key={item.id} className="p-2.5 space-y-2">
                       <div className="flex items-start justify-between gap-2">
@@ -382,7 +398,7 @@ export function UnifiedRightSidebar({
             {mergedCompleted.length > 0 ? (
               <section className="space-y-1.5" aria-label="近期完成">
                 <div className="text-micro font-medium text-ink-muted">近期完成</div>
-                <div className="rounded-card border border-hairline bg-surface divide-y divide-hairline">
+                <div className="rounded-control border border-hairline bg-recessed divide-y divide-hairline">
                   {mergedCompleted.map((item) => (
                     <button
                       key={item.id}
@@ -418,96 +434,19 @@ export function UnifiedRightSidebar({
     );
   };
 
-  const renderSpaceDetailsZone = () => {
-    if (!activeSpace) {
-      return (
-        <div className="flex-1 min-h-0 flex items-center justify-center p-6">
-          <EmptyState compact icon="folder" title="当前未选中空间文件夹" />
-        </div>
-      );
-    }
-
-    return (
-      <div className="flex-1 min-h-0 flex flex-col overflow-hidden">
-        <div className="px-3 py-2 border-b border-hairline flex flex-wrap items-center gap-1 shrink-0">
-          {(
-            [
-              { id: null, label: "概览" },
-              { id: "cognition", label: "摘要与复盘" },
-              { id: "authority", label: "权限与边界" },
-              { id: "automation", label: "常用流程" },
-            ] as const
-          ).map((pill) => (
-            <button
-              key={pill.id ?? "overview"}
-              type="button"
-              onClick={() => onSelectSpaceGovernance(pill.id)}
-              className={`h-7 px-2 rounded-sm text-micro font-medium transition-colors cursor-pointer ${
-                activeDrawer === pill.id
-                  ? "bg-nav-active text-ink"
-                  : "text-ink-secondary hover:bg-nav-hover hover:text-ink"
-              }`}
-            >
-              {pill.label}
-            </button>
-          ))}
-        </div>
-
-        {activeDrawer && governanceContent ? (
-          <div className="flex-1 min-h-0 flex flex-col overflow-hidden [&>aside]:!w-full [&>aside]:!m-0 [&>aside]:!rounded-none [&>aside]:!shadow-none [&>aside]:flex-1 [&>aside]:min-h-0">
-            {governanceContent}
-          </div>
-        ) : (
-          <div className="flex-1 min-h-0 overflow-y-auto p-3.5 space-y-4">
-            <div className="rounded-card border border-hairline bg-surface divide-y divide-hairline">
-              <div className="px-3.5 py-2.5 space-y-1">
-                <div className="text-caption font-semibold text-ink">{activeSpace.name}</div>
-                {activeSpace.description ? (
-                  <p className="text-micro text-ink-secondary">{activeSpace.description}</p>
-                ) : null}
-              </div>
-              <div className="px-3.5 py-2 flex items-center justify-between text-micro text-ink-secondary">
-                <span>类型</span>
-                <span className="text-ink">{activeSpace.spaceKind === "shared" ? "共享空间" : "个人文件夹"}</span>
-              </div>
-              <div className="px-3.5 py-2 flex items-center justify-between text-micro text-ink-secondary">
-                <span>关联本地文件夹</span>
-                <span className="text-ink tabular-nums">{activeSpace.mountedFolders?.length ?? 0} 个</span>
-              </div>
-            </div>
-
-            {(spaceActivity?.recentEntries.length ?? 0) > 0 ? (
-              <div className="space-y-1.5">
-                <div className="text-micro font-medium text-ink-muted">近期空间记录</div>
-                <div className="rounded-card border border-hairline bg-surface divide-y divide-hairline">
-                  {spaceActivity!.recentEntries.slice(0, 10).map((entry) => (
-                    <div key={entry.id} className="px-3 py-2 flex items-center justify-between gap-2">
-                      <span className="text-caption text-ink truncate">{entry.label}</span>
-                      <span className="text-micro text-ink-muted shrink-0">
-                        {formatRelativeTime(entry.updatedAtMs)}
-                      </span>
-                    </div>
-                  ))}
-                </div>
-              </div>
-            ) : null}
-          </div>
-        )}
-      </div>
-    );
-  };
-
   const tabClass = (active: boolean) =>
-    `h-7 px-1.5 rounded-sm text-micro font-medium inline-flex items-center gap-1 transition-colors cursor-pointer shrink-0 ${
-      active ? "bg-nav-active text-ink" : "text-ink-muted hover:text-ink hover:bg-nav-hover"
+    `h-7 px-2 rounded-sm text-micro font-medium inline-flex items-center gap-1 transition-colors cursor-pointer shrink-0 ${
+      active
+        ? "bg-accent-soft text-accent-text"
+        : "text-ink-muted hover:text-ink hover:bg-surface-hover"
     }`;
 
   return (
     <>
       {!effectiveOpen && !suppressCollapsedTrigger ? (
         <div
-          className={`hidden md:flex absolute top-1.5 z-30 ${
-            isTauriDesktop ? "right-[144px]" : "right-2.5"
+          className={`hidden md:flex absolute top-3.5 z-30 ${
+            isTauriDesktop ? "right-[150px]" : "right-4"
           }`}
         >
           <Tooltip content="展开右侧协作栏" side="left">
@@ -518,10 +457,13 @@ export function UnifiedRightSidebar({
               onClick={() => {
                 onOpenChange(true);
                 if (!upperOpen && !miniChatOpen) {
-                  onUpperOpenChange(true);
-                  onUpperTabChange(
-                    hasPortalChildren ? "context" : destination === "space" ? "space" : "queue",
-                  );
+                  if (hasPortalContext) {
+                    onUpperOpenChange(true);
+                    onUpperTabChange("context");
+                  } else {
+                    onUpperOpenChange(true);
+                    onUpperTabChange("queue");
+                  }
                 }
               }}
             >
@@ -533,6 +475,7 @@ export function UnifiedRightSidebar({
 
       <aside
         ref={asideRef}
+        data-testid="right-floating-companion"
         aria-label="全局右侧协作栏"
         onContextMenu={(e) => {
           const target = e.target as HTMLElement | null;
@@ -542,7 +485,7 @@ export function UnifiedRightSidebar({
         }}
         className={
           effectiveOpen
-            ? "hidden md:flex shrink-0 self-stretch w-[var(--right-rail-w)] bg-inspector border-l border-hairline overflow-hidden flex-col"
+            ? "hidden md:flex shrink-0 self-stretch w-[var(--right-rail-w)] rounded-card bg-surface shadow-[var(--shadow-card)] border border-hairline overflow-hidden flex-col"
             : "hidden"
         }
       >
@@ -562,9 +505,11 @@ export function UnifiedRightSidebar({
                     key={tab.id}
                     type="button"
                     onClick={() => {
+                      const wasChatOnly = miniChatOpen && !upperOpen;
                       onUpperOpenChange(true);
                       onUpperTabChange("context");
                       portalTabs.onSelect(tab.id);
+                      if (wasChatOnly) onMiniChatOpenChange(false);
                     }}
                     className={tabClass(isActive)}
                   >
@@ -579,8 +524,10 @@ export function UnifiedRightSidebar({
               <button
                 type="button"
                 onClick={() => {
+                  const wasChatOnly = miniChatOpen && !upperOpen;
                   onUpperOpenChange(true);
                   onUpperTabChange("context");
+                  if (wasChatOnly) onMiniChatOpenChange(false);
                 }}
                 className={tabClass(contextSectionActive && upperTab === "context")}
               >
@@ -588,51 +535,58 @@ export function UnifiedRightSidebar({
               </button>
             ) : null}
 
+            {canShowChatTab ? (
+              <button
+                type="button"
+                onClick={() => {
+                  onMiniChatOpenChange(true);
+                  onUpperOpenChange(false);
+                }}
+                className={tabClass(isChatTabActive)}
+              >
+                <span>对话</span>
+              </button>
+            ) : null}
+
             <button
               type="button"
               onClick={() => {
+                const wasChatOnly = miniChatOpen && !upperOpen;
                 onUpperOpenChange(true);
                 onUpperTabChange("queue");
+                if (wasChatOnly) onMiniChatOpenChange(false);
               }}
-              className={tabClass(contextSectionActive && upperTab === "queue")}
+              className={tabClass(isQueueActive)}
             >
               <span>动态</span>
               {liveBadgeCount > 0 ? (
                 <span className="text-micro text-accent-text tabular-nums">{liveBadgeCount}</span>
               ) : null}
             </button>
-
-            {showSpaceTab ? (
-              <button
-                type="button"
-                onClick={() => {
-                  onUpperOpenChange(true);
-                  onUpperTabChange("space");
-                }}
-                className={tabClass(contextSectionActive && upperTab === "space")}
-              >
-                空间
-              </button>
-            ) : null}
           </div>
 
-          <div className="flex items-center gap-0.5 shrink-0 pl-1 bg-inspector relative z-10">
-            {destination !== "chat" || isStudioMode ? (
-              <Tooltip content={miniChatOpen ? "收起分屏思岚" : "分屏开启思岚"} side="bottom">
+          <div className="flex items-center gap-0.5 shrink-0 pl-1 bg-surface relative z-10">
+            {canShowChatTab ? (
+              <Tooltip content={miniChatOpen ? "收起分屏对话" : "分屏开启对话"} side="bottom">
                 <button
                   type="button"
                   aria-label={miniChatOpen ? "收起思岚" : "开启思岚"}
-                  onClick={() => onMiniChatOpenChange(!miniChatOpen)}
-                  className={`${
-                    portalTabs && portalTabs.items.length > 0 ? "w-7 h-7 p-0 justify-center" : "h-7 px-2"
-                  } rounded-sm text-micro font-medium inline-flex items-center gap-1 transition-colors cursor-pointer ${
-                    miniChatOpen
+                  onClick={() => {
+                    if (miniChatOpen && !upperOpen && !hasPortalContext) {
+                      onMiniChatOpenChange(false);
+                      onUpperOpenChange(true);
+                      onUpperTabChange("queue");
+                    } else {
+                      onMiniChatOpenChange(!miniChatOpen);
+                    }
+                  }}
+                  className={`w-7 h-7 rounded-sm inline-flex items-center justify-center transition-colors cursor-pointer ${
+                    bothZonesOpen
                       ? "bg-accent-soft text-accent-text"
-                      : "text-ink-secondary hover:text-ink hover:bg-nav-hover"
+                      : "text-ink-muted hover:text-ink hover:bg-surface-hover"
                   }`}
                 >
                   <Icon name="message" size={13} />
-                  {portalTabs && portalTabs.items.length > 0 ? null : <span>思岚</span>}
                 </button>
               </Tooltip>
             ) : null}
@@ -641,10 +595,7 @@ export function UnifiedRightSidebar({
                 variant="ghost"
                 size="iconSm"
                 aria-label="收起右侧协作栏"
-                onClick={() => {
-                  onOpenChange(false);
-                  if (activeDrawer) onSelectSpaceGovernance(null);
-                }}
+                onClick={() => onOpenChange(false)}
               >
                 <Icon name="panelRight" size="sm" />
               </Button>
@@ -669,7 +620,7 @@ export function UnifiedRightSidebar({
               onClick={() => setShortWindowActiveSection("chat")}
               className={tabClass(shortWindowActiveSection === "chat")}
             >
-              思岚对话
+              对话
             </button>
           </div>
         ) : null}
@@ -692,14 +643,12 @@ export function UnifiedRightSidebar({
           <div
             ref={handleHostRef}
             className={
-              upperTab === "context"
+              upperTab === "context" && hasPortalContext
                 ? "flex-1 min-h-0 flex flex-col overflow-hidden [&>aside]:!w-full [&>aside]:!m-0 [&>aside]:!rounded-none [&>aside]:!shadow-none [&>aside]:flex-1 [&>aside]:min-h-0"
                 : "hidden"
             }
           />
-          {upperTab === "context" && !hasPortalChildren ? renderWorkQueueZone() : null}
-          {upperTab === "queue" ? renderWorkQueueZone() : null}
-          {upperTab === "space" ? renderSpaceDetailsZone() : null}
+          {upperTab !== "context" || !hasPortalContext ? renderWorkQueueZone() : null}
         </div>
 
         {bothZonesOpen && !isShortWindowAccordion ? (
@@ -727,7 +676,7 @@ export function UnifiedRightSidebar({
           />
         ) : null}
 
-        {/* Lower Docked Silan Chat */}
+        {/* Lower Docked Unified Conversation Stream */}
         {miniChatOpen && (!isShortWindowAccordion || shortWindowActiveSection === "chat") ? (
           <div
             className={

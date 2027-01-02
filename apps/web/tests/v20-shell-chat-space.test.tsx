@@ -200,9 +200,9 @@ describe("v2.0.0-alpha.3 Track 4 — Shell, 3-Part Sidebar, Decoupled Chat, Unif
     // Top-left standalone Silan Logo button expands full sidebar immediately
     fireEvent.click(within(collapsedRail).getByRole("button", { name: "展开侧栏" }));
     expect(onToggleCollapse).toHaveBeenCalledTimes(1);
-    // Center island has 思岚对话 -> 协作 -> 今天 + 快速录入 + 搜索, bottom has avatar & settings
-    expect(within(collapsedRail).getByRole("button", { name: "思岚对话" })).toBeTruthy();
-    expect(within(collapsedRail).getByRole("button", { name: "协作" })).toBeTruthy();
+    // Center island has 对话 -> AI 助手 -> 今天 + 快速录入 + 搜索, bottom has avatar & settings
+    expect(within(collapsedRail).getByRole("button", { name: "对话" })).toBeTruthy();
+    expect(within(collapsedRail).getByRole("button", { name: "AI 助手" })).toBeTruthy();
     expect(within(collapsedRail).getByRole("button", { name: "快速录入" })).toBeTruthy();
     expect(within(collapsedRail).getByLabelText("个人资料与设置")).toBeTruthy();
 
@@ -252,8 +252,8 @@ describe("v2.0.0-alpha.3 Track 4 — Shell, 3-Part Sidebar, Decoupled Chat, Unif
 
     const expanded = screen.getByLabelText("主侧栏");
     const navHtml = within(expanded).getByLabelText("主导航").innerHTML;
-    expect(navHtml.indexOf("思岚对话")).toBeLessThan(navHtml.indexOf("协作"));
-    expect(navHtml.indexOf("协作")).toBeLessThan(navHtml.indexOf("今天"));
+    expect(navHtml.indexOf("对话")).toBeLessThan(navHtml.indexOf("AI 助手"));
+    expect(navHtml.indexOf("AI 助手")).toBeLessThan(navHtml.indexOf("今天"));
 
     // Inline + New Chat & Chevron History Dropdown (recent conversations default open when present)
     fireEvent.click(within(expanded).getByRole("button", { name: "新建对话" }));
@@ -270,12 +270,12 @@ describe("v2.0.0-alpha.3 Track 4 — Shell, 3-Part Sidebar, Decoupled Chat, Unif
 
     // Bot visibility toggle via ContextMenu & pinning to 置顶
     expect(within(expanded).getByText("校对助手")).toBeTruthy();
-    fireEvent.click(within(expanded).getByRole("button", { name: "置顶协作者 校对助手" }));
+    fireEvent.click(within(expanded).getByRole("button", { name: "置顶 AI 助手 校对助手" }));
     expect(within(expanded).getByLabelText("置顶")).toBeTruthy();
 
-    fireEvent.contextMenu(within(expanded).getByRole("button", { name: "协作" }));
-    fireEvent.click(await screen.findByText("隐藏侧栏协作者列表"));
-    expect(within(expanded).queryByLabelText("侧栏协作者快捷列表")).toBeNull();
+    fireEvent.contextMenu(within(expanded).getByRole("button", { name: "AI 助手" }));
+    fireEvent.click(await screen.findByText("隐藏侧栏 AI 助手列表"));
+    expect(within(expanded).queryByLabelText("侧栏 AI 助手快捷列表")).toBeNull();
     // Still visible under 置顶!
     expect(within(within(expanded).getByLabelText("置顶")).getByText("校对助手")).toBeTruthy();
 
@@ -679,9 +679,9 @@ describe("v2.0.0-alpha.3 Track 4 — Shell, 3-Part Sidebar, Decoupled Chat, Unif
       // Zero floating feedback ball before shortcut
       expect(screen.queryByRole("dialog", { name: "内测反馈" })).toBeNull();
 
-      // Switch to 思岚对话: verify zero 切换空间 / 对话历史 / 快速录入 inside main chat canvas
+      // Switch to 对话: verify zero 切换空间 / 对话历史 / 快速录入 inside main chat canvas
       const sidebar = screen.getByLabelText("主侧栏");
-      fireEvent.click(within(sidebar).getByText("思岚对话"));
+      fireEvent.click(within(sidebar).getByText("对话"));
       await waitFor(() => {
         expect(screen.getByText("Silan，暂且这么叫你。")).toBeTruthy();
       });
@@ -710,7 +710,7 @@ describe("v2.0.0-alpha.3 Track 4 — Shell, 3-Part Sidebar, Decoupled Chat, Unif
 
       // Trigger BetaFeedbackDialog via Ctrl+Shift+F
       fireEvent.keyDown(window, { key: "F", ctrlKey: true, shiftKey: true });
-      await screen.findByText("当前页面 · 空间文件夹");
+      await screen.findByText("当前页面 · 空间");
 
       fireEvent.change(screen.getByLabelText("问题简述"), {
         target: { value: "右侧分屏体验反馈" },
@@ -725,7 +725,7 @@ describe("v2.0.0-alpha.3 Track 4 — Shell, 3-Part Sidebar, Decoupled Chat, Unif
       expect(feedbackPayload).toMatchObject({
         kind: "bug",
         title: "右侧分屏体验反馈",
-        routeTag: "空间文件夹",
+        routeTag: "空间",
         includeDiagnostics: true,
       });
       expect(JSON.stringify(feedbackPayload)).not.toContain("sk-ant-secret9876543210");

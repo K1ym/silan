@@ -20,6 +20,7 @@ export interface AppShellOverlaysProps {
   readonly renderMobileGovernanceDrawers?: boolean;
   readonly activeDrawer: SpaceDrawerKind | null;
   readonly onCloseDrawer: () => void;
+  readonly onSelectDrawer?: (drawer: SpaceDrawerKind) => void;
   readonly activeConversationId: string | null;
   readonly onSelectConversation: (convId: string) => void;
   readonly onStartNewConversation: () => void;
@@ -65,9 +66,10 @@ export function AppShellOverlays({
   activeSpaceId,
   spaces,
   labMode,
-  renderMobileGovernanceDrawers = false,
+  renderMobileGovernanceDrawers = true,
   activeDrawer,
   onCloseDrawer,
+  onSelectDrawer,
   activeConversationId,
   onSelectConversation,
   onStartNewConversation,
@@ -109,6 +111,7 @@ export function AppShellOverlays({
         <SpaceGovernanceDrawers
           activeDrawer={activeDrawer}
           onClose={onCloseDrawer}
+          onSelectDrawer={onSelectDrawer}
           space={activeSpace}
           labMode={labMode}
           activeConversationId={activeConversationId}
@@ -120,6 +123,7 @@ export function AppShellOverlays({
           onApplyDelegationPrompt={onApplyDelegationPrompt}
           onSpaceUpdated={onSpaceUpdated}
           onSpaceImported={onSpaceImported}
+          onForgetSpace={onForgetSpace}
           onToast={onToast}
         />
       ) : null}

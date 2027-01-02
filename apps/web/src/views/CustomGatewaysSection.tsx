@@ -72,6 +72,15 @@ export function formatFriendlySecretName(rawName: string): {
 } {
   const friendly = KNOWN_SECRET_LABELS[rawName.toUpperCase()];
   if (friendly) return { label: friendly, envKey: rawName };
+  const gwMatch = /^GATEWAY_([A-Z0-9_]+)_API_KEY$/i.exec(rawName.trim());
+  if (gwMatch?.[1]) {
+    const prettySlug = gwMatch[1]
+      .split("_")
+      .filter(Boolean)
+      .map((part) => part.charAt(0).toUpperCase() + part.slice(1).toLowerCase())
+      .join(" ");
+    return { label: `自定义接口密钥（${prettySlug || "Relay"}）`, envKey: rawName };
+  }
   return { label: rawName, envKey: null };
 }
 
@@ -499,7 +508,7 @@ export function CustomGatewaysPanel({
               value={secretName}
               onValueChange={setSecretName}
               options={secretOptions}
-              placeholder="留空自动命名保存"
+              placeholder="例如：OPENAI_RELAY_KEY"
               emptyMessage="可直接输入或留空自动生成"
             />
           </div>

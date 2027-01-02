@@ -100,8 +100,12 @@ export function useWorkspaceData({
   const upsertNote = useCallback(
     (saved: NoteDocument) => {
       setSpaceNotes((prev) => {
-        if (prev.some((n) => n.id === saved.id)) return prev.map((n) => (n.id === saved.id ? saved : n));
-        return saved.spaceId === activeSpaceId ? [saved, ...prev] : prev;
+        if (saved.spaceId !== activeSpaceId) {
+          return prev.some((n) => n.id === saved.id) ? prev.filter((n) => n.id !== saved.id) : prev;
+        }
+        return prev.some((n) => n.id === saved.id)
+          ? prev.map((n) => (n.id === saved.id ? saved : n))
+          : [saved, ...prev];
       });
       setAllNotes((prev) =>
         prev.some((n) => n.id === saved.id)
@@ -110,10 +114,15 @@ export function useWorkspaceData({
       );
       setSpaceContents((prev) => {
         if (!prev) return prev;
+        if (saved.spaceId !== activeSpaceId) {
+          return prev.notes.some((n) => n.id === saved.id)
+            ? { ...prev, notes: prev.notes.filter((n) => n.id !== saved.id) }
+            : prev;
+        }
         if (prev.notes.some((n) => n.id === saved.id)) {
           return { ...prev, notes: prev.notes.map((n) => (n.id === saved.id ? saved : n)) };
         }
-        return saved.spaceId === activeSpaceId ? { ...prev, notes: [saved, ...prev.notes] } : prev;
+        return { ...prev, notes: [saved, ...prev.notes] };
       });
     },
     [activeSpaceId],

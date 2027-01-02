@@ -106,7 +106,7 @@ export function SettingsDialogView({
   theme,
   onThemeChange,
   onMountFolder,
-  onForgetSpace,
+  onForgetSpace: _onForgetSpace,
   onSettingsSaved,
   onLogout,
   connectedDeviceLabel,
@@ -119,7 +119,6 @@ export function SettingsDialogView({
   const [secretsRefreshTick, setSecretsRefreshTick] = useState(0);
 
   const [mountPath, setMountPath] = useState("");
-  const [confirmForget, setConfirmForget] = useState(false);
   const [confirmLock, setConfirmLock] = useState(false);
   const [lockingSystem, setLockingSystem] = useState(false);
 
@@ -129,7 +128,6 @@ export function SettingsDialogView({
 
   useEffect(() => {
     if (!open) return;
-    setConfirmForget(false);
     setConfirmLock(false);
   }, [open]);
 
@@ -319,46 +317,6 @@ export function SettingsDialogView({
                       </div>
                     )}
                   </section>
-
-                  {activeSpace ? (
-                    <section
-                      aria-label="彻底遗忘当前空间"
-                      className="px-4 py-3 flex flex-wrap items-center justify-between gap-4"
-                    >
-                      <div>
-                        <div className="text-caption font-medium text-danger">
-                          彻底遗忘当前空间
-                        </div>
-                        <div className="text-micro text-ink-muted mt-0.5">
-                          销毁「{activeSpace.name}」的加密密钥并清除关联记忆，不可恢复。
-                        </div>
-                      </div>
-                      {!confirmForget ? (
-                        <Button variant="danger" size="xs" onClick={() => setConfirmForget(true)}>
-                          <Icon name="trash" size="sm" />
-                          彻底遗忘
-                        </Button>
-                      ) : (
-                        <div className="flex items-center gap-2">
-                          <Button
-                            variant="danger"
-                            size="xs"
-                            onClick={() =>
-                              void onForgetSpace(activeSpace.id).then(() => {
-                                setConfirmForget(false);
-                                onOpenChange(false);
-                              })
-                            }
-                          >
-                            确认彻底销毁
-                          </Button>
-                          <Button variant="ghost" size="xs" onClick={() => setConfirmForget(false)}>
-                            取消
-                          </Button>
-                        </div>
-                      )}
-                    </section>
-                  ) : null}
                 </div>
 
                 <BackupPrivacySettingsPanel
@@ -432,50 +390,6 @@ export function SettingsDialogView({
                           关联文件夹
                         </Button>
                       </div>
-                    </div>
-                  ) : null}
-
-                  {connectedDeviceLabel && onSwitchDevice ? (
-                    <div className="px-4 py-3 flex flex-wrap items-center justify-between gap-4">
-                      <div className="min-w-0">
-                        <div className="text-caption font-medium text-ink">当前连接设备</div>
-                        <p className="text-micro text-ink-muted mt-0.5 truncate">
-                          {connectedDeviceLabel}
-                        </p>
-                      </div>
-                      <div className="flex items-center gap-2 shrink-0">
-                        <Button
-                          variant="secondary"
-                          size="xs"
-                          onClick={() => {
-                            onOpenChange(false);
-                            onSwitchDevice();
-                          }}
-                        >
-                          切换设备
-                        </Button>
-                        {onSignOutCloud ? (
-                          <Button
-                            variant="ghost"
-                            size="xs"
-                            onClick={() => {
-                              onOpenChange(false);
-                              void onSignOutCloud();
-                            }}
-                          >
-                            退出账号
-                          </Button>
-                        ) : null}
-                      </div>
-                    </div>
-                  ) : null}
-
-                  {onLogout && !onSignOutCloud ? (
-                    <div className="px-4 py-3 flex flex-wrap items-center justify-between gap-4">
-                      <div className="text-caption font-medium text-ink">当前浏览器会话</div>
-                      <Button variant="secondary" size="xs" onClick={() => void onLogout()}>
-                        退出登录
-                      </Button>
                     </div>
                   ) : null}
                 </div>
