@@ -184,6 +184,9 @@ export function registerSettingsRoutes(
       defaultProvider: body.defaultProvider,
       defaultModelId: body.defaultModelId,
       defaultThinkingEffort: body.defaultThinkingEffort,
+      ...(body.shareGlobalChatMemoryWithSpaces !== undefined
+        ? { shareGlobalChatMemoryWithSpaces: body.shareGlobalChatMemoryWithSpaces }
+        : {}),
       customGateways: normalizedGateways,
       ...(body.modelOverrides && Object.keys(body.modelOverrides).length > 0
         ? { modelOverrides: body.modelOverrides }

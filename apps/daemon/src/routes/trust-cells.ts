@@ -8,7 +8,11 @@ import {
 } from "../../../../packages/contracts/src/index.ts";
 import { canonicalizeBestEffort, isPathWithin } from "../../../../packages/ports/src/fs/index.ts";
 import { isCompartmentShreddedAnywhere, isSpaceCompartmentShredded } from "../runtime/basis.ts";
-import { computeSpaceMandateFingerprint, isTrustCellShredded } from "../services/trust-cells.ts";
+import {
+  computeSpaceMandateFingerprint,
+  isTrustCellShredded,
+  presentPlainChineseTrustCell,
+} from "../services/trust-cells.ts";
 import type {
   CognitionRuntimeDeps,
   DaemonVariables,
@@ -119,7 +123,7 @@ export function abortS2RunsForTrustCell(
 }
 
 const FreezeBodySchema = z.object({ unfreeze: z.boolean().default(false) }).strict();
-const RevokeBodySchema = z.object({ reason: z.string().trim().min(1).max(500).default("Revoked by user") }).strict();
+const RevokeBodySchema = z.object({ reason: z.string().trim().min(1).max(500).default("已由你手动吊销") }).strict();
 
 export function registerTrustCellRoutes(app: Hono<{ Variables: DaemonVariables }>, deps: TrustCellRouteDeps): void {
   app.get("/api/spaces/:id/trust-cells", (c) => {
@@ -133,7 +137,8 @@ export function registerTrustCellRoutes(app: Hono<{ Variables: DaemonVariables }
     }
     const cells = deps.trustCellStore
       .listCells(space.id)
-      .filter((cell) => !cell.botCompartmentId || !isCompartmentShreddedAnywhere(deps, cell.botCompartmentId));
+      .filter((cell) => !cell.botCompartmentId || !isCompartmentShreddedAnywhere(deps, cell.botCompartmentId))
+      .map(presentPlainChineseTrustCell);
     return c.json({ cells });
   });
 
@@ -143,7 +148,7 @@ export function registerTrustCellRoutes(app: Hono<{ Variables: DaemonVariables }
     const scope = resolveAuthorizedSpaceId(c.get("auth"), cell.spaceId);
     if (!scope.ok) return c.json({ error: scope.error }, scope.status);
     if (isTrustCellShredded(deps, cell)) return c.json({ error: "CompartmentShredded" }, 410);
-    return c.json({ cell });
+    return c.json({ cell: presentPlainChineseTrustCell(cell) });
   });
 
   app.get("/api/trust-cells/:cellId/events", (c) => {
@@ -173,7 +178,7 @@ export function registerTrustCellRoutes(app: Hono<{ Variables: DaemonVariables }
     if (updated && !parsed.data.unfreeze) {
       abortS2RunsForTrustCell(deps.activeS2RunAborts, updated, "TrustCellFrozen");
     }
-    return c.json({ cell: updated });
+    return c.json({ cell: updated ? presentPlainChineseTrustCell(updated) : null });
   });
 
   app.post("/api/trust-cells/:cellId/revoke", async (c) => {
@@ -185,7 +190,7 @@ export function registerTrustCellRoutes(app: Hono<{ Variables: DaemonVariables }
     if (!scope.ok) return c.json({ error: scope.error }, scope.status);
     if (isTrustCellShredded(deps, cell)) return c.json({ error: "CompartmentShredded" }, 410);
     const body = await c.req.text();
-    const parsed = body.trim() ? await parseJsonBody(new Request(c.req.url, { method: "POST", body }), RevokeBodySchema) : { ok: true as const, data: { reason: "Revoked by user" } };
+    const parsed = body.trim() ? await parseJsonBody(new Request(c.req.url, { method: "POST", body }), RevokeBodySchema) : { ok: true as const, data: { reason: "已由你手动吊销" } };
     if (!parsed.ok) return c.json({ error: parsed.error }, 400);
     const epoch = deps.kernel.getAuthorityEpoch();
     const updated = deps.trustCellStore.revokeCell(cell.id, epoch, parsed.data.reason);
@@ -196,10 +201,10 @@ export function registerTrustCellRoutes(app: Hono<{ Variables: DaemonVariables }
         spaceId: cell.spaceId,
         entityId: cell.id,
         authorityEpoch: epoch,
-        payload: { cellId: cell.id, reason: parsed.data.reason, eventKind: "human_reject", requiredConfirmations: updated.requiredConfirmations },
+        payload: { cellId: cell.id, reason: updated.revokedReason ?? parsed.data.reason, eventKind: "human_reject", requiredConfirmations: updated.requiredConfirmations },
       });
     }
-    return c.json({ cell: updated });
+    return c.json({ cell: updated ? presentPlainChineseTrustCell(updated) : null });
   });
 
   app.post("/api/trust-cells/:cellId/reset", (c) => {
@@ -212,7 +217,7 @@ export function registerTrustCellRoutes(app: Hono<{ Variables: DaemonVariables }
     if (isTrustCellShredded(deps, cell)) return c.json({ error: "CompartmentShredded" }, 410);
     const fp = computeSpaceMandateFingerprint(deps.store, cell.spaceId);
     const updated = deps.trustCellStore.resetCell(cell.id, deps.kernel.getAuthorityEpoch(), fp);
-    return c.json({ cell: updated });
+    return c.json({ cell: updated ? presentPlainChineseTrustCell(updated) : null });
   });
 
   app.patch("/api/trust-cells/:cellId/envelope", async (c) => {
@@ -229,6 +234,6 @@ export function registerTrustCellRoutes(app: Hono<{ Variables: DaemonVariables }
     if (!parsed.ok) return c.json({ error: parsed.error }, 400);
     const result = deps.trustCellStore.updateEnvelope(cell.id, parsed.data, { maxFilesCeiling: 10 });
     if (!result) return c.json({ error: "TrustCellNotFound" }, 404);
-    return c.json({ cell: result.cell, widened: result.widened });
+    return c.json({ cell: presentPlainChineseTrustCell(result.cell), widened: result.widened });
   });
 }

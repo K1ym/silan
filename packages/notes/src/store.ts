@@ -149,6 +149,11 @@ import {
   type PersistNoteStateParams,
 } from "./mounts.ts";
 import {
+  moveNoteToSpaceInDb,
+  type MoveNoteToSpaceInput,
+  type MoveNoteToSpaceResult,
+} from "./move.ts";
+import {
   initNotesSchema,
   mapNoteBlockRow,
   mapNoteSectionRow,
@@ -677,6 +682,15 @@ export class NoteStore {
 
   recordBlockSourceCompartments(noteId: string, blockId: string, sourceCompartmentIds: readonly string[]): void {
     recordBlockSourceCompartmentsInTx(this.db, noteId, blockId, sourceCompartmentIds);
+  }
+
+  moveNoteToSpace(noteId: string, input: MoveNoteToSpaceInput): MoveNoteToSpaceResult {
+    return moveNoteToSpaceInDb(
+      this.db,
+      noteId,
+      { ...input, maxRevisionsPerNote: input.maxRevisionsPerNote ?? this.maxRevisionsPerNote },
+      this.nowMs,
+    );
   }
 
   deleteNote(

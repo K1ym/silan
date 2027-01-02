@@ -10,15 +10,20 @@ import {
 import { NoteBoundaryError } from "../../../../packages/notes/src/index.ts";
 import { assertArtifactsDirIntegrity } from "../../../../packages/ports/src/effects/index.ts";
 import { redactOutboundWireText } from "../../../../packages/ports/src/executor/index.ts";
+import { isSpaceCompartmentShredded } from "../runtime/basis.ts";
 import { computeSpaceMandateFingerprint } from "../services/trust-cells.ts";
 import type { DetachedAttemptRecord } from "../stores/attempts.ts";
 import type {
-  AuthSecurityDeps, CognitionRuntimeDeps, RouteNotesDeps, RouteStorageCoreDeps, S2Deps,
+  AuthSecurityDeps, CognitionRuntimeDeps, RouteMemoryWikiDeps, RouteNotesDeps, RouteStorageCoreDeps, S2Deps,
 } from "../types.ts";
+import { isPersonalInboxSpace, loadFiberContextSpaceId, resolveLivePersonalContextSpace } from "./context-space.ts";
 import { isS2FiberShredded } from "./saga-backend.ts";
-import { buildTraceArtifactId, isPersistedOriginExcluded, loadS2ResumeSnapshot } from "./trajectory-store.ts";
+import {
+  buildTraceArtifactId, isPersistedOriginExcluded, loadAndVerifyS2ResumePrivateMeta, loadS2ResumeSnapshot,
+} from "./trajectory-store.ts";
 
 export type RecoveryDeps = Pick<RouteStorageCoreDeps, "dataDir" | "kernel" | "store" | "envelopeStore"> &
+  Partial<Pick<RouteMemoryWikiDeps, "memoryStore">> &
   Partial<Pick<S2Deps, "s2AssetRegistry">> &
   Partial<Pick<CognitionRuntimeDeps, "workspaceGrantStore">> &
   Partial<Pick<RouteNotesDeps, "noteStore">> &
@@ -26,6 +31,13 @@ export type RecoveryDeps = Pick<RouteStorageCoreDeps, "dataDir" | "kernel" | "st
 type Turn = ReturnType<RecoveryDeps["store"]["listSpaceTurnsPaginated"]>[number];
 type Exclusions = { excludedBotIds: Set<string>; excludedCompartmentIds: Set<string> };
 type RecoveryHint = { batchId: string; suspendedFiberId: string };
+export interface RecoveredToolCallSummary {
+  readonly callId: string;
+  readonly toolName: string;
+  readonly effectClass: string;
+  readonly status: string;
+  readonly durationMs: number;
+}
 
 export interface TouchedNoteCandidate {
   readonly noteId: string;
@@ -65,7 +77,8 @@ function recordTouchedCandidate(
  * same space, same compartment, active (non-archived), non-excluded, and outbound wire redacted.
  */
 export function verifyTouchedNoteCandidates(
-  deps: Pick<RecoveryDeps, "noteStore" | "getRedactorForSpace" | "redactor">,
+  deps: Pick<RecoveryDeps, "noteStore" | "getRedactorForSpace" | "redactor"> &
+    Partial<Pick<RecoveryDeps, "kernel" | "store" | "memoryStore">>,
   space: Space,
   candidates: Iterable<TouchedNoteCandidate>,
   excludedCompartmentIds?: ReadonlySet<string>,
@@ -82,34 +95,60 @@ export function verifyTouchedNoteCandidates(
   }
   if (deduped.size === 0) return [];
 
-  const spaceRedactor = deps.getRedactorForSpace?.(space.id);
+  const isInbox = isPersonalInboxSpace(space);
+  const baseSpaceRedactor = deps.getRedactorForSpace?.(space.id);
+  const redactWith = (raw: string, red?: typeof baseSpaceRedactor): string => {
+    const trimmed = raw.trim();
+    return trimmed.length > 0 && (red || deps.redactor)
+      ? redactOutboundWireText(trimmed, red, deps.redactor).trim()
+      : trimmed;
+  };
   const verified: S2TouchedNoteRef[] = [];
   for (const candidate of deduped.values()) {
     let note;
     try {
-      note = noteStore.getNote(candidate.noteId, { spaceId: space.id });
+      note = isInbox
+        ? noteStore.getNote(candidate.noteId)
+        : noteStore.getNote(candidate.noteId, { spaceId: space.id });
     } catch (err) {
       if (err instanceof NoteBoundaryError) continue;
       continue;
     }
-    if (!note) continue;
-    if (
-      note.id !== candidate.noteId ||
-      note.spaceId !== space.id ||
-      note.compartmentId !== cmp ||
-      note.wikiStatus === "archived" ||
-      excludedCompartmentIds?.has(note.compartmentId)
-    ) {
+    if (!note || note.id !== candidate.noteId || note.wikiStatus === "archived") continue;
+    if (excludedCompartmentIds?.has(note.compartmentId)) continue;
+
+    let owningSpace: Space = space;
+    if (isInbox) {
+      if (note.spaceId === space.id && note.compartmentId === cmp) {
+        owningSpace = space;
+      } else {
+        const lookedUp = deps.store?.getSpace(note.spaceId);
+        if (
+          !lookedUp ||
+          lookedUp.spaceKind !== "personal" ||
+          lookedUp.status !== "active" ||
+          lookedUp.lifecycleState !== "active" ||
+          lookedUp.archivedAtMs !== null ||
+          lookedUp.compartmentId !== note.compartmentId ||
+          excludedCompartmentIds?.has(lookedUp.compartmentId) ||
+          (deps.store && deps.memoryStore && isSpaceCompartmentShredded({ store: deps.store, memoryStore: deps.memoryStore }, lookedUp))
+        ) {
+          continue;
+        }
+        owningSpace = lookedUp;
+      }
+    } else if (note.spaceId !== space.id || note.compartmentId !== cmp) {
       continue;
     }
-    const rawTitle = note.title.trim();
-    const safeTitle =
-      rawTitle.length > 0 && (spaceRedactor || deps.redactor)
-        ? redactOutboundWireText(rawTitle, spaceRedactor, deps.redactor).trim()
-        : rawTitle;
+
+    const ownerRedactor = owningSpace.id === space.id ? baseSpaceRedactor : deps.getRedactorForSpace?.(owningSpace.id);
+    const safeTitle = redactWith(note.title, ownerRedactor);
+    const safeSpaceName = redactWith(owningSpace.name, ownerRedactor);
     verified.push({
       noteId: note.id,
       ...(safeTitle ? { title: safeTitle } : {}),
+      spaceId: owningSpace.id,
+      ...(safeSpaceName ? { spaceName: safeSpaceName } : {}),
       ...(candidate.revision !== undefined ? { revision: candidate.revision } : {}),
       source: candidate.source,
     });
@@ -300,9 +339,25 @@ export function collectDetachedRunTouchedNotes(params: {
   const addLiveDirectNote = (noteId: string) => {
     if (candidates.has(noteId)) return;
     try {
-      const liveNote = deps.noteStore!.getNote(noteId, { spaceId: space.id });
-      if (liveNote && liveNote.spaceId === space.id && liveNote.compartmentId === cmp && liveNote.wikiStatus !== "archived") {
+      const liveNote = isPersonalInboxSpace(space)
+        ? deps.noteStore!.getNote(noteId)
+        : deps.noteStore!.getNote(noteId, { spaceId: space.id });
+      if (!liveNote || liveNote.wikiStatus === "archived") return;
+      if (liveNote.spaceId === space.id && liveNote.compartmentId === cmp) {
         recordTouchedCandidate(candidates, noteId, liveNote.revision, "note_patch_blocks");
+      } else if (isPersonalInboxSpace(space)) {
+        const noteSpace = deps.store.getSpace(liveNote.spaceId);
+        if (
+          noteSpace &&
+          noteSpace.spaceKind === "personal" &&
+          noteSpace.status === "active" &&
+          noteSpace.lifecycleState === "active" &&
+          noteSpace.archivedAtMs === null &&
+          noteSpace.compartmentId === liveNote.compartmentId &&
+          !excludedCompartmentIds?.has(noteSpace.compartmentId)
+        ) {
+          recordTouchedCandidate(candidates, noteId, liveNote.revision, "note_patch_blocks");
+        }
       }
     } catch {
       return;
@@ -321,7 +376,13 @@ export function collectDetachedRunTouchedNotes(params: {
 export function withTurnRecovery(
   deps: RecoveryDeps, space: Space, conversationId: string, actorId: string,
   turns: Turn[], exclusions: Exclusions,
-): (Turn & { recovery?: RecoveryHint; touchedNotes?: S2TouchedNoteRef[] })[] {
+): (Turn & {
+  recovery?: RecoveryHint;
+  touchedNotes?: S2TouchedNoteRef[];
+  thinking?: string;
+  thinkingDurationMs?: number;
+  toolCalls?: RecoveredToolCallSummary[];
+})[] {
   const cmp = space.compartmentId;
   if (space.spaceKind !== "personal" || space.status !== "active" || space.lifecycleState !== "active" ||
       space.archivedAtMs !== null || exclusions.excludedCompartmentIds.has(cmp) ||
@@ -376,13 +437,26 @@ export function withTurnRecovery(
         fiber.mandateFingerprint !== computeSpaceMandateFingerprint(deps.store, space.id)) return;
 
     const batch = BatchCoEditManifestSchema.parse(load("batch_" + batchId));
+    let effectiveMountedFolders = space.mountedFolders;
+    if (effectiveMountedFolders.length === 0 && isPersonalInboxSpace(space) && deps.memoryStore) {
+      const fiberCtxSpaceId = loadFiberContextSpaceId(deps.envelopeStore, cmp, space.id, fiberId);
+      if (fiberCtxSpaceId) {
+        const ctxCheck = resolveLivePersonalContextSpace(
+          { kernel: deps.kernel, store: deps.store, memoryStore: deps.memoryStore },
+          space,
+          fiberCtxSpaceId,
+        );
+        if (!ctxCheck.ok || !ctxCheck.space) return;
+        effectiveMountedFolders = ctxCheck.space.mountedFolders;
+      }
+    }
     if (batch.status !== "staged" || batch.batchId !== batchId || batch.fiberId !== fiberId ||
         batch.fiberGeneration !== fiber.generation || batch.programHash !== fiber.programHash ||
         batch.spaceId !== space.id || batch.compartmentId !== cmp || batch.botId || batch.botCompartmentId ||
         batch.actorId !== actorId || batch.actorScope !== "silan:brain" || !sameOwner(batch.ownership, runId) ||
         batch.authorityEpoch !== fiber.authorityEpoch || batch.mandateFingerprint !== fiber.mandateFingerprint ||
         batch.ambiguousEffectIds.length || batch.conflictPaths.length || batch.priorNoteSnapshots.length ||
-        batch.files.length + batch.notes.length === 0 || (batch.files.length > 0 && space.mountedFolders.length === 0) ||
+        batch.files.length + batch.notes.length === 0 || (batch.files.length > 0 && effectiveMountedFolders.length === 0) ||
         batch.files.some(f => f.commitState !== "pending" || deps.kernel.getEffect(f.preassignedEffectId) !== undefined) ||
         computeCoEditManifestDigest(batch) !== batch.manifestDigestSha256) return;
 
@@ -408,6 +482,25 @@ export function withTurnRecovery(
         snap.pendingToolName !== call.toolName || snap.authorityEpoch !== fiber.authorityEpoch ||
         snap.mandateFingerprint !== fiber.mandateFingerprint || snap.history.some(excluded) ||
         snap.vaultSnapshot.some(excluded)) return;
+    if (isPersonalInboxSpace(space) && batch.files.length > 0 && space.mountedFolders.length === 0 && deps.memoryStore) {
+      const verifiedMeta = loadAndVerifyS2ResumePrivateMeta({
+        dataDir: deps.dataDir,
+        kernel: deps.kernel,
+        snapshot: snap,
+        expectedSpaceId: space.id,
+        expectedCompartmentId: cmp,
+        expectedActorId: actorId,
+        expectedBotId: null,
+        expectedBotCompartmentId: null,
+      });
+      const metaCtxSpaceId = verifiedMeta?.contextSpaceId ?? loadFiberContextSpaceId(deps.envelopeStore, cmp, space.id, fiberId);
+      const ctxCheck = resolveLivePersonalContextSpace(
+        { kernel: deps.kernel, store: deps.store, memoryStore: deps.memoryStore },
+        space,
+        metaCtxSpaceId,
+      );
+      if (!ctxCheck.ok || !ctxCheck.space || ctxCheck.space.mountedFolders.length === 0) return;
+    }
     const turnHistory = snap.history.slice(snap.turnHistoryStartIndex);
     const calls = turnHistory
       .flatMap(m => m.role === "assistant" ? m.toolCalls ?? [] : []).filter(c => c.id === call.callId);
@@ -610,8 +703,7 @@ export function withTurnRecovery(
     return [...merged.values()];
   }
 
-  // `recovery` is a read-only hint, never an authorization (POST /resume revalidates the live kernel wake).
-  // `touchedNotes` only exposes verified committed same-space active notes; unverified/invisible notes are omitted.
+  const spaceRedactor = deps.getRedactorForSpace?.(space.id);
   const start = Math.max(0, turns.length - S2_PERSISTED_TRAJECTORY_MAX_TURNS);
   return turns.map((turn, i) => {
     try {
@@ -619,6 +711,9 @@ export function withTurnRecovery(
       const trajectory = loadVerifiedTrajectory(turn);
       let recovery: RecoveryHint | undefined;
       let touchedNotes: S2TouchedNoteRef[] | undefined;
+      let thinking: string | undefined;
+      let thinkingDurationMs: number | undefined;
+      let toolCalls: RecoveredToolCallSummary[] | undefined;
       if (trajectory) {
         if (i >= start) {
           try {
@@ -632,17 +727,49 @@ export function withTurnRecovery(
         } catch {
           touchedNotes = undefined;
         }
+        const thinkingBlocks: string[] = [];
+        for (const msg of trajectory.messages) {
+          if (msg.role === "assistant" && msg.isCurrentTurn !== false && typeof msg.thinking === "string") {
+            const rawBlock = msg.thinking.trim();
+            if (!rawBlock) continue;
+            const redactedBlock =
+              spaceRedactor || deps.redactor
+                ? redactOutboundWireText(rawBlock, spaceRedactor, deps.redactor).trim()
+                : rawBlock;
+            if (redactedBlock) thinkingBlocks.push(redactedBlock);
+          }
+        }
+        if (thinkingBlocks.length > 0) {
+          thinking = thinkingBlocks.join("\n\n");
+        }
+        if (typeof trajectory.trace.thinkingDurationMs === "number") {
+          thinkingDurationMs = trajectory.trace.thinkingDurationMs;
+        }
+        if (trajectory.trace.toolCalls.length > 0) {
+          toolCalls = trajectory.trace.toolCalls.map((tc) => ({
+            callId: tc.callId,
+            toolName: tc.toolName,
+            effectClass: tc.effectClass,
+            status: tc.status,
+            durationMs: tc.durationMs,
+          }));
+        }
       }
       try {
         touchedNotes = mergeDetachedAttemptTouchedNotes(turn, touchedNotes);
       } catch {
         // Best-effort detached attempt merge never weakens strict trajectory verification
       }
-      if (!recovery && !touchedNotes) return turn;
+      if (!recovery && !touchedNotes && !thinking && thinkingDurationMs === undefined && !toolCalls) {
+        return turn;
+      }
       return {
         ...turn,
         ...(recovery ? { recovery } : {}),
         ...(touchedNotes ? { touchedNotes } : {}),
+        ...(thinking ? { thinking } : {}),
+        ...(thinkingDurationMs !== undefined ? { thinkingDurationMs } : {}),
+        ...(toolCalls ? { toolCalls } : {}),
       };
     } catch {
       // Missing, invalid or unreadable evidence never activates an old approval or exposes note refs.

@@ -1,7 +1,7 @@
 import crypto from "node:crypto";
 import path from "node:path";
-import { evaluateTrustCell } from "../../../../packages/cognition/src/index.ts";
-import type { CapabilityCell, Space, TrustCellEnvelope } from "../../../../packages/contracts/src/index.ts";
+import { evaluateTrustCell, translateTrustReasonToPlainChinese } from "../../../../packages/cognition/src/index.ts";
+import type { CapabilityCell, Space, TrustCellEnvelope, WorkspaceGrant } from "../../../../packages/contracts/src/index.ts";
 import {
   isBotCompartmentShredded,
   isCompartmentShreddedAnywhere,
@@ -70,7 +70,7 @@ export function recordFileUndoTrustOverturn(
     targetPath,
     eventKind: "human_undo",
     authorityEpoch: epoch,
-    reason: "Human undid amortized file action",
+    reason: "你撤回了自动执行的改动，已暂停自动放行",
   });
   for (const cell of revoked) {
     deps.store.emitEvent({
@@ -104,7 +104,7 @@ export function recordEffectCancelTrustOverturn(
       targetPath: meta.targetScope,
       eventKind: "human_reject",
       authorityEpoch: epoch,
-      reason: "Human cancelled staged effect",
+      reason: "你取消了待确认的改动，已暂停自动放行",
     });
     for (const c of revoked) {
       deps.store.emitEvent({
@@ -125,7 +125,7 @@ export function recordEffectCancelTrustOverturn(
         targetPath: eff.target_path,
         eventKind: "human_reject",
         authorityEpoch: epoch,
-        reason: "Human cancelled staged file effect",
+        reason: "你取消了待确认的文件改动，已暂停自动放行",
       });
       for (const c of revoked) {
         deps.store.emitEvent({
@@ -336,5 +336,48 @@ export function evaluateFileWriteTrustGate(params: {
     actorScope,
     cell: updatedCell,
     pendingMeta,
+  };
+}
+
+export function presentPlainChineseTrustCell(cell: CapabilityCell): CapabilityCell {
+  const cleanRevokedReason = translateTrustReasonToPlainChinese(cell.revokedReason);
+  let plainReason: string;
+  if (cell.state === "amortized") {
+    plainReason = `已自动放行（单次最多 ${cell.envelope.maxFilesPerAction} 个文件、${cell.envelope.maxBytesChanged} B，超出将转为单次确认）`;
+  } else if (cell.state === "frozen_by_user") {
+    plainReason = cleanRevokedReason ?? "已由你手动冻结，相关改动将逐次征求确认";
+  } else if (cell.state === "revoked") {
+    plainReason = cleanRevokedReason ?? "常规自动放行已暂停，后续改动将逐次征求确认";
+  } else {
+    plainReason = `学习观察中（已累计确认 ${cell.consecutiveConfirmations}/${cell.requiredConfirmations} 次，超出单次 ${cell.envelope.maxFilesPerAction} 文件限额的批量改动仅做单次确认）`;
+  }
+  return {
+    ...cell,
+    revokedReason: cleanRevokedReason,
+    plainReason,
+  };
+}
+
+export function presentPlainChineseWorkspaceGrant(grant: WorkspaceGrant): WorkspaceGrant {
+  if (grant.status === "revoked") {
+    const cleanRevoked = translateTrustReasonToPlainChinese(grant.revokedReason) ?? "持续托付已撤销";
+    return {
+      ...grant,
+      revokedReason: cleanRevoked,
+      plainReason: cleanRevoked,
+    };
+  }
+  if (grant.status === "expired") {
+    return {
+      ...grant,
+      plainReason: "授权有效期限已到，后续改动将恢复单次确认",
+    };
+  }
+  return {
+    ...grant,
+    plainReason:
+      grant.term.kind === "until_revoked"
+        ? "持续托付生效中，目录内常规文件改动将自动执行（随时可撤销）"
+        : "限时持续托付生效中，有效期内目录常规文件改动将自动执行",
   };
 }

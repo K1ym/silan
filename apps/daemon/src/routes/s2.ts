@@ -27,6 +27,7 @@ import {
   withSpaceNodeToolsDeps,
 } from "../s2/node-tools-plugin.ts";
 import { executeS2FiberResume } from "../s2/resume-runner.ts";
+import { loadBatchContextSpaceId, resolveLivePersonalContextSpace } from "../s2/context-space.ts";
 import { isS2FiberShredded } from "../s2/saga-backend.ts";
 import { loadS2ResumeSnapshot } from "../s2/trajectory-store.ts";
 import {
@@ -660,11 +661,15 @@ export function registerS2Routes(
 
     try {
       const spaceRed = deps.getRedactorForSpace(space.id);
+      const batchCtxId = loadBatchContextSpaceId(deps.envelopeStore, space.compartmentId, space.id, batchId);
+      const batchCtxCheck = resolveLivePersonalContextSpace(deps, space, batchCtxId);
       const backend = createS2BatchSagaBackend({
         deps,
         auth: scopeAuthToSpace(auth, space),
         ownerGrantEligible: false,
         space,
+        ...(batchCtxId ? { requiredContextSpaceId: batchCtxId } : {}),
+        ...(batchCtxCheck.space ? { personalContextSpace: batchCtxCheck.space } : {}),
         actorId: deriveActorId(auth),
         runId: null,
         redactor: spaceRed,

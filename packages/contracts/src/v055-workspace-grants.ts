@@ -301,6 +301,7 @@ export const WorkspaceGrantSchema = z
     grantedAtMs: NonNegativeEpochMsSchema,
     revokedAtMs: NonNegativeEpochMsSchema.nullable(),
     revokedReason: z.string().trim().min(1).max(500).nullable(),
+    plainReason: z.string().trim().min(1).max(500).nullable().optional(),
     createdAtMs: NonNegativeEpochMsSchema,
     updatedAtMs: NonNegativeEpochMsSchema,
   })

@@ -17,6 +17,7 @@ import {
 import {
   checkEnvelopeDrift,
   computeEscalatedThreshold,
+  translateTrustReasonToPlainChinese,
   TRUST_CELL_DEFAULT_REQUIRED,
   TRUST_CELL_HARD_TTL_MS,
   TRUST_CELL_MAX_REQUIRED,
@@ -384,15 +385,16 @@ export class TrustCellStore {
       const nextState: CapabilityCell["state"] = unfreeze ? "learning" : "frozen_by_user";
       this.db
         .prepare(`UPDATE capability_cells SET state = ?, consecutive_confirmations = 0, revoked_reason = ?, updated_at_ms = ? WHERE id = ?`)
-        .run(nextState, unfreeze ? null : "Frozen by user", now, cellId);
+        .run(nextState, unfreeze ? null : "已由你手动冻结", now, cellId);
       const updated = this.getCell(cellId)!;
       this.insertEvent(updated, unfreeze ? "user_unfreeze" : "user_freeze", { bytesChanged: 0, filesCount: 0, costUsd: 0, opsInWindow: updated.opsInWindow }, authorityEpoch, now);
       return updated;
     });
   }
 
-  revokeCell(cellId: string, authorityEpoch: number, reason = "Revoked by user"): CapabilityCell | undefined {
+  revokeCell(cellId: string, authorityEpoch: number, reason = "已由你手动吊销"): CapabilityCell | undefined {
     const now = this.nowMs();
+    const cleanReason = translateTrustReasonToPlainChinese(reason) ?? "已由你手动吊销";
     return this.runInTx(() => {
       const cell = this.getCell(cellId);
       if (!cell) return undefined;
@@ -404,7 +406,7 @@ export class TrustCellStore {
                total_overturns = total_overturns + 1, revoked_reason = ?, updated_at_ms = ?
            WHERE id = ?`,
         )
-        .run(nextReq, reason, now, cellId);
+        .run(nextReq, cleanReason, now, cellId);
       const updated = this.getCell(cellId)!;
       this.insertEvent(updated, "human_reject", { bytesChanged: 0, filesCount: 0, costUsd: 0, opsInWindow: updated.opsInWindow }, authorityEpoch, now);
       return updated;

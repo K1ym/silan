@@ -52,6 +52,8 @@ import {
   type SelectedPriorHistoryWindow,
 } from "./prior-history.ts";
 import { isS2FiberShredded } from "./saga-backend.ts";
+import { isPersonalInboxSpace } from "./context-space.ts";
+import { isSpaceCompartmentShredded } from "../runtime/basis.ts";
 import type { RuntimeS2RunConfig } from "./space-instructions.ts";
 import {
   buildTraceArtifactId,
@@ -96,9 +98,15 @@ export function toRedactedPersistedHistory(
     const producerCompartmentId = isPrior
       ? (m.producerCompartmentId ?? null)
       : (m.producerCompartmentId !== undefined ? m.producerCompartmentId : (defaultOrigin?.botCompartmentId ?? null));
+    const rawThinking =
+      m.role === "assistant" && typeof (m as { thinking?: unknown }).thinking === "string"
+        ? ((m as { thinking?: string }).thinking ?? "")
+        : "";
+    const safeMsgThinking = rawThinking.trim().length > 0 ? redactOutboundWireText(rawThinking, authRed, outRed) : "";
     return {
       role: m.role,
       content: redactOutboundWireText(m.content, authRed, outRed),
+      ...(safeMsgThinking.trim().length > 0 ? { thinking: safeMsgThinking } : {}),
       ...(m.toolCallId !== undefined ? { toolCallId: m.toolCallId } : {}),
       ...(m.toolName !== undefined ? { toolName: clampToolName128(m.toolName) } : {}),
       ...(m.isError !== undefined ? { isError: m.isError } : {}),
@@ -481,16 +489,28 @@ function mergePriorContinuationTrace(params: {
     return nextTrace;
   }
 
+  const isInboxSpace = isPersonalInboxSpace(space);
   const isLiveOwnedNote = (noteId: string): boolean => {
     try {
-      const note = deps.noteStore.getNote(noteId, { spaceId: space.id });
+      const note = isInboxSpace
+        ? deps.noteStore.getNote(noteId)
+        : deps.noteStore.getNote(noteId, { spaceId: space.id });
+      if (!note || note.id !== noteId || note.wikiStatus === "archived" || excludedCompartmentIds.has(note.compartmentId)) {
+        return false;
+      }
+      if (!isInboxSpace) {
+        return note.spaceId === space.id && note.compartmentId === compartmentId;
+      }
+      const noteSpace = deps.store.getSpace(note.spaceId);
       return Boolean(
-        note &&
-          note.id === noteId &&
-          note.spaceId === space.id &&
-          note.compartmentId === compartmentId &&
-          note.wikiStatus !== "archived" &&
-          !excludedCompartmentIds.has(note.compartmentId),
+        noteSpace &&
+          noteSpace.spaceKind === "personal" &&
+          noteSpace.status === "active" &&
+          noteSpace.lifecycleState === "active" &&
+          noteSpace.archivedAtMs === null &&
+          noteSpace.compartmentId === note.compartmentId &&
+          !isSpaceCompartmentShredded(deps, noteSpace) &&
+          !excludedCompartmentIds.has(noteSpace.compartmentId),
       );
     } catch (err) {
       if (err instanceof NoteBoundaryError) return false;
@@ -629,12 +649,16 @@ function mergePriorContinuationTrace(params: {
     suspendedFiberId: nextTrace.suspendedFiberId,
     batchIds: mergedBatchIds,
     toolCalls: [...carriedCalls, ...nextTrace.toolCalls],
+    ...(prior.trace.thinkingDurationMs !== undefined || nextTrace.thinkingDurationMs !== undefined
+      ? { thinkingDurationMs: (prior.trace.thinkingDurationMs ?? 0) + (nextTrace.thinkingDurationMs ?? 0) }
+      : {}),
   };
 }
 
 export function persistS2TurnOutcome(params: {
   deps: RouteSafeDaemonDeps;
   space: Space | null;
+  personalContextSpace?: Space | null;
   bot: Bot | null;
   compartmentId: string;
   conversationId: string;
@@ -673,21 +697,43 @@ export function persistS2TurnOutcome(params: {
   const turnMessages = scrubAndRepairPersistedHistory(
     persistedFull.filter((m) => m.isCurrentTurn !== false),
   ).messages;
+  const outFw = space ? deps.getLeakFirewallForSpace(space.id) : deps.leakFirewall;
+  for (let idx = 0; idx < turnMessages.length; idx += 1) {
+    const msg = turnMessages[idx]!;
+    if (msg.role === "assistant" && typeof msg.thinking === "string" && msg.thinking.trim().length > 0) {
+      const thCheck = inspectExecutorOutputPayload({ firewall: outFw, texts: [msg.thinking] });
+      if (thCheck.action !== "allow") {
+        turnMessages[idx] = { ...msg, thinking: thCheck.scrubbedText };
+      }
+    }
+  }
+  let safeFinalThinking = redactOutboundWireText(stepResult.modelTurnResult?.thinking ?? "", params.redactor, deps.redactor);
+  if (safeFinalThinking.trim().length > 0) {
+    const thCheck = inspectExecutorOutputPayload({ firewall: outFw, texts: [safeFinalThinking] });
+    if (thCheck.action !== "allow") safeFinalThinking = thCheck.scrubbedText;
+  }
   let safeFinalText = redactOutboundWireText(stepResult.text, params.redactor, deps.redactor);
-  if (safeFinalText.trim().length > 0) {
-    const outFw = space ? deps.getLeakFirewallForSpace(space.id) : deps.leakFirewall;
-    const outCheck = inspectExecutorOutputPayload({ firewall: outFw, texts: [safeFinalText] });
-    if (outCheck.action !== "allow") safeFinalText = outCheck.scrubbedText;
+  if (safeFinalText.trim().length > 0 || safeFinalThinking.trim().length > 0) {
+    if (safeFinalText.trim().length > 0) {
+      const outCheck = inspectExecutorOutputPayload({ firewall: outFw, texts: [safeFinalText] });
+      if (outCheck.action !== "allow") safeFinalText = outCheck.scrubbedText;
+    }
     const last = turnMessages[turnMessages.length - 1];
-    if (!last || last.role !== "assistant" || last.content !== safeFinalText) {
+    if (!last || last.role !== "assistant" || (safeFinalText.trim().length > 0 && last.content !== safeFinalText)) {
+      const includeFinalThinking =
+        safeFinalThinking.trim().length > 0 &&
+        !(last?.role === "assistant" && last.thinking === safeFinalThinking);
       turnMessages.push({
         role: "assistant",
         content: safeFinalText,
+        ...(includeFinalThinking ? { thinking: safeFinalThinking } : {}),
         timestampMs: nowMs,
         producerBotId: currentOrigin.botId,
         producerCompartmentId: currentOrigin.botCompartmentId,
         isCurrentTurn: true,
       });
+    } else if (safeFinalThinking.trim().length > 0 && !last.thinking) {
+      turnMessages[turnMessages.length - 1] = { ...last, thinking: safeFinalThinking };
     }
   }
   const safeVaultEntries = stepResult.s2VaultEntries?.length
@@ -696,7 +742,7 @@ export function persistS2TurnOutcome(params: {
 
   if (stepResult.s2Trace) {
     try {
-      const mergedTrace = mergePriorContinuationTrace({
+      const mergedBase = mergePriorContinuationTrace({
         deps,
         space,
         bot,
@@ -708,6 +754,13 @@ export function persistS2TurnOutcome(params: {
         priorStepsOffset: params.priorStepsOffset,
         nextTrace: stepResult.s2Trace,
       });
+      const hasPersistedThinking = turnMessages.some(
+        (m) => m.role === "assistant" && typeof m.thinking === "string" && m.thinking.trim().length > 0,
+      );
+      const mergedTrace =
+        mergedBase.thinkingDurationMs === undefined && hasPersistedThinking
+          ? { ...mergedBase, thinkingDurationMs: Math.max(0, Math.round(stepResult.usage?.durationMs ?? 0)) }
+          : mergedBase;
       saveS2TurnTrajectory({
         dataDir: deps.dataDir, kernel: deps.kernel,
         trajectory: {
@@ -778,8 +831,11 @@ export function persistS2TurnOutcome(params: {
   if (stepResult.suspendedFiberId && space !== null && stepResult.s2PendingToolCallId) {
     try {
       const fiberId = stepResult.suspendedFiberId;
+      const effectiveCtxSpaceId = params.personalContextSpace?.id ?? params.s2RunConfig.contextSpaceId ?? undefined;
       saveS2ResumeSnapshot({
         dataDir: deps.dataDir, kernel: deps.kernel,
+        ...(effectiveCtxSpaceId ? { contextSpaceId: effectiveCtxSpaceId } : {}),
+        ...(params.personalContextSpace ? { mountedFolders: params.personalContextSpace.mountedFolders } : {}),
         ...(params.attachmentDynamicSegment ? { attachmentSegment: params.attachmentDynamicSegment } : {}),
         ...(params.s2ContextWindowOverride !== undefined ? { s2ContextWindowOverride: params.s2ContextWindowOverride } : {}),
         ...(params.memoryCtx?.validAtMs !== undefined ? { memoryValidAtMs: params.memoryCtx.validAtMs } : {}),

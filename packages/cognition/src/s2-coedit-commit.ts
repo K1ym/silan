@@ -1,5 +1,6 @@
 import type { CapToken, Microkernel } from "../../kernel/src/index.ts";
-import type { BatchCoEditManifest } from "../../contracts/src/index.ts";
+import { S2_MAX_COEDIT_TARGETS, TrustCellEnvelopeSchema, type BatchCoEditManifest } from "../../contracts/src/index.ts";
+import { checkEnvelopeDrift } from "./trust-cells-eval.ts";
 import type { TrustCellStore } from "./trust-cells-store.ts";
 import {
   S2_COEDIT_ACTION_CLASS,
@@ -290,20 +291,48 @@ export async function commitPreparedManifest(params: {
     manifest.authorizationMode === "explicit_default_b";
   if (!skipTrustCell && manifest.trustCellEligible) {
     if (authorizedByHuman) {
-      const confirmedCell = trustCellStore.recordHumanConfirm({
-        spaceId: manifest.spaceId,
-        compartmentId: manifest.compartmentId,
-        actorScope: manifest.actorScope,
-        botId: manifest.botId,
-        botCompartmentId: manifest.botCompartmentId,
-        actionClass: S2_COEDIT_ACTION_CLASS,
-        targetScope: manifest.targetScope,
-        effectClass: "reversible",
-        authorityEpoch: currentEpoch,
-        mandateFingerprint: manifest.mandateFingerprint,
-        metrics,
-      });
-      manifest.trustCellId = confirmedCell.id;
+      const evalNow = now();
+      const existingCell =
+        trustCellStore.findCell({
+          spaceId: manifest.spaceId,
+          actorScope: manifest.actorScope,
+          actionClass: S2_COEDIT_ACTION_CLASS,
+          targetScope: manifest.targetScope,
+        }) ?? null;
+      const effectiveCellForCheck = existingCell
+        ? {
+            ...existingCell,
+            envelope: {
+              ...existingCell.envelope,
+              maxFilesPerAction: Math.min(S2_MAX_COEDIT_TARGETS, existingCell.envelope.maxFilesPerAction),
+            },
+          }
+        : {
+            envelope: TrustCellEnvelopeSchema.parse({}),
+            opsInWindow: 0,
+            windowStartMs: evalNow,
+          };
+      const driftCheck = checkEnvelopeDrift(effectiveCellForCheck, metrics, evalNow);
+      if (driftCheck.ok) {
+        const confirmedCell = trustCellStore.recordHumanConfirm({
+          spaceId: manifest.spaceId,
+          compartmentId: manifest.compartmentId,
+          actorScope: manifest.actorScope,
+          botId: manifest.botId,
+          botCompartmentId: manifest.botCompartmentId,
+          actionClass: S2_COEDIT_ACTION_CLASS,
+          targetScope: manifest.targetScope,
+          effectClass: "reversible",
+          authorityEpoch: currentEpoch,
+          mandateFingerprint: manifest.mandateFingerprint,
+          metrics,
+        });
+        manifest.trustCellId = confirmedCell.id;
+      } else {
+        // Human one-time approval of an out-of-envelope batch (e.g. 2-file batch while trial/standing limit is 1 file)
+        // never creates a scary "revoked" cell or destroys an active standing privilege.
+        manifest.trustCellId = existingCell?.id ?? null;
+      }
     } else if (manifest.trustCellId) {
       trustCellStore.recordAutoExec(manifest.trustCellId, metrics, currentEpoch);
     }

@@ -28,6 +28,7 @@ export interface S2CreationToolEnv {
   readonly deps: RouteSafeDaemonDeps;
   readonly effectiveAuth: DaemonAuthContext;
   readonly space: Space | null;
+  readonly preferredDestinationSpaceId?: string | null;
   readonly bot: Bot | null;
   readonly actorId: string;
   readonly verifiedInitiatedBy: string | null;
@@ -38,7 +39,7 @@ export interface S2CreationToolEnv {
 }
 
 function resolveArtifactDestinationSpace(env: S2CreationToolEnv): Space {
-  const { deps, space, effectiveAuth } = env;
+  const { deps, space, effectiveAuth, preferredDestinationSpaceId } = env;
   if (!space) throw new Error("SpaceRequiredForEffectClass: artifact creation requires a Space");
   const isPersonalInbox =
     space.id === "spc_personal_inbox" || space.tags.includes("system:personal-inbox");
@@ -55,6 +56,7 @@ function resolveArtifactDestinationSpace(env: S2CreationToolEnv): Space {
           !s.tags.includes("system:personal-inbox") &&
           s.lifecycleState === "active" &&
           s.status !== "dropped" &&
+          s.archivedAtMs === null &&
           !isSpaceCompartmentShredded(deps, s),
       );
     const activeIds = new Set(allActive.map((s) => s.id));
@@ -64,6 +66,15 @@ function resolveArtifactDestinationSpace(env: S2CreationToolEnv): Space {
       const targetSharedId = upgradeTag.slice("upgraded_to_shared:".length);
       return !activeIds.has(targetSharedId);
     });
+    if (preferredDestinationSpaceId && preferredDestinationSpaceId !== "spc_personal_inbox") {
+      const preferred =
+        visibleUserSpaces.find((s) => s.id === preferredDestinationSpaceId) ??
+        allActive.find((s) => s.id === preferredDestinationSpaceId);
+      if (preferred) {
+        deps.kekManager.ensureCompartmentKek(deps.kernel, preferred.compartmentId);
+        return preferred;
+      }
+    }
     if (visibleUserSpaces.length > 0) {
       const chosen = [...visibleUserSpaces].sort((a, b) => b.updatedAtMs - a.updatedAtMs)[0]!;
       deps.kekManager.ensureCompartmentKek(deps.kernel, chosen.compartmentId);
@@ -155,6 +166,7 @@ export function executeS2NoteCreate(env: S2CreationToolEnv, args: S2NoteCreateAr
   return {
     ok: true,
     spaceId: space.id,
+    spaceName: redactText(space.name),
     noteId: created.id,
     title: redactText(created.title),
     revision: created.revision,
@@ -282,6 +294,7 @@ export function executeS2CanvasCreate(env: S2CreationToolEnv, args: S2CanvasCrea
   return {
     ok: true,
     spaceId: space.id,
+    spaceName: redactText(space.name),
     canvasId: canvas.id,
     title: redactText(canvas.title),
     nodeCount: canvas.nodes.length,

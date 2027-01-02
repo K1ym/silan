@@ -28,6 +28,7 @@ import {
   syncResumeDeliveredSidecar, SyncResumeDispatchedObserver, TrackedResumeSteerQueue,
 } from "./resume-live-context.ts";
 import { runDetachedS2ResumeContinuation, settleSandboxComputeInResumePhase1 } from "./sandbox-resume.ts";
+import { loadFiberContextSpaceId, resolveLivePersonalContextSpace } from "./context-space.ts";
 import { buildExplicitDirectoryGrantGuidelines, buildRuntimeS2RunConfig } from "./space-instructions.ts";
 import { createS2BatchSagaBackend, createS2ToolBackend, mintSpaceS2Cap } from "./tool-backend.ts";
 import {
@@ -100,7 +101,27 @@ export async function executeS2FiberResume(params: RunS2FiberResumeParams): Prom
     space.lifecycleState === "active" &&
     space.archivedAtMs === null;
   const safeReason = reason !== undefined ? redactOutboundWireText(reason, activeRedactor, deps.redactor) : undefined;
-  const peekBackend = createS2BatchSagaBackend({ deps, auth: spaceScopedAuth, ownerGrantEligible, space, actorId, runId: null, redactor: activeRedactor, leakFirewall: spaceLeakFirewall });
+  const persistedCtxSpaceId = loadFiberContextSpaceId(deps.envelopeStore, space.compartmentId, space.id, fiberId);
+  const preContextCheck = resolveLivePersonalContextSpace(deps, space, persistedCtxSpaceId);
+  if (persistedCtxSpaceId && preContextCheck.shredded) {
+    safeDeleteSnapshot(deps.dataDir, space.compartmentId, fiberId);
+    return {
+      httpStatus: 410,
+      body: { error: `CompartmentShredded: context space '${persistedCtxSpaceId}' for fiber '${fiberId}' was crypto-shredded` },
+    };
+  }
+  const peekBackend = createS2BatchSagaBackend({
+    deps,
+    auth: spaceScopedAuth,
+    ownerGrantEligible,
+    space,
+    ...(persistedCtxSpaceId ? { requiredContextSpaceId: persistedCtxSpaceId } : {}),
+    ...(preContextCheck.space ? { personalContextSpace: preContextCheck.space } : {}),
+    actorId,
+    runId: null,
+    redactor: activeRedactor,
+    leakFirewall: spaceLeakFirewall,
+  });
   const cap = mintSpaceS2Cap({ deps, spaceId: space.id, compartmentId: space.compartmentId, subject: actorId, allowedRights: ["ReadPlain", "Propose", "Commit"], allowFileWrite: true });
 
   let resumeOutcome: Record<string, unknown>;
@@ -460,7 +481,18 @@ export async function executeS2FiberResume(params: RunS2FiberResumeParams): Prom
 
     const liveSpace = deps.store.getSpace(space.id) ?? space;
     const resumeMeta = loadAndVerifyS2ResumePrivateMeta({ dataDir: deps.dataDir, kernel: deps.kernel, snapshot, expectedSpaceId: liveSpace.id, expectedCompartmentId: liveSpace.compartmentId, expectedActorId: actorId, expectedBotId: bot?.id ?? null, expectedBotCompartmentId: bot?.compartmentId ?? null });
-    const s2RunConfig = buildRuntimeS2RunConfig({ registry: deps.s2AssetRegistry, dataDir: deps.dataDir, space: liveSpace, botId: snapshot.botId, seamsStore: deps.seamsStore, turnProfile: resumeMeta?.turnProfile ?? null, turnTargetRef: resumeMeta?.memoryTargetRef ?? null, provider: snapshot.provider, modelId: snapshot.modelId, redactor: activeRedactor, scanner: callerScanner });
+    const effectiveCtxSpaceId = resumeMeta?.contextSpaceId ?? persistedCtxSpaceId ?? null;
+    const liveCtxSpaceCheck = resolveLivePersonalContextSpace(deps, liveSpace, effectiveCtxSpaceId);
+    if (effectiveCtxSpaceId && !liveCtxSpaceCheck.ok) {
+      return failPreLaunchPhase2(
+        liveCtxSpaceCheck.shredded ? "CompartmentShredded" : "StaleResumeBasis: context_space_inactive",
+        "revoked",
+        liveCtxSpaceCheck.reason ?? "context_space_inactive",
+        "authority_revoked",
+      );
+    }
+    const personalContextSpace = liveCtxSpaceCheck.space;
+    const s2RunConfig = buildRuntimeS2RunConfig({ registry: deps.s2AssetRegistry, dataDir: deps.dataDir, space: liveSpace, ...(personalContextSpace ? { contextSpace: personalContextSpace } : {}), botId: snapshot.botId, seamsStore: deps.seamsStore, turnProfile: resumeMeta?.turnProfile ?? null, turnTargetRef: resumeMeta?.memoryTargetRef ?? null, provider: snapshot.provider, modelId: snapshot.modelId, redactor: activeRedactor, scanner: callerScanner });
     const remainingSteps = isRevokeContinuation
       ? 0
       : Math.max(0, Math.min(S2_HARD_KERNEL_CEILINGS.absoluteMaxToolSteps, s2RunConfig.policy.loop.maxToolSteps) - snapshot.priorStepsExecuted);
@@ -584,7 +616,7 @@ export async function executeS2FiberResume(params: RunS2FiberResumeParams): Prom
         stepTrace: stepRes.s2Trace, authorizedRedactor: stepRedactor, scanner: callerScanner,
       });
       persistS2TurnOutcome({
-        deps, space: liveSpace, bot: stepBot, compartmentId: liveSpace.compartmentId, conversationId: snapshot.conversationId, turnId: snapshot.turnId,
+        deps, space: liveSpace, ...(personalContextSpace ? { personalContextSpace } : {}), bot: stepBot, compartmentId: liveSpace.compartmentId, conversationId: snapshot.conversationId, turnId: snapshot.turnId,
         runId: snapshot.runId, actorId: snapshot.actorId, actorScope: snapshot.actorScope, provider: snapshot.provider, modelId: snapshot.modelId,
         turnWeight: snapshot.turnWeight, thinkingEffort: snapshot.thinkingEffort, maxTokens: snapshot.maxTokens,
         maxSpendUsdPerTurn: effectiveSpendCeiling, taskId: snapshot.taskId ?? null, staticSystemPrefix: snapshot.staticSystemPrefix,
@@ -629,7 +661,7 @@ export async function executeS2FiberResume(params: RunS2FiberResumeParams): Prom
     if (detachRequested && deps.enableDetachedRuns === true && deps.store.attempts.isDetachedStorageEnabled()) {
       detachedHandedOff = true;
       return await runDetachedS2ResumeContinuation({
-        deps, auth, spaceScopedAuth, space, liveSpace, fiberId, approved, actorId,
+        deps, auth, spaceScopedAuth, space, liveSpace, ...(personalContextSpace ? { personalContextSpace } : {}), fiberId, approved, actorId,
         snapshot, snapshotHandle, s2RunConfig, rulesUpdate, liveCtx, resumedHistory,
         safeInitialVault, liveMountedNames, liveAuthorizedNames, toolsRemoved, liveCap,
         remainingSteps, remainingCostUsd, apiKey, turnRedactor, callerScanner,
@@ -672,13 +704,13 @@ export async function executeS2FiberResume(params: RunS2FiberResumeParams): Prom
       ...(liveCtx.externalActiveConstraintsBlock ? { externalActiveConstraintsBlock: liveCtx.externalActiveConstraintsBlock } : {}),
       prompt: "", turnKind: "space_runtime", conversationId: snapshot.conversationId, thinkingEffort: snapshot.thinkingEffort,
       explicitWeight: snapshot.turnWeight, allowedTools: liveMountedNames, authorizedTools: liveAuthorizedNames, initialMountedTools: liveMountedNames,
-      capCeiling: liveCap, mountedFolders: liveSpace.mountedFolders, maxTokens: snapshot.maxTokens, ...(liveCtx.effectiveS2ContextWindowOverride !== undefined ? { s2ContextWindowOverride: liveCtx.effectiveS2ContextWindowOverride } : {}), maxToolSteps: remainingSteps,
+      capCeiling: liveCap, mountedFolders: (personalContextSpace ?? liveSpace).mountedFolders, maxTokens: snapshot.maxTokens, ...(liveCtx.effectiveS2ContextWindowOverride !== undefined ? { s2ContextWindowOverride: liveCtx.effectiveS2ContextWindowOverride } : {}), maxToolSteps: remainingSteps,
       maxCostUsd: remainingCostUsd, apiKey, redactor: turnRedactor.executorRedactor, outboundRedactor: deps.redactor,
       scanner: callerScanner, s2ToolRegistry: registry, s2InitialHistory: resumedHistory, s2InitialVaultEntries: safeInitialVault,
       ...(steerQueue ? { s2SteerQueue: steerQueue } : {}),
       ...(continuationOwnerGrantEligible ? { s2ExtraGuidelines: buildExplicitDirectoryGrantGuidelines() } : {}),
       s2Backend: createS2ToolBackend({
-        deps, auth: spaceScopedAuth, ownerGrantEligible: continuationOwnerGrantEligible, space: liveSpace, bot, actorId: snapshot.actorId, actorScope: snapshot.actorScope, runId: snapshot.runId, memoryCtx: liveCtx.memoryCtx, redactor: turnRedactor.executorRedactor, leakFirewall: spaceLeakFirewall, validateRunBasis: validateResumeBasis,
+        deps, auth: spaceScopedAuth, ownerGrantEligible: continuationOwnerGrantEligible, space: liveSpace, ...(personalContextSpace ? { contextSpace: personalContextSpace, personalContextSpace, requiredContextSpaceId: personalContextSpace.id } : {}), bot, actorId: snapshot.actorId, actorScope: snapshot.actorScope, runId: snapshot.runId, memoryCtx: liveCtx.memoryCtx, redactor: turnRedactor.executorRedactor, leakFirewall: spaceLeakFirewall, validateRunBasis: validateResumeBasis,
         onBeforeMutatingEffect: recordSyncDispatched,
         onNotePatchCommitted: (committed) => syncObserver!.observeNotePatchCommitted(committed),
         onNotePatchFailed: (noteId) => syncObserver!.observeNotePatchFailed(noteId),

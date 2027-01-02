@@ -8,6 +8,7 @@ export * from "./daily.ts";
 export * from "./edits.ts";
 export * from "./markdown.ts";
 export * from "./mounts.ts";
+export * from "./move.ts";
 export * from "./revisions.ts";
 export * from "./schema.ts";
 export * from "./search.ts";

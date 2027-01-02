@@ -3,7 +3,11 @@ import { z } from "zod";
 import {
   IdSchema,
   NOTE_BLOCK_KINDS,
+  PERSONAL_CHAT_SPACE_ALIAS,
+  PERSONAL_INBOX_SPACE_ID,
+  PERSONAL_INBOX_SYSTEM_TAG,
   PERSONAL_KNOWLEDGE_SPACE_ID,
+  SpaceIdSchema,
   type NoteBlockAuthor,
 } from "../../../../packages/contracts/src/index.ts";
 import {
@@ -126,6 +130,12 @@ const ImportMarkdownBodySchema = z
     markdown: z.string().max(2_000_000),
     title: z.string().trim().min(1).max(300).optional(),
     tags: z.array(z.string().trim().min(1).max(64)).max(32).optional(),
+  })
+  .strict();
+
+const MoveNoteBodySchema = z
+  .object({
+    targetSpaceId: SpaceIdSchema,
   })
   .strict();
 
@@ -748,6 +758,141 @@ export function registerNoteRoutes(
       return mapNoteError(c, err);
     }
   };
+
+  const handleMoveNote = async (c: Context<{ Variables: DaemonVariables }>, routeSpaceId?: string) => {
+    const auth = c.get("auth");
+    if (!isUnrestrictedHuman(auth)) {
+      return c.json({ error: "SovereignGateDenied: moving notes between spaces requires unrestricted human authority" }, 403);
+    }
+    const noteId = c.req.param("noteId");
+    if (!noteId) return c.json({ error: "NoteNotFound", code: "note_not_found" }, 404);
+
+    const rawRead = await readRawJsonBody(c.req.raw);
+    if (!rawRead.ok) return c.json({ error: rawRead.error }, 400);
+    const parsed = MoveNoteBodySchema.safeParse(rawRead.raw);
+    if (!parsed.success) {
+      const issue = parsed.error.issues[0];
+      return c.json({ error: `ValidationError: ${issue?.path.join(".") || "body"} ${issue?.message ?? "invalid"}` }, 400);
+    }
+    const targetSpaceId = parsed.data.targetSpaceId.trim();
+    if (targetSpaceId === PERSONAL_INBOX_SPACE_ID || targetSpaceId === PERSONAL_CHAT_SPACE_ALIAS) {
+      return c.json({ error: "InvalidTargetSpace: cannot move notes into personal inbox" }, 400);
+    }
+
+    const existing = deps.noteStore.getNote(noteId);
+    if (!existing) return c.json({ error: "NoteNotFound", code: "note_not_found" }, 404);
+    if (isCompartmentShreddedAnywhere(deps, existing.compartmentId)) {
+      return c.json({ error: `CompartmentShredded: compartment '${existing.compartmentId}' was crypto-shredded` }, 410);
+    }
+
+    const isPersonalAlias =
+      routeSpaceId === undefined ||
+      routeSpaceId === PERSONAL_CHAT_SPACE_ALIAS ||
+      routeSpaceId === PERSONAL_INBOX_SPACE_ID;
+    const sourceSpace = isPersonalAlias ? deps.store.getSpace(existing.spaceId) : deps.store.getSpace(routeSpaceId);
+    if (!sourceSpace) return c.json({ error: "SpaceNotFound" }, 404);
+    if (isSpaceCompartmentShredded(deps, sourceSpace)) {
+      return c.json({ error: `CompartmentShredded: compartment '${sourceSpace.compartmentId}' was crypto-shredded` }, 410);
+    }
+    if (isPersonalAlias && sourceSpace.spaceKind !== "personal") {
+      return c.json({ error: "NoteBoundaryViolation: personal alias can only move notes from personal spaces", code: "note_boundary_violation" }, 403);
+    }
+    if (!isPersonalAlias && existing.spaceId !== sourceSpace.id) {
+      return c.json({ error: `Note '${noteId}' does not belong to space '${sourceSpace.id}'`, code: "note_boundary_violation" }, 403);
+    }
+    if (sourceSpace.lifecycleState !== "active" || sourceSpace.status !== "active") {
+      return c.json({ error: `SpaceArchived: wake source space '${sourceSpace.id}' before moving notes` }, 409);
+    }
+
+    const targetSpace = deps.store.getSpace(targetSpaceId);
+    if (!targetSpace) return c.json({ error: "TargetSpaceNotFound" }, 404);
+    if (targetSpace.id === PERSONAL_INBOX_SPACE_ID || targetSpace.tags.includes(PERSONAL_INBOX_SYSTEM_TAG)) {
+      return c.json({ error: "InvalidTargetSpace: cannot move notes into personal inbox" }, 400);
+    }
+    if (isSpaceCompartmentShredded(deps, targetSpace)) {
+      return c.json({ error: `CompartmentShredded: compartment '${targetSpace.compartmentId}' was crypto-shredded` }, 410);
+    }
+    if (targetSpace.lifecycleState !== "active" || targetSpace.status !== "active") {
+      return c.json({ error: `SpaceArchived: wake target space '${targetSpace.id}' before moving notes` }, 409);
+    }
+
+    if (targetSpace.spaceKind === "shared") {
+      markSharedSpaceResponse(c, deps, targetSpace.id);
+      const scanRes = scanText(auth, targetSpace.id, "note.move", [
+        existing.title,
+        ...existing.tags,
+        ...existing.blocks.flatMap((b) => [b.content, b.attribution.sourceRef]),
+      ]);
+      if (!scanRes.clean || scanRes.action !== "allow") {
+        return c.json({ error: "SecretPasteBlocked", clean: false, findings: scanRes.findings }, 400);
+      }
+    }
+
+    deps.kekManager?.ensureCompartmentKek(deps.kernel, targetSpace.compartmentId);
+    if (targetSpace.id === sourceSpace.id) {
+      return c.json({
+        note: existing,
+        sourceSpaceId: sourceSpace.id,
+        targetSpaceId: targetSpace.id,
+        targetSpaceName: targetSpace.name,
+      });
+    }
+
+    const actorMeta = deriveVerifiedRouteActor(auth);
+    try {
+      const moved = deps.noteStore.moveNoteToSpace(noteId, {
+        expectedSourceSpaceId: sourceSpace.id,
+        targetSpaceId: targetSpace.id,
+        targetCompartmentId: targetSpace.compartmentId,
+        targetIsSharedSpace: targetSpace.spaceKind === "shared",
+        author: actorMeta.author,
+        actorId: actorMeta.actorId,
+      });
+      deps.memoryStore.deleteNoteEmbeddingsInTx([noteId]);
+      const { deletedMarginNotes } = deps.marginNoteStore.deleteMarginNotesForNote(noteId, {
+        spaceId: sourceSpace.id,
+      });
+      const authorityEpoch = deps.kernel.getAuthorityEpoch();
+      deps.store.emitEvent({
+        type: "note.deleted",
+        spaceId: sourceSpace.id,
+        entityId: noteId,
+        authorityEpoch,
+        payload: {
+          movedToSpaceId: targetSpace.id,
+          deletedBlocks: moved.note.blocks.length,
+          deletedMarginNotes,
+          author: actorMeta.author,
+          ...toPersistedActorPayload(actorMeta),
+        },
+      });
+      deps.store.emitEvent({
+        type: "note.created",
+        spaceId: targetSpace.id,
+        entityId: moved.note.id,
+        authorityEpoch,
+        payload: {
+          title: moved.note.title,
+          revision: moved.note.revision,
+          blockCount: moved.note.blocks.length,
+          movedFromSpaceId: sourceSpace.id,
+          author: actorMeta.author,
+          ...toPersistedActorPayload(actorMeta),
+        },
+      });
+      return c.json({
+        note: moved.note,
+        sourceSpaceId: sourceSpace.id,
+        targetSpaceId: targetSpace.id,
+        targetSpaceName: targetSpace.name,
+      });
+    } catch (err) {
+      return mapNoteError(c, err);
+    }
+  };
+
+  app.post("/api/spaces/:spaceId/notes/:noteId/move", (c) => handleMoveNote(c, c.req.param("spaceId")));
+  app.post("/api/notes/:noteId/move", (c) => handleMoveNote(c));
 
   app.delete("/api/spaces/:spaceId/notes/:noteId", (c) => handleDeleteNote(c, c.req.param("spaceId")));
   app.delete("/api/notes/:noteId", (c) => handleDeleteNote(c));

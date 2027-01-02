@@ -4,7 +4,11 @@ import {
   WorkspaceGrantStatusSchema,
 } from "../../../../packages/contracts/src/index.ts";
 import { redactOutboundWireUnknown } from "../../../../packages/ports/src/executor/index.ts";
-import { isSpaceCompartmentShredded } from "../runtime/basis.ts";
+import { isCompartmentShreddedAnywhere, isSpaceCompartmentShredded } from "../runtime/basis.ts";
+import {
+  presentPlainChineseTrustCell,
+  presentPlainChineseWorkspaceGrant,
+} from "../services/trust-cells.ts";
 import { revokeWorkspaceGrantThreeStep, type WorkspaceGrantServiceDeps } from "../services/workspace-grants.ts";
 import { buildCompartmentShredded410Body } from "../stores/cursor-monotonic.ts";
 import type { AuthSecurityDeps, DaemonVariables, RouteMemoryWikiDeps, S2Deps } from "../types.ts";
@@ -61,17 +65,59 @@ export function registerWorkspaceGrantRoutes(
       return c.json({ error: "ValidationError: status must be 'active', 'revoked', or 'expired'" }, 400);
     }
     const activeOnly = c.req.query("activeOnly") === "1" || c.req.query("activeOnly") === "true";
-    const grants =
+    const grants = (
       deps.workspaceGrantStore?.listGrants(space.id, {
         ...(parsedStatus?.success ? { status: parsedStatus.data } : {}),
         ...(activeOnly ? { activeOnly: true } : {}),
-      }) ?? [];
+      }) ?? []
+    ).map(presentPlainChineseWorkspaceGrant);
     const spaceRed = deps.getRedactorForSpace(space.id);
     return c.json(
       redactOutboundWireUnknown(
         {
           spaceId: space.id,
           authorizationMode: deps.authorizationMode ?? "legacy_trust_cell",
+          grants,
+          snapshotCursor: deps.store.getLatestCursor(),
+        },
+        spaceRed,
+        deps.redactor,
+      ),
+    );
+  });
+
+  app.get("/api/spaces/:id/authority", (c) => {
+    const spaceId = c.req.param("id");
+    const auth = c.get("auth");
+    const scope = resolveAuthorizedSpaceId(auth, spaceId);
+    if (!scope.ok) return c.json({ error: scope.error }, scope.status);
+    const space = deps.store.getSpace(spaceId);
+    if (!space) return c.json({ error: "SpaceNotFound" }, 404);
+    if (isSpaceCompartmentShredded(deps, space)) {
+      return c.json(
+        buildCompartmentShredded410Body({
+          compartmentId: space.compartmentId,
+          shreddedSpaceId: space.id,
+          snapshotCursor: deps.store.getLatestCursor(),
+        }),
+        410,
+      );
+    }
+    const cells = deps.trustCellStore
+      .listCells(space.id)
+      .filter((cell) => !cell.botCompartmentId || !isCompartmentShreddedAnywhere(deps, cell.botCompartmentId))
+      .map(presentPlainChineseTrustCell);
+    const grants =
+      isVerifiedOwnerCaller(auth) && deps.workspaceGrantStore?.hasSchema()
+        ? deps.workspaceGrantStore.listGrants(space.id).map(presentPlainChineseWorkspaceGrant)
+        : [];
+    const spaceRed = deps.getRedactorForSpace(space.id);
+    return c.json(
+      redactOutboundWireUnknown(
+        {
+          spaceId: space.id,
+          authorizationMode: deps.authorizationMode ?? "legacy_trust_cell",
+          cells,
           grants,
           snapshotCursor: deps.store.getLatestCursor(),
         },
@@ -121,6 +167,15 @@ export function registerWorkspaceGrantRoutes(
     if (!outcome) return c.json({ error: "WorkspaceGrantNotFound" }, 404);
 
     const spaceRed = deps.getRedactorForSpace(space.id);
-    return c.json(redactOutboundWireUnknown(outcome, spaceRed, deps.redactor));
+    return c.json(
+      redactOutboundWireUnknown(
+        {
+          ...outcome,
+          grant: presentPlainChineseWorkspaceGrant(outcome.grant),
+        },
+        spaceRed,
+        deps.redactor,
+      ),
+    );
   });
 }

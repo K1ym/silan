@@ -157,6 +157,7 @@ export interface RuntimeS2RunConfig {
   readonly appliedSeamsRevisions?: ReadonlyArray<{ readonly targetId: string; readonly revision: number }>;
   readonly excludedDegradedSeamsTargetIds?: readonly string[];
   readonly turnProfile?: string | null;
+  readonly contextSpaceId?: string | null;
 }
 
 for (const guideline of DEFAULT_S2_PROMPT_FRAGMENTS.explicitDirectoryGrantGuidelines) {
@@ -325,6 +326,7 @@ export function buildRuntimeS2RunConfig(params: {
   registry?: S2AssetRegistry;
   dataDir: string;
   space: Space | null;
+  contextSpace?: Space | null;
   botId?: string | null;
   playbookId?: string | null;
   playbookStepOverride?: S2SoftHarnessPolicyOverride;
@@ -371,7 +373,7 @@ export function buildRuntimeS2RunConfig(params: {
       ? computePromptBundleHash(promptBundle)
       : (snap?.promptBundleHash ?? computePromptBundleHash(promptBundle));
   const frozenSpace = loadFrozenSpaceInstructions({
-    space: params.space,
+    space: params.contextSpace ?? params.space,
     dataDir: params.dataDir,
     redactor: params.redactor,
     scanner: params.scanner,
@@ -395,6 +397,7 @@ export function buildRuntimeS2RunConfig(params: {
         }
       : {}),
     ...(params.turnProfile ? { turnProfile: params.turnProfile } : {}),
+    ...(params.contextSpace ? { contextSpaceId: params.contextSpace.id } : {}),
   };
 }
 

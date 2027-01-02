@@ -33,6 +33,8 @@ import { buildSpaceActivityView, type SpaceActivityView } from "../services/spac
 import { computeSpaceMandateFingerprint } from "../services/trust-cells.ts";
 import { proposeDirectoryGrantOrRevokeConfirmation } from "../services/workspace-grants.ts";
 import { resolveMemoryReadAccess } from "../runtime/bot-turn.ts";
+import { isCompartmentShreddedAnywhere } from "../runtime/basis.ts";
+import { resolveLivePersonalContextSpace } from "./context-space.ts";
 import { searchMountedSpaceFiles, validateDocSearchArgs } from "./doc-search.ts";
 import { readSovereignHistoryTurnWindow, searchSovereignHistory } from "./history-search.ts";
 import {
@@ -150,10 +152,26 @@ export function createS2ToolBackend(params: CreateS2BackendParams): S2ToolBacken
     effectiveAuth.isHuman && actorId.startsWith("human:") && actorId !== "human:unknown" && actorId !== "human:anonymous"
       ? actorId
       : null;
+  const requiredCtxSpaceId = params.requiredContextSpaceId ?? params.personalContextSpace?.id ?? null;
+  const resolveLiveWorkspaceSpace = () => {
+    if (!space) return null;
+    if (requiredCtxSpaceId) {
+      const liveCtx = resolveLivePersonalContextSpace(deps, space, requiredCtxSpaceId);
+      if (!liveCtx.ok || !liveCtx.space) {
+        if (liveCtx.shredded) {
+          throw new Error(`CompartmentShredded: context space '${requiredCtxSpaceId}' was crypto-shredded`);
+        }
+        throw new Error(`StaleRunBasis: ${liveCtx.reason ?? "context_space_inactive"}`);
+      }
+      return liveCtx.space;
+    }
+    return deps.store.getSpace(space.id) ?? space;
+  };
   const creationToolEnv = {
     deps,
     effectiveAuth,
     space,
+    preferredDestinationSpaceId: params.contextSpace?.id ?? params.personalContextSpace?.id ?? null,
     bot: bot ?? null,
     actorId,
     verifiedInitiatedBy,
@@ -188,9 +206,10 @@ export function createS2ToolBackend(params: CreateS2BackendParams): S2ToolBacken
     },
 
     async docCatalog(args, ctx) {
+      const wsSpace = resolveLiveWorkspaceSpace();
       const files: Array<{ path: string; kind: string; sizeBytes?: number }> = [];
-      if (space && space.mountedFolders.length > 0) {
-        const port = createS2FolderPort(deps, space);
+      if (wsSpace && wsSpace.mountedFolders.length > 0) {
+        const port = createS2FolderPort(deps, wsSpace);
         const mounts = port.getMountedFolders();
         const root = args.subdir
           ? path.isAbsolute(args.subdir)
@@ -208,8 +227,8 @@ export function createS2ToolBackend(params: CreateS2BackendParams): S2ToolBacken
         }
       }
       const notes =
-        space && args.includeNotes
-          ? deps.noteStore.listNotes({ spaceId: space.id }).map((n) => ({
+        wsSpace && args.includeNotes
+          ? deps.noteStore.listNotes({ spaceId: wsSpace.id }).map((n) => ({
               noteId: n.id,
               title: redactText(n.title),
               baseRevision: n.revision,
@@ -217,8 +236,8 @@ export function createS2ToolBackend(params: CreateS2BackendParams): S2ToolBacken
             }))
           : [];
       const connectors =
-        space && args.includeConnectors
-          ? deps.store.mcp.listConnectors({ spaceId: space.id }).map((c) => ({
+        wsSpace && args.includeConnectors
+          ? deps.store.mcp.listConnectors({ spaceId: wsSpace.id }).map((c) => ({
               id: c.id,
               label: redactText(c.label),
               transport: c.transport,
@@ -309,15 +328,23 @@ export function createS2ToolBackend(params: CreateS2BackendParams): S2ToolBacken
       }
 
       if (args.targetKind === "note") {
-        if (!space) throw new Error("SpaceRequiredForNoteRead");
+        const wsSpace = resolveLiveWorkspaceSpace();
+        if (!space || !wsSpace) throw new Error("SpaceRequiredForNoteRead");
         const note = deps.noteStore.getNote(args.noteId!);
-        if (!note || note.spaceId !== space.id) throw new NoteNotFoundError(args.noteId!);
+        if (
+          !note ||
+          (note.spaceId !== space.id && note.spaceId !== wsSpace.id) ||
+          isCompartmentShreddedAnywhere(deps, note.compartmentId)
+        ) {
+          throw new NoteNotFoundError(args.noteId!);
+        }
         if (args.sectionId) {
           const sec = deps.noteStore.readSection(note.id, args.sectionId);
           if (!sec) throw new Error(`NoteSectionNotFound: '${args.sectionId}'`);
           return {
             targetKind: "note",
             noteId: note.id,
+            spaceId: note.spaceId,
             title: redactText(note.title),
             baseRevision: note.revision,
             sectionId: args.sectionId,
@@ -328,6 +355,7 @@ export function createS2ToolBackend(params: CreateS2BackendParams): S2ToolBacken
         return {
           targetKind: "note",
           noteId: note.id,
+          spaceId: note.spaceId,
           title: redactText(note.title),
           baseRevision: note.revision,
           sections: note.sections.map((s) => ({
@@ -339,10 +367,11 @@ export function createS2ToolBackend(params: CreateS2BackendParams): S2ToolBacken
         };
       }
 
-      if (!space || space.mountedFolders.length === 0) {
-        throw new Error("NoMountedFolders: file reads require a Space with mounted folders");
+      const wsSpace = resolveLiveWorkspaceSpace();
+      if (!wsSpace || wsSpace.mountedFolders.length === 0) {
+        throw new Error("NoMountedFolders: 当前空间尚未关联本地文件夹，请先在空间设置中关联本地目录后再读取本地文件");
       }
-      const port = createS2FolderPort(deps, space);
+      const port = createS2FolderPort(deps, wsSpace);
       if (isPdfPath(args.path!) || isXlsxPath(args.path!)) {
         return readMountedOfficeDocument({
           port,
@@ -393,16 +422,17 @@ export function createS2ToolBackend(params: CreateS2BackendParams): S2ToolBacken
 
     async docSearch(args, ctx) {
       validateDocSearchArgs(args);
+      const wsSpace = resolveLiveWorkspaceSpace();
       let fileSearchRes: Awaited<ReturnType<typeof searchMountedSpaceFiles>> | null = null;
-      if (args.sources.includes("files") && space && space.mountedFolders.length > 0) {
-        deps.kernel.getActiveKekBuffer(space.compartmentId);
+      if (args.sources.includes("files") && wsSpace && wsSpace.mountedFolders.length > 0) {
+        deps.kernel.getActiveKekBuffer(wsSpace.compartmentId);
         const timeoutMs =
           ctx.policyTools?.docSearchTimeoutMs ??
           deps.s2AssetRegistry?.getSnapshot().policy.tools.docSearchTimeoutMs ??
           5_000;
         fileSearchRes = await searchMountedSpaceFiles({
           args,
-          mountedFolders: space.mountedFolders,
+          mountedFolders: wsSpace.mountedFolders,
           secretsDir: deps.kekManager.secretsDir,
           kernelDir: deps.kernel.dir,
           timeoutMs,
@@ -413,8 +443,8 @@ export function createS2ToolBackend(params: CreateS2BackendParams): S2ToolBacken
       }
 
       const noteHits =
-        args.sources.includes("notes") && space
-          ? deps.noteStore.searchNotes({ query: args.query, spaceId: space.id, limit: args.limit }).map((h) => ({
+        args.sources.includes("notes") && wsSpace
+          ? deps.noteStore.searchNotes({ query: args.query, spaceId: wsSpace.id, limit: args.limit }).map((h) => ({
               noteId: h.noteId,
               blockId: h.blockId,
               title: redactText(h.title),
@@ -519,9 +549,10 @@ export function createS2ToolBackend(params: CreateS2BackendParams): S2ToolBacken
         S2_HARD_KERNEL_CEILINGS.absoluteMaxSandboxTimeoutMs,
       );
       let roBindMounts: BwrapRoBindMount[] | undefined;
-      if (mountReadOnly && space && space.mountedFolders.length > 0) {
-        deps.kernel.getActiveKekBuffer(space.compartmentId);
-        const mounts = createS2FolderPort(deps, space).getMountedFolders();
+      const sbxSpace = resolveLiveWorkspaceSpace();
+      if (mountReadOnly && sbxSpace && sbxSpace.mountedFolders.length > 0) {
+        deps.kernel.getActiveKekBuffer(sbxSpace.compartmentId);
+        const mounts = createS2FolderPort(deps, sbxSpace).getMountedFolders();
         roBindMounts = mounts.map((hostPath, idx) => ({
           hostPath,
           sandboxPath: `/workspace/mounts/${idx}`,
@@ -591,9 +622,16 @@ export function createS2ToolBackend(params: CreateS2BackendParams): S2ToolBacken
     },
 
     async notePatchBlocks(args) {
-      if (!space) throw new Error("SpaceRequiredForEffectClass: note_patch_blocks requires a Space");
+      const wsSpace = resolveLiveWorkspaceSpace();
+      if (!space || !wsSpace) throw new Error("SpaceRequiredForEffectClass: note_patch_blocks requires a Space");
       const existing = deps.noteStore.getNote(args.noteId);
-      if (!existing || existing.spaceId !== space.id) throw new NoteNotFoundError(args.noteId);
+      if (
+        !existing ||
+        (existing.spaceId !== space.id && existing.spaceId !== wsSpace.id) ||
+        isCompartmentShreddedAnywhere(deps, existing.compartmentId)
+      ) {
+        throw new NoteNotFoundError(args.noteId);
+      }
       const leakTexts = [
         args.title,
         ...(args.tags ?? []),
@@ -617,7 +655,7 @@ export function createS2ToolBackend(params: CreateS2BackendParams): S2ToolBacken
           operations: args.operations,
           author: noteAuthor,
           actorId,
-          spaceId: space.id,
+          spaceId: existing.spaceId,
           title: args.title,
           tags: args.tags,
         });
@@ -641,7 +679,7 @@ export function createS2ToolBackend(params: CreateS2BackendParams): S2ToolBacken
         deps,
         notes: [updated],
         source: "note_patch_blocks",
-        primarySpaceId: space.id,
+        primarySpaceId: existing.spaceId,
         updatedBlockIdsByNote: new Map([[updated.id, [...editedIds]]]),
         redactErrorMessage: redactText,
       });
@@ -690,7 +728,7 @@ export function createS2ToolBackend(params: CreateS2BackendParams): S2ToolBacken
     async spreadsheetWrite(args, ctx) {
       return executeSpreadsheetWrite({
         deps,
-        space,
+        space: resolveLiveWorkspaceSpace(),
         portFactory: createS2FolderPort,
         sagaBackend,
         firewall,
@@ -701,8 +739,9 @@ export function createS2ToolBackend(params: CreateS2BackendParams): S2ToolBacken
     },
 
     async verifyRecipe(args, ctx) {
-      if (!space) throw new Error("SpaceRequiredForVerifyRecipe");
-      const recipes = space.capabilities?.verificationRecipes ?? [];
+      const wsSpace = resolveLiveWorkspaceSpace();
+      if (!wsSpace) throw new Error("SpaceRequiredForVerifyRecipe");
+      const recipes = wsSpace.capabilities?.verificationRecipes ?? [];
       const recipe = args.recipeId
         ? recipes.find((r) => r.id === args.recipeId)
         : args.recipeName
@@ -712,10 +751,10 @@ export function createS2ToolBackend(params: CreateS2BackendParams): S2ToolBacken
         return { passed: false, error: "RecipeNotFound: no matching verification recipe configured for this Space" };
       }
       if (recipe.kind === "sandbox_command" && recipe.commandArgv && recipe.commandArgv.length > 0) {
-        if (space.mountedFolders.length === 0) {
+        if (wsSpace.mountedFolders.length === 0) {
           return { passed: false, recipeId: recipe.id, error: "NoMountedFolders" };
         }
-        const workspaceDir = fs.realpathSync(space.mountedFolders[0]!);
+        const workspaceDir = fs.realpathSync(wsSpace.mountedFolders[0]!);
         const harnessClosureHash = computeHarnessClosureHash(workspaceDir);
         const sbx = await runSandboxedScriptAsync({
           workspaceDir,
